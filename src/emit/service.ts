@@ -2382,7 +2382,11 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
     maxBody: limits.max,
     concurrency: budgetConcurrency(svc),
     timeoutMs: 30000,
-    store: storageKind(svc),
+    // A service with no store still runs one: the generated facade picks the kv
+    // driver (memory or redis) and /healthz pings it. Naming it null produced
+    // {"null":"up"} in the probe of a mail-only service, which tells an
+    // operator nothing about what was checked.
+    store: storageKind(svc) ?? 'kv',
     consumedError: consumedErrorName(svc) ?? (errors.Gone ? 'Gone' : 'NotFound'),
   };
 

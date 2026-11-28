@@ -70,3 +70,50 @@ for (const store of ['kv', 'sql'] as const) {
     }
   });
 }
+
+
+// A service may declare no store at all (a mail-only notifier, a pure relay).
+// The facade still instantiates the kv driver and pings it, so the probe has to
+// name that driver: CONFIG.store was null there and the answer read
+// {"null":"up"}, which hides which dependency was actually checked.
+test('no store: /healthz names the kv driver it still pings', async () => {
+  const source = [
+    'module healthnone @0.1.0 {}',
+    '',
+    'type Ack = { ok: boolean }',
+    '',
+    'service HealthNone : http {',
+    '  contract {',
+    '    public op ping() -> Ack {',
+    '      route: "GET /v1/ping"',
+    '      errors: none',
+    '      post: result.ok == true',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '}',
+    '',
+  ].join(String.fromCharCode(10));
+  const svc = await startService(source, {
+    impl: {
+      ping: [
+        'export async function ping(input, io) {',
+        '  return { result: { ok: true } };',
+        '}',
+      ].join(String.fromCharCode(10)),
+    },
+  });
+  try {
+    const res = await fetch(svc.base + '/healthz');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body, { status: 'ok', service: 'HealthNone', kv: 'up' });
+    assert.equal(Object.prototype.hasOwnProperty.call(body, 'null'), false, 'the probe does not name a null store');
+    const ping = await fetch(svc.base + '/v1/ping');
+    assert.equal(ping.status, 200);
+  } finally {
+    await svc.stop();
+  }
+});
