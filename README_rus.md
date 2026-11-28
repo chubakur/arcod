@@ -2316,6 +2316,7 @@ examples/
   quiz/                презентация и поток событий
   tasks/               хранилище записей: unique, фильтр, страницы (kv)
   tasks-sql/           те же тела на sql
+  mail/                mail + queue: три письма, retry, dead letter
   orders/              sql + queue: атомарный publish+fact через outbox
   saga/                saga: multi-step с компенсацией, исполняет рантайм
 test/             node --test
@@ -2338,6 +2339,13 @@ npm test
 на postgres), применяет все выпущенные миграции клиентом самого сервера,
 запускает сервис с `DATABASE_URL` и гоняет `arcod test --url` — те же пять
 примеров на обоих wire-клиентах. Хосту не нужны ни docker, ни системная база.
+
+Job `live-mail` — то же для почтового контракта: поднимает Mailpit, собирает
+`examples/mail` и шлёт три письма через HTTP API — одно с кириллицей в теме и
+теле — читает их из `/api/v1/messages`, останавливает контейнер и проверяет,
+что следующее письмо ретраится дважды и попадает в dead-letter.
+`test/live-mail.test.ts` доказывает тот же путь локально через сокет, так что
+ветка покрыта и без docker.
 
 `npm run coverage` гоняет тот же набор под `--experimental-test-coverage` и
 печатает проценты строк, веток и функций по `src/` — исходникам на TypeScript,

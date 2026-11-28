@@ -2546,6 +2546,7 @@ examples/
   quiz/                a presentation and an event stream
   tasks/               a record store: unique, filter, keyset pages (kv)
   tasks-sql/           the same bodies on sql
+  mail/                mail + queue: three letters, retry, dead letter
   orders/              sql + queue: an atomic publish+fact via the outbox
   saga/                a saga: multi-step with compensation, run by the runtime
   nightly/             a workflow: typed ports, explicit `needs`, a cron trigger
@@ -2568,6 +2569,13 @@ each (`--env dev` speaks mysql, `--env ci_pg` speaks postgres), applies every
 emitted migration with the server's own client, starts the service with
 `DATABASE_URL` and runs `arcod test --url` — the same five examples on both
 wire clients. The host needs no docker and no system database.
+
+Job `live-mail` is the same idea for the mail contract: it starts Mailpit,
+builds `examples/mail` and posts three letters through the HTTP API — one with
+a Cyrillic subject and body — reads them back from `/api/v1/messages`, stops the
+container, and checks that the next letter retries twice and lands in the
+dead-letter list. `test/live-mail.test.ts` proves the same path locally against
+a socket, so the branch is covered without docker.
 
 `npm run coverage` runs the same suite under `--experimental-test-coverage` and
 prints line, branch and function percentages for `src/` — the TypeScript sources,
