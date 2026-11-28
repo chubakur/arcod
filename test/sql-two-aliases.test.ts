@@ -48,6 +48,8 @@ environment dev {
   assert.equal(found.length, 1, JSON.stringify(diags));
   assert.match(found[0]?.message ?? '', /main, archive/);
   assert.match(found[0]?.hint ?? '', /B100/);
+  // B100.2a: the message names the env variable the build actually reads.
+  assert.match(found[0]?.message ?? '', /DATABASE_URL_MAIN/);
 });
 
 // B100.2a: a base is addressed by the alias that opens it. compose writes

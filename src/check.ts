@@ -987,7 +987,8 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         : '';
       diags.push(diag('A110', 'error', mod.file, svc.loc, 'services.' + svc.name,
         'service ' + svc.name + ' names ' + sqlUses.length + ' sql stores (' + sqlAliases.join(', ') + ');'
-          + ' the build reads one DATABASE_URL, so all but ' + sqlUses[0]!.alias + ' are ignored.' + boundText + missingText,
+          + ' the build opens one SqlStore and reads only ' + sqlUses[0]!.alias
+          + ' (DATABASE_URL_' + sqlUses[0]!.alias.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '), so the other bases are not opened.' + boundText + missingText,
         'split the stores across services, or follow B100: one client per sql alias plus a store rule per entity'));
     }
 
