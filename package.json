@@ -36,6 +36,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.ts",
+    "test:batches": "node scripts/test-batches.mjs",
     "coverage": "node --experimental-test-coverage --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "arcod": "node ./bin/arcod.mjs",
