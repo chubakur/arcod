@@ -1977,7 +1977,7 @@ Errors:
   `A025` one alias bound twice; `A026` a provider requires an argument the
   bind omits — all four are checked in every environment, not only the one
   `--env` selects;
-- `A027` an operation names an effect whose alias is not declared in `uses`;
+- `A027` an operation names an effect whose alias is not declared in `uses`; a body call counts too — `io.mailSend` with no `uses …: mail` names the method and the missing capability;
 - `A028` unknown deployment provider; `W019` unknown provider argument;
 - `A029` `needs` references an unknown step;
 - `A030` a cycle in the workflow graph;

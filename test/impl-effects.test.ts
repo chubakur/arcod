@@ -98,3 +98,51 @@ environment dev {}
   const diags = check(parse(source, 'main.arc'), { impl: { save: SAVE } });
   assert.equal(diags.filter((item) => item.code === 'A004').length, 0);
 });
+
+test('A004: mail is matched by its runtime name, not the effect key', () => {
+  const source = `module post @0.1.0 {}
+
+use capability arcod.std.kv @1
+use capability arcod.std.mail @1
+
+service Post : http {
+  uses store: kv
+  uses post: mail
+
+  effects {
+    allow store.set, post.send
+  }
+
+  contract {
+    public op save() -> string {
+      route: "POST /v1/send"
+      post: result != null
+    }
+  }
+}
+
+environment dev {}`;
+  const body = [
+    'export async function save(input, io) {',
+    '  await io.mailSend({ from: "a@x", to: "b@x", subject: "s", text: "t" });',
+    '  return { result: "ok" };',
+    '}',
+    '',
+  ].join('\n');
+  const diags = check(parse(source, 'main.arc'), { impl: { save: body } });
+  assert.equal(diags.filter((item) => item.code === 'A004' || item.code === 'A027').length, 0, JSON.stringify(diags));
+});
+
+test('A027: a body method whose capability the service never declares is named', () => {
+  const body = [
+    'export async function save(input, io) {',
+    '  await io.mailSend({ from: "a@x", to: "b@x", subject: "s", text: "t" });',
+    '  return { result: "ok" };',
+    '}',
+    '',
+  ].join('\n');
+  const diags = diagnostics('allow store.set', body);
+  const found = diags.filter((item) => item.code === 'A027');
+  assert.equal(found.length, 1, JSON.stringify(diags));
+  assert.match(found[0]?.message ?? '', /no uses of mail/);
+});

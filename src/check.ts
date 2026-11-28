@@ -3,7 +3,7 @@ import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode
 import { templateFor } from './templates.ts';
 import { BIND_ARGS, providerImplements } from './providers.ts';
 import { builtinRegistry, type ProviderRegistry } from './registry.ts';
-import { capabilityFor, storageKind, storageUse } from './capabilities.ts';
+import { CAPABILITIES, capabilityFor, storageKind, storageUse } from './capabilities.ts';
 import { deployNames, deployProvider } from './deploy.ts';
 import { MANAGED_ENDPOINTS, MANAGED_PROVIDERS, managedResource } from './emit/terraform.ts';
 import { baseType, defaultValue } from './migrate.ts';
@@ -2148,9 +2148,40 @@ export function checkStatusOutcomeLiterals(mod: ModuleNode, diags: Diagnostic[],
 // the model side, and older examples predate the block.
 const BODY_READ_EFFECTS = new Set([
   'get', 'load', 'fetch', 'has', 'scan', 'seen', 'takeIf', 'find', 'count', 'aggregate',
+  // io.new is the runtime's uuid, not a capability the service must declare:
+  // every body may mint an identifier (examples/onetimemessage does).
+  'new',
 ]);
 
 const BODY_IO_CALL = /\bio\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+
+// The runtime method a capability signature names, when it differs from the
+// model-level effect key: mail's effect is `send` and the body calls
+// `io.mailSend`; kv's effect is `get` but the signature first names `load`, and
+// both io forms exist. The effect key itself is kept as an alias of the
+// derived name so a body may use either spelling.
+function ioMethodFor(effect: string, signature: string): string {
+  const match = signature.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
+  return match ? match[1]! : effect;
+}
+
+interface IOMethodOwner {
+  alias: string;
+  effect: string;
+}
+
+// Every io method any capability can declare, so a body that calls mailSend
+// while the service declares no mail gets A027 instead of silence.
+const IO_METHOD_CAPABILITY = new Map<string, Set<string>>();
+for (const [capability, spec] of Object.entries(CAPABILITIES)) {
+  for (const [effect, signature] of Object.entries(spec.effects)) {
+    for (const name of new Set([ioMethodFor(effect, signature), effect])) {
+      const caps = IO_METHOD_CAPABILITY.get(name) ?? new Set<string>();
+      caps.add(capability);
+      IO_METHOD_CAPABILITY.set(name, caps);
+    }
+  }
+}
 
 export function checkImplEffects(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
   if (!impl) return;
@@ -2159,15 +2190,19 @@ export function checkImplEffects(mod: ModuleNode, diags: Diagnostic[], impl: Rec
     // io.<method> belongs to the one use that declares the method. Two stores
     // that both declare `set` make the binding ambiguous, and a guess would
     // blame the wrong alias; the model names the store in that case.
-    const owners = new Map<string, string[]>();
+    const owners = new Map<string, IOMethodOwner[]>();
     for (const use of svc.uses) {
       const base = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
       const spec = capabilityFor(base);
       if (!spec) continue;
-      for (const method of Object.keys(spec.effects)) {
-        const list = owners.get(method) ?? [];
-        if (!list.includes(use.alias)) list.push(use.alias);
-        owners.set(method, list);
+      for (const [effect, signature] of Object.entries(spec.effects)) {
+        for (const method of new Set([ioMethodFor(effect, signature), effect])) {
+          const list = owners.get(method) ?? [];
+          if (!list.some((owner) => owner.alias === use.alias && owner.effect === effect)) {
+            list.push({ alias: use.alias, effect });
+          }
+          owners.set(method, list);
+        }
       }
     }
     for (const op of svc.contract) {
@@ -2181,21 +2216,34 @@ export function checkImplEffects(mod: ModuleNode, diags: Diagnostic[], impl: Rec
       for (const match of body.matchAll(BODY_IO_CALL)) {
         const method = match[1]!;
         if (BODY_READ_EFFECTS.has(method) || seen.has(method)) continue;
-        const aliases = owners.get(method) ?? [];
-        if (aliases.length !== 1) continue;
-        const alias = aliases[0]!;
-        if (isAllowed(svc.effects.allow, alias, method)) continue;
-        seen.add(method);
+        const list = owners.get(method) ?? [];
         const line = body.slice(0, match.index).split('\n').length;
         const loc = { ...mod.loc, line, col: 1, endLine: line, endCol: 1 };
-        if (isDenied(svc.effects.deny, alias, method)) {
+        if (list.length === 0) {
+          // A027 (body half) — the method exists in some capability, but this
+          // service declares no use of it: the call is a typo or a missing
+          // capability, not a body that forgot an allow entry.
+          const caps = IO_METHOD_CAPABILITY.get(method);
+          if (!caps || caps.size !== 1) continue;
+          const capability = [...caps][0]!;
+          seen.add(method);
+          diags.push(diag('A027', 'error', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
+            'body calls io.' + method + ', but the service declares no uses of ' + capability,
+            'add uses <alias>: ' + capability + ' or remove the call'));
+          continue;
+        }
+        if (list.length !== 1) continue;
+        const { alias, effect } = list[0]!;
+        if (isAllowed(svc.effects.allow, alias, effect)) continue;
+        seen.add(method);
+        if (isDenied(svc.effects.deny, alias, effect)) {
           diags.push(diag('A021', 'error', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
-            'body calls io.' + method + ' (' + alias + '.' + method + '), which the service denies',
-            'remove ' + alias + '.' + method + ' from deny or stop calling it in the body'));
+            'body calls io.' + method + ' (' + alias + '.' + effect + '), which the service denies',
+            'remove ' + alias + '.' + effect + ' from deny or stop calling it in the body'));
         } else {
           diags.push(diag('A004', 'error', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
-            'body calls io.' + method + ' (' + alias + '.' + method + '), which effects { allow … } does not name',
-            'add ' + alias + '.' + method + ' to allow, or remove the call'));
+            'body calls io.' + method + ' (' + alias + '.' + effect + '), which effects { allow … } does not name',
+            'add ' + alias + '.' + effect + ' to allow, or remove the call'));
         }
       }
     }
