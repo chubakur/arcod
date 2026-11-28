@@ -107,3 +107,33 @@ test('no SMTP_HOST is Unavailable, so the job retries instead of shipping a lie'
   const adapter = await loadAdapter(9, { SMTP_HOST: '' });
   await assert.rejects(adapter.mailSend({ to: 'user@example.com', text: 'hi' }), (error: { error?: string }) => error.error === 'Unavailable');
 });
+
+test('three letters reach the relay with their own recipient and subject', async () => {
+  const letters: string[] = [];
+  const server = fakeSmtp((letter) => { letters.push(letter); });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  const adapter = await loadAdapter(port);
+  const people = [
+    { to: 'alice@example.com', subject: 'Launch' },
+    { to: 'bob@example.com', subject: 'Invoice 41' },
+    { to: 'carol@example.com', subject: 'Счёт за ноябрь' },
+  ];
+  try {
+    for (const person of people) await adapter.mailSend({ to: person.to, subject: person.subject, text: 'hello ' + person.to });
+  } finally {
+    server.close();
+  }
+  assert.equal(letters.length, 3);
+  for (const [index, person] of people.entries()) {
+    const head = letters[index].split(String.fromCharCode(13, 10, 13, 10))[0];
+    assert.match(head, new RegExp('To: ' + person.to.replace('.', '\\.')));
+    assert.ok(head.includes('Subject: '));
+  }
+  // The Cyrillic subject arrives as a decodable RFC 2047 word, not as bytes.
+  const third = letters[2].split(String.fromCharCode(13, 10, 13, 10))[0];
+  const word = /Subject: =\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/.exec(third);
+  assert.ok(word, 'the third subject is an encoded word');
+  assert.equal(Buffer.from(word[1], 'base64').toString('utf8'), 'Счёт за ноябрь');
+});
+
