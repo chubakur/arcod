@@ -30,7 +30,11 @@ test('Postgres DDL quotes, types and defaults its own way', async () => {
   assert.match(account.up, /CONSTRAINT "uq_account_email" UNIQUE \("email"\)/);
   assert.doesNotMatch(account.up, /ENGINE=InnoDB/);
   assert.doesNotMatch(account.up, /UNIQUE KEY/);
-  assert.equal(account.down, 'DROP TABLE IF EXISTS "account"');
+  // A migration file can hold several statements, and Postgres needs the
+  // terminator: without it the CREATE TABLE ran into the CREATE INDEX and the
+  // whole migration failed (the live-db job found it).
+  assert.match(account.up, /\);$/m);
+  assert.equal(account.down, 'DROP TABLE IF EXISTS "account";');
 });
 
 test('Postgres spells an index as its own statement', async () => {
@@ -46,7 +50,7 @@ test('the default plan stays MySQL, byte for byte', async () => {
   const mod = parse(await readFile(tasksSqlUrl, 'utf8'), 'main.arc');
   const plan = migrationPlan(mod, specOf(mod));
   const task = plan.migrations.find((m) => m.name === 'task')!;
-  assert.match(task.up, /ENGINE=InnoDB$/);
+  assert.match(task.up, /ENGINE=InnoDB;$/);
   assert.match(task.up, /UNIQUE KEY `uq_task_title` [(]`title`[)]/);
   // The kv table predates the dialect seam; its DDL must not drift, because
   // an applied migration is checksummed.

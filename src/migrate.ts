@@ -207,9 +207,9 @@ function entityTable(
     else after.push(statement);
   }
   const create =
-    'CREATE TABLE IF NOT EXISTS ' + dialect.quote(table) + ' (\n' + cols.join(',\n') + '\n)' + dialect.tableSuffix;
+    'CREATE TABLE IF NOT EXISTS ' + dialect.quote(table) + ' (\n' + cols.join(',\n') + '\n)' + dialect.tableSuffix + ';';
   const up = [create, ...after.map((statement) => statement + ';')].join('\n');
-  return { up, down: 'DROP TABLE IF EXISTS ' + dialect.quote(table) };
+  return { up, down: 'DROP TABLE IF EXISTS ' + dialect.quote(table) + ';' };
 }
 
 export function checksumOf(up: string, down: string): string {

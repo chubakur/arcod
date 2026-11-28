@@ -51,6 +51,13 @@ test('tasks-sql builds for both live CI dialects', async () => {
     assert.match(postgres, /class PgStore/);
     assert.doesNotMatch(postgres, /class SqlStore/);
 
+    // Postgres writes a plain index as its own statement. A CREATE TABLE that
+    // does not end in ; merges with it and psql rejects the whole migration —
+    // the live job found this on the first run, so the build keeps them apart.
+    const migration = await readFile(join(dir, '.arcod', 'build', 'migrations', '0002_task.up.sql'), 'utf8');
+    assert.match(migration, /\);\nCREATE INDEX/);
+    assert.doesNotMatch(migration, /\)\nCREATE INDEX/);
+
     const mod = parse(await readFile(join(dir, 'main.arc'), 'utf8'), 'main.arc');
     assert.equal(mod.services[0].examples.length, 5, 'the live job claims five examples on each dialect');
   } finally {
