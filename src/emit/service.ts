@@ -2120,9 +2120,9 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
       if (rule.kind !== 'store' || !sqlAliases.includes(rule.alias)) continue;
       tableStore[rule.entity.toLowerCase()] = rule.alias;
     }
-    // A second sql store without a binding is refused by check (A110 until
-    // B100.2d). At runtime the proxy still refuses to guess: an entity method
-    // with an unknown table throws instead of silently writing to base one.
+    // A second sql store without a binding is refused by check (A114). At
+    // runtime the proxy still refuses to guess: an entity method with an
+    // unknown table throws instead of silently writing to base one.
     const multiSql = sqlAliases.length > 1;
     const routedSource = () => [
       'const SQL_ENTITY_METHODS = new Set([',

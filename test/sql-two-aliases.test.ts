@@ -1,7 +1,7 @@
 // B100: two sql aliases in one service compiled into one DATABASE_URL and one
 // SqlStore, so the second bind was silently dead. Until each alias gets its own
-// client, check refuses the shape by A110 instead of running every query
-// against the first base; two services with one store each stay legal.
+// client, check refused the shape; now each alias has a client, a plan and a
+// probe, and A114 refuses only a record without a base.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { check } from '../src/check.ts';
@@ -27,7 +27,7 @@ function codes(source: string): string[] {
   return check(parse(source, 'main.arc')).map((item) => item.code);
 }
 
-test('A110: two sql stores in one service are refused, with both aliases named', () => {
+test('B100.2d: a record without a base in a two-store service is A114', () => {
   const source = HEAD + `
 service Archive : http {
   uses main: sql
@@ -44,12 +44,37 @@ environment dev {
 }
 `;
   const diags = check(parse(source, 'main.arc'));
-  const found = diags.filter((item) => item.code === 'A110');
+  const found = diags.filter((item) => item.code === 'A114');
   assert.equal(found.length, 1, JSON.stringify(diags));
+  assert.match(found[0]?.message ?? '', /record Doc has no base/);
   assert.match(found[0]?.message ?? '', /main, archive/);
-  assert.match(found[0]?.hint ?? '', /B100/);
-  // B100.2a: the message names the env variable the build actually reads.
-  assert.match(found[0]?.message ?? '', /DATABASE_URL_MAIN/);
+  assert.match(found[0]?.hint ?? '', /store Doc -> main/);
+  // The old refusal is gone: each alias has its own client now.
+  assert.equal(diags.filter((item) => item.code === 'A110').length, 0);
+});
+
+test('B100.2d: a two-store service with every record bound passes check', () => {
+  const source = HEAD + `
+service Archive : http {
+  uses main: sql
+  uses archive: sql
+
+  rules {
+    store Doc -> main
+  }
+
+  effects {
+    allow main.find, archive.find
+  }
+` + OP + `}
+
+environment dev {
+  bind main -> mysql
+  bind archive -> mysql
+}
+`;
+  const diags = check(parse(source, 'main.arc'));
+  assert.deepEqual(diags.filter((item) => item.code === 'A114' || item.code === 'A110'), []);
 });
 
 // B100.2a: a base is addressed by the alias that opens it. compose writes

@@ -927,17 +927,16 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       seen.add(use.alias);
     }
 
-    // A110 — a service names two sql stores. The generated service reads one
-    // DATABASE_URL and builds one SqlStore (B100), so every alias after the
-    // first is silently ignored: all queries would run against the first base.
-    // Refuse instead of pretending the second bind exists; B100 replaces this
-    // with one client and one migration plan per alias.
+    // B100.2d — A110 (a two-store service is refused) is gone: the generated
+    // service opens one client per alias, writes one migration plan per base
+    // and names each store in /healthz. What remains is A114: a record without
+    // a base in a two-store service, validated below with the store rules.
     const sqlUses = svc.uses.filter((use) => {
       const base = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
       return base === 'sql';
     });
     // B100.1: a service names its stores per entity — `store Task -> archive`.
-    // The rule is validated before A110 so a typo (an unknown record, an alias
+    // The rule is validated before A114 so a typo (an unknown record, an alias
     // that is not a sql store here) is reported as itself, not swallowed by
     // the two-store refusal. A113 keeps one entity in one base: two rules that
     // disagree are a silent split of one table in two.
@@ -971,25 +970,20 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       }
       boundEntities.set(rule.entity, rule.alias);
     }
+    // A114 — a two-store service leaves a record without a base. With one
+    // sql alias an unbound record defaults to it (the historical shape); with
+    // two there is no honest default, and the earlier A110 refusal is gone now
+    // that each alias has its own client, plan and probe (B100.2b-2c). The
+    // rule fires per record so the message names the one rule to write.
     if (sqlUses.length > 1) {
-      // With the per-entity bindings in place, a two-store service is still
-      // refused until the generated service opens one client per alias; the
-      // message names what is already bound and what is still missing, so the
-      // next shift knows whether the spec or the emitter is behind.
-      const unbound = mod.types
-        .filter((decl) => decl.type.kind === 'record' && !boundEntities.has(decl.name))
-        .map((decl) => decl.name);
-      const boundText = boundEntities.size > 0
-        ? ' bound: ' + [...boundEntities].map(([entity, alias]) => entity + ' -> ' + alias).join(', ') + ';'
-        : '';
-      const missingText = unbound.length > 0
-        ? ' unbound entity ' + (unbound.length === 1 ? unbound[0] : unbound.join(', ')) + ' has no base'
-        : '';
-      diags.push(diag('A110', 'error', mod.file, svc.loc, 'services.' + svc.name,
-        'service ' + svc.name + ' names ' + sqlUses.length + ' sql stores (' + sqlAliases.join(', ') + ');'
-          + ' the build opens one SqlStore and reads only ' + sqlUses[0]!.alias
-          + ' (DATABASE_URL_' + sqlUses[0]!.alias.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '), so the other bases are not opened.' + boundText + missingText,
-        'split the stores across services, or follow B100: one client per sql alias plus a store rule per entity'));
+      for (const decl of mod.types) {
+        if (decl.type.kind !== 'record' || boundEntities.has(decl.name)) continue;
+        diags.push(diag('A114', 'error', mod.file, decl.loc, 'services.' + svc.name + '.rules.store',
+          'record ' + decl.name + ' has no base: service ' + svc.name + ' names ' + sqlUses.length
+            + ' sql stores (' + sqlAliases.join(', ') + ')',
+          'write store ' + decl.name + ' -> ' + (sqlAliases[0] ?? 'main')
+            + '; one store would take it by default, two have no default'));
+      }
     }
 
     // A054 — unique names a field of a record type; A055 — a violation has a

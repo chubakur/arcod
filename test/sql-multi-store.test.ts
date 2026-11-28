@@ -144,7 +144,7 @@ test('B100.2c: /healthz names each sql store, 503 when one is down', () => {
 
 // B100.2c: each base gets the tables of the records bound to it, not every
 // table of the service. A plan applied to both bases would create doc in the
-// archive database (and note in main), which is the failure A110 guards today.
+// archive database (and note in main) — the split is checked by migrationPlans.
 import { migrationPlans } from '../src/migrate.ts';
 
 test('B100.2c: one migration plan per sql alias, each with its own tables', () => {

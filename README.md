@@ -1405,14 +1405,14 @@ service Archive : http {
 ```
 
 There is no "first bind wins": an entity without a `store` rule has no base,
-and `check` names it (A110) instead of letting every write land in whichever
+and `check` names it (A114) instead of letting every write land in whichever
 alias happened to be listed first. The rule is parsed, formatted and validated;
 the generated service opens one client and one pool per alias and its store is
 a proxy that sends each entity call to the base the record is bound to (an
-unbound table throws instead of writing to base one). `/healthz` names every base and answers 503 when any is down, but the
-migration plan is still one per service, so `check` refuses a two-store spec
-(A110) until each base gets its own plan (B100.2c-2d): a plan applied to both
-would create the schema in the wrong database.
+unbound table throws instead of writing to base one). each base gets its own migration plan (B100.2c-2d) and `/healthz` names every
+base, answering 503 when any is down; a plan applied to both bases would create
+the schema in the wrong database, so the plan is split by the same `store` rules
+that route the writes.
 
 Bodies ask for a page instead of scanning and slicing themselves:
 
@@ -2237,7 +2237,7 @@ Errors:
   module is missing, the specifier leaves `impl/`, the two modules import each
   other, or the form is not supported (`import * as`, default import,
   `export default`). The error names the file that wrote the import.
-- `A110` a service names two `sql` stores (`uses main: sql` and `uses archive: sql`): the generated service reads one alias's `DATABASE_URL_<ALIAS>` and builds one `SqlStore`, so every alias after the first is ignored and all queries would go to the first base. The error names the aliases; split them across services until each alias gets its own client (B100). The message quotes the `store` rules the service already declares and names a record type that has no base.
+- `A114` a service names two `sql` stores and a record has no `store` rule: one store would take the record by default, two have no default, so the table would land in whichever base the build picked. The error names the record, the aliases and the rule to write (`store Doc -> main`); a service with one `sql` store is unchanged.
 - `A111` a `store` rule names something that is not a record type (`store Taskk -> main`): the binding has no table to point at, so it is a typo, not a default. The hint spells the rule out with a declared record.
 - `A112` a `store` rule names an alias that is not a `sql` store of this service (`store Log -> cold` where the service declares `main` and `archive`): the entity would be bound to a base the service does not open. The message lists the aliases that exist.
 - `A113` two `store` rules put one entity in two bases (`store Doc -> main` and `store Doc -> archive`): one record type becomes one table in one database, so a disagreement is refused instead of letting the last rule win.

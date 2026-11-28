@@ -1,7 +1,7 @@
 // B100.1: a service that names more than one sql store binds each entity to
 // one alias explicitly — `rules { store Task -> archive }`. The rule is parsed,
-// formatted and validated now; A110 keeps the two-store build refused until the
-// generated service opens one client per alias (B100.2).
+// formatted and validated now. A114 refuses a record without a base when the
+// service names two sql stores (B100.2d); one store keeps the old default.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { check } from '../src/check.ts';
@@ -87,13 +87,11 @@ test('A113: one entity in two bases is refused', () => {
   assert.match(found[0]?.message ?? '', /main and to archive/);
 });
 
-test('A110: two stores stay refused and the message names the bindings', () => {
+test('B100.2d: two stores with every record bound pass check', () => {
   const source = withService('    store Doc -> main\n    store Log -> archive');
-  const found = diagsOf(source).filter((item) => item.code === 'A110');
-  assert.equal(found.length, 1);
-  assert.match(found[0]?.message ?? '', /Doc -> main/);
-  assert.match(found[0]?.message ?? '', /Log -> archive/);
-  assert.match(found[0]?.hint ?? '', /B100/);
+  const codes = diagsOf(source).map((item) => item.code);
+  assert.equal(codes.includes('A114'), false, JSON.stringify(codes));
+  assert.equal(codes.includes('A110'), false, JSON.stringify(codes));
 });
 
 test('one sql store with a store rule keeps its meaning', () => {
