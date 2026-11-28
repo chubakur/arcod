@@ -420,8 +420,9 @@ keyword, hence `delete`). The key stays `msg:<key>` and the stored record stays
 two languages share one redis. Without a store `io` is `None`; a service that
 uses any other capability, a ui page, roles, a saga, a job or `auth` is refused
 by name at build time rather than answering half the contract. `arcod test` starts `main.py` with `python3`
-and runs the declared `examples` over HTTP, like a Node service. `arcod impl`
-still writes Node bodies only, so a Python body is written by hand.
+and runs the declared `examples` over HTTP, like a Node service; `arcod test
+--url` holds an already running Python service to the same examples. `arcod
+impl` still writes Node bodies only, so a Python body is written by hand.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
