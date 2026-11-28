@@ -137,3 +137,55 @@ test('three letters reach the relay with their own recipient and subject', async
   assert.equal(Buffer.from(word[1], 'base64').toString('utf8'), 'Счёт за ноябрь');
 });
 
+
+test('a relay that only offers AUTH LOGIN gets the account step by step', async () => {
+  const seen: string[] = [];
+  let raw = '';
+  const CRLF = String.fromCharCode(13, 10);
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    let step = 0;
+    let inData = false;
+    let data = '';
+    socket.write('220 fake ESMTP' + CRLF);
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      for (;;) {
+        if (inData) {
+          const end = buffer.indexOf(CRLF + '.' + CRLF);
+          if (end < 0) return;
+          data += buffer.slice(0, end);
+          buffer = buffer.slice(end + 5);
+          inData = false;
+          raw = data;
+          socket.write('250 queued' + CRLF);
+          continue;
+        }
+        const index = buffer.indexOf('\n');
+        if (index < 0) return;
+        const line = buffer.slice(0, index).replace(String.fromCharCode(13), '');
+        buffer = buffer.slice(index + 1);
+        if (line.startsWith('EHLO')) socket.write('250-fake' + CRLF + '250 AUTH LOGIN' + CRLF);
+        else if (line === 'AUTH LOGIN') { step = 1; socket.write('334 VXNlcm5hbWU6' + CRLF); }
+        else if (step === 1) { seen.push(Buffer.from(line, 'base64').toString('utf8')); step = 2; socket.write('334 UGFzc3dvcmQ6' + CRLF); }
+        else if (step === 2) { seen.push(Buffer.from(line, 'base64').toString('utf8')); step = 3; socket.write('235 2.7.0 accepted' + CRLF); }
+        else if (line.startsWith('MAIL FROM')) socket.write('250 ok' + CRLF);
+        else if (line.startsWith('RCPT TO')) socket.write('250 ok' + CRLF);
+        else if (line === 'DATA') { inData = true; socket.write('354 end with .' + CRLF); }
+        else if (line === 'QUIT') { socket.write('221 bye' + CRLF); socket.end(); }
+        else socket.write('250 ok' + CRLF);
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  const adapter = await loadAdapter(port, { SMTP_USER: 'robot', SMTP_PASSWORD: 'secret' });
+  try {
+    await adapter.mailSend({ to: 'user@example.com', text: 'login please' });
+  } finally {
+    server.close();
+  }
+  assert.deepEqual(seen, ['robot', 'secret']);
+  assert.match(raw.split(CRLF + CRLF)[0], /To: user@example\.com/);
+});
+
