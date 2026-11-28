@@ -257,3 +257,23 @@ test('B100.2b/2c live: two sql bases, writes do not cross, healthz names both', 
     await svc.stop();
   }
 });
+
+// B100.2c: the build writes each base's plan under migrations/<alias>/, and a
+// table appears only in the base its record is bound to. `arcod migrate` uses
+// the same plans, so the two artifacts cannot disagree.
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildExample } from '../src/build.ts';
+
+test('B100.2c: a two-store build writes migrations/<alias>/ with its own tables', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-multi-'));
+  const built = await buildExample(parse(TWO, 'main.arc'), dir);
+  const mainDoc = await readFile(join(built.dir, 'migrations', 'main', '0002_doc.up.sql'), 'utf8');
+  assert.match(mainDoc, /CREATE TABLE IF NOT EXISTS `doc`/);
+  const archiveNote = await readFile(join(built.dir, 'migrations', 'archive', '0002_note.up.sql'), 'utf8');
+  assert.match(archiveNote, /CREATE TABLE IF NOT EXISTS `note`/);
+  // The wrong pairing does not exist on disk.
+  await assert.rejects(readFile(join(built.dir, 'migrations', 'main', '0002_note.up.sql')));
+  await assert.rejects(readFile(join(built.dir, 'migrations', 'archive', '0002_doc.up.sql')));
+});

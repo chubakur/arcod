@@ -21,7 +21,7 @@ import { pickService } from './emit/service.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
 import { applyClickhouseSchema, olapTarget } from './olap-apply.ts';
 import { serviceEndpoints } from './emit/compose.ts';
-import { entitiesFromBodies, migrationPlan, formatMigrations } from './migrate.ts';
+import { entitiesFromBodies, migrationPlans, formatMigrations, type MigrationPlan } from './migrate.ts';
 import { dialectNamed } from './dialects.ts';
 import { formatSource } from './fmt.ts';
 import { diffSpecs } from './diff.ts';
@@ -1003,43 +1003,60 @@ async function runMigrate(flags: Flags): Promise<void> {
   // Tables come from the bodies, so a DTO (an ack, a receipt) never becomes one
   // even when a store effect sits on the operation returning it.
   const entities = entitiesFromBodies(implBodies, declaredRecords);
-  const plan = migrationPlan(loaded.mod, svc, { dialect: dialectNamed(resolveDialect(loaded.mod, dialectFlag(flags))), entities });
-  if (plan.migrations.length === 0) {
-    // A model that lost its last table must not leave the previous plan on
-    // disk: nothing would ever rewrite or remove those files.
-    const stale = join(loaded.dir, '.arcod', 'build', migrationsDir);
-    if (!(await artifactStep(flags, stale, () => pruneMigrations(stale, new Set())))) return;
-    if (flags.json) console.log(JSON.stringify(olap ? { ...plan, olap } : plan, null, 2));
-    else if (!olap) console.log('no stored entities in ' + svc.name + ' — nothing to migrate');
+  const plans = migrationPlans(loaded.mod, svc, { dialect: dialectNamed(resolveDialect(loaded.mod, dialectFlag(flags))), entities });
+  // B100.2c: a two-store service publishes one plan per base under
+  // migrations/<alias>/; a single-store service keeps one flat directory.
+  const artifacts: Array<{ plan: MigrationPlan; dir: string; label: string | null }> = [];
+  for (const { alias, plan } of plans) {
+    const label = alias === null ? migrationsDir : migrationsDir + '/' + alias;
+    const dir = join(loaded.dir, '.arcod', 'build', label);
+    if (plan.migrations.length === 0) {
+      // A model that lost its last table must not leave the previous plan on
+      // disk: nothing would ever rewrite or remove those files.
+      if (!(await artifactStep(flags, dir, () => pruneMigrations(dir, new Set())))) return;
+      continue;
+    }
+    if (!(await artifactStep(flags, dir, () => mkdir(dir, { recursive: true })))) return;
+    // Only the files this plan owns survive: a shrunken model renumbers and
+    // renames migrations, and an orphan 0003_old.up.sql next to the new
+    // changelog is SQL a runner could glob and apply.
+    const owned = new Set(['changelog.json']);
+    for (const migration of plan.migrations) {
+      owned.add(migration.version + '_' + migration.name + '.up.sql');
+      owned.add(migration.version + '_' + migration.name + '.down.sql');
+    }
+    if (!(await artifactStep(flags, dir, () => pruneMigrations(dir, owned)))) return;
+    const files: Array<[string, string]> = [[join(dir, 'changelog.json'), JSON.stringify(plan.migrations, null, 2)]];
+    for (const migration of plan.migrations) {
+      files.push([join(dir, migration.version + '_' + migration.name + '.up.sql'), migration.up]);
+      files.push([join(dir, migration.version + '_' + migration.name + '.down.sql'), migration.down]);
+    }
+    if (!(await writeArtifacts(flags, files))) return;
+    artifacts.push({ plan, dir: label, label: alias });
+  }
+  if (artifacts.length === 0) {
+    if (flags.json) {
+      const empty = { service: svc.name, migrations: [] };
+      console.log(JSON.stringify(olap ? { ...empty, olap } : empty, null, 2));
+    } else if (!olap) console.log('no stored entities in ' + svc.name + ' — nothing to migrate');
     return;
   }
 
-  const dir = join(loaded.dir, '.arcod', 'build', migrationsDir);
-  if (!(await artifactStep(flags, dir, () => mkdir(dir, { recursive: true })))) return;
-  // Only the files this plan owns survive: a shrunken model renumbers and
-  // renames migrations, and an orphan 0003_old.up.sql next to the new changelog
-  // is SQL a runner could glob and apply.
-  const owned = new Set(['changelog.json']);
-  for (const migration of plan.migrations) {
-    owned.add(migration.version + '_' + migration.name + '.up.sql');
-    owned.add(migration.version + '_' + migration.name + '.down.sql');
-  }
-  if (!(await artifactStep(flags, dir, () => pruneMigrations(dir, owned)))) return;
-  const files: Array<[string, string]> = [[join(dir, 'changelog.json'), JSON.stringify(plan.migrations, null, 2)]];
-  for (const migration of plan.migrations) {
-    files.push([join(dir, migration.version + '_' + migration.name + '.up.sql'), migration.up]);
-    files.push([join(dir, migration.version + '_' + migration.name + '.down.sql'), migration.down]);
-  }
-  if (!(await writeArtifacts(flags, files))) return;
-
   if (flags.json) {
-    console.log(JSON.stringify(olap ? { ...plan, olap } : plan, null, 2));
+    const body = plans.length > 1
+      ? { service: svc.name, bases: artifacts.map((entry) => ({ alias: entry.label, migrations: entry.plan.migrations })) }
+      : { ...artifacts[0]!.plan };
+    console.log(JSON.stringify(olap ? { ...body, olap } : body, null, 2));
   } else {
-    console.log(formatMigrations(plan));
-    console.log('');
-    console.log('artifact: .arcod/build/' + migrationsDir + '/ — changelog.json + up/down .sql');
+    for (const entry of artifacts) {
+      if (plans.length > 1) console.log('base ' + entry.label + ':');
+      console.log(formatMigrations(entry.plan));
+      console.log('');
+      console.log('artifact: .arcod/build/' + entry.dir + '/ — changelog.json + up/down .sql');
+    }
     console.log('the generated service applies them on boot (sql driver)');
   }
+
 }
 
 // A raw EISDIR/EACCES names the syscall, not what the user did. `adopt`
