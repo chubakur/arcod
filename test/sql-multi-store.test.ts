@@ -277,3 +277,28 @@ test('B100.2c: a two-store build writes migrations/<alias>/ with its own tables'
   await assert.rejects(readFile(join(built.dir, 'migrations', 'main', '0002_note.up.sql')));
   await assert.rejects(readFile(join(built.dir, 'migrations', 'archive', '0002_doc.up.sql')));
 });
+
+// B100.2c: the CLI answers the same split the build writes. --json for a
+// two-store service is { service, bases: [{alias, migrations}] }; the old flat
+// object is kept for one store (cli-json-paths.test.ts covers that shape).
+import { spawnSync } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+
+test('B100.2c: arcod migrate --json answers one entry per base', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-migrate-'));
+  await writeFile(join(dir, 'main.arc'), TWO);
+  const child = spawnSync(process.execPath, ['bin/arcod.mjs', 'migrate', dir, '--json'], {
+    cwd: new URL('..', import.meta.url).pathname,
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const body = JSON.parse(child.stdout);
+  assert.equal(body.service, 'Archive');
+  assert.deepEqual(body.bases.map((entry: { alias: string }) => entry.alias), ['main', 'archive']);
+  const up = (alias: string) => body.bases
+    .find((entry: { alias: string }) => entry.alias === alias)
+    .migrations.map((migration: { up: string }) => migration.up).join('\n');
+  assert.match(up('main'), /CREATE TABLE IF NOT EXISTS `doc`/);
+  assert.doesNotMatch(up('main'), /CREATE TABLE IF NOT EXISTS `note`/);
+  assert.match(up('archive'), /CREATE TABLE IF NOT EXISTS `note`/);
+});
