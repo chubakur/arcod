@@ -3,20 +3,23 @@ import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { providerRows, builtinRegistry } from '../src/registry.ts';
+import { capabilityFor } from '../src/capabilities.ts';
 
-// mail was listed as a provider (and started a container) while the capability
-// had no effects and no adapter: the sentence `uses mail: mail` ended in A076.
-// The registry no longer promises it, and the hint names the path that works.
+// B96: the capability the model writes (uses mail: mail), the providers the
+// environment binds, and the effects allow-list. The runtime half of the
+// adapter is test/mail-runtime.test.ts.
 
 const spec = [
   'module mailer @0.1.0 {}',
-  '',
-  'use capability arcod.std.mail @1',
   '',
   'type Note = { id: string, to: string }',
   '',
   'service Notify : http {',
   '  uses mail: mail',
+  '',
+  '  effects {',
+  '    allow mail.send',
+  '  }',
   '',
   '  contract {',
   '    public op ping() -> { ok: bool } {',
@@ -27,19 +30,35 @@ const spec = [
   '',
   'environment dev {',
   '  deploy docker',
+  '  bind mail -> mailpit',
   '}',
   '',
 ].join(String.fromCharCode(10));
 
-test('the provider table no longer lists a mail provider', () => {
+test('the provider table offers a dev mailpit and a configured smtp relay', () => {
   const rows = providerRows(builtinRegistry());
-  assert.equal(rows.filter((row) => row.capability === 'mail').length, 0);
-  assert.equal(rows.filter((row) => row.provider === 'mailpit').length, 0);
+  const mail = rows.filter((row) => row.capability === 'mail');
+  assert.deepEqual(mail.map((row) => row.provider).sort(), ['mailpit', 'smtp']);
+  const relay = mail.find((row) => row.provider === 'smtp');
+  assert.equal(relay?.external, true);
 });
 
-test('A076 names io.remote as the path for a capability without effects', () => {
-  const diags = check(parse(spec, 'mailer.arc')).filter((item) => item.code === 'A076');
+test('the mail capability declares send and nothing the runtime cannot do', () => {
+  const mail = capabilityFor('mail');
+  assert.ok(mail);
+  assert.deepEqual(Object.keys(mail.effects), ['send']);
+  assert.match(mail.effects.send, /mailSend/);
+});
+
+test('check accepts uses mail: mail bound to mailpit', () => {
+  const diags = check(parse(spec, 'mailer.arc'));
+  const errors = diags.filter((item) => item.severity === 'error');
+  assert.deepEqual(errors.map((item) => item.code + ': ' + item.message), []);
+});
+
+test('A044 names the effects mail has when the allow-list misspells one', () => {
+  const typo = spec.replace('allow mail.send', 'allow mail.sendd');
+  const diags = check(parse(typo, 'mailer.arc')).filter((item) => item.code === 'A044');
   assert.equal(diags.length, 1);
-  assert.match(diags[0].message, /capability mail has no effects and no adapter/);
-  assert.match(diags[0].hint ?? '', /io\.remote/);
+  assert.match(diags[0].hint ?? '', /known: send/);
 });

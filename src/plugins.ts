@@ -187,7 +187,7 @@ function checkCollisions(scan: PluginScan): void {
 // manifest, or a plugin could widen the language by existing.
 const BUILTIN_CAPABILITIES = new Set([
   'kv', 'sql', 'blob', 'identity', 'llm', 'queue', 'stream', 'secrets',
-  'ids', 'errors', 'email', 'sms', 'payment', 'search', 'document', 'cache',
+  'ids', 'errors', 'email', 'sms', 'mail', 'payment', 'search', 'document', 'cache',
 ]);
 
 export function scanPlugins(cwd: string): PluginScan {

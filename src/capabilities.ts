@@ -213,6 +213,20 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
     },
     notes: 'append writes one row and is at-least-once: a retried job may write it twice, so a count that must not inflate uses distinct on the id. select is typed — groupBy, metrics (sum/count/avg/min/max) and order are checked against the declared columns. sql is the raw escape hatch: SELECT/WITH only, one statement, values through params, never string interpolation.',
   },
+  // One letter per call. The provider owns the transport (a dev Mailpit or a
+  // production SMTP relay), the body owns the letter itself; no templates,
+  // attachments or bounce webhooks in v1 (B96). A bad address is Invalid, a
+  // dead relay is Unavailable — the job retries and dead-letters, so a body
+  // checks a status instead of listening for a bounce.
+  mail: {
+    effects: {
+      send: 'mailSend(message: { from: string, to: string, subject: string, text: string }) -> void',
+    },
+    short: {
+      send: 'mailSend({from,to,subject,text})',
+    },
+    notes: 'send delivers one plain-text letter through the bound transport. from must be an address the relay accepts; to is one address (v1 has no cc/bcc). A malformed address is Invalid before the socket opens; a refused or dropped connection is Unavailable. Delivery is at-most-once per call: a retried job resends, so an op that must not write twice checks the status it stored first.',
+  },
 };
 
 export function capabilityFor(name: string): CapabilitySpec | null {

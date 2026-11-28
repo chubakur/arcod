@@ -10,6 +10,7 @@ import { BLOB_SOURCE } from './blob.ts';
 import { LLM_SOURCE } from './llm.ts';
 import { endpointSource } from './endpoint.ts';
 import { olapRuntime } from './olap-runtime.ts';
+import { mailRuntime } from './mail-runtime.ts';
 import { olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './olap.ts';
 import { STREAM_SOURCE } from './stream.ts';
 import { TX_GATE_SOURCE } from './tx-gate.ts';
@@ -3116,10 +3117,14 @@ function implHandlers(
   const olapOnly = olapTableNamesFromBodies(impl, olapNames, implLib);
   const olapTables = olapUses.length > 0 ? olapTablesFromTypes(mod.types, olapUseOptions(olapUses[0].params), olapOnly) : null;
   const usesQueue = hasQueue(svc);
+  // mail is one letter per call through the bound transport; the adapter is
+  // the zero-dependency SMTP client in emit/mail-runtime.ts (B96).
+  const hasMail = svc.uses.some((use) => use.capability === 'mail' || use.capability.endsWith('.mail'));
 
   if (hasIdentity) parts.push(IDENTITY_SOURCE);
   if (hasBlob) parts.push(BLOB_SOURCE);
   if (hasLlm) parts.push(LLM_SOURCE);
+  if (hasMail) parts.push(mailRuntime());
   if (olapTables) {
     parts.push(olapRuntime(olapTables.tables));
     parts.push('OLAP_ENABLED = true;', 'olapProbe = olapPing;', '');
@@ -3229,6 +3234,10 @@ function implHandlers(
       '    model() { return llmModel(); },',
       '    async embed(texts) { return llmEmbed(texts); },',
     );
+  }
+
+  if (hasMail) {
+    parts.push('    async mailSend(message) { return mailSend(message); },');
   }
 
   if (hasStream(svc)) {

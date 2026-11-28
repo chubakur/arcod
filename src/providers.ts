@@ -218,6 +218,46 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
     volumes: ['s3data:/data'],
     appEnv: ({ host, port }) => ({ S3_ENDPOINT: 'http://' + host + ':' + port, S3_ACCESS_KEY: 'minio', S3_SECRET_KEY: 'minio123' }),
   },
+  // Dev transport: Mailpit accepts SMTP on 1025 and shows what arrived on
+  // 8025. A letter that "sent" but was never delivered is visible here, so the
+  // example can assert on the mailbox instead of trusting a socket write.
+  mailpit: {
+    name: 'mailpit',
+    capability: 'mail',
+    image: 'axllent/mailpit:v1.21',
+    port: 1025,
+    extraPorts: [8025],
+    env: { MP_MAX_MESSAGES: '500' },
+    healthcheck: { test: '["CMD", "wget", "-qO-", "http://127.0.0.1:8025/livez"]', interval: '2s', timeout: '2s', retries: 30 },
+    appEnv: ({ host, port }) => ({
+      SMTP_HOST: host,
+      SMTP_PORT: String(port),
+      // Mailpit speaks plain SMTP inside the compose network; a production
+      // relay upgrades with STARTTLS and authenticates.
+      SMTP_SECURE: '0',
+      SMTP_USER: '',
+      SMTP_PASSWORD: '',
+    }),
+  },
+  // Any relay the developer or an operator runs: configured, not provisioned.
+  // host/port come from the bind (bind mail -> smtp(host: "smtp.example.com",
+  // port: 587)); the account and password stay in secrets, never the spec.
+  smtp: {
+    name: 'smtp',
+    capability: 'mail',
+    options: ['from', 'secure', 'user'],
+    secrets: ['SMTP_PASSWORD'],
+    external: true,
+    port: 587,
+    appEnv: ({ host, port, args }) => ({
+      SMTP_HOST: host,
+      SMTP_PORT: String(port),
+      SMTP_SECURE: args.secure === false ? '0' : '1',
+      SMTP_USER: String(args.user ?? ''),
+      SMTP_PASSWORD: '${SMTP_PASSWORD:-}',
+      ...(args.from == null ? {} : { SMTP_FROM: String(args.from) }),
+    }),
+  },
   rabbitmq: {
     name: 'rabbitmq',
     secrets: ['RABBITMQ_DEFAULT_PASS', 'AMQP_URL'],
