@@ -81,7 +81,7 @@ test('fmt keeps the clause in the canonical form', () => {
   assert.match(formatted, /^  language: go$/m);
 });
 
-test('build --json names the language per service, and refuses a non-node one', async () => {
+test('build --json names the language per service, and gives each one its emitter', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-lang-'));
   try {
     const file = join(dir, 'main.arc');
@@ -112,12 +112,11 @@ test('build --json names the language per service, and refuses a non-node one', 
     assert.equal(mixed.files.some((file) => file.endsWith(join('service', 'index.mjs'))), false);
     assert.equal(mixed.files.some((file) => file.endsWith(join('service-worker', 'index.mjs'))), true);
 
-    // Python is B108: still refused, never generated as Node.
+    // Python is B108: a stdlib service, never a second Node tree.
     const py = parse(spec('  language: python'), 'main.arc');
-    await assert.rejects(
-      buildExample(py, dir, { reference: true, implDir: null }),
-      /asks for language: python, but this build emits node and go only/,
-    );
+    const python = await buildExample(py, dir, { implDir: null });
+    assert.equal(python.files.some((file) => file.endsWith(join('service', 'main.py'))), true);
+    assert.equal(python.files.some((file) => file.endsWith(join('service', 'index.mjs'))), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
