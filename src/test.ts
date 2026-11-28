@@ -110,7 +110,10 @@ async function runServiceExamples(
   for (let attempt = 0; attempt < 3 && child === null && !externalBaseUrl; attempt++) {
     const candidatePort = await freePort();
     const attemptErrors: string[] = [];
-    const candidate = spawn(process.execPath, [join(buildDir, context.dirName, 'index.mjs')], {
+    // A python service is started with the interpreter, not node: the build
+    // wrote main.py (B108). A node service keeps index.mjs.
+    const python = service.language === 'python';
+    const candidate = spawn(python ? 'python3' : process.execPath, [join(buildDir, context.dirName, python ? 'main.py' : 'index.mjs')], {
       env: {
         ...process.env,
         PORT: String(candidatePort),

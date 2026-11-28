@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { runExamples } from '../src/test.ts';
 import { parse } from '../src/parser.ts';
 
 const SPEC = [
@@ -31,6 +32,17 @@ const SPEC = [
   '',
   '    public op missing() -> { ok: boolean } {',
   '      route: "GET /v1/missing"',
+  '    }',
+  '  }',
+  '',
+  '  examples {',
+  '    example ping_answers {',
+  '      when {',
+  '        let p = ping()',
+  '      }',
+  '      then {',
+  '        p.ok == true',
+  '      }',
   '    }',
   '  }',
   '}',
@@ -126,6 +138,12 @@ test('language: python builds a stdlib service that answers the contract', async
     const missing = await fetch(base + '/v1/missing');
     assert.equal(missing.status, 501);
     assert.equal((await missing.json()).error, 'NotImplemented');
+
+    // The shipped example runs through the same harness as a Node service:
+    // runExamples starts main.py with python3, not index.mjs.
+    const report = await runExamples(parse(SPEC, 'main.arc'), built.dir);
+    assert.equal(report.examples.length, 1);
+    assert.ok(report.examples[0].ok, String(report.examples[0].error ?? ''));
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
