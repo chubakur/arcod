@@ -5,6 +5,7 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService } from './emit/service.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
 import { goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goUnsupported } from './emit/go.ts';
+import { pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
@@ -161,6 +162,46 @@ async function readGoBodies(
     if (!entries) return;
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith('.go')) continue;
+      await read(prefix + entry.name, 'impl/' + prefix + entry.name);
+    }
+  };
+  if (single) await visit(dir, '');
+  for (const name of serviceNames) await visit(join(dir, name), name + '/');
+  return { bodies, files };
+}
+
+// Python bodies are spliced into main.py, one top-level function per file. The
+// file name is the operation name, and the function must carry that name: a
+// body named otherwise would build into a service that answers 501 forever.
+async function readPythonBodies(
+  dir: string,
+  serviceNames: string[],
+  single: boolean,
+): Promise<{ bodies: Record<string, string>; files: string[] }> {
+  const bodies: Record<string, string> = {};
+  const files: string[] = [];
+  const read = async (file: string, display: string): Promise<void> => {
+    const text = await readFile(join(dir, file), 'utf8');
+    if (text.trim().length === 0) throw new BuildError('Python body ' + display + ' is empty');
+    if (/^\s*(import|from)\s+/m.test(text)) {
+      throw new BuildError(
+        'Python body ' + display + ' declares its own import; arcod splices the function into main.py, which already imports json, os, re and sys',
+      );
+    }
+    const op = file.slice(file.lastIndexOf('/') + 1, -'.py'.length);
+    const signature = new RegExp('^def\\s+' + op.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\(', 'm');
+    if (!signature.test(text)) {
+      throw new BuildError('Python body ' + display + ' has no def ' + op + '(input, io) signature');
+    }
+    if (bodies[op] !== undefined) throw new BuildError('operation ' + op + ' has two Python bodies: ' + display);
+    bodies[op] = text.trimEnd() + '\n';
+    files.push(display);
+  };
+  const visit = async (base: string, prefix: string): Promise<void> => {
+    const entries = await readdir(base, { withFileTypes: true }).catch(() => null);
+    if (!entries) return;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.py')) continue;
       await read(prefix + entry.name, 'impl/' + prefix + entry.name);
     }
   };
@@ -378,14 +419,14 @@ function checkImplDeclarations(impl: Record<string, string>, lib?: string): void
 // not destroy the last good one. Everything is emitted into a sibling staging
 // directory and swapped in only after the last file is written.
 export async function buildExample(mod: ModuleNode, exampleDir: string, options: BuildOptions = {}): Promise<BuildResult> {
-  // `language:` picks the emitter. Node and Go have one; Python (B108) does
-  // not, and generating Node for a service that asked for Python would be
-  // exactly the silent wrong-runtime bug the clause is meant to prevent.
-  const unsupported = mod.services.find((svc) => !svc.external && svc.language && svc.language !== 'node' && svc.language !== 'go');
+  // `language:` picks the emitter. Generating Node for a service that asked
+  // for Go or Python would be exactly the silent wrong-runtime bug the clause
+  // is meant to prevent, so an unknown language stops the build here.
+  const unsupported = mod.services.find((svc) => !svc.external && svc.language && svc.language !== 'node' && svc.language !== 'go' && svc.language !== 'python');
   if (unsupported) {
     throw new BuildError(
       'service ' + unsupported.name + ' asks for language: ' + unsupported.language +
-      ', but this build emits node and go only; drop the clause or wait for the ' + unsupported.language + ' emitter',
+      ', but this build emits node, go and python; drop the clause or wait for the ' + unsupported.language + ' emitter',
     );
   }
   const dir = join(exampleDir, '.arcod', 'build');
@@ -556,6 +597,22 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   const files: Array<[string, string]> = [];
   for (const [index, build] of serviceBuilds.entries()) {
     const serviceDir = serviceDirs[index]!;
+    if ((build.service?.language ?? 'node') === 'python') {
+      const svc = build.service!;
+      const missing = pythonUnsupported(mod, svc);
+      if (missing.length > 0) {
+        throw new BuildError(
+          'service ' + svc.name + ' is language: python, but the Python kit does not carry ' + missing.join(', ') +
+          ' yet; keep the service in node or wait for the next Python slice',
+        );
+      }
+      const { bodies } = await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
+      files.push(
+        [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies)],
+        [join(serviceDir, 'Dockerfile'), pythonDockerfile()],
+      );
+      continue;
+    }
     if ((build.service?.language ?? 'node') === 'go') {
       const svc = build.service!;
       const missing = goUnsupported(mod, svc);

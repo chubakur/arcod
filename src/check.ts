@@ -2032,7 +2032,9 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
     // warning per operation for a directory that does not exist yet.
     if (!implScanned) return;
     for (const svc of mod.services) {
-      if (svc.external || needsBody(svc) === 0) continue;
+      // A Python service reads impl/<op>.py, not .mjs (B108): the missing-body
+      // warning would name a file the kit never reads.
+      if (svc.external || svc.language === 'python' || needsBody(svc) === 0) continue;
       diags.push(
         diag('W052', 'warning', mod.file, svc.loc, 'services.' + svc.name,
           'service ' + svc.name + ' has no body in impl/',
@@ -2042,7 +2044,7 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
     return;
   }
   for (const svc of mod.services) {
-    if (svc.external) continue;
+    if (svc.external || svc.language === 'python') continue;
     for (const op of svc.contract) {
       // A file that exists but holds nothing is reported by A096 ("declares no
       // function"), which already names that file. Saying "add impl/x.mjs"
@@ -2097,6 +2099,8 @@ export function checkImplImports(
 export function checkIgnoredImplBodies(mod: ModuleNode, diags: Diagnostic[], ignored: string[] | undefined): void {
   if (!ignored) return;
   for (const file of ignored) {
+    // .py is the Python kit's body extension (B108), not a misplaced .mjs.
+    if (file.endsWith('.py') && mod.services.some((svc) => !svc.external && svc.language === 'python')) continue;
     // A file inside a service folder names that folder: impl/Store/create.js
     // is renamed in place, not moved up (which would make it the body of every
     // service).

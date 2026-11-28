@@ -406,6 +406,17 @@ travels as an RFC 2047 word and the body as base64. Delivery is at-most-once
 per call: a retried job sends again, so an operation that must not send twice
 records the status first.
 
+`language: python` (B108, first slice) builds the same contract for a
+stdlib service: `main.py` with `ThreadingHTTPServer`, routes, path captures,
+query/body merge, input coercion and success statuses read from the contract
+IR, `/healthz`, and one stub per operation. A body at `impl/<op>.py` (or
+`impl/<service>/<op>.py`) is a plain `def <op>(input, io)`; it returns the
+result value and raises `ArcError(name)` for a declared error. `io` is `None`
+until a capability slice lands, and a service that uses any capability, a ui
+page, roles, a saga, a job or `auth` is refused by name at build time rather
+than answering half the contract. `arcod impl` still writes Node bodies only,
+so a Python body is written by hand.
+
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
 
