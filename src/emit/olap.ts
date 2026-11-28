@@ -13,7 +13,10 @@ export interface OlapTable {
   name: string;
   columns: OlapColumn[];
   orderBy: string[];
-  ttl?: string;
+  // ClickHouse expires a row when its datetime column plus this interval is in
+  // the past. The interval is part of the model: ttl 90d must not become a
+  // bare TTL toDateTime(at), which deletes every historical row at once.
+  ttl?: { column: string; interval: string };
 }
 
 // The scalar vocabulary of the model, spelled the way ClickHouse stores it.
@@ -88,8 +91,10 @@ function quoteName(name: string): string {
 export function createTableSql(table: OlapTable): string {
   const columns = table.columns.map((column) => quoteName(column.name) + ' ' + column.type);
   if (table.ttl) {
-    // ClickHouse spells a TTL on the column it expires by: TTL toDateTime(at).
-    columns.push('TTL toDateTime(' + quoteName(table.ttl) + ')');
+    // ClickHouse spells a TTL as the column plus the lifetime: a bare
+    // toDateTime(at) would expire every row older than "now", including the
+    // rows appended a second ago.
+    columns.push('TTL toDateTime(' + quoteName(table.ttl.column) + ') + INTERVAL ' + table.ttl.interval);
   }
   const order = table.orderBy.length > 0 ? table.orderBy.map(quoteName).join(', ') : 'tuple()';
   return 'CREATE TABLE IF NOT EXISTS ' + quoteName(table.name) + ' (' + columns.join(', ') + ')\n'
@@ -281,7 +286,7 @@ export function olapTableNamesFromBodies(
 // not silently dropped), and the TTL column is the record's datetime field.
 export function olapTablesFromTypes(
   types: TypeDecl[],
-  options: { orderBy?: string[]; ttl?: boolean } = {},
+  options: { orderBy?: string[]; ttl?: string } = {},
   only?: string[] | null,
 ): { tables: OlapTable[]; problems: string[] } {
   const named = new Map(types.map((decl) => [decl.name, decl.type]));
@@ -305,7 +310,7 @@ export function olapTablesFromTypes(
     if (options.ttl) {
       const dated = columns.find((column) => column.type.startsWith('DateTime64'));
       if (!dated) problems.push(decl.name + ': ttl needs a datetime column and the record has none');
-      else table.ttl = dated.name;
+      else table.ttl = { column: dated.name, interval: options.ttl };
     }
     tables.push(table);
   }
@@ -315,8 +320,27 @@ export function olapTablesFromTypes(
 // The use clause carries the physical shape: orderBy names the sorting key,
 // ttl asks for expiry by the record's datetime column. One reader for emitService
 // and the build, so the DDL and the adapter cannot disagree about a table.
-export function olapUseOptions(params: Record<string, Expr>): { orderBy?: string[]; ttl?: boolean } {
+export function olapUseOptions(params: Record<string, Expr>): { orderBy?: string[]; ttl?: string } {
   const orderBy = params.orderBy;
   const order = orderBy && orderBy.kind === 'literal' && typeof orderBy.value === 'string' ? [orderBy.value] : undefined;
-  return { orderBy: order, ttl: Boolean(params.ttl) };
+  return { orderBy: order, ttl: ttlInterval(params.ttl) ?? undefined };
+}
+
+// The lifetime a capability writes is an Arcod duration (90d, 36h, 30m, 45s,
+// 500ms); ClickHouse wants an INTERVAL. An integer in its natural unit keeps
+// the DDL readable, a fractional duration becomes whole seconds (a TTL of
+// zero would delete on insert).
+const TTL_SECONDS: Record<string, number> = { ms: 0.001, s: 1, m: 60, h: 3600, d: 86400 };
+const TTL_UNITS: Record<string, string> = { s: 'SECOND', m: 'MINUTE', h: 'HOUR', d: 'DAY' };
+
+export function ttlInterval(expr: Expr | undefined): string | null {
+  if (!expr || expr.kind !== 'duration') return null;
+  const unit = expr.unit.toLowerCase();
+  const factor = TTL_SECONDS[unit];
+  if (factor === undefined) return null;
+  const value = Number(expr.value);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  if (unit !== 'ms' && Number.isInteger(value)) return value + ' ' + TTL_UNITS[unit];
+  if (unit === 'ms' && value % 1000 === 0) return value / 1000 + ' SECOND';
+  return Math.max(1, Math.round(value * factor)) + ' SECOND';
 }

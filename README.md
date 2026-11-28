@@ -1538,7 +1538,7 @@ migrate` then removes the schema an earlier run wrote instead of leaving tables
 nothing writes to. The
 adapter carries the same map, so a body cannot write a shape the compiler never
 saw. `orderBy` names
-the sorting key; `ttl: <duration>` expires rows by the record's `datetime`
+the sorting key; `ttl: <duration>` expires rows `<duration>` after the record's `datetime`
 column, and a record without one is reported as a problem instead of guessed.
 
 - `io.olapAppend(entity, record)` is `INSERT … FORMAT JSONEachRow`. Append is

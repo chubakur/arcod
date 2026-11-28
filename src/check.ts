@@ -899,8 +899,12 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     for (const use of svc.uses) {
       const capability = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
       const storage = capability === 'kv' || capability === 'sql';
+      // The olap adapter reads both: orderBy is the MergeTree key and ttl is
+      // the row lifetime in the ClickHouse DDL, so neither is declarative.
       for (const name of Object.keys(use.params)) {
         if (storage && name === 'ttl') continue;
+        const olapShape = capability === 'olap' && (name === 'orderBy' || name === 'ttl');
+        if (olapShape) continue;
         diags.push(diag('W033', 'warning', mod.file, use.loc, `services.${svc.name}.uses.${use.alias}`,
           `parameter ${name} on uses ${use.alias} is declarative: nothing reads it`,
           storage

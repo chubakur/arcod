@@ -28,7 +28,7 @@ const SPEC = [
   '',
 ].join('\n');
 
-async function loadAdapter(tables: { name: string; columns: Array<{ name: string; type: string }>; orderBy: string[]; ttl?: string }[], url: string) {
+async function loadAdapter(tables: { name: string; columns: Array<{ name: string; type: string }>; orderBy: string[]; ttl?: { column: string; interval: string } }[], url: string) {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-olap-'));
   const file = join(dir, 'adapter.mjs');
   const source = olapRuntime(tables as never)
@@ -62,14 +62,14 @@ test('every record type becomes a table with its declared columns', () => {
 
 test('orderBy names a missing column and ttl needs a datetime column', () => {
   const mod = parse(SPEC, 'main.arc');
-  const bad = olapTablesFromTypes(mod.types, { orderBy: ['nope'], ttl: true });
+  const bad = olapTablesFromTypes(mod.types, { orderBy: ['nope'], ttl: '30 DAY' });
   assert.ok(bad.problems.some((problem) => /DeliveryEvent: orderBy names nope/.test(problem)));
-  const typed = olapTablesFromTypes(mod.types.filter((decl) => decl.name === 'NotATable'), { ttl: true });
+  const typed = olapTablesFromTypes(mod.types.filter((decl) => decl.name === 'NotATable'), { ttl: '30 DAY' });
   assert.ok(typed.problems.some((problem) => /ttl needs a datetime column/.test(problem)));
-  const good = olapTablesFromTypes(mod.types, { orderBy: ['at'], ttl: true });
+  const good = olapTablesFromTypes(mod.types, { orderBy: ['at'], ttl: '30 DAY' });
   const delivery = good.tables.find((table) => table.name === 'DeliveryEvent')!;
   assert.deepEqual(delivery.orderBy, ['at']);
-  assert.equal(delivery.ttl, 'at');
+  assert.deepEqual(delivery.ttl, { column: 'at', interval: '30 DAY' });
 });
 
 test('append writes one JSONEachRow row and refuses a column the record lacks', async () => {

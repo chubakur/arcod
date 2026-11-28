@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
-import { clickhouseType, olapColumns, createTableSql, insertSql, readOnlySql, selectSql } from '../src/emit/olap.ts';
+import { clickhouseType, olapColumns, createTableSql, insertSql, readOnlySql, selectSql, olapUseOptions } from '../src/emit/olap.ts';
 
 const mod = parse([
   'module demo @0.1.0 {',
@@ -55,10 +55,10 @@ test('CREATE TABLE carries the sorting key the capability declared', () => {
     name: 'DeliveryEvent',
     columns: [{ name: 'id', type: 'String' }, { name: 'at', type: 'DateTime64(3)' }],
     orderBy: ['at', 'id'],
-    ttl: 'at',
+    ttl: { column: 'at', interval: '30 DAY' },
   });
   assert.equal(sql, [
-    'CREATE TABLE IF NOT EXISTS "DeliveryEvent" ("id" String, "at" DateTime64(3), TTL toDateTime("at"))',
+    'CREATE TABLE IF NOT EXISTS "DeliveryEvent" ("id" String, "at" DateTime64(3), TTL toDateTime("at") + INTERVAL 30 DAY)',
     'ENGINE = MergeTree',
     'ORDER BY ("at", "id")',
   ].join('\n'));
@@ -67,6 +67,26 @@ test('CREATE TABLE carries the sorting key the capability declared', () => {
 test('a table without orderBy falls back to tuple(), never to an error', () => {
   const sql = createTableSql({ name: 'Row', columns: [{ name: 'id', type: 'String' }], orderBy: [] });
   assert.match(sql, /ORDER BY \(tuple\(\)\)$/);
+});
+
+
+test('a ttl duration becomes a real lifetime, not an expiry at the row time', () => {
+  const spec = [
+    'module demo @0.1.0 {}',
+    'service S : http {',
+    '  uses events: olap(ttl: 36h)',
+    '  contract {}',
+    '}',
+    '',
+  ].join('\n');
+  const use = parse(spec, 'main.arc').services[0].uses[0];
+  assert.equal(olapUseOptions(use.params).ttl, '36 HOUR');
+  for (const [written, interval] of [['90d', '90 DAY'], ['30m', '30 MINUTE'], ['45s', '45 SECOND'], ['500ms', '1 SECOND']]) {
+    const one = parse(spec.replace('36h', written), 'main.arc').services[0].uses[0];
+    assert.equal(olapUseOptions(one.params).ttl, interval, written);
+  }
+  const plain = parse(spec.replace('(ttl: 36h)', ''), 'main.arc').services[0].uses[0];
+  assert.equal(olapUseOptions(plain.params).ttl, undefined);
 });
 
 test('an append is JSONEachRow', () => {
