@@ -386,10 +386,18 @@ serves `olap` is no longer `A083`. `endpoint` and `websocket` create no containe
 address of somebody else's service, the second is a server inside the service
 itself.
 
-There is no mail provider: mail used to be listed next to these and the
-container came up, but `uses mail: mail` was `A076` — no effects, no adapter.
-The provider list no longer promises it, and the `A076` hint names the honest
-path: point `endpoint` at the SMTP/API vendor and call it with `io.remote`.
+`mail` is served: `uses mail: mail` with `effects { allow mail.send }` calls
+`io.mailSend({ from, to, subject, text })`, and the environment binds `mailpit`
+(dev: SMTP on 1025, the mailbox on 8025) or `smtp` (any relay: host and port
+from the bind, `user` and `from` as options, the password from `SMTP_PASSWORD`).
+The adapter is a zero-dependency SMTP client — EHLO, STARTTLS, AUTH PLAIN or
+LOGIN, MAIL/RCPT/DATA — so the image carries no package. A malformed address or
+a header with a line break is `Invalid` before a socket opens; a relay that
+refuses the recipient, a dropped connection or a missing `SMTP_HOST` is
+`Unavailable`, so a job retries and then dead-letters. A Cyrillic subject
+travels as an RFC 2047 word and the body as base64. Delivery is at-most-once
+per call: a retried job sends again, so an operation that must not send twice
+records the status first.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
