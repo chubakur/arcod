@@ -1964,6 +1964,12 @@ a single-store build and an older env file), and the generated service reads its
 own alias first. In a chart, that key moves into the same endpoint Secret as
 `DATABASE_URL`, so a cloud address never leaks a docker host name.
 
+A build with two sql aliases writes one migration plan per base under
+`migrations/<alias>/` (the first service) or
+`migrations-service-<name>/<alias>/` (a later one), so a table is created only
+in the database its records are written to. A single-store build keeps the flat
+`migrations/` directory it always had.
+
 An explicit `--dialect` that disagrees with a bind is refused
 (`--dialect mysql conflicts with bind store -> postgres`, exit 2) instead of
 shipping a client the database rejects; two sql binds of different dialects in

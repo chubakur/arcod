@@ -360,3 +360,39 @@ export function formatMigrations(plan: MigrationPlan): string {
   }
   return lines.join('\n');
 }
+
+// B100.2c: one migration plan per sql base. A `store <Record> -> <alias>`
+// rule names the base that holds a record; a service with one sql alias keeps
+// the single plan it always had, so its artifact does not move.
+export function sqlAliasesOf(svc: ServiceNode): string[] {
+  return svc.uses
+    .filter((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))
+    .map((use) => use.alias);
+}
+
+// The records a plan for one base owns. `entities` is the set the bodies
+// prove; null means "every record type", the same default migrationPlan uses.
+export function aliasEntities(mod: ModuleNode, svc: ServiceNode, alias: string, entities: string[] | null): string[] {
+  const bound = new Set<string>();
+  for (const rule of svc.rules) {
+    if (rule.kind === 'store' && rule.alias === alias) bound.add(rule.entity);
+  }
+  const candidates = entities ?? mod.types.filter((decl) => decl.type.kind === 'record').map((decl) => decl.name);
+  return candidates.filter((name) => bound.has(name));
+}
+
+// A service with one sql alias keeps one unnamed plan (the historical
+// migrations/ artifact). Two aliases get a plan each, keyed by the alias, so a
+// table can only be created in the database its record is written to.
+export function migrationPlans(
+  mod: ModuleNode,
+  svc: ServiceNode,
+  options: { dialect?: SqlDialect; entities?: string[] | null } = {},
+): Array<{ alias: string | null; plan: MigrationPlan }> {
+  const aliases = sqlAliasesOf(svc);
+  if (aliases.length <= 1) return [{ alias: null, plan: migrationPlan(mod, svc, options) }];
+  return aliases.map((alias) => ({
+    alias,
+    plan: migrationPlan(mod, svc, { ...options, entities: aliasEntities(mod, svc, alias, options.entities ?? null) }),
+  }));
+}

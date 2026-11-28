@@ -141,3 +141,29 @@ test('B100.2c: /healthz names each sql store, 503 when one is down', () => {
   const j = one.indexOf("if (url.pathname === '/healthz'");
   assert.match(one.slice(j, j + 900), /health\[CONFIG\.store\] = 'up';/);
 });
+
+// B100.2c: each base gets the tables of the records bound to it, not every
+// table of the service. A plan applied to both bases would create doc in the
+// archive database (and note in main), which is the failure A110 guards today.
+import { migrationPlans } from '../src/migrate.ts';
+
+test('B100.2c: one migration plan per sql alias, each with its own tables', () => {
+  const plans = migrationPlans(parse(TWO, 'main.arc'), parse(TWO, 'main.arc').services[0]!);
+  assert.deepEqual(plans.map((entry) => entry.alias), ['main', 'archive']);
+  const up = (alias: string) => plans.find((entry) => entry.alias === alias)!.plan.migrations.map((m) => m.up).join('\n');
+  assert.match(up('main'), /CREATE TABLE IF NOT EXISTS `doc`/);
+  assert.doesNotMatch(up('main'), /CREATE TABLE IF NOT EXISTS `note`/);
+  assert.match(up('archive'), /CREATE TABLE IF NOT EXISTS `note`/);
+  assert.doesNotMatch(up('archive'), /CREATE TABLE IF NOT EXISTS `doc`/);
+  // Every base still carries the kv blob: arcod_kv and the outbox live there.
+  assert.match(up('main'), /arcod_kv/);
+  assert.match(up('archive'), /arcod_kv/);
+});
+
+test('B100.2c: a single sql alias keeps the one unnamed plan', () => {
+  const mod = parse(ONE, 'main.arc');
+  const plans = migrationPlans(mod, mod.services[0]!);
+  assert.equal(plans.length, 1);
+  assert.equal(plans[0]!.alias, null);
+  assert.match(plans[0]!.plan.migrations.map((m) => m.up).join('\n'), /CREATE TABLE IF NOT EXISTS `doc`/);
+});

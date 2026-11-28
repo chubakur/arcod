@@ -9,7 +9,7 @@ import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
-import { entitiesFromBodies, migrationPlan } from './migrate.ts';
+import { entitiesFromBodies, migrationPlans } from './migrate.ts';
 import { dialectNamed } from './dialects.ts';
 import { kebab } from './plan.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
@@ -654,14 +654,18 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   const declaredRecords = mod.types.filter((decl) => decl.type.kind === 'record').map((decl) => decl.name);
   const entities = entitiesFromBodies(impl, declaredRecords);
   for (const [index, svcNode] of mod.services.filter((svc) => !svc.external).entries()) {
-    const plan = migrationPlan(mod, svcNode, { dialect: dialectNamed(dialect), entities });
-    if (plan.migrations.length === 0) continue;
     const migrationDir = join(dir, index === 0 ? 'migrations' : 'migrations-service-' + kebab(svcNode.name));
-    await mkdir(migrationDir, { recursive: true });
-    files.push([join(migrationDir, 'changelog.json'), JSON.stringify(plan.migrations, null, 2)]);
-    for (const migration of plan.migrations) {
-      files.push([join(migrationDir, migration.version + '_' + migration.name + '.up.sql'), migration.up]);
-      files.push([join(migrationDir, migration.version + '_' + migration.name + '.down.sql'), migration.down]);
+    // B100.2c: a service with two sql aliases gets a plan per base under
+    // migrations/<alias>/; a single-store service keeps the flat directory.
+    for (const { alias, plan } of migrationPlans(mod, svcNode, { dialect: dialectNamed(dialect), entities })) {
+      if (plan.migrations.length === 0) continue;
+      const target = alias === null ? migrationDir : join(migrationDir, alias);
+      await mkdir(target, { recursive: true });
+      files.push([join(target, 'changelog.json'), JSON.stringify(plan.migrations, null, 2)]);
+      for (const migration of plan.migrations) {
+        files.push([join(target, migration.version + '_' + migration.name + '.up.sql'), migration.up]);
+        files.push([join(target, migration.version + '_' + migration.name + '.down.sql'), migration.down]);
+      }
     }
   }
 
