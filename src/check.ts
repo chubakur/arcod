@@ -1843,6 +1843,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkImplCollisions(mod, diags, options.impl, options.implLib);
   const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
   checkImplSignatures(mod, diags, options.impl);
+  checkImplEffects(mod, diags, options.impl);
   checkOrphanImplBodies(mod, diags, options.impl);
   checkIgnoredImplBodies(mod, diags, options.implIgnored);
   checkIgnoredImplDirs(mod, diags, options.implIgnoredDirs, importedDirs);
@@ -2115,6 +2116,71 @@ export function checkStatusOutcomeLiterals(mod: ModuleNode, diags: Diagnostic[],
         diags.push(diag('A097', 'error', 'impl/' + op.name + '.mjs', { ...mod.loc, line, endLine: line }, 'services.' + svc.name + '.contract.' + op.name + '.' + name,
           'operation ' + op.name + ' answers outcome "' + name + '", which its status clause does not declare',
           'declare it in the clause or use one of: ' + named.join(', ')));
+      }
+    }
+  }
+}
+
+// W055 — a body calls io.<method> that effects { allow … } never names. The
+// effects gate grew up around the model (pre/post/atomic/examples); the body
+// is the code that actually runs, so a call there is the one that needs the
+// declaration. The read family of a store stays covered by the `uses store`
+// line itself — an audit of the examples (B121) found io.get/fetch/seen/takeIf
+// written without a matching allow, and demanding them would turn honest
+// examples red. A write, a mail send or a queue publish still needs allow.
+// No effects block means no gate to compare with here: A004 already reports
+// the model side, and older examples predate the block.
+const BODY_READ_EFFECTS = new Set([
+  'get', 'load', 'fetch', 'has', 'scan', 'seen', 'takeIf', 'find', 'count', 'aggregate',
+]);
+
+const BODY_IO_CALL = /\bio\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+
+export function checkImplEffects(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
+  if (!impl) return;
+  for (const svc of mod.services) {
+    if (svc.external || !svc.effects) continue;
+    // io.<method> belongs to the one use that declares the method. Two stores
+    // that both declare `set` make the binding ambiguous, and a guess would
+    // blame the wrong alias; the model names the store in that case.
+    const owners = new Map<string, string[]>();
+    for (const use of svc.uses) {
+      const base = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
+      const spec = capabilityFor(base);
+      if (!spec) continue;
+      for (const method of Object.keys(spec.effects)) {
+        const list = owners.get(method) ?? [];
+        if (!list.includes(use.alias)) list.push(use.alias);
+        owners.set(method, list);
+      }
+    }
+    for (const op of svc.contract) {
+      if (op.kind !== 'op') continue;
+      // A plain object inherits toString and friends: an operation by that
+      // name has no body, and the prototype is not one.
+      if (!Object.hasOwn(impl, op.name)) continue;
+      const body = impl[op.name];
+      if (!body) continue;
+      const seen = new Set<string>();
+      for (const match of body.matchAll(BODY_IO_CALL)) {
+        const method = match[1]!;
+        if (BODY_READ_EFFECTS.has(method) || seen.has(method)) continue;
+        const aliases = owners.get(method) ?? [];
+        if (aliases.length !== 1) continue;
+        const alias = aliases[0]!;
+        if (isAllowed(svc.effects.allow, alias, method)) continue;
+        seen.add(method);
+        const line = body.slice(0, match.index).split('\n').length;
+        const loc = { ...mod.loc, line, col: 1, endLine: line, endCol: 1 };
+        if (isDenied(svc.effects.deny, alias, method)) {
+          diags.push(diag('A021', 'error', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
+            'body calls io.' + method + ' (' + alias + '.' + method + '), which the service denies',
+            'remove ' + alias + '.' + method + ' from deny or stop calling it in the body'));
+        } else {
+          diags.push(diag('W055', 'warning', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
+            'body calls io.' + method + ' (' + alias + '.' + method + '), which effects { allow … } does not name',
+            'add ' + alias + '.' + method + ' to allow, or remove the call'));
+        }
       }
     }
   }

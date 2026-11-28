@@ -2296,6 +2296,11 @@ Warnings:
   so the DDL and the typed calls can no longer be kept in step with it. The
   warning names the body once; `io.olapAppend`/`io.olapSelect` keep the shape
   model-checked, and raw SQL stays the read-only escape hatch.
+- `W055` a body calls `io.<method>` that its service's `effects { allow … }`
+  never names: the call is named with the body file and line. The read family
+  of a store (`get`, `fetch`, `has`, `seen`, `takeIf`, `scan`, `find`, `count`,
+  `aggregate`) stays covered by the `uses store` line itself — the examples
+  write those without a matching allow. A call the service `deny`s is `A021`.
 - `W049` an `impl/*.mjs` body is named after no operation: only the bodies the
   service contract declares are bundled, so `impl/total.mjs` (a typo of
   `totals`) was loaded and then dropped — `totals` answered `501
