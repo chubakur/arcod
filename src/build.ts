@@ -3,9 +3,10 @@ import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/pro
 import { dirname, join, relative, sep } from 'node:path';
 import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService } from './emit/service.ts';
+import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
 import { goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goUnsupported } from './emit/go.ts';
-import { pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
+import { pythonArcodio, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
@@ -607,10 +608,12 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         );
       }
       const { bodies } = await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
+      const hasStore = storageKind(svc) === 'kv';
       files.push(
         [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies)],
-        [join(serviceDir, 'Dockerfile'), pythonDockerfile()],
+        [join(serviceDir, 'Dockerfile'), pythonDockerfile(hasStore)],
       );
+      if (hasStore) files.push([join(serviceDir, 'arcodio.py'), pythonArcodio(mod, svc)]);
       continue;
     }
     if ((build.service?.language ?? 'node') === 'go') {

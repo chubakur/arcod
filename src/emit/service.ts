@@ -3979,7 +3979,7 @@ function useTtlMs(use: CapUse | null): number {
   return 999000;
 }
 
-function storageTtlMs(svc: ServiceNode): number {
+export function storageTtlMs(svc: ServiceNode): number {
   return useTtlMs(storageUse(svc));
 }
 

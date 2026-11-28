@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
+import net from 'node:net';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -150,14 +151,230 @@ test('language: python builds a stdlib service that answers the contract', async
   }
 });
 
+// B108.3: `uses store: kv` gives a Python body the arcodio facade. The test
+// speaks RESP on the other end of a fake redis, so the emitted socket client
+// and the key layout ('msg:<id>', envelope { b, h }) are proven, not assumed.
+interface FakeRedis {
+  port: number;
+  data: Map<string, string>;
+  commands: string[][];
+  close: () => Promise<void>;
+}
+
+function fakeRedis(): Promise<FakeRedis> {
+  const data = new Map<string, string>();
+  const commands: string[][] = [];
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      for (;;) {
+        const args = readCommand();
+        if (args === null) return;
+        commands.push(args);
+        socket.write(answer(args));
+      }
+    });
+    const readCommand = (): string[] | null => {
+      const end = buffer.indexOf('\r\n');
+      if (end === -1) return null;
+      if (!buffer.startsWith('*')) throw new Error('fake redis: expected an array');
+      const count = Number(buffer.slice(1, end));
+      let offset = end + 2;
+      const args: string[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const head = buffer.indexOf('\r\n', offset);
+        if (head === -1) return null;
+        const size = Number(buffer.slice(offset + 1, head));
+        const start = head + 2;
+        if (buffer.length < start + size + 2) return null;
+        args.push(buffer.slice(start, start + size));
+        offset = start + size + 2;
+      }
+      buffer = buffer.slice(offset);
+      return args;
+    };
+    const answer = (args: string[]): string => {
+      const [verb, key, value] = args;
+      if (verb === 'SET' && key !== undefined && value !== undefined) {
+        data.set(key, value);
+        return '+OK\r\n';
+      }
+      if (verb === 'GET' && key !== undefined) {
+        const found = data.get(key);
+        if (found === undefined) return '$-1\r\n';
+        return '$' + Buffer.byteLength(found) + '\r\n' + found + '\r\n';
+      }
+      if (verb === 'DEL' && key !== undefined) return ':' + (data.delete(key) ? 1 : 0) + '\r\n';
+      if (verb === 'EXISTS' && key !== undefined) return ':' + (data.has(key) ? 1 : 0) + '\r\n';
+      return '-' + 'ERR unknown command ' + String(verb) + '\r\n';
+    };
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      resolve({
+        port,
+        data,
+        commands,
+        close: () => new Promise<void>((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+const STORE_SPEC = [
+  'module pykv @0.1.0 {}',
+  '',
+  'service Vault : http {',
+  '  language: python',
+  '  uses store: kv',
+  '',
+  '  contract {',
+  '    public op put(key: string, value: string) -> { ok: boolean } {',
+  '      route: "POST /v1/kv/:key"',
+  '    }',
+  '',
+  '    public op read(key: string) -> { found: boolean, value: string } {',
+  '      route: "GET /v1/kv/:key"',
+  '    }',
+  '',
+  '    public op drop(key: string) -> { removed: boolean } {',
+  '      route: "DELETE /v1/kv/:key"',
+  '    }',
+  '',
+  '    public op peek(key: string) -> { found: boolean, raw: string } {',
+  '      route: "GET /v1/raw/:key"',
+  '    }',
+  '  }',
+  '',
+  '  examples {',
+  '    example stores_a_value {',
+  '      when {',
+  '        let w = put("answer", "42")',
+  '      }',
+  '      then {',
+  '        w.ok == true',
+  '      }',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  deploy docker',
+  '}',
+  '',
+].join('\n');
+
+const STORE_BODIES: Record<string, string> = {
+  put: [
+    'def put(input, io):',
+    '    io.set(input["key"], input["value"])',
+    '    return {"ok": True}',
+    '',
+  ].join('\n'),
+  read: [
+    'def read(input, io):',
+    '    value = io.get(input["key"])',
+    '    if value is None:',
+    '        return {"found": False, "value": ""}',
+    '    return {"found": io.has(input["key"]), "value": value}',
+    '',
+  ].join('\n'),
+  drop: [
+    'def drop(input, io):',
+    '    return {"removed": io.delete(input["key"])}',
+    '',
+  ].join('\n'),
+  peek: [
+    'def peek(input, io):',
+    '    value = io.get(input["key"])',
+    '    if value is None:',
+    '        return {"found": False, "raw": ""}',
+    '    return {"found": True, "raw": value}',
+    '',
+  ].join('\n'),
+};
+
+test('language: python + uses store: kv gives bodies an arcodio facade over redis', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-kv-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), STORE_SPEC, 'utf8');
+  for (const [name, body] of Object.entries(STORE_BODIES)) {
+    await writeFile(join(dir, 'impl', name + '.py'), body, 'utf8');
+  }
+  const built = await buildExample(parse(STORE_SPEC, 'main.arc'), dir);
+  const facade = await readFile(join(built.dir, 'service', 'arcodio.py'), 'utf8');
+  // `del` is a Python keyword, so the effect is spelled io.delete; the key
+  // layout and envelope are the Node/Go ones, not a second format.
+  assert.match(facade, /def delete\(self, key\)/);
+  assert.match(facade, /"msg:" \+ key/);
+  assert.match(facade, /\{"b": value, "h": None\}/);
+  assert.match(facade, /TTL_MS = 999000/);
+  const dockerfile = await readFile(join(built.dir, 'service', 'Dockerfile'), 'utf8');
+  assert.match(dockerfile, /COPY main\.py arcodio\.py \.\//);
+
+  const redis = await fakeRedis();
+  const port = await freePort();
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port), REDIS_URL: 'redis://127.0.0.1:' + redis.port },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const base = 'http://127.0.0.1:' + port;
+    await waitFor('the service to listen', async () => {
+      try {
+        return (await fetch(base + '/healthz')).ok;
+      } catch {
+        return false;
+      }
+    });
+
+    const put = await fetch(base + '/v1/kv/answer', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ value: '42' }),
+    });
+    assert.equal(put.status, 201);
+    assert.deepEqual(await put.json(), { ok: true });
+    // The record the Node and Go runtimes write: the whole value in b, no hash.
+    assert.equal(redis.data.get('msg:answer'), JSON.stringify({ b: '42', h: null }));
+    const set = redis.commands.find((args) => args[0] === 'SET');
+    assert.deepEqual(set?.slice(0, 3), ['SET', 'msg:answer', JSON.stringify({ b: '42', h: null })]);
+    assert.deepEqual(set?.slice(3), ['PX', '999000'], 'the storage TTL travels with the write');
+
+    const read = await fetch(base + '/v1/kv/answer');
+    assert.equal(read.status, 200);
+    assert.deepEqual(await read.json(), { found: true, value: '42' });
+
+    const missing = await fetch(base + '/v1/kv/absent');
+    assert.deepEqual(await missing.json(), { found: false, value: '' });
+
+    // A legacy record that is not the envelope comes back as the raw string,
+    // the same fallback the Node runtime makes.
+    redis.data.set('msg:legacy', 'plain text');
+    const legacy = await fetch(base + '/v1/raw/legacy');
+    assert.deepEqual(await legacy.json(), { found: true, raw: 'plain text' });
+
+    const drop = await fetch(base + '/v1/kv/answer', { method: 'DELETE' });
+    assert.deepEqual(await drop.json(), { removed: true });
+    const again = await fetch(base + '/v1/kv/answer', { method: 'DELETE' });
+    assert.deepEqual(await again.json(), { removed: false });
+    assert.equal(redis.data.has('msg:answer'), false);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await redis.close();
+  }
+});
+
 test('a Python service refuses a capability the kit does not carry', async () => {
-  const spec = SPEC
-    .replace('  language: python', '  language: python\n  uses store: kv')
-    .replace('  }\n}\n\nenvironment', '  }\n}\n\nenvironment');
+  const spec = SPEC.replace('  language: python', '  language: python\n  uses store: sql');
   const dir = await mkdtemp(join(tmpdir(), 'arcod-python-unsupported-'));
   await writeFile(join(dir, 'main.arc'), spec, 'utf8');
   await assert.rejects(
     () => buildExample(parse(spec, 'main.arc'), dir),
-    (error: Error) => /language: python.*does not carry.*store: kv/s.test(error.message),
+    (error: Error) => /language: python.*does not carry.*store: sql/s.test(error.message),
   );
 });

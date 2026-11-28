@@ -6,13 +6,21 @@
 // declared error is raised as ArcError(name).
 import type { ModuleNode, OpNode, ServiceNode } from '../ast.ts';
 import { contractOps, successStatus, type ContractOp } from './contract.ts';
+import { storageKind } from '../capabilities.ts';
+import { storageTtlMs } from './service.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
 // declared op is worse than a build error that says what is missing.
 export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   const names: string[] = [];
-  for (const use of svc.uses) names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
+  // kv is the first capability the kit carries (B108.3): a body gets the
+  // arcodio facade for get/set/delete/has over redis. Every other store or
+  // effect is still a named refusal.
+  for (const use of svc.uses) {
+    if (use.capability === 'kv' || use.capability.endsWith('.kv')) continue;
+    names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
+  }
   if (mod.uis.length > 0) names.push('ui page');
   if (svc.roles.length > 0) names.push('roles');
   if (svc.sagas.length > 0) names.push('saga');
@@ -45,6 +53,7 @@ function opEntries(mod: ModuleNode, svc: ServiceNode): ContractOp[] {
 
 export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}): string {
   const ops = opEntries(mod, svc);
+  const hasStore = storageKind(svc) === 'kv';
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
   const lines: string[] = [];
@@ -53,14 +62,16 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('#');
   lines.push('# A body from impl/*.py replaces the stub below. It is a plain function');
   lines.push('# `def <op>(input, io)`: it returns the result value and raises');
-  lines.push('# ArcError(name) for a declared error. io is None until a capability slice');
-  lines.push('# lands; the body must not pretend it has one.');
+  lines.push('# ArcError(name) for a declared error. With `uses store: kv` io is the');
+  lines.push('# arcodio facade (get/set/delete/has over redis); without it io is None and');
+  lines.push('# a body must not pretend it has one.');
   lines.push('import json');
   lines.push('import os');
   lines.push('import re');
   lines.push('import sys');
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
   lines.push('from urllib.parse import parse_qs, unquote, urlparse');
+  if (hasStore) lines.push('import arcodio');
   lines.push('');
   lines.push('ERROR_STATUS = {');
   for (const [name, code] of ERROR_TABLE) lines.push('    ' + pythonString(name) + ': ' + code + ',');
@@ -71,6 +82,8 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('    def __init__(self, name):');
   lines.push('        super().__init__(name)');
   lines.push('        self.name = name');
+  lines.push('');
+  lines.push(hasStore ? 'IO = arcodio.connect()' : 'IO = None');
   lines.push('');
   if (ops.length === 0) lines.push('');
   for (const op of ops) {
@@ -120,7 +133,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('def dispatch(name, values):');
   lines.push('    for field, kind in INPUT_KINDS.get(name, {}).items():');
   lines.push('        values[field] = coerce(kind, values.get(field))');
-  lines.push('    return globals()[name](values, None)');
+  lines.push('    return globals()[name](values, IO)');
   lines.push('');
   lines.push('');
   lines.push('class Handler(BaseHTTPRequestHandler):');
@@ -200,13 +213,150 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   return lines.join('\n');
 }
 
-export function pythonDockerfile(): string {
+export function pythonDockerfile(hasStore = false): string {
   return [
     'FROM python:3.12-slim',
     'WORKDIR /app',
-    'COPY main.py .',
+    hasStore ? 'COPY main.py arcodio.py ./' : 'COPY main.py ./',
     'EXPOSE 3000',
     'CMD ["python3", "main.py"]',
     '',
   ].join('\n');
+}
+
+// The arcodio module of a Python service (B108.3). It is deliberately the
+// same facade the Node and Go runtimes expose for kv: the key a body names is
+// stored under 'msg:<key>' in the record shape { b, h }, so a Python service
+// and a Node service on one redis read each other's values. `del` is a Python
+// keyword, so the effect `del` is `io.delete(key)` here; get/set/has keep
+// their names. The client speaks RESP over a socket per command, stdlib only:
+// the Docker image stays python:3.12-slim with no pip install.
+export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
+  const ttl = storageTtlMs(svc);
+  const lines: string[] = [];
+  lines.push('#!/usr/bin/env python3');
+  lines.push('# Code generated from ' + mod.file + ' by arcod. DO NOT EDIT.');
+  lines.push('#');
+  lines.push('# What a body reaches for through `io`. The key layout (\'msg:<id>\') and the');
+  lines.push('# stored envelope { b, h } match the Node and Go runtimes, so services on one');
+  lines.push('# redis read the same records. `del` is a Python keyword, so the capability');
+  lines.push('# effect `del` is io.delete(key); get/set/has keep their names.');
+  lines.push('import json');
+  lines.push('import os');
+  lines.push('import socket');
+  lines.push('');
+  lines.push('TIMEOUT_S = 5.0');
+  lines.push('TTL_MS = ' + ttl);
+  lines.push('');
+  lines.push('');
+  lines.push('class RedisError(RuntimeError):');
+  lines.push('    pass');
+  lines.push('');
+  lines.push('');
+  lines.push('def _read_reply(stream):');
+  lines.push('    line = stream.readline()');
+  lines.push('    if not line:');
+  lines.push('        raise RedisError("redis closed the connection")');
+  lines.push('    kind, body = line[:1], line[1:].rstrip(b"\\r\\n")');
+  lines.push('    if kind == b"+":');
+  lines.push('        return body.decode("utf-8")');
+  lines.push('    if kind == b"-":');
+  lines.push('        raise RedisError(body.decode("utf-8"))');
+  lines.push('    if kind == b":":');
+  lines.push('        return int(body)');
+  lines.push('    if kind == b"$":');
+  lines.push('        size = int(body)');
+  lines.push('        if size < 0:');
+  lines.push('            return None');
+  lines.push('        return stream.read(size + 2)[:-2].decode("utf-8")');
+  lines.push('    if kind == b"*":');
+  lines.push('        count = int(body)');
+  lines.push('        if count < 0:');
+  lines.push('            return None');
+  lines.push('        return [_read_reply(stream) for _ in range(count)]');
+  lines.push('    raise RedisError("unexpected reply: " + repr(kind))');
+  lines.push('');
+  lines.push('');
+  lines.push('class Redis:');
+  lines.push('    """One command per connection: no shared socket, so threads cannot race."""');
+  lines.push('');
+  lines.push('    def __init__(self, host, port):');
+  lines.push('        self.host = host');
+  lines.push('        self.port = port');
+  lines.push('');
+  lines.push('    def call(self, *args):');
+  lines.push('        sock = socket.create_connection((self.host, self.port), TIMEOUT_S)');
+  lines.push('        try:');
+  lines.push('            sock.settimeout(TIMEOUT_S)');
+  lines.push('            payload = bytearray()');
+  lines.push('            payload.extend(("*%d\\r\\n" % len(args)).encode("utf-8"))');
+  lines.push('            for arg in args:');
+  lines.push('                raw = str(arg).encode("utf-8")');
+  lines.push('                payload.extend(("$%d\\r\\n" % len(raw)).encode("utf-8"))');
+  lines.push('                payload.extend(raw)');
+  lines.push('                payload.extend(b"\\r\\n")');
+  lines.push('            sock.sendall(bytes(payload))');
+  lines.push('            return _read_reply(sock.makefile("rb"))');
+  lines.push('        finally:');
+  lines.push('            sock.close()');
+  lines.push('');
+  lines.push('');
+  lines.push('class Io:');
+  lines.push('    def __init__(self, redis):');
+  lines.push('        self.redis = redis');
+  lines.push('');
+  lines.push('    def _call(self, *args):');
+  lines.push('        if self.redis is None:');
+  lines.push('            raise RedisError("arcodio: no kv store is bound to this service")');
+  lines.push('        return self.redis.call(*args)');
+  lines.push('');
+  lines.push('    def get(self, key):');
+  lines.push('        raw = self._call("GET", "msg:" + key)');
+  lines.push('        if raw is None:');
+  lines.push('            return None');
+  lines.push('        try:');
+  lines.push('            record = json.loads(raw)');
+  lines.push('        except ValueError:');
+  lines.push('            return raw');
+  lines.push('        if isinstance(record, dict) and "b" in record:');
+  lines.push('            return record["b"]');
+  lines.push('        return raw');
+  lines.push('');
+  lines.push('    def set(self, key, value):');
+  lines.push('        record = {"b": value, "h": None}');
+  lines.push('        # The same bytes the Node runtime writes: no separator spaces and no');
+  lines.push('        # \\u escapes, so a takeIf comparison sees one string on both sides.');
+  lines.push('        text = json.dumps(record, separators=(",", ":"), ensure_ascii=False)');
+  lines.push('        args = ["SET", "msg:" + key, text]');
+  lines.push('        if TTL_MS > 0:');
+  lines.push('            args.extend(["PX", str(TTL_MS)])');
+  lines.push('        self._call(*args)');
+  lines.push('');
+  lines.push('    def delete(self, key):');
+  lines.push('        return self._call("DEL", "msg:" + key) > 0');
+  lines.push('');
+  lines.push('    def has(self, key):');
+  lines.push('        return self._call("EXISTS", "msg:" + key) > 0');
+  lines.push('');
+  lines.push('');
+  lines.push('def _address(url):');
+  lines.push('    rest = url.split("://", 1)[-1].split("/", 1)[0]');
+  lines.push('    if ":" in rest:');
+  lines.push('        host, port = rest.rsplit(":", 1)');
+  lines.push('    else:');
+  lines.push('        host, port = rest, "6379"');
+  lines.push('    return host, int(port)');
+  lines.push('');
+  lines.push('');
+  lines.push('def connect():');
+  lines.push('    url = os.environ.get("KV_URL") or os.environ.get("REDIS_URL")');
+  lines.push('    if url:');
+  lines.push('        return Io(Redis(*_address(url)))');
+  lines.push('    host = os.environ.get("KV_HOST")');
+  lines.push('    port = os.environ.get("KV_PORT")');
+  lines.push('    if host and port:');
+  lines.push('        return Io(Redis(host, int(port)))');
+  lines.push('    return Io(None)');
+  lines.push('');
+  return lines.join('\n');
 }
