@@ -436,8 +436,11 @@ path captures, the query string and the JSON body after coercion, `io.KV` is
 the declared kv store. `arcodio` (`arcodio/arcodio.go` in the build context,
 copied by the `Dockerfile`) opens one RESP connection lazily to
 `KV_HOST`/`KV_PORT` (or `REDIS_URL`) and carries `Get`, `Set` (with a
-`time.Duration` TTL), `Del` and `Has` — the four verbs of the kv contract, not
-a general redis client. A service that binds a queue also gets
+`time.Duration` TTL), `Del`, `Has` and `Take` — the kv contract, not a general
+redis client. `Take(key, goneKey, ttl)` is one `EVAL`: GET, DEL and the gone
+marker share a step, so two concurrent `atomic read` bodies cannot both see
+the record (B116); a plain Get-then-Del is two round trips and loses that
+promise on a slow store. A service that binds a queue also gets
 `arcodio/queue.go`: `io.QueuePublish(topic, message)` appends to
 `arcod:q:<topic>` in the Node runtime's envelope (`{"payload":…,"attempts":0}`),
 so a Go publisher and a Node consumer share one broker — the address comes

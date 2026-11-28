@@ -220,3 +220,44 @@ func (kv *KV) Has(key string) (bool, error) {
 	count, ok := reply.(int64)
 	return ok && count > 0, nil
 }
+
+// luaRead is the one-step read (B116), the Go twin of the Node runtime's
+// LUA_READ: GET, DEL and the gone marker share one EVAL, so two concurrent
+// reads cannot both see the value.
+const luaRead = "local v = redis.call('GET', KEYS[1])" + "\n" +
+	"if v then" + "\n" +
+	"  redis.call('DEL', KEYS[1])" + "\n" +
+	"  if ARGV[1] == '0' then" + "\n" +
+	"    redis.call('SET', KEYS[2], '1')" + "\n" +
+	"  else" + "\n" +
+	"    redis.call('SET', KEYS[2], '1', 'PX', ARGV[1])" + "\n" +
+	"  end" + "\n" +
+	"  return {'ok', v}" + "\n" +
+	"end" + "\n" +
+	"if redis.call('EXISTS', KEYS[2]) == 1 then return {'gone'} end" + "\n" +
+	"return {'missing'}"
+
+// Take reads and removes a key in one atomic step (B116). The value is
+// returned only to the caller that won; a later caller sees "gone" while the
+// marker lives and "missing" once it expired. Without Take an author body
+// does Get then Del, two round trips, and a slow store lets two readers win.
+func (kv *KV) Take(key, goneKey string, ttl time.Duration) (string, string, error) {
+	ttlMs := "0"
+	if ttl > 0 {
+		ttlMs = strconv.FormatInt(ttl.Milliseconds(), 10)
+	}
+	reply, err := kv.call("EVAL", luaRead, "2", key, goneKey, ttlMs)
+	if err != nil {
+		return "", "", err
+	}
+	parts, ok := reply.([]any)
+	if !ok || len(parts) == 0 {
+		return "", "", errors.New("arcodio: malformed EVAL reply")
+	}
+	state, _ := parts[0].(string)
+	if state != "ok" {
+		return "", state, nil
+	}
+	value, _ := parts[1].(string)
+	return value, state, nil
+}

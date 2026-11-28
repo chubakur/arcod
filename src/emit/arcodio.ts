@@ -8,6 +8,31 @@ export function goModulePath(svc: ServiceNode): string {
   return 'arcod/' + svc.name.replace(/[^A-Za-z0-9]+/g, '').toLowerCase();
 }
 
+// The one-step read of B116: GET, DEL and the gone marker share one EVAL, so
+// two concurrent reads of one record cannot both see the value. The script is
+// the Go twin of LUA_READ in the Node runtime, exported so the live test's
+// fake store can answer EVAL with the same semantics instead of guessing.
+export const GO_LUA_READ = [
+  "local v = redis.call('GET', KEYS[1])",
+  'if v then',
+  "  redis.call('DEL', KEYS[1])",
+  "  if ARGV[1] == '0' then",
+  "    redis.call('SET', KEYS[2], '1')",
+  '  else',
+  "    redis.call('SET', KEYS[2], '1', 'PX', ARGV[1])",
+  '  end',
+  "  return {'ok', v}",
+  'end',
+  "if redis.call('EXISTS', KEYS[2]) == 1 then return {'gone'} end",
+  "return {'missing'}",
+].join('\n');
+
+// Each Go literal keeps its line and adds the newline back: concatenating
+// the lines without "\n" would hand redis one long line of Lua.
+const GO_LUA_READ_CONST = GO_LUA_READ.split('\n')
+  .map((line, index, all) => (index === all.length - 1 ? JSON.stringify(line) : JSON.stringify(line) + ' + "\\n"'))
+  .join(' +\n\t');
+
 // The facade is emitted for every Go service: the operation signature names
 // *arcodio.IO even when the service declares no store, so a body keeps one
 // shape and a later store declaration does not rewrite every signature.
@@ -233,6 +258,36 @@ func (kv *KV) Has(key string) (bool, error) {
 	}
 	count, ok := reply.(int64)
 	return ok && count > 0, nil
+}
+
+// luaRead is the one-step read (B116), the Go twin of the Node runtime's
+// LUA_READ: GET, DEL and the gone marker share one EVAL, so two concurrent
+// reads cannot both see the value.
+const luaRead = ${GO_LUA_READ_CONST}
+
+// Take reads and removes a key in one atomic step (B116). The value is
+// returned only to the caller that won; a later caller sees "gone" while the
+// marker lives and "missing" once it expired. Without Take an author body
+// does Get then Del, two round trips, and a slow store lets two readers win.
+func (kv *KV) Take(key, goneKey string, ttl time.Duration) (string, string, error) {
+	ttlMs := "0"
+	if ttl > 0 {
+		ttlMs = strconv.FormatInt(ttl.Milliseconds(), 10)
+	}
+	reply, err := kv.call("EVAL", luaRead, "2", key, goneKey, ttlMs)
+	if err != nil {
+		return "", "", err
+	}
+	parts, ok := reply.([]any)
+	if !ok || len(parts) == 0 {
+		return "", "", errors.New("arcodio: malformed EVAL reply")
+	}
+	state, _ := parts[0].(string)
+	if state != "ok" {
+		return "", state, nil
+	}
+	value, _ := parts[1].(string)
+	return value, state, nil
 }
 `;
 }

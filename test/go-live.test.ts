@@ -15,10 +15,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, type Socket } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
 import { main } from '../src/cli.ts';
+import { GO_LUA_READ } from '../src/emit/arcodio.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // A fixture, not an example: examples/ is the "every demo builds a Node
@@ -27,9 +29,12 @@ const example = join(here, 'fixtures', 'go-project1');
 const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
 
 // A store that speaks just enough RESP for arcodio: inline arrays of bulk
-// strings, GET/SET/DEL/EXISTS. SET's PX option is accepted and ignored; the
-// live test does not sleep long enough to care about a ttl.
-function fakeStore(): Promise<{ port: number; close: () => Promise<void> }> {
+// strings, GET/SET/DEL/EXISTS and the one EVAL script the kit ships (B116).
+// SET's PX option is accepted and ignored; the live test does not sleep long
+// enough to care about a ttl. Every command may be delayed: that is the slow
+// runner window a Get-then-Del read loses, so the concurrency check is not a
+// coin flip on this machine's speed.
+function fakeStore(latencyMs = 0): Promise<{ port: number; close: () => Promise<void> }> {
   const data = new Map<string, string>();
   const take = (buf: Buffer): { args: string[]; used: number } | null => {
     if (buf.length === 0 || buf[0] !== 42) return null;
@@ -51,6 +56,7 @@ function fakeStore(): Promise<{ port: number; close: () => Promise<void> }> {
     return { args, used: pos };
   };
   const bulk = (value: string): string => '$' + Buffer.byteLength(value) + '\r\n' + value + '\r\n';
+  const array = (items: string[]): string => '*' + items.length + '\r\n' + items.map(bulk).join('');
   const server = createServer((socket: Socket) => {
     let buf = Buffer.alloc(0);
     socket.on('data', (chunk: Buffer) => {
@@ -61,21 +67,44 @@ function fakeStore(): Promise<{ port: number; close: () => Promise<void> }> {
         buf = buf.subarray(parsed.used);
         const [command, ...args] = parsed.args;
         const name = (command ?? '').toUpperCase();
-        if (name === 'GET') {
-          const value = data.get(args[0]!);
-          socket.write(value === undefined ? '$-1\r\n' : bulk(value));
-        } else if (name === 'SET') {
-          data.set(args[0]!, args[1]!);
-          socket.write('+OK\r\n');
-        } else if (name === 'DEL') {
-          socket.write(':' + (data.delete(args[0]!) ? 1 : 0) + '\r\n');
-        } else if (name === 'EXISTS') {
-          socket.write(':' + (data.has(args[0]!) ? 1 : 0) + '\r\n');
-        } else if (name === 'PING') {
-          socket.write('+PONG\r\n');
-        } else {
-          socket.write('-ERR unknown command ' + name + '\r\n');
-        }
+        const answer = () => {
+          if (name === 'GET') {
+            const value = data.get(args[0]!);
+            socket.write(value === undefined ? '$-1\r\n' : bulk(value));
+          } else if (name === 'SET') {
+            data.set(args[0]!, args[1]!);
+            socket.write('+OK\r\n');
+          } else if (name === 'DEL') {
+            socket.write(':' + (data.delete(args[0]!) ? 1 : 0) + '\r\n');
+          } else if (name === 'EXISTS') {
+            socket.write(':' + (data.has(args[0]!) ? 1 : 0) + '\r\n');
+          } else if (name === 'PING') {
+            socket.write('+PONG\r\n');
+          } else if (name === 'EVAL') {
+            // The kit's Take script, executed as one step: this fake is a single
+            // javascript thread, and the whole handler between read and write
+            // never yields, which is exactly the atomicity EVAL gives on redis.
+            const script = args[0] ?? '';
+            const numKeys = Number(args[1] ?? 0);
+            const keys = args.slice(2, 2 + numKeys);
+            if (script !== GO_LUA_READ || keys.length !== 2) {
+              socket.write('-ERR unknown script\r\n');
+            } else {
+              const value = data.get(keys[0]!);
+              if (value === undefined) {
+                socket.write(array([data.has(keys[1]!) ? 'gone' : 'missing']));
+              } else {
+                data.delete(keys[0]!);
+                data.set(keys[1]!, '1');
+                socket.write(array(['ok', value]));
+              }
+            }
+          } else {
+            socket.write('-ERR unknown command ' + name + '\r\n');
+          }
+        };
+        if (latencyMs > 0) setTimeout(answer, latencyMs);
+        else answer();
       }
     });
   });
@@ -123,7 +152,7 @@ test(
   { skip: hasGo ? false : 'no go toolchain on PATH' },
   async () => {
     const dir = await mkdtemp(join(tmpdir(), 'arcod-golive-'));
-    const store = await fakeStore();
+    const store = await fakeStore(3);
     let service: ReturnType<typeof spawn> | null = null;
     try {
       const spec = await readFile(join(example, 'main.arc'), 'utf8');
@@ -156,6 +185,34 @@ test(
       // Every example and both rules: the count is the criterion, a silent
       // '4 passed' must fail this test rather than shrink the run.
       assert.match(text, /5 passed, 0 failed/, 'arcod test --url answered:\n' + text);
+
+      // B116: ten concurrent reads of one record must take it exactly once.
+      // Go's response is the winner; the other nine see the gone marker or,
+      // once it expires, NotFound — both are a refusal, never a second 200.
+      const created = await fetch(url + '/v1/api/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ author: 'race', body: 'once' }),
+      });
+      assert.equal(created.status, 201, 'create answered ' + created.status);
+      const id = (await created.json()) as string;
+      // agent: false gives every read its own socket: a pooled client would
+      // queue them on one and the race window would vanish even when the body
+      // is a plain Get then Del.
+      const readOnce = (): Promise<number> =>
+        new Promise((resolve, reject) => {
+          const req = httpRequest(url + '/v1/api/messages/' + id, { agent: false }, (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          });
+          req.on('error', reject);
+          req.end();
+        });
+      const codes = await Promise.all(Array.from({ length: 10 }, readOnce));
+      const wins = codes.filter((code) => code === 200).length;
+      const losses = codes.filter((code) => code === 404 || code === 410).length;
+      assert.equal(wins, 1, 'the record was taken ' + wins + ' times: ' + codes.join(','));
+      assert.equal(losses, 9, 'a losing read did not say Gone/NotFound: ' + codes.join(','));
     } finally {
       service?.kill('SIGKILL');
       await store.close();
