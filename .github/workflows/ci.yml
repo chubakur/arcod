@@ -72,3 +72,84 @@ jobs:
         run: |
           terraform init -backend=false -input=false -no-color
           terraform validate -no-color
+
+  # B122: the live half of the database contract. The host has no docker and
+  # may not install a system database, so the real servers live here instead of
+  # a memory fake: one example, two wire clients, every emitted migration
+  # applied by the server's own client.
+  live-db:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: arcod
+          MYSQL_DATABASE: arcod
+          MYSQL_USER: arcod
+          MYSQL_PASSWORD: arcod
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -parcod"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: arcod
+          POSTGRES_PASSWORD: arcod
+          POSTGRES_DB: arcod
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U arcod -d arcod"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: install
+        run: npm ci --no-audit --no-fund
+      - name: mysql — build, migrate, run, test
+        env:
+          DB_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          node bin/arcod.mjs build examples/tasks-sql --env dev --impl --json > /dev/null
+          for file in examples/tasks-sql/.arcod/build/migrations/*.up.sql; do
+            docker exec -i "$DB_CONTAINER" mysql -h 127.0.0.1 -uroot -parcod arcod < "$file"
+          done
+          DATABASE_URL=mysql://arcod:arcod@127.0.0.1:3306/arcod PORT=8091 \
+            node examples/tasks-sql/.arcod/build/service/index.mjs &
+          service_pid=$!
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8091/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8091/healthz > /dev/null
+          node bin/arcod.mjs test examples/tasks-sql --url http://127.0.0.1:8091
+          kill "$service_pid"
+      - name: postgres — build, migrate, run, test
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          node bin/arcod.mjs build examples/tasks-sql --env ci_pg --impl --json > /dev/null
+          for file in examples/tasks-sql/.arcod/build/migrations/*.up.sql; do
+            docker exec -i "$DB_CONTAINER" psql -h 127.0.0.1 -U arcod -d arcod -v ON_ERROR_STOP=1 < "$file"
+          done
+          DATABASE_URL=postgres://arcod:arcod@127.0.0.1:5432/arcod PORT=8092 \
+            node examples/tasks-sql/.arcod/build/service/index.mjs &
+          service_pid=$!
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8092/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8092/healthz > /dev/null
+          node bin/arcod.mjs test examples/tasks-sql --url http://127.0.0.1:8092
+          kill "$service_pid"

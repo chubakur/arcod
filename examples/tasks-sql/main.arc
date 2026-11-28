@@ -108,6 +108,31 @@ service TaskBoard : http {
         page.items[0].id == task.id
       }
     }
+
+    // The status filter is part of the query: only done tasks come back, and
+    // the highest priority one heads the page.
+    example list_filters_by_status {
+      when {
+        let task = create("filtered by status", 100, null)
+        let moved = move(task.id, "done")
+        let page = list("done", "priority desc", 10, null)
+      }
+      then {
+        moved.status == "done"
+        page.items[0].id == task.id
+        page.items[0].status == "done"
+      }
+    }
+
+    // Moving an id that was never stored is a declared NotFound, not a 500.
+    example move_missing_is_notfound {
+      when {
+        let e = move("00000000-0000-0000-0000-000000000000", "done")
+      }
+      then {
+        e is NotFound
+      }
+    }
   }
 }
 
@@ -119,11 +144,18 @@ environment dev {
 
 // The same contract in a cloud, with one honest gap: terraform provisions no
 // mysql resource, so `arcod check` reports W046 for this bind and the plan
-// names it under "No managed equivalent rendered for". A real deployment binds
-// postgres here (the managed equivalent) or points store at an external host;
-// this example keeps mysql to show the diagnostic rather than hide it.
+// names it under "No managed equivalent rendered for". This environment keeps
+// mysql to show the diagnostic rather than hide it.
 environment prod {
   bind store -> mysql
+  bind uuid -> local
+  deploy yandex(region: "ru-central1", folder: "arcod-prod", service: "tasks-sql", image: "cr.yandex/arcod/tasks-sql:0.1.0")
+}
+
+// The managed equivalent the live CI run uses (B122): the dialect follows the
+// bind, so the same examples run against a real postgres, not a second emitter.
+environment ci_pg {
+  bind store -> postgres
   bind uuid -> local
   deploy yandex(region: "ru-central1", folder: "arcod-prod", service: "tasks-sql", image: "cr.yandex/arcod/tasks-sql:0.1.0")
 }

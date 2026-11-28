@@ -2562,6 +2562,13 @@ On a small machine the whole suite in one run can starve: `npm run test:batches`
 runs it in five groups and decides from each group's `ℹ fail` line, naming the
 red tests. `npm test` stays the CI shape (one run, default concurrency).
 
+The live half of the database contract runs in CI, where docker exists: job
+`live-db` starts `mysql:8` and `postgres:16`, builds `examples/tasks-sql` for
+each (`--env dev` speaks mysql, `--env ci_pg` speaks postgres), applies every
+emitted migration with the server's own client, starts the service with
+`DATABASE_URL` and runs `arcod test --url` — the same five examples on both
+wire clients. The host needs no docker and no system database.
+
 `npm run coverage` runs the same suite under `--experimental-test-coverage` and
 prints line, branch and function percentages for `src/` — the TypeScript sources,
 with the uncovered line ranges — so a gap is visible without a second tool.
