@@ -76,3 +76,41 @@ test('a service without mail carries no SMTP code at all', async () => {
   assert.doesNotMatch(service, /SMTP_HOST/);
   assert.doesNotMatch(compose, /mailpit/);
 });
+
+// The production binding: a relay someone else runs, configured not
+// provisioned. Nothing starts a container, and the account travels as env.
+const SMTP_SPEC = [
+  'module mailex2 @0.1.0 {}',
+  '',
+  'service Notify : http {',
+  '  uses mail: mail',
+  '',
+  '  effects {',
+  '    allow mail.send',
+  '  }',
+  '',
+  '  contract {',
+  '    public op ping() -> { ok: boolean } {',
+  '      route: "GET /v1/ping"',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment prod {',
+  '  bind mail -> smtp(host: "smtp.example.com", port: 587, user: "robot", from: "bot@acme.test")',
+  '  deploy docker',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+test('a production relay is configured in env and starts no container', async () => {
+  const { service, compose } = await build(SMTP_SPEC);
+  assert.match(service, /const SMTP_HOST = process\.env\.SMTP_HOST/);
+  assert.match(compose, /SMTP_HOST: "smtp\.example\.com"/);
+  assert.match(compose, /SMTP_PORT: "587"/);
+  assert.match(compose, /SMTP_STARTTLS: "1"/);
+  assert.match(compose, /SMTP_SECURE: "0"/);
+  assert.match(compose, /SMTP_USER: "robot"/);
+  assert.doesNotMatch(compose, /mailpit/);
+});
+
