@@ -270,6 +270,31 @@ async function readImplLibIn(dir: string): Promise<string | undefined> {
   return readFile(join(dir, LIB_BODY + '.mjs'), 'utf8').catch(() => undefined);
 }
 
+// Every *.mjs file under impl/, keyed by its path from impl/ -- the evidence
+// check needs to resolve a body's relative imports before a build starts
+// (B97.2). The build reads them through the same keys.
+export async function implModulesFor(exampleDir: string): Promise<Record<string, string>> {
+  const dir = await implDirFor(exampleDir);
+  const out: Record<string, string> = {};
+  async function walk(abs: string, rel: string): Promise<void> {
+    let entries;
+    try {
+      entries = await readdir(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const childRel = rel === '' ? entry.name : rel + '/' + entry.name;
+      const childAbs = join(abs, entry.name);
+      if (entry.isDirectory()) await walk(childAbs, childRel);
+      else if (entry.name.endsWith('.mjs')) out['impl/' + childRel] = await readFile(childAbs, 'utf8');
+    }
+  }
+  await walk(dir, '');
+  return out;
+}
+
 export async function implLibFor(exampleDir: string): Promise<string | undefined> {
   return readImplLibIn(await implDirFor(exampleDir));
 }

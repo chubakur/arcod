@@ -9,7 +9,7 @@ import { MANAGED_ENDPOINTS, MANAGED_PROVIDERS, managedResource } from './emit/te
 import { baseType, defaultValue } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
-import { implCollisions, implSignatureProblems } from './impl.ts';
+import { implCollisions, implImportBundle, implSignatureProblems } from './impl.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -72,6 +72,9 @@ export interface CheckOptions {
   // impl/lib.mjs: shared helpers bundled once before the bodies, so its names
   // share the top-level namespace with every body.
   implLib?: string;
+  // Every *.mjs file under impl/, keyed by its path from impl/ (impl/lib/x.mjs).
+  // A body may import one of them, so the graph is checkable before a build.
+  implModules?: Record<string, string>;
   // The caller looked at the conventional impl/ locations, even when it found
   // no body. `impl` cannot carry this: a caller with no bodies to offer (ast
   // --check, the examples test) leaves it undefined, and a project that never
@@ -1838,6 +1841,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkEndpointCalls(mod, diags, options.impl, env);
   checkOlapRawSql(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
+  checkImplImports(mod, diags, options.impl, options.implLib, options.implModules);
   checkImplSignatures(mod, diags, options.impl);
   checkOrphanImplBodies(mod, diags, options.impl);
   checkIgnoredImplBodies(mod, diags, options.implIgnored);
@@ -1993,6 +1997,28 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
           'add impl/' + op.name + '.mjs, or the route answers 501 NotImplemented'),
       );
     }
+  }
+}
+
+// B97.2: a body may import a relative module inside impl/ (owner decision
+// 2026-11-24). The build refuses a missing file, a cycle and an import that
+// leaves impl/; check says the same before a build starts, naming the file that
+// wrote the import, because the author's next move is to edit that file.
+export function checkImplImports(
+  mod: ModuleNode,
+  diags: Diagnostic[],
+  impl: Record<string, string> | undefined,
+  lib: string | undefined,
+  modules: Record<string, string> | undefined,
+): void {
+  if (!impl || !modules) return;
+  const bundle = implImportBundle(impl, lib, (rel) => (Object.hasOwn(modules, rel) ? modules[rel] : null));
+  for (const problem of bundle.problems) {
+    diags.push(
+      diag('A109', 'error', problem.file, { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.',
+        problem.message,
+        'imports resolve inside impl/ and only .mjs files: fix the specifier or the imported module'),
+    );
   }
 }
 

@@ -11,7 +11,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { buildExample } from '../src/build.ts';
+import { buildExample, implBodiesFor, implLibFor, implModulesFor } from '../src/build.ts';
+import { check } from '../src/check.ts';
 import { parse } from '../src/parser.ts';
 
 const run = promisify(execFile);
@@ -136,5 +137,31 @@ test('a package import is still refused by the sandbox', async () => {
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// B97.2: the graph is also check's job, so the author learns before a build.
+test('check resolves the import graph: a good import is quiet, a broken one is A109', async () => {
+  const good = await project({ 'lib/tokenize.mjs': TOKENIZE, 'one.mjs': ONE });
+  const bad = await project({ 'one.mjs': "import { tokenize } from './lib/missing.mjs';\nexport async function one(input) { return { result: 'x' }; }\n" });
+  try {
+    const mod = parse(SPEC, 'main.arc');
+    const goodDiags = check(mod, {
+      impl: await implBodiesFor(good),
+      implLib: await implLibFor(good),
+      implModules: await implModulesFor(good),
+    }).filter((item) => item.code === 'A109');
+    assert.deepEqual(goodDiags, [], 'a resolvable import is not a diagnostic');
+    const badDiags = check(mod, {
+      impl: await implBodiesFor(bad),
+      implLib: await implLibFor(bad),
+      implModules: await implModulesFor(bad),
+    }).filter((item) => item.code === 'A109');
+    assert.equal(badDiags.length, 1);
+    assert.equal(badDiags[0].file, 'impl/one.mjs');
+    assert.match(badDiags[0].message, /impl\/lib\/missing\.mjs/);
+  } finally {
+    await rm(good, { recursive: true, force: true });
+    await rm(bad, { recursive: true, force: true });
   }
 });

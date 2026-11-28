@@ -2193,6 +2193,10 @@ Errors:
   into the download, so the client reads `[object Object]` where the contract
   promised a file. The hint asks for `-> bytes`/`-> string` or for dropping the
   clause.
+- `A109` a body's relative import cannot be resolved before a build: the
+  module is missing, the specifier leaves `impl/`, the two modules import each
+  other, or the form is not supported (`import * as`, default import,
+  `export default`). The error names the file that wrote the import.
 - `A089` a type or enum is declared with a builtin name (`type int = string`):
   OpenAPI listed the declaration under components while every use site resolved
   the builtin, so one module stated two contracts at once and the runtime, the
