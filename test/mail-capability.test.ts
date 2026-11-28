@@ -56,6 +56,18 @@ test('check accepts uses mail: mail bound to mailpit', () => {
   assert.deepEqual(errors.map((item) => item.code + ': ' + item.message), []);
 });
 
+test('the smtp relay starts plain on 587 and implicit-TLS only when asked', () => {
+  const smtp = builtinRegistry().get('smtp')!;
+  const plain = smtp.appEnv!({ host: 'smtp.example.com', port: 587, args: { user: 'robot' } });
+  assert.equal(plain.SMTP_SECURE, '0');
+  assert.equal(plain.SMTP_STARTTLS, '1');
+  assert.equal(plain.SMTP_USER, 'robot');
+  assert.equal(plain.SMTP_PASSWORD, '${SMTP_PASSWORD:-}');
+  const implicit = smtp.appEnv!({ host: 'smtp.example.com', port: 465, args: { secure: true } });
+  assert.equal(implicit.SMTP_SECURE, '1');
+  assert.equal(implicit.SMTP_STARTTLS, '0');
+});
+
 test('A044 names the effects mail has when the allow-list misspells one', () => {
   const typo = spec.replace('allow mail.send', 'allow mail.sendd');
   const diags = check(parse(typo, 'mailer.arc')).filter((item) => item.code === 'A044');

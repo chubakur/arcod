@@ -252,7 +252,11 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
     appEnv: ({ host, port, args }) => ({
       SMTP_HOST: host,
       SMTP_PORT: String(port),
-      SMTP_SECURE: args.secure === false ? '0' : '1',
+      // 587 speaks plain SMTP and upgrades with STARTTLS; 465 is TLS from the
+      // first byte. Defaulting 587 to implicit TLS made a relay hang until the
+      // timeout, so the bind names which one it is (secure: true).
+      SMTP_SECURE: args.secure === true ? '1' : '0',
+      SMTP_STARTTLS: args.secure === true ? '0' : '1',
       SMTP_USER: String(args.user ?? ''),
       SMTP_PASSWORD: '${SMTP_PASSWORD:-}',
       ...(args.from == null ? {} : { SMTP_FROM: String(args.from) }),

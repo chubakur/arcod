@@ -389,7 +389,9 @@ itself.
 `mail` is served: `uses mail: mail` with `effects { allow mail.send }` calls
 `io.mailSend({ from, to, subject, text })`, and the environment binds `mailpit`
 (dev: SMTP on 1025, the mailbox on 8025) or `smtp` (any relay: host and port
-from the bind, `user` and `from` as options, the password from `SMTP_PASSWORD`).
+from the bind, `user` and `from` as options, the password from `SMTP_PASSWORD`;
+`secure: true` when the relay is TLS from the first byte, as on 465, and
+STARTTLS otherwise, as on 587).
 The adapter is a zero-dependency SMTP client — EHLO, STARTTLS, AUTH PLAIN or
 LOGIN, MAIL/RCPT/DATA — so the image carries no package. A malformed address or
 a header with a line break is `Invalid` before a socket opens; a relay that
