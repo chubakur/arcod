@@ -1407,8 +1407,11 @@ service Archive : http {
 There is no "first bind wins": an entity without a `store` rule has no base,
 and `check` names it (A110) instead of letting every write land in whichever
 alias happened to be listed first. The rule is parsed, formatted and validated;
-the generated service still opens one client (B100.2), so a two-store build is
-refused by A110 until that lands.
+the generated service opens one client and one pool per alias and its store is
+a proxy that sends each entity call to the base the record is bound to (an
+unbound table throws instead of writing to base one). `check` still refuses a
+two-store spec (A110) until the migration plan and `/healthz` name each base
+(B100.2c-2d), so a two-store build cannot ship a schema in the wrong database.
 
 Bodies ask for a page instead of scanning and slicing themselves:
 

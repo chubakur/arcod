@@ -2071,16 +2071,72 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
     // DATABASE_URL_<ALIAS> for every sql bind (B100.2a), so a build reads its
     // own alias first and keeps the plain DATABASE_URL as the fallback a
     // single-store service and an older env file still use.
-    const aliasName = (storageUse(svc)?.alias ?? 'store').toUpperCase().replace(/[^A-Z0-9]/g, '_');
-    const urlFromEnv = (fallback: string) =>
-      "process.env.DATABASE_URL_" + aliasName + " || process.env.DATABASE_URL || '" + fallback + "'";
-    const sqlLine = (name: string) => [
-      'const ' + name + " = spannedStore(process.env.SQL_DRIVER === 'memory'",
+    const sqlAliases = svc.uses
+      .filter((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))
+      .map((use) => use.alias);
+    const urlFromEnv = (alias: string, fallback: string) => {
+      const envName = alias.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+      return "process.env.DATABASE_URL_" + envName + " || process.env.DATABASE_URL || '" + fallback + "'";
+    };
+    const sqlExpr = (alias: string) => [
+      "spannedStore(process.env.SQL_DRIVER === 'memory'",
       '  ? new MemoryStore()',
       dialect === 'postgres'
-        ? "  : new PgStore(assertDialectUrl(" + urlFromEnv('postgres://arcod:arcod@postgres:5432/arcod') + ", 'postgres')), 'sql');"
-        : "  : new SqlStore(assertDialectUrl(" + urlFromEnv('mysql://arcod:arcod@mysql:3306/arcod') + ", 'mysql')), 'sql');",
+        ? "  : new PgStore(assertDialectUrl(" + urlFromEnv(alias, 'postgres://arcod:arcod@postgres:5432/arcod') + ", 'postgres')), 'sql')"
+        : "  : new SqlStore(assertDialectUrl(" + urlFromEnv(alias, 'mysql://arcod:arcod@mysql:3306/arcod') + ", 'mysql')), 'sql')",
+    ].join('\n');
+    const sqlLine = (name: string, alias: string) => ['const ' + name + ' = ' + sqlExpr(alias) + ';'];
+    // B100.2b: one client and one pool per sql alias. A service that declares
+    // two sql stores must also say which base holds each record (`store Task ->
+    // archive`, B100.1); the generated store is a proxy that reads the table
+    // name (first argument of every entity method) and sends the call to the
+    // base that record is bound to. kv keys, the outbox and probes keep the
+    // first alias: arcod_kv and arcod_outbox live in every base.
+    const sqlAliasesFirst = sqlAliases[0] ?? 'store';
+    const tableStore: Record<string, string> = {};
+    for (const rule of svc.rules) {
+      if (rule.kind !== 'store' || !sqlAliases.includes(rule.alias)) continue;
+      tableStore[rule.entity.toLowerCase()] = rule.alias;
+    }
+    // A second sql store without a binding is refused by check (A110 until
+    // B100.2d). At runtime the proxy still refuses to guess: an entity method
+    // with an unknown table throws instead of silently writing to base one.
+    const multiSql = sqlAliases.length > 1;
+    const routedSource = () => [
+      'const SQL_ENTITY_METHODS = new Set([',
+      "  'entityFetch', 'entityInsert', 'entityUpdate', 'entityRemove',",
+      "  'entityCount', 'entityAggregate', 'entityFind',",
+      ']);',
+      'function routedSqlStore(stores, tableStore, fallback) {',
+      '  return new Proxy({}, {',
+      '    get(_target, prop) {',
+      "      if (typeof prop === 'symbol') return undefined;",
+      '      return function (...args) {',
+      "        const table = typeof args[0] === 'string' ? args[0] : null;",
+      '        const routed = table !== null && Object.prototype.hasOwnProperty.call(tableStore, table)',
+      '          ? tableStore[table]',
+      '          : null;',
+      '        if (routed === null && SQL_ENTITY_METHODS.has(String(prop))) {',
+      "          throw new Error('no sql store for table ' + table + ': declare store <Record> -> <alias>');",
+      '        }',
+      '        const chosen = stores[routed || fallback];',
+      "        if (!chosen) throw new Error('no sql store named ' + (routed || fallback));",
+      '        return chosen[prop](...args);',
+      '      };',
+      '    },',
+      '  });',
+      '}',
     ];
+    const sqlCore = (name: string) => (multiSql
+      ? [
+        'const sqlStores = {',
+        ...sqlAliases.map((alias) => '  ' + JSON.stringify(alias) + ': ' + sqlExpr(alias).replace(/\n/g, '\n  ') + ','),
+        '};',
+        'const TABLE_STORE = ' + JSON.stringify(tableStore) + ';',
+        ...routedSource(),
+        'const ' + name + ' = routedSqlStore(sqlStores, TABLE_STORE, ' + JSON.stringify(sqlAliasesFirst) + ');',
+      ]
+      : sqlLine(name, sqlAliasesFirst));
     return streamSource(kvAlias ? SERVICE_TEMPLATE : dropRedis(SERVICE_TEMPLATE), svc)
       .replace('__SQL_STORE__', () => (dialect === 'postgres' ? postgresSources() : SQL_STORE_SOURCE))
       .replace('__STORE_SELECT__', () => [
@@ -2095,7 +2151,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
         '',
         ...(kvAlias
           ? [
-            ...sqlLine('entityStore'),
+            ...sqlCore('entityStore'),
             "const kvStore = spannedStore(process.env.KV_DRIVER === 'memory'",
             '  ? new MemoryStore()',
             "  : new RedisStore(process.env.KV_HOST || 'kv', Number(process.env.KV_PORT || 6379)), 'kv');",
@@ -2114,7 +2170,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
             '}',
             'const store = kvOver(entityStore, kvStore);',
           ]
-          : sqlLine('store')),
+          : sqlCore('store')),
       ].join('\n'));
   }
   return streamSource(SERVICE_TEMPLATE, svc)
