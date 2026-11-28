@@ -1,6 +1,6 @@
 // B121: effects { allow … } guarded the model but never the body, so
 // io.mailSend(...) without allow mail.send passed check while W011 called the
-// capability unused. W055 names the call with its body file and line; the read
+// capability unused. A004 names the call with its body file and line; the read
 // family of a store (get/fetch/seen/takeIf) stays covered by the uses line,
 // because the examples honestly write those without a matching allow.
 import { test } from 'node:test';
@@ -50,8 +50,8 @@ function diagnostics(effects: string, body: string) {
   return check(parse(spec(effects), 'main.arc'), { impl: { save: body } });
 }
 
-test('W055: a body call outside allow is named with the file and the line', () => {
-  const found = diagnostics('allow store.set', SAVE).filter((item) => item.code === 'W055');
+test('A004: a body call outside allow is named with the file and the line', () => {
+  const found = diagnostics('allow store.set', SAVE).filter((item) => item.code === 'A004');
   assert.equal(found.length, 1, JSON.stringify(found));
   assert.equal(found[0]?.file, 'impl/save.mjs');
   assert.equal(found[0]?.range.line, 3);
@@ -61,7 +61,7 @@ test('W055: a body call outside allow is named with the file and the line', () =
 
 test('A021: a body call the service denies is an error, not a warning', () => {
   const diags = diagnostics('allow store.set\n    deny store.del', SAVE);
-  assert.equal(diags.filter((item) => item.code === 'W055').length, 0);
+  assert.equal(diags.filter((item) => item.code === 'A004').length, 0);
   const denied = diags.filter((item) => item.code === 'A021');
   assert.equal(denied.length, 1, JSON.stringify(denied));
   assert.equal(denied[0]?.file, 'impl/save.mjs');
@@ -77,7 +77,7 @@ test('the read family of the store needs no allow entry', () => {
     '',
   ].join('\n');
   const diags = diagnostics('allow store.set', body);
-  assert.equal(diags.filter((item) => item.code === 'W055' || item.code === 'A021').length, 0, JSON.stringify(diags));
+  assert.equal(diags.filter((item) => item.code === 'A004' || item.code === 'A021').length, 0, JSON.stringify(diags));
 });
 
 test('a service with no effects block keeps its old silence', () => {
@@ -96,5 +96,5 @@ service Notes : http {
 environment dev {}
 `;
   const diags = check(parse(source, 'main.arc'), { impl: { save: SAVE } });
-  assert.equal(diags.filter((item) => item.code === 'W055').length, 0);
+  assert.equal(diags.filter((item) => item.code === 'A004').length, 0);
 });

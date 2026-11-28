@@ -2121,7 +2121,8 @@ export function checkStatusOutcomeLiterals(mod: ModuleNode, diags: Diagnostic[],
   }
 }
 
-// W055 — a body calls io.<method> that effects { allow … } never names. The
+// A004 (body half) — a body calls io.<method> that effects { allow … } never
+// names. The
 // effects gate grew up around the model (pre/post/atomic/examples); the body
 // is the code that actually runs, so a call there is the one that needs the
 // declaration. The read family of a store stays covered by the `uses store`
@@ -2177,7 +2178,7 @@ export function checkImplEffects(mod: ModuleNode, diags: Diagnostic[], impl: Rec
             'body calls io.' + method + ' (' + alias + '.' + method + '), which the service denies',
             'remove ' + alias + '.' + method + ' from deny or stop calling it in the body'));
         } else {
-          diags.push(diag('W055', 'warning', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
+          diags.push(diag('A004', 'error', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
             'body calls io.' + method + ' (' + alias + '.' + method + '), which effects { allow … } does not name',
             'add ' + alias + '.' + method + ' to allow, or remove the call'));
         }
