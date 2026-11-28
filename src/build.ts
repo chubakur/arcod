@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import type { EnvironmentNode, ModuleNode } from './ast.ts';
@@ -13,7 +14,7 @@ import { dialectNamed } from './dialects.ts';
 import { kebab } from './plan.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
 import { helmChart, k8sManifests, type K8sOptions } from './emit/k8s.ts';
-import { implCollisions, implSignatureProblems, sandboxViolation, topLevelDeclarations } from './impl.ts';
+import { implCollisions, implImportBundle, implSignatureProblems, sandboxViolation, topLevelDeclarations } from './impl.ts';
 
 export { topLevelDeclarations };
 import { providerFor } from './providers.ts';
@@ -453,7 +454,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   // Per-service body folders are read for declared internal services only.
   const bodyServices = mod.services.filter((svc) => !svc.external).map((svc) => svc.name);
   const implDir = options.implDir ?? (await implDirFor(exampleDir));
-  const impl =
+  let impl =
     options.implDir === null ? undefined : await readImpl(implDir, bodyServices);
   // One operation, two bodies: the emitter keys bodies by operation name, so
   // choosing one by directory order would run a body nobody asked for. The
@@ -465,11 +466,32 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     }
   }
   // options.implDir names the impl directory itself, not the project.
-  const implLib = options.implLib === null
+  let implLib = options.implLib === null
     ? undefined
     : options.implLib ?? (options.implDir === null
       ? undefined
       : await readImplLibIn(options.implDir ?? (await implDirFor(exampleDir))));
+
+  // B97.1: a body may import a relative module inside impl/. The generated
+  // service is one module, so every imported file is inlined as a scoped
+  // chunk; a missing file, a cycle or an import that leaves impl/ fails here
+  // with the file that wrote it.
+  if (impl && options.implDir !== null) {
+    const root = implDir;
+    const bundle = implImportBundle(impl, implLib, (rel) => {
+      try {
+        return readFileSync(join(root, rel.slice('impl/'.length)), 'utf8');
+      } catch {
+        return null;
+      }
+    });
+    if (bundle.problems.length > 0) {
+      const first = bundle.problems[0];
+      throw new BuildError(first.file + ': ' + first.message);
+    }
+    impl = bundle.bodies;
+    implLib = bundle.lib;
+  }
 
   // Bodies are part of the model, not an anonymous blob: every impl/ body is
   // checked against the sandbox (no raw network/fs/exec/process, only io) and

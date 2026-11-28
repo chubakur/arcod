@@ -77,7 +77,11 @@ export function normalizeBody(code: string, op: string): string {
 }
 
 export function sandboxViolation(code: string): string | null {
-  if (/^\s*import\s/m.test(code)) return 'body must not import anything';
+  // B97: a relative module inside impl/ is allowed -- it is bundled into the
+  // service next to the bodies. A package specifier is not: nothing outside
+  // impl/ is readable from a body.
+  if (/^\s*import\s*['"](?!\.)/m.test(code)) return 'body must not import a package (only ./ inside impl/)';
+  if (/^\s*import\s+(?!\{)(?!['"])/m.test(code)) return 'body must not import a package (only ./ inside impl/)';
   if (/\brequire\s*\(/.test(code)) return 'body must not use require';
   if (/\bimport\s*\(/.test(code)) return 'body must not use dynamic import';
   // `io.fetch` is the declared way to read an entity; only the global `fetch`
@@ -96,6 +100,211 @@ export function sandboxViolation(code: string): string | null {
   if (/\beval\s*\(/.test(code)) return 'body must not use eval';
   if (/\bnew\s+Function\s*\(/.test(code)) return 'body must not use the Function constructor';
   return null;
+}
+
+export interface ImplImportProblem {
+  file: string;
+  message: string;
+}
+
+export interface ImplImportBundle {
+  bodies: Record<string, string>;
+  lib?: string;
+  modules: string[];
+  problems: ImplImportProblem[];
+}
+
+// B97.1: a body may import a relative module inside impl/ (owner decision
+// 2026-11-24, issue #39). The generated service is one module -- bodies are
+// concatenated -- so an imported file cannot stay a separate file. It becomes
+// an IIFE chunk on top of the bundle that returns its exports, and every
+// importer destructures it: each file keeps its own scope, like a real module.
+const NAMED_IMPORT = /^[ \t]*import[ \t]*\{([^}]*)\}[ \t]*from[ \t]*(['"])([^'"]+)\2[ \t]*;?[ \t]*$/gm;
+const SIDE_EFFECT_IMPORT = /^[ \t]*import[ \t]*(['"])([^'"]+)\1[ \t]*;?[ \t]*$/gm;
+const ANY_IMPORT = /^[ \t]*import[ \t]/m;
+
+function normalizeRel(path: string): string | null {
+  const parts: string[] = [];
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (parts.length === 0) return null;
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return parts.join('/');
+}
+
+// A relative specifier is resolved against the importing file's directory and
+// then held inside impl/: escaping the directory is refused before anything is
+// read, so a body cannot reach the model, the CLI or the host filesystem.
+function resolveImport(fromFile: string, spec: string): { path?: string; problem?: string } {
+  if (!spec.startsWith('./') && !spec.startsWith('../')) {
+    return { problem: 'imports only relative modules inside impl/ (got ' + JSON.stringify(spec) + ')' };
+  }
+  const base = fromFile.slice(0, fromFile.lastIndexOf('/'));
+  const joined = normalizeRel(base + '/' + spec);
+  if (!joined || !joined.startsWith('impl/')) {
+    return { problem: 'import ' + JSON.stringify(spec) + ' leaves impl/' };
+  }
+  if (!joined.endsWith('.mjs')) {
+    return { problem: 'import ' + JSON.stringify(spec) + ' must name a .mjs file' };
+  }
+  return { path: joined };
+}
+
+function importedNames(statement: string): Array<{ name: string; local: string }> {
+  const names: Array<{ name: string; local: string }> = [];
+  for (const item of statement.split(',')) {
+    const text = item.trim();
+    if (text === '') continue;
+    const alias = /^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/.exec(text);
+    if (alias) {
+      names.push({ name: alias[1], local: alias[2] });
+      continue;
+    }
+    const plain = /^([A-Za-z_$][\w$]*)$/.exec(text);
+    if (plain) names.push({ name: plain[1], local: plain[1] });
+  }
+  return names;
+}
+
+function moduleExports(code: string): { names: string[]; problem?: string } {
+  if (/^[ \t]*export[ \t]+default[ \t]/m.test(code)) {
+    return { names: [], problem: 'export default is not supported in an impl module' };
+  }
+  const names = new Set<string>();
+  for (const match of code.matchAll(/^[ \t]*export[ \t]+(?:async[ \t]+)?(?:function|class|const|let|var)[ \t]+([A-Za-z_$][\w$]*)/gm)) {
+    names.add(match[1]);
+  }
+  for (const match of code.matchAll(/^[ \t]*export[ \t]*\{([^}]*)\}/gm)) {
+    for (const item of match[1].split(',')) {
+      const alias = /^\s*[A-Za-z_$][\w$]*\s+as\s+([A-Za-z_$][\w$]*)\s*$/.exec(item);
+      if (alias) names.add(alias[1]);
+      else {
+        const plain = /^\s*([A-Za-z_$][\w$]*)\s*$/.exec(item);
+        if (plain) names.add(plain[1]);
+      }
+    }
+  }
+  return { names: [...names] };
+}
+
+// Bodies and modules are rewritten in one pass: a module's own imports become
+// destructuring of a chunk the traversal already emitted, so the bundle order
+// is always legal top-to-bottom.
+export function implImportBundle(
+  impl: Record<string, string>,
+  lib: string | undefined,
+  read: (relPath: string) => string | null,
+): ImplImportBundle {
+  const problems: ImplImportProblem[] = [];
+  const modules: string[] = [];
+  const chunks: string[] = [];
+  const done = new Map<string, string>();
+  const stack: string[] = [];
+
+  function load(relPath: string, from: string): string | null {
+    const cached = done.get(relPath);
+    if (cached) return cached;
+    if (stack.includes(relPath)) {
+      problems.push({ file: from, message: 'import cycle: ' + [...stack, relPath].join(' -> ') });
+      return null;
+    }
+    const source = read(relPath);
+    if (source === null) {
+      problems.push({ file: from, message: 'imported module ' + relPath + ' does not exist' });
+      return null;
+    }
+    const exported = moduleExports(source);
+    if (exported.problem) {
+      problems.push({ file: relPath, message: exported.problem });
+      return null;
+    }
+    stack.push(relPath);
+    const rewritten = rewriteImports(source, relPath, exported.names, false);
+    stack.pop();
+    const chunk = '__arcodImplModule' + chunks.length;
+    const inner = rewritten.replace(/^[ \t]*export[ \t]+(?=(?:async[ \t]+)?(?:function|class|const|let|var)[ \t])/gm, '');
+    chunks.push(
+      '// ' + relPath + '\n' +
+      'const ' + chunk + ' = (() => {\n' + inner + '\nreturn { ' + exported.names.join(', ') + ' };\n})();',
+    );
+    done.set(relPath, chunk);
+    modules.push(relPath);
+    return chunk;
+  }
+
+  function rewriteImports(source: string, file: string, exported: string[], body: boolean): string {
+    let out = source;
+    // Two bodies that import the same name are concatenated into one module, so
+    // a body's bindings land inside its own function -- the only scope the
+    // generated module gives it.
+    const bindings: string[] = [];
+    const named: Array<{ statement: string; spec: string; names: Array<{ name: string; local: string }> }> = [];
+    for (const match of source.matchAll(NAMED_IMPORT)) {
+      named.push({ statement: match[0], spec: match[3], names: importedNames(match[1]) });
+    }
+    const bare: Array<{ statement: string; spec: string }> = [];
+    for (const match of source.matchAll(SIDE_EFFECT_IMPORT)) bare.push({ statement: match[0], spec: match[2] });
+    const lines = source.split('\n').filter((line) => /^[ \t]*import[ \t]/.test(line)).length;
+    if (lines > named.length + bare.length) {
+      problems.push({ file, message: 'only named imports and side-effect imports of ./ files are supported' });
+      return out;
+    }
+    for (const item of bare) {
+      const resolved = resolveImport(file, item.spec);
+      if (resolved.problem) { problems.push({ file, message: resolved.problem }); continue; }
+      load(resolved.path!, file);
+      out = out.replace(item.statement, '');
+    }
+    for (const item of named) {
+      const resolved = resolveImport(file, item.spec);
+      if (resolved.problem) { problems.push({ file, message: resolved.problem }); continue; }
+      for (const name of item.names) {
+        if (exported.length > 0 && !exported.includes(name.name)) {
+          problems.push({ file, message: resolved.path + ' does not export ' + name.name });
+        }
+      }
+      const chunk = load(resolved.path!, file);
+      if (!chunk) continue;
+      const pattern = item.names.map((name) => (name.name === name.local ? name.name : name.name + ': ' + name.local)).join(', ');
+      const line = 'const { ' + pattern + ' } = ' + chunk + ';';
+      if (body) {
+        bindings.push(line);
+        out = out.replace(item.statement, '');
+      } else {
+        out = out.replace(item.statement, line);
+      }
+    }
+    if (body && bindings.length > 0) {
+      const header = /export\s+(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\([^)]*\)\s*\{/.exec(out);
+      if (header) {
+        const at = header.index + header[0].length;
+        out = out.slice(0, at) + '\n' + bindings.join('\n') + out.slice(at);
+      } else {
+        problems.push({ file, message: 'cannot place imports: the body has no exported function' });
+      }
+    }
+    return out;
+  }
+
+  const bodies: Record<string, string> = {};
+  for (const op of Object.keys(impl)) {
+    const source = impl[op];
+    if (!ANY_IMPORT.test(source)) {
+      bodies[op] = source;
+      continue;
+    }
+    bodies[op] = rewriteImports(source, 'impl/' + op + '.mjs', [], true);
+  }
+  let bundledLib = lib;
+  if (chunks.length > 0) {
+    bundledLib = chunks.join('\n') + (lib ? '\n' + lib : '');
+  }
+  return { bodies, lib: bundledLib, modules, problems };
 }
 
 export function validateBody(code: string, op: string): string | null {
