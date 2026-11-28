@@ -282,7 +282,11 @@ export type RuleNode =
   // unique Fence.(name, fence) / unique Fence.name, Fence.fence.
   | { kind: 'unique'; path: string; fields: string[]; loc: Loc }
   // A non-unique index: same Type.field path, no claim, no error.
-  | { kind: 'index'; path: string; loc: Loc };
+  | { kind: 'index'; path: string; loc: Loc }
+  // B100: the sql alias that holds this entity. Two sql stores in one service
+  // each get their own client; a write names its store here instead of
+  // silently landing in the first bind.
+  | { kind: 'store'; entity: string; alias: string; loc: Loc };
 
 export interface EffectsNode {
   kind: 'effects';

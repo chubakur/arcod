@@ -1390,6 +1390,26 @@ service TaskBoard : http {
 }
 ```
 
+A service that names more than one `sql` store binds each entity to one alias
+explicitly — `store <Record> -> <alias>`:
+
+```arcod
+service Archive : http {
+  uses main: sql
+  uses archive: sql
+  rules {
+    store Task -> main
+    store AuditLog -> archive
+  }
+}
+```
+
+There is no "first bind wins": an entity without a `store` rule has no base,
+and `check` names it (A110) instead of letting every write land in whichever
+alias happened to be listed first. The rule is parsed, formatted and validated;
+the generated service still opens one client (B100.2), so a two-store build is
+refused by A110 until that lands.
+
 Bodies ask for a page instead of scanning and slicing themselves:
 
 ```js
@@ -2200,7 +2220,10 @@ Errors:
   module is missing, the specifier leaves `impl/`, the two modules import each
   other, or the form is not supported (`import * as`, default import,
   `export default`). The error names the file that wrote the import.
-- `A110` a service names two `sql` stores (`uses main: sql` and `uses archive: sql`): the generated service reads one `DATABASE_URL` and builds one `SqlStore`, so every alias after the first is ignored and all queries would go to the first base. The error names the aliases; split them across services until each alias gets its own client (B100).
+- `A110` a service names two `sql` stores (`uses main: sql` and `uses archive: sql`): the generated service reads one `DATABASE_URL` and builds one `SqlStore`, so every alias after the first is ignored and all queries would go to the first base. The error names the aliases; split them across services until each alias gets its own client (B100). The message quotes the `store` rules the service already declares and names a record type that has no base.
+- `A111` a `store` rule names something that is not a record type (`store Taskk -> main`): the binding has no table to point at, so it is a typo, not a default. The hint spells the rule out with a declared record.
+- `A112` a `store` rule names an alias that is not a `sql` store of this service (`store Log -> cold` where the service declares `main` and `archive`): the entity would be bound to a base the service does not open. The message lists the aliases that exist.
+- `A113` two `store` rules put one entity in two bases (`store Doc -> main` and `store Doc -> archive`): one record type becomes one table in one database, so a disagreement is refused instead of letting the last rule win.
 - `A089` a type or enum is declared with a builtin name (`type int = string`):
   OpenAPI listed the declaration under components while every use site resolved
   the builtin, so one module stated two contracts at once and the runtime, the

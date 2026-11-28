@@ -607,6 +607,16 @@ class Parser {
         svc.rules.push({ kind: 'index', path, loc: locOf(this.prev()) });
         continue;
       }
+      // B100: `store Task -> archive` names the sql alias that holds one
+      // entity. The arrow is the bind arrow: the entity is bound to a store,
+      // not defaulted to whichever alias happens to be listed first.
+      if (this.accept('store')) {
+        const entity = this.expectIdent('record type').value;
+        this.expect('->');
+        const alias = this.expectIdent('sql alias').value;
+        svc.rules.push({ kind: 'store', entity, alias, loc: locOf(this.prev()) });
+        continue;
+      }
       this.error('unknown rule ' + JSON.stringify(this.peek().value));
     }
     this.expect('}');

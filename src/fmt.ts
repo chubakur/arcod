@@ -670,6 +670,7 @@ class Printer {
         case 'ordering': this.raw(2, 'ordering { ' + r.pairs.map(([a, b]) => a + ' before ' + b).join('; ') + ' }'); break;
         case 'unique': this.raw(2, 'unique ' + r.path); break;
         case 'index': this.raw(2, 'index ' + r.path); break;
+        case 'store': this.raw(2, 'store ' + r.entity + ' -> ' + r.alias); break;
       }
     }
     if (close) this.bodyTail(close.offset, 2);

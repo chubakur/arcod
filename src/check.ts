@@ -936,10 +936,59 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       const base = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
       return base === 'sql';
     });
+    // B100.1: a service names its stores per entity — `store Task -> archive`.
+    // The rule is validated before A110 so a typo (an unknown record, an alias
+    // that is not a sql store here) is reported as itself, not swallowed by
+    // the two-store refusal. A113 keeps one entity in one base: two rules that
+    // disagree are a silent split of one table in two.
+    const sqlAliases = sqlUses.map((use) => use.alias);
+    const boundEntities = new Map<string, string>();
+    for (const rule of svc.rules) {
+      if (rule.kind !== 'store') continue;
+      const decl = mod.types.find((type) => type.name === rule.entity);
+      const record = decl && decl.type.kind === 'record' ? decl : null;
+      if (!record) {
+        diags.push(diag('A111', 'error', mod.file, rule.loc, `services.${svc.name}.rules.store`,
+          `store ${rule.entity} -> ${rule.alias} does not name a record type`,
+          'declare type Task = { … } and write store Task -> ' + (sqlAliases[0] ?? 'store')));
+        continue;
+      }
+      if (!sqlAliases.includes(rule.alias)) {
+        diags.push(diag('A112', 'error', mod.file, rule.loc, `services.${svc.name}.rules.store`,
+          `store ${rule.entity} -> ${rule.alias}: ${rule.alias} is not a sql store of service ${svc.name}`
+            + (sqlAliases.length > 0 ? ' (' + sqlAliases.join(', ') + ')' : ''),
+          sqlAliases.length > 0
+            ? 'name one of the sql aliases this service declares'
+            : 'add uses ' + rule.alias + ': sql, or drop the store rule'));
+        continue;
+      }
+      const previous = boundEntities.get(rule.entity);
+      if (previous !== undefined && previous !== rule.alias) {
+        diags.push(diag('A113', 'error', mod.file, rule.loc, `services.${svc.name}.rules.store`,
+          `store ${rule.entity} is bound to ${previous} and to ${rule.alias}: one entity lives in one base`,
+          'keep one store rule per entity'));
+        continue;
+      }
+      boundEntities.set(rule.entity, rule.alias);
+    }
     if (sqlUses.length > 1) {
+      // With the per-entity bindings in place, a two-store service is still
+      // refused until the generated service opens one client per alias; the
+      // message names what is already bound and what is still missing, so the
+      // next shift knows whether the spec or the emitter is behind.
+      const unbound = mod.types
+        .filter((decl) => decl.type.kind === 'record' && !boundEntities.has(decl.name))
+        .map((decl) => decl.name);
+      const boundText = boundEntities.size > 0
+        ? ' bound: ' + [...boundEntities].map(([entity, alias]) => entity + ' -> ' + alias).join(', ') + ';'
+        : '';
+      const missingText = unbound.length > 0
+        ? ' unbound entity ' + (unbound.length === 1 ? unbound[0] : unbound.join(', ')) + ' has no base'
+        : '';
       diags.push(diag('A110', 'error', mod.file, svc.loc, 'services.' + svc.name,
-        'service ' + svc.name + ' names ' + sqlUses.length + ' sql stores (' + sqlUses.map((use) => use.alias).join(', ') + '); the build reads one DATABASE_URL, so all but ' + sqlUses[0]!.alias + ' are ignored',
-        'split the stores across services, or follow B100 for one client per sql alias'));
+        'service ' + svc.name + ' names ' + sqlUses.length + ' sql stores (' + sqlAliases.join(', ') + ');'
+          + ' the build reads one DATABASE_URL, so all but ' + sqlUses[0]!.alias + ' are ignored.' + boundText + missingText,
+        'split the stores across services, or follow B100: one client per sql alias plus a store rule per entity'));
     }
 
     // A054 — unique names a field of a record type; A055 — a violation has a
