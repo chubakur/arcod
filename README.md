@@ -2548,6 +2548,10 @@ Running the tests:
 npm test
 ```
 
+On a small machine the whole suite in one run can starve: `npm run test:batches`
+runs it in five groups and decides from each group's `ℹ fail` line, naming the
+red tests. `npm test` stays the CI shape (one run, default concurrency).
+
 `npm run coverage` runs the same suite under `--experimental-test-coverage` and
 prints line, branch and function percentages for `src/` — the TypeScript sources,
 with the uncovered line ranges — so a gap is visible without a second tool.
