@@ -80,8 +80,12 @@ export function sandboxViolation(code: string): string | null {
   // B97: a relative module inside impl/ is allowed -- it is bundled into the
   // service next to the bodies. A package specifier is not: nothing outside
   // impl/ is readable from a body.
-  if (/^\s*import\s*['"](?!\.)/m.test(code)) return 'body must not import a package (only ./ inside impl/)';
-  if (/^\s*import\s+(?!\{)(?!['"])/m.test(code)) return 'body must not import a package (only ./ inside impl/)';
+  if (/^\s*import\b/m.test(code)) {
+    const specs = [...code.matchAll(/^\s*import\b[^'"]*['"]([^'"]+)['"]/gm)].map((match) => match[1]);
+    if (specs.length === 0 || specs.some((spec) => !spec.startsWith('.'))) {
+      return 'body must not import a package (only ./ inside impl/)';
+    }
+  }
   if (/\brequire\s*\(/.test(code)) return 'body must not use require';
   if (/\bimport\s*\(/.test(code)) return 'body must not use dynamic import';
   // `io.fetch` is the declared way to read an entity; only the global `fetch`
@@ -142,7 +146,7 @@ function normalizeRel(path: string): string | null {
 // read, so a body cannot reach the model, the CLI or the host filesystem.
 function resolveImport(fromFile: string, spec: string): { path?: string; problem?: string } {
   if (!spec.startsWith('./') && !spec.startsWith('../')) {
-    return { problem: 'imports only relative modules inside impl/ (got ' + JSON.stringify(spec) + ')' };
+    return { problem: 'body must not import a package (only ./ inside impl/)' };
   }
   const base = fromFile.slice(0, fromFile.lastIndexOf('/'));
   const joined = normalizeRel(base + '/' + spec);
@@ -204,6 +208,7 @@ export function implImportBundle(
   const modules: string[] = [];
   const chunks: string[] = [];
   const done = new Map<string, string>();
+  const exportedBy = new Map<string, string[]>();
   const stack: string[] = [];
 
   function load(relPath: string, from: string): string | null {
@@ -223,8 +228,9 @@ export function implImportBundle(
       problems.push({ file: relPath, message: exported.problem });
       return null;
     }
+    exportedBy.set(relPath, exported.names);
     stack.push(relPath);
-    const rewritten = rewriteImports(source, relPath, exported.names, false);
+    const rewritten = rewriteImports(source, relPath, false);
     stack.pop();
     const chunk = '__arcodImplModule' + chunks.length;
     const inner = rewritten.replace(/^[ \t]*export[ \t]+(?=(?:async[ \t]+)?(?:function|class|const|let|var)[ \t])/gm, '');
@@ -237,7 +243,7 @@ export function implImportBundle(
     return chunk;
   }
 
-  function rewriteImports(source: string, file: string, exported: string[], body: boolean): string {
+  function rewriteImports(source: string, file: string, body: boolean): string {
     let out = source;
     // Two bodies that import the same name are concatenated into one module, so
     // a body's bindings land inside its own function -- the only scope the
@@ -263,13 +269,16 @@ export function implImportBundle(
     for (const item of named) {
       const resolved = resolveImport(file, item.spec);
       if (resolved.problem) { problems.push({ file, message: resolved.problem }); continue; }
+      const chunk = load(resolved.path!, file);
+      if (!chunk) continue;
+      // The target's own export list is what decides a name -- not the
+      // importer's, which is what the traversal was holding until B97.1.
+      const exports = exportedBy.get(resolved.path!) ?? [];
       for (const name of item.names) {
-        if (exported.length > 0 && !exported.includes(name.name)) {
+        if (exports.length > 0 && !exports.includes(name.name)) {
           problems.push({ file, message: resolved.path + ' does not export ' + name.name });
         }
       }
-      const chunk = load(resolved.path!, file);
-      if (!chunk) continue;
       const pattern = item.names.map((name) => (name.name === name.local ? name.name : name.name + ': ' + name.local)).join(', ');
       const line = 'const { ' + pattern + ' } = ' + chunk + ';';
       if (body) {
@@ -298,7 +307,7 @@ export function implImportBundle(
       bodies[op] = source;
       continue;
     }
-    bodies[op] = rewriteImports(source, 'impl/' + op + '.mjs', [], true);
+    bodies[op] = rewriteImports(source, 'impl/' + op + '.mjs', true);
   }
   let bundledLib = lib;
   if (chunks.length > 0) {

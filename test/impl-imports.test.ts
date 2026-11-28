@@ -1,0 +1,140 @@
+// B97: a body may import a relative module inside impl/ (owner decision
+// 2026-11-24, issue #39). The generated service is one module, so the imported
+// file is inlined as an IIFE chunk that returns its exports; each body binds
+// what it needs inside its own function. This file pins the positive case and
+// the three mistakes the owner named: leaving impl/, a missing file, a cycle --
+// plus a package import, which the sandbox still refuses.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { buildExample } from '../src/build.ts';
+import { parse } from '../src/parser.ts';
+
+const run = promisify(execFile);
+
+const SPEC = `module importdemo @0.1.0 {
+  meta {
+    owner: "@test"
+    status: "draft"
+    since: "2026-11-28"
+  }
+}
+
+service Words : http {
+  contract {
+    public op one(text: string) -> string {
+      route: "POST /v1/one"
+      post: result != null
+    }
+
+    public op two(text: string) -> string {
+      route: "POST /v1/two"
+      post: result != null
+    }
+  }
+}
+`;
+
+const TOKENIZE = 'export function tokenize(text) { return String(text).split(/\\s+/).filter(Boolean); }\n';
+const ONE = "import { tokenize } from './lib/tokenize.mjs';\n\nexport async function one(input) {\n  return { result: tokenize(input.text).join('|') };\n}\n";
+const TWO = "import { tokenize as words } from './lib/tokenize.mjs';\n\nexport async function two(input) {\n  return { result: words(input.text).length };\n}\n";
+
+async function project(files: Record<string, string>): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-imports-'));
+  await writeFile(join(dir, 'main.arc'), SPEC);
+  for (const [name, body] of Object.entries(files)) {
+    const path = join(dir, 'impl', name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, body);
+  }
+  return dir;
+}
+
+test('two bodies import one module inside impl/ and both call it', async () => {
+  const dir = await project({ 'lib/tokenize.mjs': TOKENIZE, 'one.mjs': ONE, 'two.mjs': TWO });
+  try {
+    const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+    const js = await readFile(join(built.dir, 'service', 'index.mjs'), 'utf8');
+    // One chunk for the module, whatever number of bodies import it.
+    assert.equal((js.match(/const __arcodImplModule/g) ?? []).length, 1, 'the module is inlined once');
+    assert.equal((js.match(/function tokenize\(/g) ?? []).length, 1, 'and its function once');
+    // Each body binds the import inside its own function, so the names of two
+    // bodies can never collide.
+    assert.match(js, /async function implOne\(input\) \{\nconst \{ tokenize \} = __arcodImplModule0;/);
+    assert.match(js, /async function implTwo\(input\) \{\nconst \{ tokenize: words \} = __arcodImplModule0;/);
+    await run(process.execPath, ['--check', join(built.dir, 'service', 'index.mjs')]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an import that leaves impl/ is refused with the importing file named', async () => {
+  const dir = await project({
+    'one.mjs': "import { tokenize } from '../outside.mjs';\nexport async function one(input) { return { result: tokenize(input.text) }; }\n",
+  });
+  try {
+    await assert.rejects(
+      () => buildExample(parse(SPEC, 'main.arc'), dir),
+      (error: any) => {
+        assert.match(String(error.message), /impl\/one\.mjs/);
+        assert.match(String(error.message), /leaves impl\//);
+        return true;
+      },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an imported file that does not exist is refused with both paths named', async () => {
+  const dir = await project({ 'one.mjs': "import { tokenize } from './lib/missing.mjs';\nexport async function one(input) { return { result: 'x' }; }\n" });
+  try {
+    await assert.rejects(
+      () => buildExample(parse(SPEC, 'main.arc'), dir),
+      (error: any) => {
+        assert.match(String(error.message), /impl\/one\.mjs/);
+        assert.match(String(error.message), /impl\/lib\/missing\.mjs/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a cycle between two modules is refused and both are named', async () => {
+  const dir = await project({
+    'lib/a.mjs': "import { b } from './b.mjs';\nexport function a(n) { return b(n); }\n",
+    'lib/b.mjs': "import { a } from './a.mjs';\nexport function b(n) { return a(n); }\n",
+    'one.mjs': "import { a } from './lib/a.mjs';\nexport async function one(input) { return { result: a(1) }; }\n",
+  });
+  try {
+    await assert.rejects(
+      () => buildExample(parse(SPEC, 'main.arc'), dir),
+      (error: any) => {
+        assert.match(String(error.message), /import cycle/);
+        assert.match(String(error.message), /impl\/lib\/a\.mjs/);
+        assert.match(String(error.message), /impl\/lib\/b\.mjs/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a package import is still refused by the sandbox', async () => {
+  const dir = await project({ 'one.mjs': "import { readFile } from 'node:fs/promises';\nexport async function one(input) { return { result: 'x' }; }\n" });
+  try {
+    await assert.rejects(
+      () => buildExample(parse(SPEC, 'main.arc'), dir),
+      /impl\/one\.mjs: body must not import a package \(only \.\/ inside impl\/\)/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

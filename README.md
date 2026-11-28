@@ -283,9 +283,13 @@ the declared ones, while a module whose environments all lack `deploy` says
 that, because the fix is different.
 
 Operation bodies are part of the model, not a hidden blob. Every `impl/*.mjs`
-body is checked against the sandbox — no imports, raw network, fs, exec,
+body is checked against the sandbox — no packages, raw network, fs, exec,
 process or eval, only the `io` adapter — and `arcod build` fails naming the
-operation and the reason. Each body is hashed into
+operation and the reason. A body may import a relative module inside `impl/`
+(`import { tokenize } from './lib/tokenize.mjs'`): the module is inlined once as
+a scoped chunk, several bodies import it without duplicating it, and an import
+that leaves `impl/`, names a missing file, forms a cycle or names a package
+fails with the file that wrote it. Each body is hashed into
 `.arcod/build/impl-manifest.json`, and generated bodies carry a
 `// @arcod generated:` header with the prompt hash and model, so provenance is
 never lost. All bodies land in one module, so a top-level name declared by two
@@ -1719,6 +1723,10 @@ service, builds the `io` adapter (records `{b, h}`, compare-and-delete through
 
 Bodies share one module, so a helper belongs in `impl/lib.mjs`: it is bundled
 once, before the bodies, and every body calls its functions as top-level names.
+Shared code with its own exports can also live in a module file,
+`impl/lib/tokenize.mjs`, and be imported by name from any body: each file keeps
+its own scope, the module is emitted once, and a module may import another one
+as long as nothing forms a cycle.
 The file is not the body of an operation called `lib`, and a body that declares
 the same name is refused as `A093` with both file names (issue #39). The lib is
 held to the same sandbox and appears in the provenance manifest.
