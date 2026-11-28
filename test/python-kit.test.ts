@@ -15,6 +15,7 @@ import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
 import { runExamples } from '../src/test.ts';
 import { parse } from '../src/parser.ts';
+import { main } from '../src/cli.ts';
 
 const SPEC = [
   'module pykit @0.1.0 {}',
@@ -89,6 +90,26 @@ async function project(): Promise<string> {
   await writeFile(join(dir, 'impl', 'ping.py'), PING, 'utf8');
   await writeFile(join(dir, 'impl', 'echo.py'), ECHO, 'utf8');
   return dir;
+}
+
+// The CLI text is what a person reads; --json is what a pipeline reads. The
+// helper keeps both off the test runner's stdout.
+async function runCli(argv: string[]): Promise<{ out: string; code: number }> {
+  const out: string[] = [];
+  const realLog = console.log;
+  const realError = console.error;
+  const before = process.exitCode;
+  process.exitCode = 0;
+  console.log = (...args: unknown[]) => out.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+  console.error = () => {};
+  try {
+    await main(argv);
+    return { out: out.join('\n'), code: Number(process.exitCode ?? 0) };
+  } finally {
+    console.log = realLog;
+    console.error = realError;
+    process.exitCode = before;
+  }
 }
 
 test('language: python builds a stdlib service that answers the contract', async () => {
@@ -296,6 +317,38 @@ const STORE_BODIES: Record<string, string> = {
     '',
   ].join('\n'),
 };
+
+// B108: `arcod test --url` holds a running Python service to the examples in
+// its spec, the same way it already did for a Go binary; the language only
+// changes who runs the process.
+test('arcod test --url holds a running python service to its examples', async () => {
+  const dir = await project();
+  const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+  const port = await freePort();
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const base = 'http://127.0.0.1:' + port;
+    await waitFor('the service to listen', async () => {
+      try {
+        return (await fetch(base + '/healthz')).ok;
+      } catch {
+        return false;
+      }
+    });
+    const result = await runCli(['test', dir, '--url', base, '--json']);
+    assert.equal(result.code, 0);
+    const report = JSON.parse(result.out.slice(result.out.indexOf('{')));
+    assert.equal(report.target, 'url');
+    assert.equal(report.examples.length, 1);
+    assert.ok(report.examples[0].ok, String(report.examples[0].error ?? ''));
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+});
 
 test('language: python + uses store: kv gives bodies an arcodio facade over redis', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-python-kv-'));
