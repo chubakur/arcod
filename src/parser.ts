@@ -426,12 +426,21 @@ class Parser {
       if (key === 'effects') {
         this.expect(':');
         const effects: string[] = [];
-        while (true) {
-          const alias = this.expectIdent('effect alias').value;
-          this.expect('.');
-          const effect = this.expectIdent('effect name').value;
-          effects.push(alias + '.' + effect);
-          if (!this.accept(',')) break;
+        // `effects: none` mirrors `errors: none`: an operation that reaches no
+        // capability says so explicitly instead of omitting the clause. It is
+        // an empty allow-list, not a missing one, so A044 still refuses every
+        // io.* call. Before this the parser read `none` as an alias and died on
+        // the next token with "expected '.', got ...".
+        if (this.is('none')) {
+          this.next();
+        } else {
+          while (true) {
+            const alias = this.expectIdent('effect alias').value;
+            this.expect('.');
+            const effect = this.expectIdent('effect name').value;
+            effects.push(alias + '.' + effect);
+            if (!this.accept(',')) break;
+          }
         }
         clauses.push({ kind: 'effects', names: effects, loc: locOf(this.prev()) });
         continue;

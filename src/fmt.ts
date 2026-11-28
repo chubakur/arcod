@@ -709,7 +709,7 @@ class Printer {
   private clause(c: Clause, indent: number): void {
     switch (c.kind) {
       case 'route': this.raw(indent, 'route: ' + quoteStr(c.value)); break;
-      case 'effects': this.raw(indent, 'effects: ' + c.names.join(', ')); break;
+      case 'effects': this.raw(indent, c.names.length > 0 ? 'effects: ' + c.names.join(', ') : 'effects: none'); break;
       case 'errors': this.raw(indent, 'errors: ' + (c.names.length ? c.names.join(', ') : 'none')); break;
       case 'roles': this.raw(indent, 'roles: ' + c.names.join(', ')); break;
       case 'owner': this.raw(indent, 'owner: ' + c.param); break;
