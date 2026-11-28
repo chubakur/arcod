@@ -9,6 +9,12 @@ const SMTP_HOST = process.env.SMTP_HOST || '';
 const SMTP_PORT = Number(process.env.SMTP_PORT || 25);
 const SMTP_SECURE = process.env.SMTP_SECURE === '1';
 const SMTP_STARTTLS = process.env.SMTP_STARTTLS !== '0';
+// A dev relay may carry a self-signed certificate. Off by default: a letter
+// must not travel to a host that failed to prove who it is.
+const SMTP_TLS_INSECURE = process.env.SMTP_TLS_INSECURE === '1';
+// RFC 6066 forbids a ServerName that is an IP literal; the dev binding is an
+// address, so the name is only offered when it is actually a name.
+const SMTP_SERVER_NAME = /^[0-9.]+$|:/.test(SMTP_HOST) ? undefined : SMTP_HOST;
 const SMTP_USER = process.env.SMTP_USER || '';
 const SMTP_PASSWORD = process.env.SMTP_PASSWORD || '';
 const SMTP_FROM = process.env.SMTP_FROM || '';
@@ -151,7 +157,7 @@ function mailSession() {
     plain.removeAllListeners('error');
     plain.removeAllListeners('timeout');
     plain.removeAllListeners('close');
-    const secured = tlsModule.connect({ socket: plain, servername: SMTP_HOST });
+    const secured = tlsModule.connect({ socket: plain, servername: SMTP_SERVER_NAME, rejectUnauthorized: !SMTP_TLS_INSECURE });
     socket = secured;
     attach(secured);
     await new Promise((resolve, reject) => {
@@ -186,7 +192,7 @@ function mailSession() {
       await new Promise((resolve, reject) => {
         const options = { host: SMTP_HOST, port: SMTP_PORT };
         socket = SMTP_SECURE
-          ? tlsModule.connect(Object.assign({ servername: SMTP_HOST }, options))
+          ? tlsModule.connect(Object.assign({ servername: SMTP_SERVER_NAME, rejectUnauthorized: !SMTP_TLS_INSECURE }, options))
           : netModule.connect(options);
         attach(socket);
         socket.once('error', (error) => reject(mailError('Unavailable', 'mail: ' + (error && error.message ? error.message : String(error)))));
