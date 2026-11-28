@@ -125,3 +125,19 @@ test('B100.2b: an unbound table is refused, never sent to the first base', () =>
   assert.throws(() => store.entityInsert('tag', [], {}, []), /no sql store for table tag/);
   assert.deepEqual(calls, [], 'nothing reached a base');
 });
+
+// B100.2c: the probe names every base. A single-store service keeps the old
+// body (kv: up / sql: up); a two-store service reports `stores` and answers
+// 503 when any of them is down, so one healthy base cannot stand in for two.
+test('B100.2c: /healthz names each sql store, 503 when one is down', () => {
+  const code = emitService(parse(TWO, 'main.arc'));
+  const i = code.indexOf("if (url.pathname === '/healthz'");
+  const block = code.slice(i, i + 1200);
+  assert.match(block, /for \(const \[alias, client\] of Object\.entries\(sqlStores\)\)/);
+  assert.match(block, /const health = \{ status: ok \? 'ok' : 'degraded', service: CONFIG\.service, stores \};/);
+  assert.match(block, /send\(res, ok \? 200 : 503, JSON\.stringify\(health\)\);/);
+  // The single-store body is unchanged: healthz-store.test.ts pins it live.
+  const one = emitService(parse(ONE, 'main.arc'));
+  const j = one.indexOf("if (url.pathname === '/healthz'");
+  assert.match(one.slice(j, j + 900), /health\[CONFIG\.store\] = 'up';/);
+});

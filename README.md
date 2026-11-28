@@ -1409,9 +1409,10 @@ and `check` names it (A110) instead of letting every write land in whichever
 alias happened to be listed first. The rule is parsed, formatted and validated;
 the generated service opens one client and one pool per alias and its store is
 a proxy that sends each entity call to the base the record is bound to (an
-unbound table throws instead of writing to base one). `check` still refuses a
-two-store spec (A110) until the migration plan and `/healthz` name each base
-(B100.2c-2d), so a two-store build cannot ship a schema in the wrong database.
+unbound table throws instead of writing to base one). `/healthz` names every base and answers 503 when any is down, but the
+migration plan is still one per service, so `check` refuses a two-store spec
+(A110) until each base gets its own plan (B100.2c-2d): a plan applied to both
+would create the schema in the wrong database.
 
 Bodies ask for a page instead of scanning and slicing themselves:
 

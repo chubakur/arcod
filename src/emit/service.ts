@@ -1960,24 +1960,7 @@ async function handleRequest(req, res, start) {
     // too, so a client that posted to the wrong URL saw a healthy 200 instead
     // of a 404. Only GET and HEAD are the probe's.
     if (url.pathname === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
-      try {
-        await store.ping();
-        await olapProbe();
-        // The probe names the store it actually pinged: a sql service used to
-        // answer kv: up, which reads as a healthy cache while the database
-        // is the thing under test. kv keeps its key, a sql service says sql.
-        const health = { status: 'ok', service: CONFIG.service };
-        health[CONFIG.store] = 'up';
-        if (OLAP_ENABLED) health.olap = 'up';
-        send(res, 200, JSON.stringify(health));
-        finish('/healthz', '', 200, start, req);
-      } catch {
-        const health = { status: 'degraded' };
-        health[CONFIG.store] = 'down';
-        if (OLAP_ENABLED) health.olap = 'down';
-        send(res, 503, JSON.stringify(health));
-        finish('/healthz', '', 503, start, req);
-      }
+__HEALTH_CHECK__
       return;
     }
 
@@ -2061,6 +2044,45 @@ function ipv4FirstPreamble(mod: ModuleNode): string {
   return "import dns from 'node:dns';\ndns.setDefaultResultOrder('ipv4first');\n";
 }
 
+// __HEALTH_CHECK__: the probe body. A single store keeps the shape it always
+// had; a two-store sql service names every base in stores and answers 503
+// when any of them is down, so a probe never reports one base for two (B100.2c).
+const DEFAULT_HEALTH_CHECK = [
+  '      try {',
+  '        await store.ping();',
+  '        await olapProbe();',
+  '        // The probe names the store it actually pinged: a sql service used to',
+  '        // answer kv: up, which reads as a healthy cache while the database',
+  '        // is the thing under test. kv keeps its key, a sql service says sql.',
+  "        const health = { status: 'ok', service: CONFIG.service };",
+  "        health[CONFIG.store] = 'up';",
+  "        if (OLAP_ENABLED) health.olap = 'up';",
+  '        send(res, 200, JSON.stringify(health));',
+  "        finish('/healthz', '', 200, start, req);",
+  '      } catch {',
+  "        const health = { status: 'degraded' };",
+  "        health[CONFIG.store] = 'down';",
+  "        if (OLAP_ENABLED) health.olap = 'down';",
+  '        send(res, 503, JSON.stringify(health));',
+  "        finish('/healthz', '', 503, start, req);",
+  '      }',
+].join('\n');
+
+const MULTI_HEALTH_CHECK = [
+  '      const stores = {};',
+  '      let ok = true;',
+  '      let olapOk = true;',
+  '      for (const [alias, client] of Object.entries(sqlStores)) {',
+  '        try { await client.ping(); stores[alias] = \'up\'; }',
+  '        catch { stores[alias] = \'down\'; ok = false; }',
+  '      }',
+  '      try { await olapProbe(); } catch { olapOk = false; ok = false; }',
+  "      const health = { status: ok ? 'ok' : 'degraded', service: CONFIG.service, stores };",
+  "      if (OLAP_ENABLED) health.olap = olapOk ? 'up' : 'down';",
+  '      send(res, ok ? 200 : 503, JSON.stringify(health));',
+  "      finish('/healthz', '', ok ? 200 : 503, start, req);",
+].join('\n');
+
 // The model names a capability; the generated adapter is whatever the
 // environment can provision. kv gets a Redis client, sql a MySQL client.
 // kvAlias means a kv alias is bound to redis next to the sql store (B117): the
@@ -2139,6 +2161,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
       : sqlLine(name, sqlAliasesFirst));
     return streamSource(kvAlias ? SERVICE_TEMPLATE : dropRedis(SERVICE_TEMPLATE), svc)
       .replace('__SQL_STORE__', () => (dialect === 'postgres' ? postgresSources() : SQL_STORE_SOURCE))
+      .replace('__HEALTH_CHECK__', () => (multiSql ? MULTI_HEALTH_CHECK : DEFAULT_HEALTH_CHECK))
       .replace('__STORE_SELECT__', () => [
         // A build speaks one dialect: a mismatched DATABASE_URL is a config
         // error with a name, not a protocol error later.
@@ -2175,6 +2198,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
   }
   return streamSource(SERVICE_TEMPLATE, svc)
     .replace('__SQL_STORE__', () => '')
+    .replace('__HEALTH_CHECK__', () => DEFAULT_HEALTH_CHECK)
     .replace('__STORE_SELECT__', () => [
       "const store = spannedStore(process.env.KV_DRIVER === 'memory'",
       '  ? new MemoryStore()',
