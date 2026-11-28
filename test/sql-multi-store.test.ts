@@ -167,3 +167,93 @@ test('B100.2c: a single sql alias keeps the one unnamed plan', () => {
   assert.equal(plans[0]!.alias, null);
   assert.match(plans[0]!.plan.migrations.map((m) => m.up).join('\n'), /CREATE TABLE IF NOT EXISTS `doc`/);
 });
+
+// Live proof of 2b+2c over the memory driver: each alias is its own base, so a
+// row written through main's route is not visible through archive's, /healthz
+// names both, and two MemoryStore instances are what makes that observable.
+import { startService } from './harness.ts';
+
+const LIVE = `module multi @0.1.0 {}
+
+use capability arcod.std.sql @1
+use capability arcod.std.ids @1
+
+type Doc = { id: string, body: string }
+type Note = { id: string, text: string }
+
+service Archive : http {
+  uses main: sql
+  uses archive: sql
+  uses uuid: ids
+
+  rules {
+    store Doc -> main
+    store Note -> archive
+  }
+
+  effects {
+    allow main.insert, main.find, archive.insert, archive.find, uuid.new
+  }
+
+  contract {
+    public op createDoc(body: string) -> Doc {
+      route: "POST /v1/docs"
+      effects: main.insert
+    }
+    public op listDocs() -> { items: list<Doc> } {
+      route: "GET /v1/docs"
+      effects: main.find
+    }
+    public op createNote(text: string) -> Note {
+      route: "POST /v1/notes"
+      effects: archive.insert
+    }
+    public op listNotes() -> { items: list<Note> } {
+      route: "GET /v1/notes"
+      effects: archive.find
+    }
+  }
+}
+
+environment dev {
+  bind main -> mysql
+  bind archive -> mysql
+}
+`;
+
+const BODIES: Record<string, string> = {
+  createDoc: "export async function createDoc(input, io) { const doc = { id: io.new(), body: String(input.body || '') }; const stored = await io.insert('Doc', doc); return { result: stored }; }",
+  listDocs: "export async function listDocs(input, io) { const page = await io.find('Doc', { where: {}, order: 'id asc', limit: 20 }); return { result: page }; }",
+  createNote: "export async function createNote(input, io) { const note = { id: io.new(), text: String(input.text || '') }; const stored = await io.insert('Note', note); return { result: stored }; }",
+  listNotes: "export async function listNotes(input, io) { const page = await io.find('Note', { where: {}, order: 'id asc', limit: 20 }); return { result: page }; }",
+};
+
+test('B100.2b/2c live: two sql bases, writes do not cross, healthz names both', async () => {
+  const svc = await startService(LIVE, { impl: BODIES });
+  try {
+    const health = await fetch(svc.base + '/healthz');
+    assert.equal(health.status, 200);
+    assert.deepEqual(await health.json(), {
+      status: 'ok',
+      service: 'Archive',
+      stores: { main: 'up', archive: 'up' },
+    });
+
+    const created = await fetch(svc.base + '/v1/docs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body: 'hello' }),
+    });
+    assert.equal(created.status, 201);
+    const doc = await created.json();
+    assert.equal(doc.body, 'hello');
+
+    // The row lives in main: the archive-side list must not see it.
+    const notes = await (await fetch(svc.base + '/v1/notes')).json();
+    assert.deepEqual(notes.items, []);
+    const docs = await (await fetch(svc.base + '/v1/docs')).json();
+    assert.deepEqual(docs.items.map((item: { body: string }) => item.body), ['hello']);
+  } finally {
+    await svc.stop();
+  }
+});
