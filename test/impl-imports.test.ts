@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import { buildExample, implBodiesFor, implLibFor, implModulesFor } from '../src/build.ts';
+import { buildExample, implBodiesFor, implIgnoredDirs, implLibFor, implModulesFor } from '../src/build.ts';
 import { check } from '../src/check.ts';
 import { parse } from '../src/parser.ts';
 
@@ -163,5 +163,22 @@ test('check resolves the import graph: a good import is quiet, a broken one is A
   } finally {
     await rm(good, { recursive: true, force: true });
     await rm(bad, { recursive: true, force: true });
+  }
+});
+
+// A module folder is not a folder of dead bodies: impl/lib/x.mjs is bundled by
+// its importers, so W051 ("the build never reads") would be false.
+test('a folder an import reads is not reported as ignored (no W051)', async () => {
+  const dir = await project({ 'lib/tokenize.mjs': TOKENIZE, 'one.mjs': ONE });
+  try {
+    const diags = check(parse(SPEC, 'main.arc'), {
+      impl: await implBodiesFor(dir),
+      implLib: await implLibFor(dir),
+      implModules: await implModulesFor(dir),
+      implIgnoredDirs: await implIgnoredDirs(dir),
+    });
+    assert.deepEqual(diags.filter((item) => item.code === 'W051'), []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

@@ -1841,11 +1841,11 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkEndpointCalls(mod, diags, options.impl, env);
   checkOlapRawSql(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
-  checkImplImports(mod, diags, options.impl, options.implLib, options.implModules);
+  const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
   checkImplSignatures(mod, diags, options.impl);
   checkOrphanImplBodies(mod, diags, options.impl);
   checkIgnoredImplBodies(mod, diags, options.implIgnored);
-  checkIgnoredImplDirs(mod, diags, options.implIgnoredDirs);
+  checkIgnoredImplDirs(mod, diags, options.implIgnoredDirs, importedDirs);
   checkMissingImplBodies(mod, diags, options.impl, options.implScanned);
   checkServiceLanguage(mod, diags);
   checkImplLanguage(mod, diags, options.impl);
@@ -2010,8 +2010,8 @@ export function checkImplImports(
   impl: Record<string, string> | undefined,
   lib: string | undefined,
   modules: Record<string, string> | undefined,
-): void {
-  if (!impl || !modules) return;
+): string[] {
+  if (!impl || !modules) return [];
   const bundle = implImportBundle(impl, lib, (rel) => (Object.hasOwn(modules, rel) ? modules[rel] : null));
   for (const problem of bundle.problems) {
     diags.push(
@@ -2020,6 +2020,14 @@ export function checkImplImports(
         'imports resolve inside impl/ and only .mjs files: fix the specifier or the imported module'),
     );
   }
+  // Directories the bundle actually read: impl/lib/tokenize.mjs makes impl/lib/
+  // a module folder, not a folder of bodies nobody reads (W051).
+  const used = new Set<string>();
+  for (const path of bundle.modules) {
+    const parts = path.split('/');
+    if (parts.length > 2) used.add(parts[1]);
+  }
+  return [...used];
 }
 
 // readImpl lists impl/ but bundles only *.mjs, so a body saved as impl/totals.js
@@ -2064,9 +2072,12 @@ export function checkDuplicateImplBodies(mod: ModuleNode, diags: Diagnostic[], d
 // cover it either: with no top-level body the map is empty and every operation
 // stays quiet. The directory is the evidence, so it is named with the number of
 // bodies inside it.
-export function checkIgnoredImplDirs(mod: ModuleNode, diags: Diagnostic[], dirs: Array<{ name: string; bodies: number }> | undefined): void {
+export function checkIgnoredImplDirs(mod: ModuleNode, diags: Diagnostic[], dirs: Array<{ name: string; bodies: number }> | undefined, imported: Set<string> = new Set()): void {
   if (!dirs) return;
   for (const dir of dirs) {
+    // A body may import a module from this folder (B97): then its files are
+    // bundled, and saying they are never read would be false.
+    if (imported.has(dir.name)) continue;
     diags.push(
       diag('W051', 'warning', 'impl/' + dir.name + '/', { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.' + dir.name,
         'impl/' + dir.name + '/ holds ' + dir.bodies + (dir.bodies === 1 ? ' .mjs body' : ' .mjs bodies') + ' the build never reads',
