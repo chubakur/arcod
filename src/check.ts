@@ -927,6 +927,21 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       seen.add(use.alias);
     }
 
+    // A110 — a service names two sql stores. The generated service reads one
+    // DATABASE_URL and builds one SqlStore (B100), so every alias after the
+    // first is silently ignored: all queries would run against the first base.
+    // Refuse instead of pretending the second bind exists; B100 replaces this
+    // with one client and one migration plan per alias.
+    const sqlUses = svc.uses.filter((use) => {
+      const base = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
+      return base === 'sql';
+    });
+    if (sqlUses.length > 1) {
+      diags.push(diag('A110', 'error', mod.file, svc.loc, 'services.' + svc.name,
+        'service ' + svc.name + ' names ' + sqlUses.length + ' sql stores (' + sqlUses.map((use) => use.alias).join(', ') + '); the build reads one DATABASE_URL, so all but ' + sqlUses[0]!.alias + ' are ignored',
+        'split the stores across services, or follow B100 for one client per sql alias'));
+    }
+
     // A054 — unique names a field of a record type; A055 — a violation has a
     // declared error to return; A056 — uniqueness needs a store to hold the
     // claim, otherwise the rule would be decoration.

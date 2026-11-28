@@ -2200,6 +2200,7 @@ Errors:
   module is missing, the specifier leaves `impl/`, the two modules import each
   other, or the form is not supported (`import * as`, default import,
   `export default`). The error names the file that wrote the import.
+- `A110` a service names two `sql` stores (`uses main: sql` and `uses archive: sql`): the generated service reads one `DATABASE_URL` and builds one `SqlStore`, so every alias after the first is ignored and all queries would go to the first base. The error names the aliases; split them across services until each alias gets its own client (B100).
 - `A089` a type or enum is declared with a builtin name (`type int = string`):
   OpenAPI listed the declaration under components while every use site resolved
   the builtin, so one module stated two contracts at once and the runtime, the
