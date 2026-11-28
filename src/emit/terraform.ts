@@ -128,6 +128,15 @@ function redisBlock(bind: BindNode, name: string): string {
     '    password = var.redis_password',
     '  }',
     '',
+    // The provider requires a resources block on the cluster itself; without
+    // it `terraform validate` answers "At least 1 resources blocks are
+    // required" and the whole plan is unapplicable (caught by the CI job).
+    '  resources {',
+    '    resource_preset_id = "s2.micro"',
+    '    disk_size          = 16',
+    '    disk_type_id       = "network-ssd"',
+    '  }',
+    '',
     // The provider takes its hosts as blocks: a top-level subnet_id is not an
     // argument of the resource, and without a host block the exported
     // host[0].fqdn that feeds the endpoint Secret never resolves.
