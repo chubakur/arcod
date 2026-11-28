@@ -50,6 +50,55 @@ environment dev {
   assert.match(found[0]?.hint ?? '', /B100/);
 });
 
+// B100.2a: a base is addressed by the alias that opens it. compose writes
+// DATABASE_URL_<ALIAS> for every sql bind, and the generated service reads its
+// own alias first with the plain DATABASE_URL as the fallback.
+import { composeModel } from '../src/emit/compose.ts';
+import { emitService } from '../src/emit/service.ts';
+
+const SPAN = HEAD + `
+service Archive : http {
+  uses main: sql
+  uses archive: sql
+
+  effects {
+    allow main.find, archive.find
+  }
+` + OP + `}
+
+environment dev {
+  bind main -> mysql
+  bind archive -> postgres
+}
+`;
+
+test('B100.2a: compose names every sql base after its alias', () => {
+  const model = composeModel(parse(SPAN, 'main.arc'), 3000, false);
+  assert.match(model.appEnv.DATABASE_URL_MAIN ?? '', /^mysql:\/\//);
+  assert.match(model.appEnv.DATABASE_URL_ARCHIVE ?? '', /^postgres:\/\//);
+  // The plain name survives for a single-store build and an older env file.
+  assert.match(model.appEnv.DATABASE_URL ?? '', /^mysql:\/\//);
+});
+
+test('B100.2a: a one-store build reads DATABASE_URL_<ALIAS> before the plain name', () => {
+  const single = HEAD + `
+service Archive : http {
+  uses main: sql
+
+  effects {
+    allow main.find
+  }
+` + OP + `}
+
+environment dev {
+  bind main -> mysql
+}
+`;
+  const code = emitService(parse(single, 'main.arc'));
+  assert.match(code, /new SqlStore\(assertDialectUrl\(process\.env\.DATABASE_URL_MAIN \|\| process\.env\.DATABASE_URL/);
+  assert.match(code, /mysql:\/\/arcod:arcod@mysql:3306\/arcod/);
+});
+
 test('one sql store per service stays legal', () => {
   const source = HEAD + `
 service First : http {

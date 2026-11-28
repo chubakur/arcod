@@ -453,6 +453,10 @@ test('helm: a cloud chart reads the same endpoint Secret', async () => {
   assert.match(app, /secretKeyRef:\n                  name: arcod-shop-endpoints\n                  key: database_url/);
   assert.match(app, /kubectl -n \{\{ \.Release\.Namespace \}\} create secret generic arcod-shop-endpoints/);
   assert.deepEqual(files.some((file) => file.content.includes('pg:5432')), false, 'no docker address anywhere in the chart');
+  // B100.2a: compose names the base after its alias too. That key must read
+  // the same Secret, or the pod gets a literal docker host under a new name.
+  assert.match(app, /- name: DATABASE_URL_DB/);
+  assert.match(app, /key: database_url_db/);
 });
 
 // The secret store is an environment's bind, not a property of the docker view:

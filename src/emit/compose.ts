@@ -305,6 +305,7 @@ export function composeModel(mod: ModuleNode, port: number, hasUi = true, regist
   // The env of one container. A set of aliases limits it to the binds the
   // service actually declares, so a second service does not inherit its
   // neighbour's database or broker; null means the whole environment.
+  const sqlAliasName = (alias: string): string => alias.toUpperCase().replace(/[^A-Z0-9]/g, '_');
   const envFor = (used: Set<string> | null): Record<string, string> => {
     const env: Record<string, string> = {};
     for (const item of all) {
@@ -314,6 +315,13 @@ export function composeModel(mod: ModuleNode, port: number, hasUi = true, regist
         const name = key in env ? key + '_' + item.alias.toUpperCase() : key;
         env[name] = value;
       }
+      // B100.2a: name every sql base after the alias that opens it. Until now
+      // only the clash was suffixed (DATABASE_URL + DATABASE_URL_ARCHIVE), so
+      // the first store had no alias-shaped variable and the generated service
+      // could not tell two bases apart. Each sql bind now also writes
+      // DATABASE_URL_<ALIAS>; the plain DATABASE_URL stays for a single-store
+      // build and for env files written before this line existed.
+      if (item.appEnv.DATABASE_URL) env['DATABASE_URL_' + sqlAliasName(item.alias)] = item.appEnv.DATABASE_URL;
       if (item.spec.name === 'redis' && item.port > 0) {
         const url = 'redis://' + item.host + ':' + item.port;
         if (streamAliases.has(item.alias) && providerImplements(item.spec, 'stream') && !env.STREAM_REDIS_URL) {

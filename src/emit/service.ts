@@ -2067,12 +2067,19 @@ function ipv4FirstPreamble(mod: ModuleNode): string {
 // sql client keeps entities, and the same alias answers the message/TTL pair.
 function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysql', kvAlias = false): string {
   if (storageKind(svc) === 'sql') {
+    // B100.2a: a base is addressed by the alias that opens it. compose writes
+    // DATABASE_URL_<ALIAS> for every sql bind (B100.2a), so a build reads its
+    // own alias first and keeps the plain DATABASE_URL as the fallback a
+    // single-store service and an older env file still use.
+    const aliasName = (storageUse(svc)?.alias ?? 'store').toUpperCase().replace(/[^A-Z0-9]/g, '_');
+    const urlFromEnv = (fallback: string) =>
+      "process.env.DATABASE_URL_" + aliasName + " || process.env.DATABASE_URL || '" + fallback + "'";
     const sqlLine = (name: string) => [
       'const ' + name + " = spannedStore(process.env.SQL_DRIVER === 'memory'",
       '  ? new MemoryStore()',
       dialect === 'postgres'
-        ? "  : new PgStore(assertDialectUrl(process.env.DATABASE_URL || 'postgres://arcod:arcod@postgres:5432/arcod', 'postgres')), 'sql');"
-        : "  : new SqlStore(assertDialectUrl(process.env.DATABASE_URL || 'mysql://arcod:arcod@mysql:3306/arcod', 'mysql')), 'sql');",
+        ? "  : new PgStore(assertDialectUrl(" + urlFromEnv('postgres://arcod:arcod@postgres:5432/arcod') + ", 'postgres')), 'sql');"
+        : "  : new SqlStore(assertDialectUrl(" + urlFromEnv('mysql://arcod:arcod@mysql:3306/arcod') + ", 'mysql')), 'sql');",
     ];
     return streamSource(kvAlias ? SERVICE_TEMPLATE : dropRedis(SERVICE_TEMPLATE), svc)
       .replace('__SQL_STORE__', () => (dialect === 'postgres' ? postgresSources() : SQL_STORE_SOURCE))

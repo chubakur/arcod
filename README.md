@@ -1953,6 +1953,13 @@ The dialect also follows the environment: a spec that binds
 `store -> postgres` builds the Postgres client, a bind to `postgres`, `mysql` or
 `mariadb` decides the DDL of `arcod migrate` without any flag, and
 `arcod build` prints the resolved dialect.
+
+Each sql base also has an alias-shaped variable: compose writes
+`DATABASE_URL_<ALIAS>` for every `sql` bind (the plain `DATABASE_URL` stays for
+a single-store build and an older env file), and the generated service reads its
+own alias first. In a chart, that key moves into the same endpoint Secret as
+`DATABASE_URL`, so a cloud address never leaks a docker host name.
+
 An explicit `--dialect` that disagrees with a bind is refused
 (`--dialect mysql conflicts with bind store -> postgres`, exit 2) instead of
 shipping a client the database rejects; two sql binds of different dialects in

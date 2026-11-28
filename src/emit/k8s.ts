@@ -568,7 +568,15 @@ function endpointContract(
     // on their own, and those used to stay in the ConfigMap naming a container
     // the plan never creates. Comparing against appEnv() moves every shape the
     // runtime actually reads, and nothing else that happens to look alike.
-    const actual = item.appEnv;
+    const actual: Record<string, string> = { ...item.appEnv };
+    // B100.2a: compose also names a base after its alias (DATABASE_URL_DB), so
+    // the pod can address one base per alias. That key is the same address as
+    // the provider's DATABASE_URL, but it is not in appEnv: without this line
+    // it stayed a literal docker host in the chart, which is the pod that
+    // cannot resolve `pg`.
+    if (typeof actual.DATABASE_URL === 'string') {
+      actual['DATABASE_URL_' + item.alias.toUpperCase().replace(/[^A-Z0-9]/g, '_')] = actual.DATABASE_URL;
+    }
     for (const bucket of [env.plain, env.hidden]) {
       for (const [key, value] of Object.entries(bucket)) {
         if (!Object.prototype.hasOwnProperty.call(actual, key)) continue;
