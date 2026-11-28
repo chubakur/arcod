@@ -189,3 +189,17 @@ test('a relay that only offers AUTH LOGIN gets the account step by step', async 
   assert.match(raw.split(CRLF + CRLF)[0], /To: user@example\.com/);
 });
 
+
+test('a relay that never answers becomes Unavailable at the deadline', async () => {
+  // Accept the connection and say nothing: the greeting never arrives.
+  const server = net.createServer(() => {});
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as net.AddressInfo).port;
+  const adapter = await loadAdapter(port, { SMTP_TIMEOUT_MS: '300' });
+  try {
+    await assert.rejects(adapter.mailSend({ to: 'user@example.com', text: 'hi' }), (error: { error?: string }) => error.error === 'Unavailable');
+  } finally {
+    server.close();
+  }
+});
+
