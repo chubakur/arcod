@@ -15,7 +15,7 @@ Docker:
 git clone https://github.com/chubakur/arcod.git
 cd arcod && npm ci --no-audit --no-fund
 
-node bin/arcod.mjs check examples/quiz          # 0 ошибок: спека согласована
+node bin/arcod.mjs check examples/quiz          # ok — спека чистая
 node bin/arcod.mjs test  examples/quiz --impl   # сборка, запуск в процессе, прогон примеров: 1 passed
 ```
 

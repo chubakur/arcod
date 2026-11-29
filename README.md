@@ -19,7 +19,7 @@ demo, no Docker needed:
 git clone https://github.com/chubakur/arcod.git
 cd arcod && npm ci --no-audit --no-fund
 
-node bin/arcod.mjs check examples/quiz          # 0 errors: the spec is consistent
+node bin/arcod.mjs check examples/quiz          # ok — the spec is clean
 node bin/arcod.mjs test  examples/quiz --impl   # build, start in-process, replay: 1 passed
 ```
 
