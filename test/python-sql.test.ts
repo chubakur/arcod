@@ -245,6 +245,11 @@ const RUNNER = [
   '    out["count_operator"] = "no error"',
   'except arcodsql.SqlInvalid as error:',
   '    out["count_operator"] = str(error)',
+  'try:',
+  '    client.count("Task", {"where": {"nope": 1}})',
+  '    out["count_unknown"] = "no error"',
+  'except arcodsql.SqlInvalid as error:',
+  '    out["count_unknown"] = str(error)',
   'out["updated"] = client.update("Task", "t1", {"title": "ship"})',
   'try:',
   '    client.insert("Task", {"id": "t1", "title": "dup", "priority": 1, "done": False})',
@@ -363,6 +368,7 @@ test('python sql: the record surface speaks parameterized sql and one row shape'
   assert.equal(out.count_all, 2);
   assert.equal(out.count_title, 1);
   assert.match(out.count_operator, /operator filters are not carried yet/);
+  assert.match(out.count_unknown, /count: unknown field nope; declared: id, title, priority, done/);
   assert.deepEqual(out.updated, { id: 't1', title: 'ship', priority: 2, done: false });
   assert.equal(out.duplicate, 'Conflict');
   assert.equal(out.update_missing, 'NotFound');
@@ -505,4 +511,12 @@ test('python sql: a body inserted through io is served over HTTP', async () => {
   } finally {
     child.kill();
   }
+});
+
+// The composition is refused where it would be guessed: one io object cannot
+// be both the arcodsql client and the kv/queue facade yet.
+test('python sql: a service mixing sql with a queue is refused by name', async () => {
+  const spec = SQL_SPEC
+    .replace('  uses store: sql', '  uses store: sql\n  uses bus: queue');
+  await assert.rejects(build(spec), /does not carry sql with a queue in one service/);
 });
