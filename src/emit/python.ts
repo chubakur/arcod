@@ -115,6 +115,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('# arcodio facade (get/set/delete/has over redis), queue publishing and');
   lines.push('# io.remote for an external service; without any of them io is None and a');
   lines.push('# body must not pretend it has one.');
+  lines.push('import datetime');
   lines.push('import json');
   lines.push('import os');
   lines.push('import re');
@@ -128,6 +129,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('ERROR_STATUS = {');
   for (const [name, code] of ERROR_TABLE) lines.push('    ' + pythonString(name) + ': ' + code + ',');
   lines.push('}');
+  lines.push('');
+  lines.push('');
+  // The Python face of `new Date()` in a Node body: a body cannot import
+  // anything, so the clock and the ISO text a datetime column wants are here.
+  lines.push('def now():');
+  lines.push('    \"\"\"Current UTC instant as ISO 8601 with a Z, the text a datetime column stores.\"\"\"');
+  lines.push('    return datetime.datetime.now(datetime.timezone.utc).isoformat().replace(\"+00:00\", \"Z\")');
   lines.push('');
   lines.push('');
   lines.push('class ArcError(Exception):');

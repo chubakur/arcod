@@ -70,6 +70,8 @@ const SYSTEM_PYTHON =
   'It is one top-level def <op>(input, io) and nothing else: no imports, ' +
   'no HTTP, no statuses, no classes at module level. ' +
   'The caller handles routing, validation and JSON. ' +
+  'now() is already defined (the current UTC instant as ISO 8601 with Z): ' +
+  'call it for a timestamp instead of importing datetime. ' +
   'Return the result value or raise ArcError("Name") for a declared error.';
 
 export function systemFor(language: ImplLanguage): string {
