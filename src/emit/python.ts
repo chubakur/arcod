@@ -172,7 +172,17 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        parsed = urlparse(self.path)');
   lines.push('        path = unquote(parsed.path)');
   lines.push('        if method == "GET" and path == "/healthz":');
-  lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + '})');
+  if (hasStore) {
+    // The probe names the store it pinged, like the Node and Go runtimes: a
+    // service whose redis is gone answers 503 degraded, not 200 ok.
+    lines.push('            try:');
+    lines.push('                IO.ping()');
+    lines.push('            except Exception:');
+    lines.push('                return self.reply(503, {"status": "degraded", "kv": "down"})');
+    lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + ', "kv": "up"})');
+  } else {
+    lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + '})');
+  }
   lines.push('        for verb, pattern, name in ROUTES:');
   lines.push('            if verb != method:');
   lines.push('                continue');
@@ -403,6 +413,9 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('');
   lines.push('    def delete(self, key):');
   lines.push('        return self._call("DEL", "msg:" + key) > 0');
+  lines.push('');
+  lines.push('    def ping(self):');
+  lines.push('        return self._call("PING")');
   lines.push('');
   lines.push('    def has(self, key):');
   lines.push('        return self._call("EXISTS", "msg:" + key) > 0');

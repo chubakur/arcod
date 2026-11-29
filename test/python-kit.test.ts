@@ -217,6 +217,7 @@ function fakeRedis(): Promise<FakeRedis> {
     };
     const answer = (args: string[]): string => {
       const [verb, key, value] = args;
+      if (verb === 'PING') return '+PONG\r\n';
       if (verb === 'SET' && key !== undefined && value !== undefined) {
         data.set(key, value);
         return '+OK\r\n';
@@ -430,4 +431,41 @@ test('a Python service refuses a capability the kit does not carry', async () =>
     () => buildExample(parse(spec, 'main.arc'), dir),
     (error: Error) => /language: python.*does not carry.*store: sql/s.test(error.message),
   );
+});
+
+// B108.6c: /healthz pings the kv store, the Node and Go contract. A service
+// whose redis is gone answers 503 degraded instead of 200 ok, so a probe does
+// not report a healthy service that cannot store anything.
+test('python /healthz names the kv store it pinged', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-health-'));
+  await writeFile(join(dir, 'main.arc'), STORE_SPEC, 'utf8');
+  const built = await buildExample(parse(STORE_SPEC, 'main.arc'), dir);
+  const redis = await fakeRedis();
+  const port = await freePort();
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port), REDIS_URL: 'redis://127.0.0.1:' + redis.port },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const base = 'http://127.0.0.1:' + port;
+    await waitFor('the service to listen', async () => {
+      try {
+        return (await fetch(base + '/healthz')).ok;
+      } catch {
+        return false;
+      }
+    });
+    const healthy = await fetch(base + '/healthz');
+    assert.equal(healthy.status, 200);
+    assert.deepEqual(await healthy.json(), { status: 'ok', service: 'Vault', kv: 'up' });
+    assert.ok(redis.commands.some((args) => args[0] === 'PING'), 'the probe really pings');
+
+    await redis.close();
+    const down = await fetch(base + '/healthz');
+    assert.equal(down.status, 503);
+    assert.deepEqual(await down.json(), { status: 'degraded', kv: 'down' });
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 });
