@@ -305,7 +305,7 @@
               <span><b style="color:var(--text); font-size:18px">0</b><br>runtime deps</span>
               <span><b style="color:var(--text); font-size:18px">139</b><br>diagnostics</span>
               <span><b style="color:var(--text); font-size:18px">12</b><br>capabilities</span>
-              <span><b style="color:var(--text); font-size:18px">1700+</b><br>tests</span>
+              <span><b style="color:var(--text); font-size:18px">1800+</b><br>tests</span>
             </div>
           </div>
         </div>
@@ -316,45 +316,48 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-11-27.</h2>
+      <h2>Three things shipped on 2026-11-28.</h2>
       <p class="sub">Each is covered by tests in the repository.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-11-27 · OLAP</span>
-          <h3>A second store, for analytics</h3>
-          <p>A service can declare an analytical store beside its transactional
-          one: <code>uses events: olap(orderBy: "day", ttl: 30d)</code>. The
-          tables come from the bodies — <code>io.olapAppend</code> and
-          <code>io.olapSelect</code> name their record type, and only those get
-          ClickHouse DDL. <code>build</code> and <code>migrate</code> write
-          <code>clickhouse/schema.sql</code>, and <code>migrate --olap-url</code>
-          creates the tables over HTTP 8123. <code>io.olapSelect</code> takes
-          <code>groupBy</code>, <code>metrics</code> and the same
-          <code>where</code> operators as <code>find</code>; the raw
-          <code>io.olapSql</code> is read-only and bounded, and <code>W054</code>
-          says that query is ClickHouse's, not the model's.</p>
+          <span class="num">2026-11-28 · BUILD TARGET</span>
+          <h3>The same contract, compiled to Python</h3>
+          <p><code>language: python</code> emits <code>main.py</code>: a stdlib
+          <code>ThreadingHTTPServer</code> whose routes, path captures, query and
+          body merge, input coercion and success codes are read from the same
+          contract IR as the Node and Go services. With
+          <code>uses store: kv</code> the build also writes
+          <code>arcodio.py</code>, so <code>io.get</code>, <code>set</code>,
+          <code>delete</code> and <code>has</code> speak RESP to redis and store
+          the same <code>{ b, h }</code> envelope a Node service reads.
+          <code>arcod test</code> starts <code>main.py</code> with
+          <code>python3</code> and runs the declared examples over HTTP.</p>
         </div>
         <div class="card">
-          <span class="num">2026-11-27 · CONTRACT</span>
-          <h3>A POST that says what it did</h3>
-          <p><code>status: created 201, existed 200</code> declares several named
-          answers on one operation, and the body picks one:
-          <code>out = { result, status: 'existed' }</code>. An idempotent create
-          answers 201 the first time and 200 on a repeat with the same body, and
-          OpenAPI publishes both codes under their names. A name the contract does
-          not declare is a 500 that names the operation and the name, so a typo
-          cannot pass for success.</p>
+          <span class="num">2026-11-28 · MAIL</span>
+          <h3>Letters that retry, then dead-letter</h3>
+          <p><code>examples/mail</code> is a mailbox in one spec:
+          <code>enqueue</code> validates the address and stores the letter as
+          <code>queued</code>; the <code>deliver</code> job reads the row, calls
+          <code>io.mailSend</code> and records <code>sent</code> or
+          <code>retrying</code> with the attempt count. <code>retry: 2</code> is
+          three attempts, then the payload lands in the dead-letter list behind
+          <code>GET /v1/dead</code>. A Cyrillic subject travels as an RFC 2047
+          word and the body as base64, and the SMTP client is emitted into the
+          service, so the image installs no package.</p>
         </div>
         <div class="card">
-          <span class="num">2026-11-27 · EXAMPLES</span>
-          <h3>Outbound calls, still typed</h3>
-          <p>A service can call another one through the <code>endpoint</code>
-          capability: <code>io.call('hook', 'POST', '/v1/notify', body)</code>.
-          The binding owns the host, so a body cannot spell an absolute URL, and
-          <code>W053</code> refuses a literal path that cannot reach the bound
-          host. <code>examples/relay</code> is the whole demo, including a test
-          that binds no URL and answers the declared <code>Unavailable</code>
-          instead of a generic 500.</p>
+          <span class="num">2026-11-28 · CI</span>
+          <h3>Five examples, two live databases</h3>
+          <p>The <code>live-db</code> job starts <code>mysql:8</code> and
+          <code>postgres:16</code>, builds <code>examples/tasks-sql</code> once
+          per dialect (<code>--env dev</code> speaks MySQL,
+          <code>--env ci_pg</code> Postgres), applies the emitted migrations with
+          the server's own client and runs the same five examples through
+          <code>arcod test --url</code> on each. It caught a real bug on the
+          first run: Postgres refused a migration the in-memory path had
+          tolerated, because a <code>CREATE TABLE</code> was missing its
+          semicolon. The host still needs no docker and no database.</p>
         </div>
       </div>
     </div>
@@ -560,6 +563,16 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           scheme stops startup with a named error instead of failing later.</p>
         </div>
         <div class="card">
+          <h3>A second language, one contract</h3>
+          <p><code>language: go</code> builds <code>main.go</code> and
+          <code>language: python</code> builds <code>main.py</code>; both read
+          routes, path captures, input kinds and success statuses from the same
+          contract IR the Node service uses, so one spec cannot describe two
+          different services. A parity test builds one spec as Go and as Python
+          and compares every operation. A capability the kit does not carry is
+          refused by name at build time, not answered at runtime.</p>
+        </div>
+        <div class="card">
           <h3>Several services, one module</h3>
           <p>An internal service carries its own contract, its own bodies under
           <code>impl/&lt;service&gt;/</code>, its own container in compose, its own
@@ -716,8 +729,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
   <section id="examples">
     <div class="wrap">
       <div class="kicker">examples that run</div>
-      <h2>Eighteen services, all in the repository.</h2>
-      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all eighteen.</p>
+      <h2>Nineteen services, all in the repository.</h2>
+      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all nineteen.</p>
       <div class="examples">
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage">
           <span class="path">examples/onetimemessage</span>
@@ -760,6 +773,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>Relay to another service</h3>
           <p>One outbound call per request: the body names the path, the binding owns the host.</p>
           <div class="tags"><span class="tag">endpoint</span><span class="tag">effects</span></div>
+        </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/mail">
+          <span class="path">examples/mail</span>
+          <h3>Mail that survives a dead relay</h3>
+          <p>Enqueue stores the letter and publishes it; the job retries twice, then dead-letters with the attempts.</p>
+          <div class="tags"><span class="tag">mail</span><span class="tag">queue</span><span class="tag">job</span></div>
         </a>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/quiz">
           <span class="path">examples/quiz</span>
@@ -841,9 +860,9 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>What does not work yet</h3>
           <ul>
             <li><b>Scaffold without bodies</b> answers <code>501 NotImplemented</code> for every operation; a build is contracts, routes and adapters until bodies come from <code>--impl</code> or your own code.</li>
-            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the eighteen demos are single-service, so a multi-service module has tests but no example to copy.</li>
-            <li><b>A body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
-            <li><b>The Postgres runtime is proven against a fake wire backend and an end-to-end example</b>, not yet against a live managed server in CI. MySQL remains the default build.</li>
+            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the nineteen demos are single-service, so a multi-service module has tests but no example to copy.</li>
+            <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
+            <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
             <li><b>The ClickHouse store is append-and-read.</b> <code>io.olapAppend</code> is at-least-once — a retried job writes the row twice, so a metric that must not inflate asks for <code>distinct</code> — and there is no update or delete: a correction is another row. No demo binds <code>olap</code> yet; the store is covered by tests, not by an example to copy.</li>
             <li><b>Metrics and secrets</b> are provisioned in compose but have no effect signatures; <b>Kafka and RabbitMQ</b> provision a queue the adapter cannot speak — bind <code>queue</code> to Redis.</li>
             <li><b><code>find</code> on <code>kv</code> is a scan with a filter</b>, not a query planner: one entity namespace matched in memory. On <code>sql</code> the same <code>find</code> is pushed into <code>WHERE</code>/<code>ORDER BY</code>/<code>LIMIT</code>. Indexes are single-field (<code>index Task.dueAt</code>); composite and partial indexes are not generated.</li>
@@ -855,7 +874,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>Streams and queues are in-process</b> until you bind them to Redis; only then do replicas share events. OpenAPI publishes a <code>bearerAuth</code> scheme for a service that uses <code>auth: identity</code>, and the token requirement is listed only on operations that need it; a <code>public</code> operation opts out with <code>security: []</code>.</li>
             <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not.</li>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
-            <li><b>The <code>language:</code> clause is checked, not yet honoured.</b> <code>node</code>, <code>go</code> and <code>python</code> parse, and their body layout is validated (<code>A103</code>–<code>A106</code>), but the only emitter is Node: <code>build</code> refuses a <code>go</code> or <code>python</code> service by name instead of shipping an empty shell.</li>
+            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR, but Go refuses a non-<code>kv</code> store, <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>files</code>, <code>graphql</code>, a ui page, roles and a saga, while Python carries <code>kv</code> only and refuses every other capability, a ui page, roles, a saga, a job and <code>auth</code> — by name at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud only</b> and renders no state backend; <code>terraform validate</code> is not part of CI yet.</li>
           </ul>
         </div>
