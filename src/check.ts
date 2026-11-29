@@ -61,6 +61,9 @@ export interface CheckOptions {
   // Operation bodies, when the caller has them. They are the only place a body
   // names an entity, so a typo there is checkable only with this evidence.
   impl?: Record<string, string>;
+  // The bodies of a `language: python` service live in impl/*.py, not *.mjs;
+  // without them check would report W018 for a service whose bodies exist.
+  implPython?: Record<string, string>;
   // Files in impl/ that the build will not bundle (anything but *.mjs).
   implIgnored?: string[];
   // Directories in impl/ that hold bodies the build never reads: readImpl is
@@ -1341,9 +1344,10 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     }
 
     // W018 — the spec has no body, so one has to come from outside
+    const bodies = svc.language === 'python' ? options.implPython : options.impl;
     const templated = svc.contract
       .filter((op) => op.kind === 'op' && templateFor(op.name))
-      .filter((op) => !(options.impl && Object.prototype.hasOwnProperty.call(options.impl, op.name)))
+      .filter((op) => !(bodies && Object.prototype.hasOwnProperty.call(bodies, op.name)))
       .map((op) => op.name);
     if (templated.length > 0) {
       diags.push(diag('W018', 'warning', mod.file, svc.loc, `services.${svc.name}`, 'operation bodies are not specified: ' + templated.join(', '), 'arcod impl generates them, build --reference substitutes a demo body, scaffold leaves a TODO'));

@@ -2409,6 +2409,7 @@ examples/
   quiz/                презентация и поток событий
   tasks/               хранилище записей: unique, фильтр, страницы (kv)
   tasks-sql/           те же тела на sql
+  tasks-sql-py/        тот же контракт, тела на Python (language: python)
   mail/                mail + queue: три письма, retry, dead letter
   orders/              sql + queue: атомарный publish+fact через outbox
   saga/                saga: multi-step с компенсацией, исполняет рантайм
@@ -2431,7 +2432,10 @@ npm test
 `examples/tasks-sql` под каждый (`--env dev` говорит на mysql, `--env ci_pg` —
 на postgres), применяет все выпущенные миграции клиентом самого сервера,
 запускает сервис с `DATABASE_URL` и гоняет `arcod test --url` — те же пять
-примеров на обоих wire-клиентах. Хосту не нужны ни docker, ни системная база.
+примеров на обоих wire-клиентах. Тот же job собирает и запускает
+`examples/tasks-sql-py` на Python (`python3 main.py`, драйверы pymysql и
+psycopg) в отдельной базе и прогоняет те же пять примеров: контракт один, а
+тела — на Python. Хосту не нужны ни docker, ни системная база.
 
 Job `live-mail` — то же для почтового контракта: поднимает Mailpit, собирает
 `examples/mail` и шлёт три письма через HTTP API — одно с кириллицей в теме и

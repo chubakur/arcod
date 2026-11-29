@@ -2653,6 +2653,7 @@ examples/
   quiz/                a presentation and an event stream
   tasks/               a record store: unique, filter, keyset pages (kv)
   tasks-sql/           the same bodies on sql
+  tasks-sql-py/        the same contract with Python bodies (language: python)
   mail/                mail + queue: three letters, retry, dead letter
   orders/              sql + queue: an atomic publish+fact via the outbox
   saga/                a saga: multi-step with compensation, run by the runtime
@@ -2675,7 +2676,10 @@ The live half of the database contract runs in CI, where docker exists: job
 each (`--env dev` speaks mysql, `--env ci_pg` speaks postgres), applies every
 emitted migration with the server's own client, starts the service with
 `DATABASE_URL` and runs `arcod test --url` — the same five examples on both
-wire clients. The host needs no docker and no system database.
+wire clients. The same job builds and runs `examples/tasks-sql-py` on Python
+(`python3 main.py`, pymysql and psycopg) in its own database and runs the same
+five examples there: one contract, Python bodies. The host needs no docker and
+no system database.
 
 Job `live-mail` is the same idea for the mail contract: it starts Mailpit,
 builds `examples/mail` and posts three letters through the HTTP API — one with

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { loadRegistry } from '../src/registry.ts';
-import { buildExample, implBodiesFor } from '../src/build.ts';
+import { buildExample, implBodiesFor, pythonBodiesFor } from '../src/build.ts';
 import { runExamples } from '../src/test.ts';
 import { main } from '../src/cli.ts';
 
@@ -50,7 +50,12 @@ test('every example parses and checks with no errors and only documented warning
     const mod = parse(example.source, example.name + '/main.arc');
     // Implementation bodies are read: without them W018 would fire on every
     // demo that ships impl/ and the ratchet would mean nothing.
-    const diags = check(mod, { registry: loadRegistry(dir), impl: await implBodiesFor(dir) });
+    const pythonServices = mod.services.filter((svc) => !svc.external && svc.language === 'python').map((svc) => svc.name);
+    const diags = check(mod, {
+      registry: loadRegistry(dir),
+      impl: await implBodiesFor(dir),
+      implPython: await pythonBodiesFor(dir, pythonServices),
+    });
     const allowed = DOCUMENTED_WARNINGS[example.name] ?? {};
     for (const item of diags) {
       if (item.severity === 'error') {
@@ -88,7 +93,10 @@ test('every example builds in place, with its own inputs', async () => {
       const mod = parse(example.source, example.name + '/main.arc');
       const built = await buildExample(mod, dir, {});
       const files = await readdir(join(built.dir, 'service'));
-      assert.ok(files.includes('index.mjs'), example.name + ' produced a service entry point');
+      // A node service writes index.mjs, a python service writes main.py; both
+      // are the entry point the deployment runs.
+      const entry = files.includes('index.mjs') || files.includes('main.py');
+      assert.ok(entry, example.name + ' produced a service entry point');
     } catch (error) {
       failed.push(example.name + ': ' + (error instanceof Error ? error.message : String(error)));
     } finally {
@@ -108,6 +116,11 @@ test('every shipped example runs the examples it declares', async () => {
   let ran = 0;
   for (const example of list) {
     const mod = parse(example.source, example.name + '/main.arc');
+    // A python service is not run here: the node runExamples harness starts
+    // index.mjs, and python needs the deps the live-db job installs. The twin
+    // example (tasks-sql-py) is proven by that job, and
+    // test/tasks-sql-py.test.ts guards its build locally.
+    if (mod.services.some((service) => (service.language ?? 'node') === 'python')) continue;
     const declared = mod.services.reduce((total, service) => total + service.examples.length, 0);
     if (declared === 0) continue;
     const dir = await mkdtemp(join(tmpdir(), 'arcod-example-run-'));

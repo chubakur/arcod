@@ -237,6 +237,14 @@ export async function implBodiesFor(exampleDir: string, serviceNames: string[] =
   return (await implScanFor(exampleDir, serviceNames)).bodies;
 }
 
+// The Python bodies, for the same reason: a python service is served by
+// impl/*.py, so a check that only looked at *.mjs warned W018 on a service
+// whose bodies were all present (B108.8o.3).
+export async function pythonBodiesFor(exampleDir: string, serviceNames: string[] = []): Promise<Record<string, string> | undefined> {
+  const { bodies } = await readPythonBodies(await implDirFor(exampleDir), serviceNames, serviceNames.length === 1);
+  return Object.keys(bodies).length > 0 ? bodies : undefined;
+}
+
 // The same operation filed twice is a build error and a check error, so both
 // callers see the same evidence: the operation and both files.
 export async function implDuplicatesFor(exampleDir: string, serviceNames: string[] = []): Promise<ImplDuplicate[]> {

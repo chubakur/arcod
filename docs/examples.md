@@ -17,6 +17,7 @@ and a renamed operation cannot leave the row behind.
 | `project1-mysql` | create, read | sql (MySQL) | The same contract over the SQL adapter: migrations, typed tables, `arcod migrate`. |
 | `tasks` | create, list, move | kv | `list` as a query: filter, order and limit travel to the adapter, not into the body. |
 | `tasks-sql` | create, list, move | sql | The same queries on SQL, plus a deliberately honest W046: the cloud has no managed mysql. |
+| `tasks-sql-py` | create, list, move | sql | The Python twin of `tasks-sql`: same contract, same examples, bodies in Python over the generated `arcodsql` facade. `live-db` runs it on mysql and postgres. |
 | `mail` | enqueue, peek, dead | kv + queue | Three letters to a real relay, one Cyrillic; a stopped relay retries twice and dead-letters instead of losing the row. |
 | `orders` | create | sql + queue | Atomic publish: the fact and the event land through one outbox transaction; prod deploys postgres. |
 | `payments` | charge | kv | A foreign service (`external service Ledger`): the amount is checked before the remote call, and a decline is a declared error, not a 500. |

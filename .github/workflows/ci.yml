@@ -154,6 +154,57 @@ jobs:
           node bin/arcod.mjs test examples/tasks-sql --url http://127.0.0.1:8092
           kill "$service_pid"
 
+      # B108.8o.3: the Python twin of the same contract. The bodies are Python
+      # and the facade is arcodsql, so the live proof is the same five examples
+      # against the same two real databases — a fake driver would only prove
+      # the fake. Each run gets its own database: the Node run above already
+      # pressed the unique-title rule into arcod.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: python deps
+        run: pip install pymysql==1.1.1 "psycopg[binary]==3.2.3"
+      - name: python mysql — build, migrate, run, test
+        env:
+          DB_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          node bin/arcod.mjs build examples/tasks-sql-py --env dev --impl --json > /dev/null
+          docker exec -i "$DB_CONTAINER" mysql -h 127.0.0.1 -uroot -parcod -e 'CREATE DATABASE IF NOT EXISTS arcod_py'
+          for file in examples/tasks-sql-py/.arcod/build/migrations/*.up.sql; do
+            docker exec -i "$DB_CONTAINER" mysql -h 127.0.0.1 -uroot -parcod arcod_py < "$file"
+          done
+          DATABASE_URL=mysql://root:arcod@127.0.0.1:3306/arcod_py PORT=8093 \
+            python3 examples/tasks-sql-py/.arcod/build/service/main.py &
+          service_pid=$!
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8093/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8093/healthz > /dev/null
+          node bin/arcod.mjs test examples/tasks-sql-py --url http://127.0.0.1:8093
+          kill "$service_pid"
+      - name: python postgres — build, migrate, run, test
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          node bin/arcod.mjs build examples/tasks-sql-py --env ci_pg --impl --json > /dev/null
+          docker exec -i "$DB_CONTAINER" psql -h 127.0.0.1 -U arcod -d arcod -c 'CREATE DATABASE arcod_py'
+          for file in examples/tasks-sql-py/.arcod/build/migrations/*.up.sql; do
+            docker exec -i "$DB_CONTAINER" psql -h 127.0.0.1 -U arcod -d arcod_py -v ON_ERROR_STOP=1 < "$file"
+          done
+          DATABASE_URL=postgres://arcod:arcod@127.0.0.1:5432/arcod_py PORT=8094 \
+            python3 examples/tasks-sql-py/.arcod/build/service/main.py &
+          service_pid=$!
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8094/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8094/healthz > /dev/null
+          node bin/arcod.mjs test examples/tasks-sql-py --url http://127.0.0.1:8094
+          kill "$service_pid"
+
   # B122.2: the live half of the mail contract. examples/mail is built and run
   # against a real Mailpit container: three letters through the HTTP API, one
   # of them Cyrillic in subject and body, then the relay is stopped and the
