@@ -457,7 +457,9 @@ writes under `.arcod/build/migrations` — into `arcod_migrations`, so a fresh
 base ends in the expected state and an edited migration refuses to start.
 `/healthz` pings the base and answers `503 {"sql":"down"}` when it is gone.
 The facade carries `fetch(entity, id)`, `insert(entity, record)`,
-`update(entity, id, patch)`, `remove(entity, id)` and `count(entity)`;
+`update(entity, id, patch)`, `remove(entity, id)` and `count(entity,
+where?)` (scalar equality; an operator filter is refused by name until
+`find` lands);
 a duplicate key raises `SqlConflict` (409), a missing row on update
 `SqlNotFound` (404), a malformed record `SqlInvalid` (400). Rows come back in
 the declared shapes: a `bool` is a bool, a `Decimal` a float, a datetime its

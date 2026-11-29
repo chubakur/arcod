@@ -421,7 +421,8 @@ SQL), а `bool` — 1/0 у mysql и TRUE/FALSE у postgres. `connect()` чита
 нужное состояние, а отредактированная миграция не даёт сервису стартовать.
 `/healthz` пингует базу и отвечает `503 {"sql":"down"}`, когда её нет. Обёртка
 несёт `fetch(entity, id)`, `insert(entity, record)`, `update(entity, id,
-patch)`, `remove(entity, id)` и `count(entity)`: дубль ключа поднимает
+patch)`, `remove(entity, id)` и `count(entity, where?)` (только равенство по
+скаляру; фильтр-оператор получает отказ по имени, пока нет `find`): дубль ключа поднимает
 `SqlConflict` (409), отсутствующая строка при update — `SqlNotFound` (404),
 кривая запись — `SqlInvalid` (400). Строки приходят в объявленных формах:
 `bool` — bool, `Decimal` — float, datetime — свой ISO-момент. Образ ставит
