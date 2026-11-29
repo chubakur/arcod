@@ -1052,6 +1052,7 @@ const KV_RUNNER = [
   'sys.path.insert(0, os.environ["SERVICE_DIR"])',
   'import arcodsql',
   'import pymysql',
+  'import time',
   '',
   'client = arcodsql.connect()',
   'out = {"dialect": arcodsql.DIALECT}',
@@ -1067,6 +1068,12 @@ const KV_RUNNER = [
   'out["list"] = client.get("b")',
   'out["scan"] = client.scan()',
   'out["deleted"] = client.delete("b")',
+  'client.set("c", "short", 1)',
+  'time.sleep(0.02)',
+  'out["expired"] = client.get("c")',
+  'out["expired_has"] = client.has("c")',
+  'client._kv_write("other:x", "1", client._now() + 60000)',
+  'out["scan_filtered"] = client.scan()',
   'out["deleted_again"] = client.delete("b")',
   'out["statements"] = [sql for sql, params in pymysql.LOG if "arcod_kv" in sql]',
   'out["all"] = [sql for sql, params in pymysql.LOG]',
@@ -1099,6 +1106,11 @@ test('python sql: kv stores the payload and takeIf takes it once (B108.8k)', asy
   assert.equal(out.get_after_take, null);
   assert.deepEqual(out.list, { n: 1 });
   assert.deepEqual(out.scan, [{ id: 'b', b: { n: 1 } }]);
+  // A ttl is real: a row past its expiry is gone, and a key that is not
+  // under msg: never reaches scan.
+  assert.equal(out.expired, null);
+  assert.equal(out.expired_has, false);
+  assert.deepEqual(out.scan_filtered, [], 'the deleted, the expired and the non-msg key stay out');
   assert.equal(out.deleted, true);
   assert.equal(out.deleted_again, false);
 
