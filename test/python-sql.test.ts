@@ -147,8 +147,13 @@ const FAKE_PYMYSQL = [
   '            return',
   '        if upper.startswith("SELECT COUNT(*)"):',
   '            table = _table(flat, "FROM")',
+  '            found = list(ROWS.get(table, {}).values())',
+  '            if " WHERE " in flat:',
+  '                for index, condition in enumerate(flat.split(" WHERE ", 1)[1].split(" AND ")):',
+  '                    name = condition.split(" = ")[0].strip().strip(QUOTE)',
+  '                    found = [row for row in found if str(row.get(name)) == str(params[index])]',
   '            self.description = [("n",)]',
-  '            self._rows = [(len(ROWS.get(table, {})),)]',
+  '            self._rows = [(len(found),)]',
   '            self.rowcount = 1',
   '            return',
   '        if upper.startswith("SELECT "):',
@@ -232,6 +237,14 @@ const RUNNER = [
   '    out["missing_field"] = "no error"',
   'except arcodsql.SqlInvalid as error:',
   '    out["missing_field"] = str(error)',
+  'out["second"] = client.insert("Task", {"id": "t2", "title": "other", "priority": 1, "done": False})',
+  'out["count_all"] = client.count("Task")',
+  'out["count_title"] = client.count("Task", {"where": {"title": "write"}})',
+  'try:',
+  '    client.count("Task", {"where": {"priority": {"gt": 1}}})',
+  '    out["count_operator"] = "no error"',
+  'except arcodsql.SqlInvalid as error:',
+  '    out["count_operator"] = str(error)',
   'out["updated"] = client.update("Task", "t1", {"title": "ship"})',
   'try:',
   '    client.insert("Task", {"id": "t1", "title": "dup", "priority": 1, "done": False})',
@@ -345,6 +358,11 @@ test('python sql: the record surface speaks parameterized sql and one row shape'
   // A required column the record leaves out is the declared Invalid, not a
   // driver error: the table meta says which columns have no default.
   assert.equal(out.missing_field, 'insert Task: missing title');
+  // The second row proves the filter is a WHERE, not a table scan.
+  assert.deepEqual(out.second, { id: 't2', title: 'other', priority: 1, done: false });
+  assert.equal(out.count_all, 2);
+  assert.equal(out.count_title, 1);
+  assert.match(out.count_operator, /operator filters are not carried yet/);
   assert.deepEqual(out.updated, { id: 't1', title: 'ship', priority: 2, done: false });
   assert.equal(out.duplicate, 'Conflict');
   assert.equal(out.update_missing, 'NotFound');
