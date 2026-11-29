@@ -112,6 +112,7 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('import json');
   lines.push('import os');
   lines.push('import threading');
+  lines.push('import uuid');
   lines.push('from urllib.parse import unquote, urlparse');
   lines.push('');
   lines.push('DIALECT = ' + pythonLiteral(dialect));
@@ -159,6 +160,8 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('    fallback) — one shape per row for both dialects."""');
   lines.push('    if isinstance(value, bool) or value is None:');
   lines.push('        return value');
+  lines.push('    if isinstance(value, uuid.UUID):');
+  lines.push('        return str(value)');
   lines.push('    if isinstance(value, decimal.Decimal):');
   lines.push('        return float(value)');
   lines.push('    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):');
