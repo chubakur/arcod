@@ -505,7 +505,10 @@ the `gone:` marker, not the message, and `takeIf` is one transaction — `SELECT
 `false` instead of taking twice. The queue composes with sql in one service:
 `store:` is the sql client and the queue keeps its own alias, so one `io`
 answers `insert` and `publish` (a shared name like `get` resolves to the
-declared store). An external service is still refused by name at build time.
+declared store). An external service composes the same way: `io.remote(...)`
+comes from `arcodio.py`, which opens no socket when no kv store is bound, and
+the image copies both modules (`arcodsql.py` and `arcodio.py`), because the
+wrapper imports both.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.

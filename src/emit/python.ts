@@ -31,10 +31,10 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
   if (sqlAlias !== undefined) {
-    // The queue composes: pythonMain wraps both facades in one Io, so a body
-    // reaches sql through store: and the queue through its own alias. An
-    // external service still waits for the remote slice.
-    if (mod.services.some((item) => item.external)) names.push('sql with remote in one service');
+    // The queue and an external service compose: pythonMain wraps both
+    // facades in one Io, so a body reaches sql through store: and the queue or
+    // remote through the arcodio side. The remote table lives in arcodio.py and
+    // is called only for a declared alias, so there is no half-contract here.
     // A second key store would be ambiguous: `store:` already answers get/set
     // through arcod_kv, so a separate kv alias is refused by name instead of
     // quietly reading the sql table under the other alias.
@@ -130,28 +130,29 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        super().__init__(name)');
   lines.push('        self.name = name');
   lines.push('');
-  if (hasSql && hasQueue) {
-    // sql and the queue are two facades, not one: `store:` is the sql client
-    // and the queue arrives as its own alias. A body still sees one io, and a
-    // name both sides carry (get/set) resolves to sql, because that is the
-    // declared store.
+  if (hasSql && (hasQueue || hasRemote)) {
+    // sql and the arcodio side are two facades, not one: `store:` is the sql
+    // client, and the queue or the external services arrive through arcodio.
+    // A body still sees one io, and a name both sides carry (get/set)
+    // resolves to sql, because that is the declared store. arcodio.connect()
+    // opens no socket here: with no kv bound it only carries the remote table.
     lines.push('SQL = arcodsql.connect()');
-    lines.push('BUS = arcodio.connect()');
+    lines.push('CLIENT = arcodio.connect()');
     lines.push('');
     lines.push('');
     lines.push('class Io:');
-    lines.push('    def __init__(self, sql, bus):');
+    lines.push('    def __init__(self, sql, client):');
     lines.push('        self._sql = sql');
-    lines.push('        self._bus = bus');
+    lines.push('        self._client = client');
     lines.push('');
     lines.push('    def __getattr__(self, name):');
     lines.push('        try:');
     lines.push('            return getattr(self._sql, name)');
     lines.push('        except AttributeError:');
-    lines.push('            return getattr(self._bus, name)');
+    lines.push('            return getattr(self._client, name)');
     lines.push('');
     lines.push('');
-    lines.push('IO = Io(SQL, BUS)');
+    lines.push('IO = Io(SQL, CLIENT)');
   } else {
     lines.push(hasSql ? 'IO = arcodsql.connect()' : carries ? 'IO = arcodio.connect()' : 'IO = None');
   }
@@ -314,7 +315,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
 }
 
 export function pythonDockerfile(carries = false, sql: 'mysql' | 'postgres' | null = null): string {
-  const copies = sql !== null ? 'COPY main.py arcodsql.py ./' : carries ? 'COPY main.py arcodio.py ./' : 'COPY main.py ./';
+  // A sql service carries arcodsql.py, and carries arcodio.py too when the
+  // same service also declares a queue or an external service: the wrapper
+  // imports both, so a one-file COPY would fail at import time.
+  const copied = ['main.py'];
+  if (sql !== null) copied.push('arcodsql.py');
+  if (carries) copied.push('arcodio.py');
+  const copies = 'COPY ' + copied.join(' ') + ' ./';
   return [
     'FROM python:3.12-slim',
     'WORKDIR /app',

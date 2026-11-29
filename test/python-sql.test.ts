@@ -1201,7 +1201,7 @@ test('python sql: sql with a queue composes into one io (B108.8m)', async () => 
   assert.ok(main.includes('import arcodio'));
   assert.ok(main.includes('import arcodsql'));
   assert.ok(main.includes('class Io:'));
-  assert.ok(main.includes('IO = Io(SQL, BUS)'));
+  assert.ok(main.includes('IO = Io(SQL, CLIENT)'));
   const sql = await readFile(join(dir, 'service', 'arcodsql.py'), 'utf8');
   assert.ok(sql.includes('class Sql'));
   const bus = await readFile(join(dir, 'service', 'arcodio.py'), 'utf8');
@@ -1210,6 +1210,8 @@ test('python sql: sql with a queue composes into one io (B108.8m)', async () => 
   // redis over a raw socket and adds no package.
   const dockerfile = await readFile(join(dir, 'service', 'Dockerfile'), 'utf8');
   assert.ok(dockerfile.includes('pymysql'));
+  // The wrapper imports both facades, so the image must copy both files.
+  assert.ok(dockerfile.includes('COPY main.py arcodsql.py arcodio.py ./'));
 
   await mkdir(join(dir, 'fake'), { recursive: true });
   await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
@@ -1241,6 +1243,122 @@ test('python sql: sql with a queue composes into one io (B108.8m)', async () => 
   assert.equal(out.has_get, true);
   assert.equal(out.has_publish, true);
   assert.equal(out.has_remote, false);
+});
+
+test('python sql: sql and an external service share one io (B108.8n)', async () => {
+  const seen: Array<{ method: string; url: string; body: string }> = [];
+  const upstream = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk.toString('utf8'); });
+    req.on('end', () => {
+      seen.push({ method: req.method ?? '', url: req.url ?? '', body });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'entry-1' }));
+    });
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', () => resolve()));
+  const address = upstream.address();
+  const port = typeof address === 'object' && address !== null ? address.port : 0;
+  try {
+    const spec = SQL_SPEC
+      .replace(
+        'use capability arcod.std.sql @1',
+        [
+          'use capability arcod.std.sql @1',
+          '',
+          'external service Ledger : http {',
+          '  contract {',
+          '    op record(amount: int) -> { id: string } {',
+          '      route: "POST /v1/entries"',
+          '    }',
+          '  }',
+          '}',
+        ].join(String.fromCharCode(10)),
+      )
+      .replace(
+        '    public op read(',
+        [
+          '    public op relay(title: string, priority: int) -> { id: string, entry: string } {',
+          '      route: "POST /v1/relay"',
+          '    }',
+          '',
+          '    public op read(',
+        ].join(String.fromCharCode(10)),
+      )
+      .replace('  deploy docker', '  deploy docker' + String.fromCharCode(10) + '  bind Ledger -> endpoint(url: "http://127.0.0.1:' + port + '")');
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-pysql-remote-'));
+    await writeFile(join(dir, 'main.arc'), spec, 'utf8');
+    await mkdir(join(dir, 'impl'), { recursive: true });
+    await writeFile(
+      join(dir, 'impl', 'relay.py'),
+      [
+        'def relay(input, io):',
+        '    row = io.insert("Task", {"id": "t1", "title": input["title"], "priority": input["priority"]})',
+        '    out = io.remote("Ledger", "record", {"amount": input["priority"]})',
+        '    return {"id": row["id"], "entry": out["body"]["id"]}',
+        '',
+      ].join(String.fromCharCode(10)),
+      'utf8',
+    );
+    const built = await buildExample(parse(spec, 'main.arc'), dir);
+    const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+    assert.ok(main.includes('import arcodsql'));
+    assert.ok(main.includes('import arcodio'));
+    assert.ok(main.includes('IO = Io(SQL, CLIENT)'));
+    const client = await readFile(join(built.dir, 'service', 'arcodio.py'), 'utf8');
+    assert.match(client, /"Ledger\.record"/);
+    assert.match(client, /"env": "LEDGER_URL"/);
+    const dockerfile = await readFile(join(built.dir, 'service', 'Dockerfile'), 'utf8');
+    assert.ok(dockerfile.includes('COPY main.py arcodsql.py arcodio.py ./'));
+    assert.ok(dockerfile.includes('pymysql'));
+
+    await mkdir(join(dir, 'fake'), { recursive: true });
+    await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+    await writeFile(
+      join(dir, 'run_remote.py'),
+      [
+        'import json',
+        'import os',
+        'import sys',
+        'sys.path.insert(0, os.environ["SERVICE_DIR"])',
+        'import main',
+        'out = {}',
+        'out["relay"] = main.relay({"title": "one", "priority": 3}, main.IO)',
+        'out["has_remote"] = hasattr(main.IO, "remote")',
+        'out["has_publish"] = hasattr(main.IO, "publish")',
+        'print(json.dumps(out))',
+        '',
+      ].join(String.fromCharCode(10)),
+      'utf8',
+    );
+    // spawn, not spawnSync: the upstream lives in this process, and a blocked
+    // event loop would never answer the generated client.
+    const child = spawn('python3', [join(dir, 'run_remote.py')], {
+      cwd: join(built.dir, 'service'),
+      env: {
+        ...process.env,
+        DATABASE_URL: 'mysql://arcod:arcod@db.internal/board',
+        LEDGER_URL: 'http://127.0.0.1:' + port,
+        SERVICE_DIR: join(built.dir, 'service'),
+        PYTHONPATH: join(dir, 'fake'),
+      },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+    assert.equal(code, 0, stdout + stderr);
+    const out = JSON.parse(stdout.trim().split(String.fromCharCode(10)).pop()!);
+    // One body wrote through sql and called the external service: both halves
+    // of the composed io are reachable, and a name neither declares stays out.
+    assert.deepEqual(out.relay, { id: 't1', entry: 'entry-1' });
+    assert.equal(out.has_remote, true);
+    assert.equal(out.has_publish, false);
+    assert.deepEqual(seen.map((item) => [item.method, item.url, item.body]), [['POST', '/v1/entries', '{"amount":3}']]);
+  } finally {
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
 });
 
 // B108.8l: the kv surface at the service level, not only as a method. A
