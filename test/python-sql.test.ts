@@ -731,6 +731,61 @@ test('python sql: aggregate sums one column with the same where', async () => {
   assert.match(out.unknown_field, /aggregate: unknown field "nope"/);
 });
 
+const PG_FIND_RUNNER = `import json
+import os
+import sys
+import base64
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))
+sys.path.insert(0, os.environ["SERVICE_DIR"])
+import arcodsql
+
+client = arcodsql.connect()
+LOG = []
+
+
+def query(sql, params=()):
+    LOG.append([sql, list(params)])
+    return []
+
+
+client.query = query
+out = {}
+
+
+def page(store, value):
+    return base64.urlsafe_b64encode(json.dumps({"v": [value], "id": "t1", "s": store}).encode()).decode().rstrip("=")
+
+
+client.find("Task", {"order": "title", "cursor": page("postgres", "b"), "limit": 1})
+out["sql"] = LOG[-1][0]
+out["params"] = LOG[-1][1]
+try:
+    client.find("Task", {"order": "title", "cursor": page("mysql", "b")})
+    out["foreign"] = "no error"
+except arcodsql.SqlInvalid as error:
+    out["foreign"] = str(error)
+print(json.dumps(out))`;
+
+// The null-safe equality is the one thing the dialect changes inside a page:
+// mysql spells it <=>, postgres IS NOT DISTINCT FROM. The cursor of another
+// dialect's store must not be read here either.
+test('python sql: find on postgres uses IS NOT DISTINCT FROM for the keyset', async () => {
+  const dir = await build(SQL_SPEC, { dialect: 'postgres' });
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'fake', 'psycopg.py'), FAKE_PSYCOPG, 'utf8');
+  await writeFile(join(dir, 'run_pg_find.py'), PG_FIND_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_pg_find.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'postgres://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+  assert.ok(out.sql.includes('"title" IS NOT DISTINCT FROM %s AND "id" > %s'), out.sql);
+  assert.deepEqual(out.params, ['b', 'b', 't1'], 'the range, the equality and the id tiebreak');
+  assert.match(out.foreign, /cursor: issued by the mysql store/);
+});
+
 // The composition is refused where it would be guessed: one io object cannot
 // be both the arcodsql client and the kv/queue facade yet.
 test('python sql: a service mixing sql with a queue is refused by name', async () => {
