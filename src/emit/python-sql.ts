@@ -13,7 +13,25 @@ import { storageKind } from '../capabilities.ts';
 // The record effects the generated facade carries (B108.8): insert, fetch,
 // update, updateWhere, remove, count, find and aggregate. A body may call them; any
 // other effect on the bound alias is a named refusal, not a 500 at runtime.
-export const PYTHON_SQL_EFFECTS = new Set(['insert', 'fetch', 'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate']);
+export const PYTHON_SQL_EFFECTS = new Set([
+  'insert', 'fetch', 'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate',
+  'get', 'set', 'del', 'has', 'seen', 'scan', 'takeIf',
+]);
+
+// The kv ttl a sql service gets when its `uses store` line names none: the same
+// 999000 ms the Node and Python runtimes default to, so a stored message is not
+// already expired the moment a body writes it.
+function sqlTtlMs(svc: ServiceNode): number {
+  const use = svc.uses.find((item) => item.capability === 'sql' || item.capability.endsWith('.sql'));
+  const ttl = use?.params.ttl;
+  if (!ttl) return 999000;
+  if (ttl.kind === 'duration') {
+    const units: Record<string, number> = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 };
+    return ttl.value * (units[ttl.unit] ?? 1000);
+  }
+  if (ttl.kind === 'literal' && typeof ttl.value === 'number') return ttl.value * 1000;
+  return 999000;
+}
 
 // The same column resolution the DDL uses (recordColumns), so a required
 // column is required in Python too: the build's schema and the runtime can
@@ -97,6 +115,7 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('from urllib.parse import unquote, urlparse');
   lines.push('');
   lines.push('DIALECT = ' + pythonLiteral(dialect));
+  lines.push('TTL_MS = ' + String(sqlTtlMs(svc)));
   lines.push('PLACEHOLDER = "%s"');
   lines.push('');
   lines.push('# The rows a body may name. The compiler emitted the same tables as DDL:');
@@ -164,6 +183,23 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('    if isinstance(value, (dict, list)):');
   lines.push('        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)');
   lines.push('    return value');
+  lines.push('');
+  lines.push('');
+  // The kv table (B108.8k) is bytes in both dialects: mysql spells the key and
+  // the value UNHEX, postgres keeps the key as text and the value as bytea
+  // through decode. One hex spelling of a value keeps the two stores equal.
+  lines.push('_K = ' + pythonLiteral(dialect === 'mysql' ? 'UNHEX(%s)' : '%s'));
+  lines.push('_V = ' + pythonLiteral(dialect === 'mysql' ? 'UNHEX(%s)' : "decode(%s, 'hex')"));
+  lines.push('_KV_CONFLICT = ' + pythonLiteral(
+    dialect === 'mysql'
+      ? ' ON DUPLICATE KEY UPDATE v = VALUES(v), expires_at = VALUES(expires_at)'
+      : ' ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, expires_at = EXCLUDED.expires_at',
+  ));
+  lines.push('');
+  lines.push('def _hex(value):');
+  lines.push('    """A key or a value as the utf-8 bytes the Node kit writes, in hex so');
+  lines.push('    no driver ever quotes it into the statement."""');
+  lines.push('    return str(value).encode("utf-8").hex()');
   lines.push('');
   lines.push('');
   lines.push('# The tables the changelog itself keeps, spelled per dialect.');
@@ -665,6 +701,112 @@ def _decode_cursor(cursor):
         if not updated:
             return {'updated': 0, 'record': None}
         return {'updated': updated, 'record': self.fetch(entity, matched[0]['id']) if matched else None}
+
+    # ---------- kv surface (B108.8k): the get/set/delete/has/seen/scan a body
+    # already knows, over the same arcod_kv table the kv runtime writes. The
+    # value is the body's payload, not the Node {b,h} envelope: set wraps it
+    # and get unwraps it, so a Python body reads what it wrote. A set without a
+    # ttl uses the store ttl the compiler wrote (TTL_MS), never zero.
+    def _now(self):
+        return int(datetime.datetime.now().timestamp() * 1000)
+
+    def _kv_key(self, key):
+        return _hex(key) if DIALECT == "mysql" else str(key)
+
+    def _kv_write(self, key, text, expires):
+        sql = "INSERT INTO arcod_kv (k, v, expires_at) VALUES (" + _K + ", " + _V + ", %s)" + _KV_CONFLICT
+        self.execute(sql, (self._kv_key(key), _hex(text), expires))
+
+    def set(self, key, value, ttlMs=None):
+        text = json.dumps({"b": value, "h": None}, separators=(",", ":"), ensure_ascii=False)
+        self._kv_write("msg:" + str(key), text, self._now() + (TTL_MS if ttlMs is None else int(ttlMs)))
+        return "OK"
+
+    def get(self, key):
+        rows = self.query(
+            "SELECT v FROM arcod_kv WHERE k = " + _K + " AND expires_at > %s LIMIT 1",
+            (self._kv_key("msg:" + str(key)), self._now()),
+        )
+        if not rows:
+            return None
+        raw = rows[0]["v"]
+        try:
+            record = json.loads(raw)
+        except (TypeError, ValueError):
+            return raw
+        if isinstance(record, dict) and "b" in record:
+            return record["b"]
+        return raw
+
+    def delete(self, key):
+        removed = self.execute("DELETE FROM arcod_kv WHERE k = " + _K, (self._kv_key("msg:" + str(key)),))
+        return removed > 0
+
+    def has(self, key):
+        rows = self.query(
+            "SELECT k FROM arcod_kv WHERE k = " + _K + " AND expires_at > %s LIMIT 1",
+            (self._kv_key("msg:" + str(key)), self._now()),
+        )
+        return bool(rows)
+
+    def seen(self, key):
+        # The gone marker, not the message: the same 'gone:' key the Node and
+        # Python runtimes leave behind after a take, so both answer alike.
+        rows = self.query(
+            "SELECT k FROM arcod_kv WHERE k = " + _K + " AND expires_at > %s LIMIT 1",
+            (self._kv_key("gone:" + str(key)), self._now()),
+        )
+        return bool(rows)
+
+    def scan(self):
+        rows = self.query("SELECT k, v FROM arcod_kv WHERE expires_at > %s", (self._now(),))
+        out = []
+        for row in rows:
+            key = row["k"]
+            if isinstance(key, (bytes, bytearray, memoryview)):
+                key = bytes(key).decode("utf-8", "replace")
+            if not str(key).startswith("msg:"):
+                continue
+            body = row["v"]
+            try:
+                record = json.loads(body)
+            except (TypeError, ValueError):
+                record = None
+            if isinstance(record, dict) and "b" in record:
+                body = record["b"]
+            out.append({"id": str(key)[len("msg:"):], "b": body})
+        return out
+
+    def takeIf(self, key, value, ttlMs=None):
+        """The atomic read-and-take: SELECT ... FOR UPDATE, compare, DELETE and
+        leave the gone marker in one transaction. A row another request already
+        took answers False, never a stale success; a missing or expired row is
+        False too. The value is the payload get returned, and the envelope the
+        comparison sees is the one set wrote."""
+        expected = json.dumps({"b": value, "h": None}, separators=(",", ":"), ensure_ascii=False)
+        message = self._kv_key("msg:" + str(key))
+        gone = "gone:" + str(key)
+        ttl = TTL_MS if ttlMs is None else int(ttlMs)
+        self.execute("START TRANSACTION" if DIALECT == "mysql" else "BEGIN")
+        try:
+            rows = self.query(
+                "SELECT v FROM arcod_kv WHERE k = " + _K + " AND expires_at > %s FOR UPDATE",
+                (message, self._now()),
+            )
+            if not rows or rows[0]["v"] != expected:
+                self.execute("ROLLBACK")
+                return False
+            self.execute("DELETE FROM arcod_kv WHERE k = " + _K, (message,))
+            self._kv_write(gone, "1", self._now() + ttl)
+            self.execute("COMMIT")
+            return True
+        except Exception:
+            try:
+                self.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+
 
 `);
   lines.push("");

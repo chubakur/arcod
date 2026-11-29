@@ -94,6 +94,7 @@ const UPD_SPEC = SQL_SPEC.replace(
 const FAKE_PYMYSQL = [
   'QUOTE = chr(96) + chr(34)',
   'ROWS = {}',
+  'KV = {}',
   'MIGRATIONS = {}',
   'LOG = []',
   'CONNECTIONS = []',
@@ -125,6 +126,26 @@ const FAKE_PYMYSQL = [
   '',
   '',
   '',
+  '',
+  'def _from_hex(value):',
+  '    if isinstance(value, str):',
+  '        try:',
+  '            return bytes.fromhex(value).decode(\"utf-8\")',
+  '        except (ValueError, UnicodeDecodeError):',
+  '            return value',
+  '    return value',
+  '',
+  '',
+  'def _kv_params(flat, params):',
+  '    if \"UNHEX(\" in flat:',
+  '        return tuple(_from_hex(item) for item in params)',
+  '    if \"decode(\" in flat:',
+  '        out = list(params)',
+  '        for index in (1,):',
+  '            if index < len(out):',
+  '                out[index] = _from_hex(out[index])',
+  '        return tuple(out)',
+  '    return tuple(params)',
   '',
   'def _compare(value, op, want):',
   '    if isinstance(value, bool):',
@@ -188,6 +209,34 @@ const FAKE_PYMYSQL = [
   '        LOG.append((sql, params))',
   '        flat = " ".join(sql.split())',
   '        upper = flat.upper()',
+  '        if \"arcod_kv\" in flat.lower():',
+  '            params = _kv_params(flat, params)',
+  '        if upper in (\"START TRANSACTION\", \"BEGIN\", \"COMMIT\", \"ROLLBACK\"):',
+  '            self.rowcount = 0',
+  '            return',
+  '        if upper.startswith(\"INSERT INTO ARCOD_KV\"):',
+  '            KV[str(params[0])] = (params[1], params[2])',
+  '            self.rowcount = 1',
+  '            return',
+  '        if upper.startswith(\"SELECT V FROM ARCOD_KV\") or upper.startswith(\"SELECT K FROM ARCOD_KV\"):',
+  '            key = str(params[0])',
+  '            found = KV.get(key)',
+  '            alive = found is not None and found[1] > params[1]',
+  '            name = \"v\" if upper.startswith(\"SELECT V\") else \"k\"',
+  '            self.description = [(name,)]',
+  '            self._rows = [(found[0] if name == \"v\" else key,)] if alive else []',
+  '            self.rowcount = len(self._rows)',
+  '            return',
+  '        if upper.startswith(\"SELECT K, V FROM ARCOD_KV\"):',
+  '            alive = [(key, pair[0]) for key, pair in KV.items() if pair[1] > params[0]]',
+  '            self.description = [(\"k\",), (\"v\",)]',
+  '            self._rows = alive',
+  '            self.rowcount = len(alive)',
+  '            return',
+  '        if upper.startswith(\"DELETE FROM ARCOD_KV\"):',
+  '            gone = KV.pop(str(params[0]), None)',
+  '            self.rowcount = 1 if gone is not None else 0',
+  '            return',
   '        if upper.startswith("SELECT 1 AS OK"):',
   '            self.description = [("ok",)]',
   '            self._rows = [(1,)]',
@@ -987,20 +1036,140 @@ test('python sql: find on postgres uses IS NOT DISTINCT FROM for the keyset', as
   assert.match(out.foreign, /cursor: issued by the mysql store/);
 });
 
-// The composition is refused where it would be guessed: one io object cannot
-// be both the arcodsql client and the kv/queue facade yet.
-// The kv surface over arcod_kv (get/set/del/has/seen/scan/takeIf) is the next
-// slice (B108.8k). Until it exists a body gets a named refusal at build time,
-// not a method that raises AttributeError at runtime; the record surface above
-// is carried, so the two lists cannot drift apart silently.
-test('python sql: the kv surface over arcod_kv is still refused by name (B108.8k)', async () => {
-  for (const effect of ['takeIf', 'get', 'set', 'scan']) {
-    const spec = SQL_SPEC.replace(
-      'allow store.insert, store.fetch, store.update, store.remove, store.count',
-      'allow store.insert, store.' + effect,
-    );
-    await assert.rejects(build(spec), new RegExp('does not carry sql effect ' + effect));
-  }
+// The kv surface (B108.8k): the same get/set/delete/has/seen/scan/takeIf a kv
+// body knows, over arcod_kv. The value is the payload, not the Node envelope:
+// set wraps it, get unwraps it, takeIf compares the envelope it wrote.
+const KV_SPEC = SQL_SPEC.replace(
+  'allow store.insert, store.fetch, store.update, store.remove, store.count',
+  'allow store.get, store.set, store.del, store.has, store.seen, store.scan, store.takeIf',
+);
+
+const KV_RUNNER = [
+  'import json',
+  'import os',
+  'import sys',
+  'sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))',
+  'sys.path.insert(0, os.environ["SERVICE_DIR"])',
+  'import arcodsql',
+  'import pymysql',
+  '',
+  'client = arcodsql.connect()',
+  'out = {"dialect": arcodsql.DIALECT}',
+  'out["set"] = client.set("a", "hello")',
+  'out["get"] = client.get("a")',
+  'out["has"] = client.has("a")',
+  'out["seen_after_set"] = client.seen("a")',
+  'out["took"] = client.takeIf("a", "hello")',
+  'out["took_again"] = client.takeIf("a", "hello")',
+  'out["seen_after_take"] = client.seen("a")',
+  'out["get_after_take"] = client.get("a")',
+  'client.set("b", {"n": 1})',
+  'out["list"] = client.get("b")',
+  'out["scan"] = client.scan()',
+  'out["deleted"] = client.delete("b")',
+  'out["deleted_again"] = client.delete("b")',
+  'out["statements"] = [sql for sql, params in pymysql.LOG if "arcod_kv" in sql]',
+  'out["all"] = [sql for sql, params in pymysql.LOG]',
+  'out["insert_params"] = [list(params) for sql, params in pymysql.LOG if sql.startswith("INSERT INTO arcod_kv")]',
+  'print(json.dumps(out))',
+  '',
+].join(String.fromCharCode(10));
+
+test('python sql: kv stores the payload and takeIf takes it once (B108.8k)', async () => {
+  const dir = await build(KV_SPEC);
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'run_kv.py'), KV_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_kv.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'mysql://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  assert.equal(out.dialect, 'mysql');
+  assert.equal(out.set, 'OK');
+  assert.equal(out.get, 'hello');
+  assert.equal(out.has, true);
+  // seen is the gone marker, not the message: a stored value is not taken yet.
+  assert.equal(out.seen_after_set, false);
+  assert.equal(out.took, true);
+  assert.equal(out.took_again, false);
+  assert.equal(out.seen_after_take, true);
+  assert.equal(out.get_after_take, null);
+  assert.deepEqual(out.list, { n: 1 });
+  assert.deepEqual(out.scan, [{ id: 'b', b: { n: 1 } }]);
+  assert.equal(out.deleted, true);
+  assert.equal(out.deleted_again, false);
+
+  // A key and a value are parameters, never SQL text: the statement carries
+  // UNHEX(%s) and the parameter tuple is hex, so no quote can break out.
+  const insert = out.statements.find((sql: string) => sql.indexOf('INSERT INTO arcod_kv') === 0);
+  assert.ok(insert, 'an INSERT into arcod_kv');
+  assert.ok(insert.includes('UNHEX(%s)'));
+  assert.ok(!insert.includes('hello'));
+  assert.equal(Buffer.from(out.insert_params[0][0], 'hex').toString('utf8'), 'msg:a');
+  assert.ok(Buffer.from(out.insert_params[0][1], 'hex').toString('utf8').includes('hello'));
+  // takeIf is a transaction: two locked reads, a commit and a rollback (the
+  // second take no longer finds the row and rolls back).
+  assert.equal(out.statements.filter((sql: string) => sql.indexOf('FOR UPDATE') !== -1).length, 2);
+  assert.ok(out.all.includes('START TRANSACTION'));
+  assert.ok(out.all.includes('COMMIT'));
+  assert.ok(out.all.includes('ROLLBACK'));
+});
+
+const PG_KV_RUNNER = [
+  'import json',
+  'import os',
+  'import sys',
+  'sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))',
+  'sys.path.insert(0, os.environ["SERVICE_DIR"])',
+  'import arcodsql',
+  'import psycopg',
+  '',
+  'client = arcodsql.connect()',
+  'out = {"dialect": arcodsql.DIALECT}',
+  'out["set"] = client.set("p", "one")',
+  'out["get"] = client.get("p")',
+  'out["took"] = client.takeIf("p", "one")',
+  'out["took_again"] = client.takeIf("p", "one")',
+  'out["insert"] = [(sql, list(params)) for sql, params in psycopg.LOG if sql.startswith("INSERT INTO arcod_kv")][0]',
+  'out["select"] = [(sql, list(params)) for sql, params in psycopg.LOG if sql.startswith("SELECT v FROM arcod_kv")][0]',
+  'print(json.dumps(out))',
+  '',
+].join(String.fromCharCode(10));
+
+test('python sql: kv on postgres keeps the key as text and the value as bytea (B108.8k)', async () => {
+  const dir = await build(KV_SPEC, { dialect: 'postgres' });
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'fake', 'psycopg.py'), FAKE_PSYCOPG, 'utf8');
+  await writeFile(join(dir, 'run_pg_kv.py'), PG_KV_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_pg_kv.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'postgres://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  assert.equal(out.set, 'OK');
+  assert.equal(out.get, 'one');
+  assert.equal(out.took, true);
+  assert.equal(out.took_again, false);
+  // The key stays text on postgres; only the value travels as hex through
+  // decode, so a row written by the Node pg-store is readable here.
+  assert.ok(out.insert[0].includes("decode(%s, 'hex')"));
+  assert.equal(out.insert[1][0], 'msg:p');
+  assert.equal(out.select[0].includes('UNHEX'), false);
+  assert.equal(out.select[1][0], 'msg:p');
+});
+
+test('python sql: an effect the kv edge does not carry is still refused (B108.8k)', async () => {
+  const spec = SQL_SPEC.replace(
+    'allow store.insert, store.fetch, store.update, store.remove, store.count',
+    'allow store.insert, store.markGone',
+  );
+  await assert.rejects(build(spec), /does not carry sql effect markGone/);
 });
 
 test('python sql: a service mixing sql with a queue is refused by name', async () => {
