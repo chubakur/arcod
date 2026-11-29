@@ -487,9 +487,13 @@ a duplicate key raises `SqlConflict` (409), a missing row on update
 `SqlNotFound` (404), a malformed record `SqlInvalid` (400). Rows come back in
 the declared shapes: a `bool` is a bool, a `Decimal` a float, a datetime its
 ISO instant. The image installs the one client it needs (`pymysql` or
-`psycopg[binary]`); a service without sql installs nothing. `updateWhere`,
-`takeIf`, and a service that mixes sql with a queue or an external service are
-refused by name at build time — the next slice of B108.
+`psycopg[binary]`); a service without sql installs nothing. `updateWhere(entity,
+where, patch)` writes one `UPDATE` whose `SET` and `WHERE` travel together: a
+field is a literal or one step `{inc: n}`/`{dec: n}`, so a counter adds to
+itself and two racing patches cannot lose a step; it answers `{updated, record}`
+with `updated: 0` when nothing matched, never an error. `takeIf`, and a service
+that mixes sql with a queue or an external service are refused by name at build
+time — the next slice of B108.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.

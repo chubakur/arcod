@@ -246,7 +246,9 @@ function storageLines(svc: ServiceNode, guarded: boolean): string[] {
     return [
       'io owns table names, column names and the dialect: pass an entity and a record, never SQL text.',
       'every value travels as a %s parameter: never build a statement from a value.',
-      'fetch(entity, id) -> dict | null; insert(entity, record) -> dict; update(entity, id, patch) -> dict; remove(entity, id) -> bool; count(entity) -> int.',
+      'fetch(entity, id) -> dict | null; insert(entity, record) -> dict; update(entity, id, patch) -> dict; remove(entity, id) -> bool.',
+      'find(entity, {where, order, limit, cursor}) -> {items, next}; count(entity, {where}) -> int; aggregate(entity, {field, op, where}) -> number | null.',
+      'updateWhere(entity, where, patch) -> {updated, record}: one statement carries the condition and the step, so {inc: n} never loses a race.',
       'a row that is not there on update raises NotFound; a duplicate unique value raises Conflict.',
     ];
   }
