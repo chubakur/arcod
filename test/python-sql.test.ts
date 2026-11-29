@@ -937,6 +937,20 @@ test('python sql: find on postgres uses IS NOT DISTINCT FROM for the keyset', as
 
 // The composition is refused where it would be guessed: one io object cannot
 // be both the arcodsql client and the kv/queue facade yet.
+// The kv surface over arcod_kv (get/set/del/has/seen/scan/takeIf) is the next
+// slice (B108.8k). Until it exists a body gets a named refusal at build time,
+// not a method that raises AttributeError at runtime; the record surface above
+// is carried, so the two lists cannot drift apart silently.
+test('python sql: the kv surface over arcod_kv is still refused by name (B108.8k)', async () => {
+  for (const effect of ['takeIf', 'get', 'set', 'scan']) {
+    const spec = SQL_SPEC.replace(
+      'allow store.insert, store.fetch, store.update, store.remove, store.count',
+      'allow store.insert, store.' + effect,
+    );
+    await assert.rejects(build(spec), new RegExp('does not carry sql effect ' + effect));
+  }
+});
+
 test('python sql: a service mixing sql with a queue is refused by name', async () => {
   const spec = SQL_SPEC
     .replace('  uses store: sql', '  uses store: sql\n  uses bus: queue');
