@@ -469,17 +469,24 @@ writes under `.arcod/build/migrations` — into `arcod_migrations`, so a fresh
 base ends in the expected state and an edited migration refuses to start.
 `/healthz` pings the base and answers `503 {"sql":"down"}` when it is gone.
 The facade carries `fetch(entity, id)`, `insert(entity, record)`,
-`update(entity, id, patch)`, `remove(entity, id)` and `count(entity,
-where?)` (scalar equality; an operator filter is refused by name until
-`find` lands);
+`update(entity, id, patch)`, `remove(entity, id)`, `count(entity, where?)`
+and `find(entity, {where, order, limit, cursor})`. A `where` takes the same
+operators the Node kit answers (`eq`, `ne`, `in`, `contains`, `gt`, `gte`,
+`lt`, `lte`) and `count` and `find` both send them as parameters; `find`
+orders by `<field>` or `<field> desc` with NULL as a rank (last on ASC, first
+on DESC, the same comparator every other store uses), reads one row past
+`limit` (default 50, capped at 500) and mints a base64url `{v, id, s}` cursor,
+so the next page is a keyset rather than an offset; a cursor from another
+order or another dialect's store is refused by name. A `contains` filter on
+a datetime, bytes or a non-integer number is refused too: those values have
+no text form the stores share.
 a duplicate key raises `SqlConflict` (409), a missing row on update
 `SqlNotFound` (404), a malformed record `SqlInvalid` (400). Rows come back in
 the declared shapes: a `bool` is a bool, a `Decimal` a float, a datetime its
 ISO instant. The image installs the one client it needs (`pymysql` or
-`psycopg[binary]`); a service without sql installs nothing. `find`,
-`aggregate`, `updateWhere`, `takeIf`, and a service that mixes sql with a
-queue or an external service are refused by name at build time — the next
-slice of B108.
+`psycopg[binary]`); a service without sql installs nothing. `aggregate`,
+`updateWhere`, `takeIf`, and a service that mixes sql with a queue or an
+external service are refused by name at build time — the next slice of B108.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
