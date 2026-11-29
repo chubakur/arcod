@@ -1177,3 +1177,134 @@ test('python sql: a service mixing sql with a queue is refused by name', async (
     .replace('  uses store: sql', '  uses store: sql\n  uses bus: queue');
   await assert.rejects(build(spec), /does not carry sql with a queue in one service/);
 });
+
+// B108.8l: the kv surface at the service level, not only as a method. A
+// one-time vault: put writes through io.set, read takes through io.takeIf, so
+// the second GET answers Gone. This is the Python sql parallel of the
+// onetimemessage example.
+const VAULT_SPEC = [
+  'module vault @0.1.0 {}',
+  '',
+  'use capability arcod.std.sql @1',
+  '',
+  'error NotFound',
+  'error Gone',
+  '',
+  'service Vault : http {',
+  '  language: python',
+  '  uses store: sql',
+  '',
+  '  effects {',
+  '    allow store.get, store.set, store.del, store.has, store.seen, store.takeIf',
+  '  }',
+  '',
+  '  contract {',
+  '    public op put(id: string, body: string) -> { id: string } {',
+  '      route: "POST /v1/vault"',
+  '    }',
+  '',
+  '    public op read(id: string) -> { body: string } {',
+  '      route: "GET /v1/vault/:id"',
+  '      errors: NotFound, Gone',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  deploy docker',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+const VAULT_PUT = [
+  'def put(input, io):',
+  '    io.set(input["id"], input["body"])',
+  '    return {"id": input["id"]}',
+  '',
+].join(String.fromCharCode(10));
+
+const VAULT_READ = [
+  'def read(input, io):',
+  '    value = io.get(input["id"])',
+  '    if value is None:',
+  '        if io.seen(input["id"]):',
+  '            raise ArcError("Gone")',
+  '        raise ArcError("NotFound")',
+  '    if not io.takeIf(input["id"], value):',
+  '        raise ArcError("Gone")',
+  '    return {"body": value}',
+  '',
+].join(String.fromCharCode(10));
+
+test('python sql: a kv body takes once over HTTP (B108.8l)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pysql-vault-'));
+  await writeFile(join(dir, 'main.arc'), VAULT_SPEC, 'utf8');
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'impl', 'put.py'), VAULT_PUT, 'utf8');
+  await writeFile(join(dir, 'impl', 'read.py'), VAULT_READ, 'utf8');
+  const built = await buildExample(parse(VAULT_SPEC, 'main.arc'), dir);
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+
+  const port = 40000 + Math.floor(Math.random() * 20000);
+  const child = spawn('python3', ['main.py'], {
+    cwd: join(built.dir, 'service'),
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DATABASE_URL: 'mysql://arcod:arcod@db.internal/vault',
+      PYTHONPATH: join(dir, 'fake'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const call = (method: string, path: string, payload?: unknown) =>
+    new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const text = payload === undefined ? null : JSON.stringify(payload);
+      const request = http.request(
+        {
+          host: '127.0.0.1',
+          port,
+          path,
+          method,
+          headers: text === null ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) },
+        },
+        (response) => {
+          let raw = '';
+          response.setEncoding('utf8');
+          response.on('data', (chunk) => { raw += chunk; });
+          response.on('end', () => resolve({ status: response.statusCode ?? 0, body: raw ? JSON.parse(raw) : null }));
+        },
+      );
+      request.on('error', reject);
+      request.end(text ?? undefined);
+    });
+  try {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      try {
+        const health = await call('GET', '/healthz');
+        if (health.status === 200) break;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+      }
+      if (Date.now() > deadline) throw new Error('the generated service did not answer /healthz');
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    const put = await call('POST', '/v1/vault', { id: 'm-1', body: 'hello' });
+    assert.equal(put.status, 201);
+    assert.deepEqual(put.body, { id: 'm-1' });
+    const first = await call('GET', '/v1/vault/m-1');
+    assert.equal(first.status, 200);
+    assert.deepEqual(first.body, { body: 'hello' });
+    // The take is atomic and leaves the gone marker: the second read cannot
+    // return the value again, and an id that never existed is NotFound.
+    const second = await call('GET', '/v1/vault/m-1');
+    assert.equal(second.status, 410);
+    assert.equal(second.body.error, 'Gone');
+    const missing = await call('GET', '/v1/vault/nope');
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error, 'NotFound');
+  } finally {
+    child.kill();
+  }
+});
