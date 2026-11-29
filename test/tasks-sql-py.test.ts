@@ -91,6 +91,16 @@ test('tasks-sql-py builds the same service for both live dialects', async () => 
   assert.equal(convert.status, 0, convert.stderr);
   assert.deepEqual(convert.stdout.trim().split('\n'), ['2026-11-29 23:05:35.123', '2026-11-29T23:05:35Z']);
 
+  // A uuid column is CHAR(36) on mysql and uuid on postgres; psycopg hands
+  // back a uuid.UUID, so the kit stringifies it and the wire shape stays the
+  // one the Node kit returns (the live job caught the json.dumps failure).
+  const uuid = spawnSync('python3', ['-c',
+    'import sys, uuid; sys.path.insert(0, ' + JSON.stringify(service) + '); import arcodsql; ' +
+    'print(arcodsql._json(uuid.UUID("00000000-0000-0000-0000-000000000001")))',
+  ], { encoding: 'utf8' });
+  assert.equal(uuid.status, 0, uuid.stderr);
+  assert.equal(uuid.stdout.trim(), '00000000-0000-0000-0000-000000000001');
+
   // The DDL the live job applies is the one the schema describes.
   const migration = await readFile(join(dir, '.arcod', 'build', 'migrations', '0002_task.up.sql'), 'utf8');
   assert.ok(migration.includes('UNIQUE KEY `uq_task_title`'));
