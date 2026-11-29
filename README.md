@@ -502,8 +502,10 @@ it, so a Python body reads what it wrote. Keys and values travel as hex
 `decode(%s, 'hex')`), so a row the Node store wrote stays readable. `seen` reads
 the `gone:` marker, not the message, and `takeIf` is one transaction — `SELECT
 ... FOR UPDATE`, compare, `DELETE`, marker, commit — so a second take answers
-`false` instead of taking twice. A service that mixes sql with a queue or an
-external service is still refused by name at build time.
+`false` instead of taking twice. The queue composes with sql in one service:
+`store:` is the sql client and the queue keeps its own alias, so one `io`
+answers `insert` and `publish` (a shared name like `get` resolves to the
+declared store). An external service is still refused by name at build time.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
