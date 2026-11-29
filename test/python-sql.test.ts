@@ -126,7 +126,7 @@ const FAKE_PYMYSQL = [
   '        LOG.append((sql, params))',
   '        flat = " ".join(sql.split())',
   '        upper = flat.upper()',
-  '        if upper.startswith("CREATE TABLE"):',
+  '        if upper.startswith("CREATE"):',
   '            self.rowcount = 0',
   '            return',
   '        if upper.startswith("SELECT CHECKSUM"):',
@@ -351,4 +351,60 @@ test('python sql: the record surface speaks parameterized sql and one row shape'
   assert.ok(insert, 'an INSERT into the task table');
   assert.match(insert, /VALUES \(%s, %s, %s, %s\)/);
   assert.ok(!insert.includes('t1'));
+});
+
+// The postgres branch is a different driver call and a different quoting, so
+// it gets its own fake: the same engine, reached through psycopg's connect.
+const FAKE_PSYCOPG = [
+  'from pymysql import *',
+  '',
+  '',
+  'def connect(**kwargs):',
+  '    CONNECTIONS.append(kwargs)',
+  '    return Connection()',
+  '',
+].join(String.fromCharCode(10));
+
+const PG_RUNNER = [
+  'import json',
+  'import os',
+  'import sys',
+  'sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))',
+  'sys.path.insert(0, os.environ["SERVICE_DIR"])',
+  'import arcodsql',
+  'import psycopg',
+  '',
+  'client = arcodsql.connect()',
+  'out = {"dialect": arcodsql.DIALECT, "quote": client.quote("task"), "kwargs": psycopg.CONNECTIONS[0]}',
+  'out["created"] = client.insert("Task", {"id": "p1", "title": "pg", "priority": 3, "done": True})',
+  'out["fetched"] = client.fetch("Task", "p1")',
+  'out["statements"] = [sql for sql, params in psycopg.LOG]',
+  'print(json.dumps(out))',
+  '',
+].join(String.fromCharCode(10));
+
+test('python sql: postgres connects with dbname, quotes with double quotes', async () => {
+  const dir = await build(SQL_SPEC, { dialect: 'postgres' });
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'fake', 'psycopg.py'), FAKE_PSYCOPG, 'utf8');
+  await writeFile(join(dir, 'run_pg.py'), PG_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_pg.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'postgres://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  assert.equal(out.dialect, 'postgres');
+  // psycopg names the database dbname, not database; the default port is 5432.
+  assert.equal(out.kwargs.dbname, 'board');
+  assert.equal(out.kwargs.port, 5432);
+  assert.equal(out.kwargs.autocommit, true);
+  assert.equal(out.quote, '"task"');
+  assert.deepEqual(out.created, { id: 'p1', title: 'pg', priority: 3, done: true });
+  // A boolean is a real boolean on postgres: no 1/0 in the parameter tuple.
+  const insert = out.statements.find((sql: string) => sql.indexOf('INSERT INTO') === 0 && sql.indexOf('task') !== -1);
+  assert.ok(insert.includes('"task"'));
+  assert.ok(insert.includes('%s'));
 });

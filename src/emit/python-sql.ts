@@ -176,7 +176,7 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('    """One statement per entry. The changelog separates statements with a');
   lines.push('    newline after the semicolon; a value that holds one is not a case the');
   lines.push('    generated DDL produces."""');
-  lines.push('    return [part.strip() for part in sql.split(";\\n") if part.strip()]');
+  lines.push('    return [part.strip().rstrip(";") for part in sql.split(";\\n") if part.strip()]');
   lines.push('');
   lines.push('');
   lines.push('class Sql:');
