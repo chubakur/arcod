@@ -1,0 +1,164 @@
+// B108.7: impl writes the body in the service's own language. A Python service
+// gets impl/<op>.py with a def, no imports, and py_compile before the runner
+// says ok; a JS answer is refused by shape, not silently saved under a name the
+// build reads as Python. The body is then spliced by buildExample, so the test
+// proves the round trip and not only the file on disk.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { runImpl, validatePythonBody } from '../src/impl.ts';
+import { parse } from '../src/parser.ts';
+import { buildExample } from '../src/build.ts';
+
+const SPEC = `module pydemo @0.1.0 {}
+
+service Py : http {
+  language: python
+
+  contract {
+    public op ping() -> string {
+      route: "GET /v1/ping"
+    }
+
+    public op echo(name: string) -> string {
+      route: "POST /v1/echo"
+      errors: Invalid
+    }
+  }
+}
+
+environment dev {
+  deploy docker
+}
+`;
+
+const GO_SPEC = `module godemo @0.1.0 {}
+
+service Go : http {
+  language: go
+
+  contract {
+    public op ping() -> string {
+      route: "GET /v1/ping"
+    }
+  }
+}
+
+environment dev {}
+`;
+
+const PING = 'def ping(input, io):\n    return "pong"\n';
+const ECHO = [
+  'def echo(input, io):',
+  '    if not input.get("name"):',
+  '        raise ArcError("Invalid")',
+  '    return input["name"]',
+  '',
+].join('\n');
+
+interface Reply { status?: number; body: unknown }
+
+async function mockModel(replies: Reply[]): Promise<{ endpoint: string; requests: any[]; close: () => Promise<void> }> {
+  const requests: any[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+      try { requests.push(JSON.parse(raw)); } catch { requests.push({ raw }); }
+      const reply = replies.shift() ?? { body: { response: '' } };
+      res.writeHead(reply.status ?? 200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(reply.body));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    endpoint: 'http://127.0.0.1:' + port,
+    requests,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function project(spec = SPEC): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-impl-py-'));
+  await writeFile(join(dir, 'main.arc'), spec, 'utf8');
+  return dir;
+}
+
+test('impl writes impl/<op>.py: def, provenance, py_compile, and the build splices it', async () => {
+  const model = await mockModel([
+    { body: { response: 'Here:\n```python\n' + PING + '```\n' } },
+    { body: { response: '```python\n' + ECHO + '```\n' } },
+  ]);
+  try {
+    const dir = await project();
+    const mod = parse(SPEC, 'main.arc');
+    const { results } = await runImpl(mod, dir, { endpoint: model.endpoint, cache: false });
+    const byOp = new Map(results.map((item) => [item.op, item.ok]));
+    assert.deepEqual([...byOp], [['ping', true], ['echo', true]]);
+
+    const ping = await readFile(join(dir, 'impl', 'ping.py'), 'utf8');
+    assert.match(ping, /^# @arcod generated: op ping · prompt [0-9a-f]{12} · model /);
+    assert.match(ping, /^def ping\(input, io\):/m);
+
+    // The runner runs py_compile before reporting ok; repeat it here so a
+    // template that saves an invalid file cannot pass through the cache path.
+    const syntax = spawnSync('python3', ['-m', 'py_compile', join(dir, 'impl', 'ping.py')], { encoding: 'utf8' });
+    assert.equal(syntax.status, 0, syntax.stderr);
+
+    const sent = model.requests[0];
+    assert.match(sent.system, /one Python function/);
+    assert.match(sent.system, /raise ArcError/);
+    const echoed = model.requests[1];
+    assert.match(echoed.prompt, /def echo\(input, io\)/);
+    assert.match(echoed.prompt, /raise ArcError\("Invalid"\)/);
+    assert.doesNotMatch(echoed.prompt, /\{ result:/, 'a python prompt does not teach a JS envelope');
+    assert.match(sent.system, /one python code block/);
+
+    const built = await buildExample(mod, dir);
+    const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+    assert.match(main, /def ping\(input, io\):\n    return "pong"/);
+    assert.match(main, /raise ArcError\("Invalid"\)/);
+    assert.doesNotMatch(main, /def ping\(input, io\):\n    raise ArcError\("NotImplemented"\)/);
+  } finally {
+    await model.close();
+  }
+});
+
+test('a JS body is refused for a Python service instead of saved as .py', async () => {
+  const model = await mockModel([
+    { body: { response: '```js\nexport async function ping(input, io) {\n  return "pong";\n}\n```\n' } },
+    { body: { response: '```python\n' + ECHO + '```\n' } },
+  ]);
+  try {
+    const dir = await project();
+    const { results } = await runImpl(parse(SPEC, 'main.arc'), dir, { endpoint: model.endpoint, cache: false });
+    const ping = results.find((item) => item.op === 'ping');
+    assert.equal(ping?.ok, false);
+    assert.match(ping?.error ?? '', /js block, not python/);
+    await assert.rejects(readFile(join(dir, 'impl', 'ping.py'), 'utf8'));
+  } finally {
+    await model.close();
+  }
+});
+
+test('validatePythonBody names the escape it refuses', () => {
+  assert.match(validatePythonBody('import os\ndef ping(input, io):\n    return 1\n', 'ping') ?? '', /must not import/);
+  assert.match(validatePythonBody('def ping(input, io):\n    return os.environ["X"]\n', 'ping') ?? '', /environment/);
+  assert.match(validatePythonBody('def ping(input, io):\n    return socket.gethostname()\n', 'ping') ?? '', /raw network/);
+  assert.match(validatePythonBody('def ping(input, io):\n    open("/etc/passwd").read()\n', 'ping') ?? '', /filesystem/);
+  assert.equal(validatePythonBody('def ping(input, io):\n    return "pong"\n', 'ping'), null);
+});
+
+test('go is still refused by name: impl has no Go body template', async () => {
+  const dir = await project(GO_SPEC);
+  await assert.rejects(
+    runImpl(parse(GO_SPEC, 'main.arc'), dir, { endpoint: 'http://127.0.0.1:1', cache: false }),
+    /service Go is language: go; impl writes node and python bodies only/,
+  );
+});

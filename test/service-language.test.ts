@@ -122,6 +122,34 @@ test('build --json names the language per service, and gives each one its emitte
   }
 });
 
+test('impl takes a python service: dry run plans impl/<op>.py, not a refusal', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-impl-lang-py-'));
+  try {
+    const file = join(dir, 'main.arc');
+    await writeFile(file, spec('  language: python'), 'utf8');
+    const out: string[] = [];
+    const realLog = console.log;
+    const realError = console.error;
+    const before = process.exitCode;
+    process.exitCode = 0;
+    console.log = (...args: unknown[]) => { out.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')); };
+    console.error = () => {};
+    try {
+      await main(['impl', file, '--dry-run']);
+      // A dry run sends nothing, so every body is reported as not ok.
+      assert.equal(Number(process.exitCode ?? 0), 1);
+    } finally {
+      console.log = realLog;
+      console.error = realError;
+      process.exitCode = before;
+    }
+    assert.match(out.join('\n'), /fail ping\s+dry run: prompt not sent/);
+    assert.doesNotMatch(out.join('\n'), /language: python/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('impl refuses a non-node service before calling the model', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-impl-lang-'));
   try {
@@ -139,7 +167,7 @@ test('impl refuses a non-node service before calling the model', async () => {
       console.error = realError;
       process.exitCode = before;
     }
-    assert.match(err.join('\n'), /service Front is language: go; impl writes node bodies only/);
+    assert.match(err.join('\n'), /service Front is language: go; impl writes node and python bodies only/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

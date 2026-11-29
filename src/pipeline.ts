@@ -122,19 +122,27 @@ export async function runPipeline(
     if (!options.force && missing.length === 0 && existing.size > 0) {
       return { detail: existing.size + '/' + ops.length + ' bodies already in impl/ (use --force to regenerate)', skipped: true };
     }
-    const { results, options: applied } = await runImpl(mod, dir, {
-      endpoint: options.endpoint,
-      model: options.model,
-      allowRemote: options.allowRemote,
-      cache: true,
-    });
+    // A language impl cannot write (go) throws by name; a make run reports it
+    // as a failed step instead of crashing the pipeline.
+    let applied: Awaited<ReturnType<typeof runImpl>>;
+    try {
+      applied = await runImpl(mod, dir, {
+        endpoint: options.endpoint,
+        model: options.model,
+        allowRemote: options.allowRemote,
+        cache: true,
+      });
+    } catch (error) {
+      return { detail: 'refused', ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    const { results } = applied;
     const failed = results.filter((item) => !item.ok);
     if (failed.length > 0) {
       return { detail: failed.length + ' failed', ok: false, error: failed.map((item) => item.id + ': ' + item.error).join('; ') };
     }
     const cached = results.filter((item) => item.cached).length;
     return {
-      detail: results.length + '/' + ops.length + ' bodies · ' + applied.model + (cached > 0 ? ' · ' + cached + ' cached' : ''),
+      detail: results.length + '/' + ops.length + ' bodies · ' + applied.options.model + (cached > 0 ? ' · ' + cached + ' cached' : ''),
     };
   });
   if (!implStep.ok) return { steps, ok: false, dir, buildDir };

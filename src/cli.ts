@@ -1308,11 +1308,14 @@ async function runImplCmd(flags: Flags): Promise<void> {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
   }
-  // impl writes one .mjs body per operation. A Go service would get Node code
-  // in a file check refuses (A105), after paying the model for it.
-  const unsupported = loaded.mod.services.find((svc) => !svc.external && svc.language && svc.language !== 'node');
+  // impl writes one body per operation in the service's own language: .mjs for
+  // node, .py for python (B108.7). A Go service would get code its kit cannot
+  // splice, after paying the model for it, so it is refused by name.
+  const unsupported = loaded.mod.services.find(
+    (svc) => !svc.external && svc.language && svc.language !== 'node' && svc.language !== 'python',
+  );
   if (unsupported) {
-    throw new BuildError('service ' + unsupported.name + ' is language: ' + unsupported.language + '; impl writes node bodies only');
+    throw new BuildError('service ' + unsupported.name + ' is language: ' + unsupported.language + '; impl writes node and python bodies only');
   }
 
   const { results, options } = await runImpl(loaded.mod, loaded.dir, {

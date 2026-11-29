@@ -437,7 +437,12 @@ a service that uses any other capability, a ui page, roles, a saga, a job or
 contract. `arcod test` starts `main.py` with `python3`
 and runs the declared `examples` over HTTP, like a Node service; `arcod test
 --url` holds an already running Python service to the same examples. `arcod
-impl` still writes Node bodies only, so a Python body is written by hand.
+impl` writes the body in the service's language: `impl/<op>.py` (`impl/
+<service>/<op>.py` in a multi-service module) with a provenance comment, a
+prompt that asks for a `def <op>(input, io)`, no imports and the declared
+errors as `ArcError` names, and `py_compile` before the file is accepted — a
+JavaScript answer is refused rather than saved under a `.py` name. A Go body
+is still written by hand.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
@@ -1738,7 +1743,8 @@ A module with several internal services gets one prompt set per service:
 two services sharing an operation name cannot overwrite each other. One
 service keeps the flat `<op>.md` paths. The prompt names the body path it
 expects: `impl/<op>.mjs` for one service, `impl/<service>/<op>.mjs` for
-several, and `arcod impl` writes the body where the prompt says — the build
+several (`.py` for a `language: python` service), and `arcod impl` writes the
+body where the prompt says — the build
 reads the per-service folders, so a multi-service module is generated like any
 other.
 

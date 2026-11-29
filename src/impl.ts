@@ -61,11 +61,37 @@ const SYSTEM =
   'The caller also validates input limits before calling you. ' +
   'Return { result } on success or { error: "Name" } for a declared error.';
 
-export function extractCode(text: string): string {
-  const fenced = text.match(/\`\`\`(?:js|javascript|mjs)?\s*\n([\s\S]*?)\`\`\`/);
+// A Python body is spliced into main.py as a top-level function: same job, a
+// different answer shape (return the value, raise ArcError) and no imports,
+// because the container file already imports json, os, re and sys.
+const SYSTEM_PYTHON =
+  'You write one Python function for an existing service. ' +
+  'Reply with only one python code block containing the file. ' +
+  'It is one top-level def <op>(input, io) and nothing else: no imports, ' +
+  'no HTTP, no statuses, no classes at module level. ' +
+  'The caller handles routing, validation and JSON. ' +
+  'Return the result value or raise ArcError("Name") for a declared error.';
+
+export function systemFor(language: ImplLanguage): string {
+  return language === 'python' ? SYSTEM_PYTHON : SYSTEM;
+}
+
+export type ImplLanguage = 'node' | 'python';
+
+export function languageOfFile(file: string): ImplLanguage {
+  return file.endsWith('.py') ? 'python' : 'node';
+}
+
+export function extractCode(text: string, language: ImplLanguage = 'node'): string {
+  const fence = language === 'python' ? /\`\`\`(?:python|py)?\s*\n([\s\S]*?)\`\`\`/ : /\`\`\`(?:js|javascript|mjs)?\s*\n([\s\S]*?)\`\`\`/;
+  const fenced = text.match(fence);
   if (fenced) return fenced[1].trim();
+  if (language === 'python' && /\`\`\`(?:js|javascript|mjs)\s*\n/.test(text)) {
+    throw new Error('the reply holds a js block, not python');
+  }
   const bare = text.trim();
-  if (bare.startsWith('export ') && !bare.includes('\`\`\`')) return bare;
+  if (language === 'python' && bare.startsWith('def ') && !bare.includes('\`\`\`')) return bare;
+  if (language === 'node' && bare.startsWith('export ') && !bare.includes('\`\`\`')) return bare;
   throw new Error('no code block in the model reply');
 }
 
@@ -316,12 +342,32 @@ export function implImportBundle(
   return { bodies, lib: bundledLib, modules, problems };
 }
 
-export function validateBody(code: string, op: string): string | null {
+export function validateBody(code: string, op: string, language: ImplLanguage = 'node'): string | null {
+  if (language === 'python') return validatePythonBody(code, op);
   const deny = sandboxViolation(code);
   if (deny) return deny;
   const expected = new RegExp('export\\s+async\\s+function\\s+' + op + '\\s*\\(');
   if (!expected.test(code)) return 'expected export async function ' + op + '(input, io)';
   if (/res\.|res\.writeHead|sendError\(/.test(code)) return 'body must not write HTTP responses';
+  return null;
+}
+
+// The Python body is spliced into main.py, so an import is a rebuild of the
+// container file, and the network/filesystem/process modules are raw escapes
+// from the declared io facade -- both refused before the file is written.
+// py_compile runs after it (runTask): imports are a build error, not a syntax
+// error, and only the build sees them.
+export function validatePythonBody(code: string, op: string): string | null {
+  if (/^\s*(?:import|from)\s+\S+/m.test(code)) return 'body must not import: main.py already imports json, os, re and sys';
+  const expected = new RegExp('^def\\s+' + op.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\(', 'm');
+  if (!expected.test(code)) return 'expected def ' + op + '(input, io)';
+  if (/\bos\s*\.\s*environ\b/.test(code)) return 'body must not read the environment';
+  if (/\bsubprocess\b/.test(code)) return 'body must not spawn processes (deny exec)';
+  if (/\bsocket\b/.test(code)) return 'body must not use raw network (deny net)';
+  if (/\bopen\s*\(/.test(code)) return 'body must not touch the filesystem (deny fs)';
+  if (/\b__import__\s*\(/.test(code)) return 'body must not import';
+  if (/(?<![\w.])eval\s*\(/.test(code)) return 'body must not use eval';
+  if (/(?<![\w.])exec\s*\(/.test(code)) return 'body must not use exec';
   return null;
 }
 
@@ -331,7 +377,7 @@ function cacheKey(prompt: string, options: ImplOptions): string {
     .digest('hex');
 }
 
-async function generate(prompt: string, options: ImplOptions): Promise<string> {
+async function generate(prompt: string, options: ImplOptions, language: ImplLanguage = 'node'): Promise<string> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.timeoutMs);
   try {
@@ -344,7 +390,7 @@ async function generate(prompt: string, options: ImplOptions): Promise<string> {
       signal: controller.signal,
       body: JSON.stringify({
         model: options.model,
-        system: SYSTEM,
+        system: systemFor(language),
         prompt,
         stream: false,
         options: {
@@ -384,6 +430,12 @@ export async function runImpl(mod: ModuleNode, dir: string, partial: Partial<Imp
   // prompts' file paths are written as they are. Two services that declare the
   // same operation name would produce one file per service but one body key:
   // the build refuses the pair by name (A107), so impl does not need to guess.
+  // A Go body is spliced by the Go kit, but impl does not write one yet: the
+  // refusal names the service, not a silent .mjs body under a go label.
+  const unsupported = mod.services.find((svc) => !svc.external && svc.language && svc.language !== 'node' && svc.language !== 'python');
+  if (unsupported) {
+    throw new Error('service ' + unsupported.name + ' is language: ' + unsupported.language + '; impl writes node and python bodies only');
+  }
   const set = buildPrompts(mod);
   // Bodies live next to the spec so they can be committed and reviewed; the
   // cache keeps the model responses separately.
@@ -400,9 +452,10 @@ export async function runImpl(mod: ModuleNode, dir: string, partial: Partial<Imp
 }
 
 async function runTask(task: PromptTask, outDir: string, cacheDir: string, options: ImplOptions): Promise<ImplResult> {
+  const language = languageOfFile(task.file);
   const target = join(dirname(outDir), task.file);
   const key = cacheKey(task.prompt, options);
-  const cachePath = join(cacheDir, key + '.mjs');
+  const cachePath = join(cacheDir, key + (language === 'python' ? '.py' : '.mjs'));
   const base: ImplResult = {
     id: task.id,
     op: task.op,
@@ -421,26 +474,29 @@ async function runTask(task: PromptTask, outDir: string, cacheDir: string, optio
     return { ...base, error: 'dry run: prompt not sent' };
   } else {
     try {
-      const reply = await generate(task.prompt, options);
-      code = normalizeBody(extractCode(reply), task.op);
+      const reply = await generate(task.prompt, options, language);
+      code = normalizeBody(extractCode(reply, language), task.op);
     } catch (error) {
       return { ...base, error: error instanceof Error ? error.message : String(error) };
     }
     if (options.cache) await writeFile(cachePath, code, 'utf8');
   }
 
-  const problem = validateBody(code, task.op);
+  const problem = validateBody(code, task.op, language);
   if (problem) return { ...base, error: problem };
 
   // Provenance travels with the body: the prompt hash and model name pin what
   // generated this file, so an impl/ body is never an anonymous blob.
   const promptHash = createHash('sha256').update(task.prompt).digest('hex').slice(0, 12);
-  const header = '// @arcod generated: op ' + task.op + ' · prompt ' + promptHash + ' · model ' + options.model + '\n';
+  const header = (language === 'python' ? '# @arcod generated: op ' : '// @arcod generated: op ')
+    + task.op + ' · prompt ' + promptHash + ' · model ' + options.model + '\n';
   await mkdir(dirname(target), { recursive: true });
   await writeFile(target, header + code, 'utf8');
-  const syntax = spawnSync(process.execPath, ['--check', target], { encoding: 'utf8' });
-  if (syntax.status !== 0) {
-    return { ...base, bytes: Buffer.byteLength(code), error: (syntax.stderr || 'syntax error').split('\n').slice(0, 3).join(' ') };
+  const syntax = language === 'python'
+    ? spawnSync('python3', ['-m', 'py_compile', target], { encoding: 'utf8' })
+    : spawnSync(process.execPath, ['--check', target], { encoding: 'utf8' });
+  if (syntax.error || syntax.status !== 0) {
+    return { ...base, bytes: Buffer.byteLength(code), error: (syntax.stderr || (syntax.error && syntax.error.message) || 'syntax error').split('\n').slice(0, 3).join(' ') };
   }
 
   return { ...base, ok: true, bytes: Buffer.byteLength(code) };

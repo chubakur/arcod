@@ -273,6 +273,10 @@ function taskFor(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean
     )
     .filter((text) => text && opWord.test(text));
 
+  // The signature, the error contract and the answer fence follow the
+  // service's language: a Python body is spliced into main.py as a top-level
+  // function, so it must be a def with no imports, returning the value.
+  const python = svc.language === 'python';
   const lines = [
     '# Task ' + id,
     'module ' + mod.name + '@' + mod.version,
@@ -281,12 +285,16 @@ function taskFor(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean
     'route ' + route,
     '',
     'Write exactly one file: ' + implPath(mod, svc, op),
-    'It exports one function and nothing else. No imports.',
+    python
+      ? 'It is one top-level def and nothing else. No imports: main.py already imports json, os, re and sys.'
+      : 'It exports one function and nothing else. No imports.',
     '',
     '## Signature',
-    'export async function ' + op.name + '(input, io) { /* ... */ }',
+    python ? 'def ' + op.name + '(input, io):' : 'export async function ' + op.name + '(input, io) { /* ... */ }',
     'input: { ' + inputFields.join(', ') + ' }',
-    'returns: ' + returns + outcomeSuffix(op),
+    python
+      ? 'returns: ' + resultWire + (errors.length ? '; raise ' + errors.map((name) => 'ArcError("' + name + '")').join(' or ') + ' for a declared error' : '') + outcomeSuffix(op)
+      : 'returns: ' + returns + outcomeSuffix(op),
     '',
   ];
 
@@ -301,7 +309,9 @@ function taskFor(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean
 
   const constraints = [
     '- Do not write HTTP, statuses or headers: the compiler owns them.',
-    '- Return { error: "Name" } for declared errors; return { result } on success.',
+    python
+      ? '- Return the result value directly; raise ArcError("Name") for a declared error.'
+      : '- Return { error: "Name" } for declared errors; return { result } on success.',
     '- Keep the body under 40 lines. No comments except a one-line summary.',
     ...outcomeNote(op),
   ];
@@ -313,7 +323,7 @@ function taskFor(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean
     ...constraints,
     '',
     '## Output',
-    'Reply with exactly one ' + fence + 'js block containing the whole file, and nothing else.',
+    'Reply with exactly one ' + fence + (python ? 'python' : 'js') + ' block containing the whole file, and nothing else.',
     '',
   );
 
@@ -426,7 +436,18 @@ function compactTask(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boo
     ? '{ result: ' + resultWire + ' } | { error: ' + errors.map((name) => '"' + name + '"').join(' | ') + ' }'
     : '{ result: ' + resultWire + ' }';
 
-  const lines = ['export async function ' + op.name + '(input, io)', 'in: { ' + input + ' }', 'out: ' + result + outcomeSuffix(op), ...outcomeNote(op)];
+  // The body's shape is the language's: a Python body is a plain function
+  // returning the value and raising ArcError, not a JS function returning a
+  // tagged object. The file path already names the language (B108.7).
+  const python = svc.language === 'python';
+  // The error names are what the body raises: a generic "Name" teaches the
+  // model to raise a class that main.py cannot map to a status.
+  const raised = errors.map((name) => 'ArcError("' + name + '")').join(' or ');
+  const pythonSignature = 'def ' + op.name + '(input, io): return the result value'
+    + (raised ? '; raise ' + raised + ' for a declared error' : '');
+  const lines = python
+    ? [pythonSignature, 'in: { ' + input + ' }', 'out: ' + resultWire + outcomeSuffix(op), ...outcomeNote(op)]
+    : ['export async function ' + op.name + '(input, io)', 'in: { ' + input + ' }', 'out: ' + result + outcomeSuffix(op), ...outcomeNote(op)];
 
   for (const clause of op.clauses) {
     // "result != null" is a tautology of the generated model: noise for the body.
@@ -489,7 +510,10 @@ function compactTask(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boo
 
   // The procedure is derived from the model by the planner, not written per
   // operation name: effects, rules (once/atomic) and error clauses decide it.
-  if (bodyPlan.steps.length > 0) lines.push('steps: ' + planText(bodyPlan));
+  // It is written in JavaScript ({ result } / { error }), so a Python prompt
+  // does not carry it: teaching a def to return a JS envelope is worse than
+  // leaving the return shape to the signature line above.
+  if (bodyPlan.steps.length > 0 && !python) lines.push('steps: ' + planText(bodyPlan));
 
   if (op.auth || op.clauses.some((clause) => clause.kind === 'owner')) {
     lines.push('guards: the runtime already rejected anonymous (401) and non-owner (403) callers; do not re-check auth or ownership in the body');
@@ -513,7 +537,8 @@ function compactTask(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boo
 // service keeps the historical flat impl/<op>.mjs.
 function implPath(mod: ModuleNode, svc: ServiceNode, op: OpNode): string {
   const multi = mod.services.filter((item) => !item.external).length > 1;
-  return multi ? 'impl/' + svc.name + '/' + op.name + '.mjs' : 'impl/' + op.name + '.mjs';
+  const ext = svc.language === 'python' ? '.py' : '.mjs';
+  return multi ? 'impl/' + svc.name + '/' + op.name + ext : 'impl/' + op.name + ext;
 }
 
 export function formatPrompts(set: PromptSet): string {
