@@ -5,8 +5,8 @@
 // of a declared store, which the kit allows, and both take %s placeholders, so
 // a statement is written once. Nothing from a request is ever concatenated
 // into SQL: every value travels as a parameter.
-import type { ModuleNode, ServiceNode } from '../ast.ts';
-import { baseType, migrationPlan } from '../migrate.ts';
+import type { ModuleNode, ServiceNode, TypeDecl } from '../ast.ts';
+import { migrationPlan, recordColumns } from '../migrate.ts';
 import { dialectNamed } from '../dialects.ts';
 import { storageKind } from '../capabilities.ts';
 
@@ -14,17 +14,19 @@ import { storageKind } from '../capabilities.ts';
 // other effect on the bound alias is a named refusal, not a 500 at runtime.
 export const PYTHON_SQL_EFFECTS = new Set(['insert', 'fetch', 'update', 'remove', 'count']);
 
-function tableColumns(mod: ModuleNode, decl: { name: string; type: any }, unique: string[][]) {
-  const fields: Array<{ name: string; base: string; nullable: boolean }> = [];
-  if (decl.type.kind !== 'record') return fields;
-  for (const field of decl.type.fields) {
-    fields.push({
-      name: field.name,
-      base: baseType(mod, field.type),
-      nullable: Boolean(field.optional) || field.type.kind === 'optional',
-    });
-  }
-  return fields;
+// The same column resolution the DDL uses (recordColumns), so a required
+// column is required in Python too: the build's schema and the runtime can
+// not disagree about nullability or a declared default.
+function tableColumns(mod: ModuleNode, decl: TypeDecl, unique: string[][]) {
+  if (decl.type.kind !== 'record') return [];
+  return recordColumns(mod, decl, unique).map((column) => ({
+    name: column.name,
+    base: column.base,
+    nullable: column.nullable,
+    // A column is required when it is not nullable and has no default: an
+    // insert that omits it is Invalid, not a driver 500.
+    required: !column.nullable && column.default === undefined,
+  }));
 }
 
 // A Python dict literal for the emitted module. JSON is valid Python for the
@@ -333,6 +335,9 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push("        columns = self._checked(meta, record)");
   lines.push("        if record.get(\"id\") in (None, \"\"):");
   lines.push("            raise SqlInvalid(\"insert \" + str(entity) + \": missing id\")");
+  lines.push("        for column in meta[\"columns\"]:");
+  lines.push("            if column.get(\"required\") and column[\"name\"] not in record:");
+  lines.push("                raise SqlInvalid(\"insert \" + str(entity) + \": missing \" + column[\"name\"])");
   lines.push("        names = \", \".join(self.quote(name) for name in columns)");
   lines.push("        marks = \", \".join(PLACEHOLDER for _ in columns)");
   lines.push("        sql = \"INSERT INTO \" + self.quote(meta[\"table\"]) + \" (\" + names + \") VALUES (\" + marks + \")\"");

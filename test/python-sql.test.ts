@@ -221,6 +221,11 @@ const RUNNER = [
   'out["fetched"] = client.fetch("Task", "t1")',
   'out["missing"] = client.fetch("Task", "nope")',
   'out["count"] = client.count("Task")',
+  'try:',
+  '    client.insert("Task", {"id": "t2", "priority": 1})',
+  '    out["missing_field"] = "no error"',
+  'except arcodsql.SqlInvalid as error:',
+  '    out["missing_field"] = str(error)',
   'out["updated"] = client.update("Task", "t1", {"title": "ship"})',
   'try:',
   '    client.insert("Task", {"id": "t1", "title": "dup", "priority": 1, "done": False})',
@@ -265,6 +270,8 @@ test('python sql: the dialect layer is its own module and the service builds', a
   assert.ok(module.includes('CREATE TABLE IF NOT EXISTS ' + BT + 'task' + BT));
   assert.ok(module.includes('import pymysql'));
   assert.ok(module.includes('DATABASE_URL_BOARD'));
+  assert.ok(module.includes('"required": True'));
+  assert.ok(module.includes('"required": False'));
 
   const main = await readFile(join(dir, 'service', 'main.py'), 'utf8');
   assert.ok(main.includes('import arcodsql'));
@@ -329,6 +336,9 @@ test('python sql: the record surface speaks parameterized sql and one row shape'
   assert.deepEqual(out.fetched, { id: 't1', title: 'write', priority: 2, done: false });
   assert.equal(out.missing, null);
   assert.equal(out.count, 1);
+  // A required column the record leaves out is the declared Invalid, not a
+  // driver error: the table meta says which columns have no default.
+  assert.equal(out.missing_field, 'insert Task: missing title');
   assert.deepEqual(out.updated, { id: 't1', title: 'ship', priority: 2, done: false });
   assert.equal(out.duplicate, 'Conflict');
   assert.equal(out.update_missing, 'NotFound');
