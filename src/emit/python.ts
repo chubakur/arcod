@@ -7,7 +7,8 @@
 import type { ModuleNode, OpNode, ServiceNode } from '../ast.ts';
 import { contractOps, successStatus, type ContractOp } from './contract.ts';
 import { storageKind } from '../capabilities.ts';
-import { storageTtlMs } from './service.ts';
+import { endpointEnv } from '../providers.ts';
+import { routeOf, storageTtlMs } from './service.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
@@ -64,7 +65,8 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const ops = opEntries(mod, svc);
   const hasStore = storageKind(svc) === 'kv';
   const hasQueue = queueBound(svc);
-  const carries = hasStore || hasQueue;
+  const hasRemote = mod.services.some((item) => item.external);
+  const carries = hasStore || hasQueue || hasRemote;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
   const lines: string[] = [];
@@ -74,8 +76,9 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('# A body from impl/*.py replaces the stub below. It is a plain function');
   lines.push('# `def <op>(input, io)`: it returns the result value and raises');
   lines.push('# ArcError(name) for a declared error. With `uses store: kv` io is the');
-  lines.push('# arcodio facade (get/set/delete/has over redis); without it io is None and');
-  lines.push('# a body must not pretend it has one.');
+  lines.push('# arcodio facade (get/set/delete/has over redis), queue publishing and');
+  lines.push('# io.remote for an external service; without any of them io is None and a');
+  lines.push('# body must not pretend it has one.');
   lines.push('import json');
   lines.push('import os');
   lines.push('import re');
@@ -246,6 +249,21 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   const ttl = storageTtlMs(svc);
   const hasKv = storageKind(svc) === 'kv';
   const hasQueue = queueBound(svc);
+  // An external service is a client, not a store: the facade carries
+  // io.remote(service, op, input) for every declared route, with the base URL
+  // read from endpointEnv(alias), so a body never builds a host name.
+  const externals = mod.services.filter((item) => item.external);
+  const hasRemote = externals.length > 0;
+  const remoteTable: Record<string, { method: string; path: string; env: string }> = {};
+  for (const external of externals) {
+    for (const op of external.contract) {
+      if (op.kind !== 'op') continue;
+      const route = routeOf(op) ?? '';
+      const method = (route.split(' ')[0] || 'GET').toUpperCase();
+      const path = route.split(' ').slice(1).join(' ') || '/' + op.name;
+      remoteTable[external.name + '.' + op.name] = { method, path, env: endpointEnv(external.name) };
+    }
+  }
   const lines: string[] = [];
   lines.push('#!/usr/bin/env python3');
   lines.push('# Code generated from ' + mod.file + ' by arcod. DO NOT EDIT.');
@@ -265,6 +283,12 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('import itertools');
     lines.push('import time');
   }
+  if (hasRemote) {
+    lines.push('import re');
+    lines.push('import urllib.error');
+    lines.push('import urllib.request');
+    lines.push('from urllib.parse import quote, urlencode');
+  }
   lines.push('');
   lines.push('TIMEOUT_S = 5.0');
   lines.push('TTL_MS = ' + ttl);
@@ -274,6 +298,16 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('# publishLater members must stay distinct: a sorted set holds one copy of');
     lines.push('# a member, so two identical payloads would collapse into one.');
     lines.push('_LATER_SEQ = itertools.count(1)');
+  }
+  if (hasRemote) {
+    lines.push('# The external services this module may call: the contract gives the');
+    lines.push('# route, the environment gives the base URL (endpointEnv of the alias).');
+    lines.push('REMOTE = ' + JSON.stringify(remoteTable, null, 4));
+    lines.push('REMOTE_TIMEOUT_S = 5.0');
+    lines.push('');
+    lines.push('');
+    lines.push('class RemoteError(RuntimeError):');
+    lines.push('    pass');
   }
   lines.push('');
   lines.push('');
@@ -334,6 +368,11 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('        self.redis = redis');
   lines.push('        self.queue = queue');
   lines.push('');
+  if (hasRemote) {
+    lines.push('    def remote(self, service, op, input=None, options=None):');
+    lines.push('        return _remote_call(service, op, input, options)');
+    lines.push('');
+  }
   if (hasKv) {
     lines.push('    def _call(self, *args):');
   lines.push('        if self.redis is None:');
@@ -429,6 +468,60 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('');
   }
 
+  if (hasRemote) {
+    lines.push('def _query_value(value):');
+    lines.push('    if value is True:');
+    lines.push('        return \"true\"');
+    lines.push('    if value is False:');
+    lines.push('        return \"false\"');
+    lines.push('    if value is None:');
+    lines.push('        return \"null\"');
+    lines.push('    return str(value)');
+    lines.push('');
+    lines.push('');
+    lines.push('def _remote_call(service, op, input, options):');
+    lines.push('    route = REMOTE.get(service + "." + op)');
+    lines.push('    if route is None:');
+    lines.push('        raise RemoteError("remote: unknown operation " + service + "." + op)');
+    lines.push('    base = os.environ.get(route["env"], "").rstrip("/")');
+    lines.push('    if not base:');
+    lines.push('        raise RemoteError("remote: " + service + " is not bound (" + route["env"] + " is empty)")');
+    lines.push('    values = input if isinstance(input, dict) else {}');
+    lines.push('    path = route["path"]');
+    lines.push('    query = []');
+    lines.push('    body = {}');
+    lines.push('    for key, value in values.items():');
+    lines.push('        capture = re.compile(":" + str(key) + "(?![A-Za-z0-9_])")');
+    lines.push('        if capture.search(route["path"]):');
+    lines.push('            path = capture.sub(lambda match, bound=value: quote(str(bound), safe=""), path)');
+    lines.push('        elif route["method"] in ("GET", "DELETE", "HEAD"):');
+    lines.push('            query.append((key, _query_value(value)))');
+    lines.push('        else:');
+    lines.push('            body[key] = value');
+    lines.push('    url = base + path');
+    lines.push('    if query:');
+    lines.push('        url = url + "?" + urlencode(query)');
+    lines.push('    data = None');
+    lines.push('    headers = {}');
+    lines.push('    if route["method"] not in ("GET", "DELETE", "HEAD"):');
+    lines.push('        data = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")');
+    lines.push('        headers["content-type"] = "application/json"');
+    lines.push('    request = urllib.request.Request(url, data=data, headers=headers, method=route["method"])');
+    lines.push('    try:');
+    lines.push('        with urllib.request.urlopen(request, timeout=REMOTE_TIMEOUT_S) as response:');
+    lines.push('            raw = response.read().decode("utf-8")');
+    lines.push('            status = response.status');
+    lines.push('    except urllib.error.HTTPError as error:');
+    lines.push('        raw = error.read().decode("utf-8", "replace")');
+    lines.push('        raise RemoteError("remote: " + service + "." + op + " failed: " + str(error.code) + " " + raw[:200])');
+    lines.push('    try:');
+    lines.push('        parsed = json.loads(raw) if raw else None');
+    lines.push('    except ValueError:');
+    lines.push('        parsed = raw');
+    lines.push('    return {"status": status, "body": parsed}');
+    lines.push('');
+    lines.push('');
+  }
   lines.push('def _address(url):');
   lines.push('    rest = url.split("://", 1)[-1].split("/", 1)[0]');
   lines.push('    if ":" in rest:');

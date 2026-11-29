@@ -423,7 +423,13 @@ delaySeconds)`, `dead(topic)` and `drop(topic, payload)` on the broker:
 `RPUSH` on `arcod:q:<topic>` with the envelope `{ payload, attempts }`,
 `arcod:q:<topic>:later` scored by the due millisecond, and
 `arcod:q:<topic>:dead` for the dead letter — the Node runtime wire, so either
-language drains the other's topics. Without a store or a queue `io` is `None`;
+language drains the other's topics. A module with an `external service` also
+gives the facade `remote(service, op, input)`: the route comes from the
+contract, the base URL from `<ALIAS>_URL` (`endpointEnv`), path captures are
+substituted, a GET/DELETE/HEAD sends the rest as a query (booleans as
+`true`/`false`) and any other method as a JSON body; the answer is
+`{ status, body }` and a non-2xx response raises `RemoteError`. Without a
+store, a queue or an external service `io` is `None`;
 a service that uses any other capability, a ui page, roles, a saga, a job or
 `auth` is refused by name at build time rather than answering half the
 contract. `arcod test` starts `main.py` with `python3`

@@ -610,7 +610,8 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       const { bodies } = await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
       const hasStore = storageKind(svc) === 'kv';
       const hasQueue = svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'));
-      const carries = hasStore || hasQueue;
+      const hasRemote = mod.services.some((item) => item.external);
+      const carries = hasStore || hasQueue || hasRemote;
       files.push(
         [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies)],
         [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries)],
