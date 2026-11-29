@@ -1184,10 +1184,52 @@ test('python sql: an effect the kv edge does not carry is still refused (B108.8k
   await assert.rejects(build(spec), /does not carry sql effect markGone/);
 });
 
-test('python sql: a service mixing sql with a queue is refused by name', async () => {
-  const spec = SQL_SPEC
-    .replace('  uses store: sql', '  uses store: sql\n  uses bus: queue');
-  await assert.rejects(build(spec), /does not carry sql with a queue in one service/);
+// B108.8m: sql and the queue in one service. store: is the sql client, the
+// queue arrives as its own alias, and one composed io answers both, so a body
+// can insert a row and publish the fact without a second service.
+test('python sql: sql with a queue composes into one io (B108.8m)', async () => {
+  const spec = SQL_SPEC.replace('  uses store: sql', '  uses store: sql\n  uses bus: queue');
+  const dir = await build(spec);
+  const main = await readFile(join(dir, 'service', 'main.py'), 'utf8');
+  assert.ok(main.includes('import arcodio'));
+  assert.ok(main.includes('import arcodsql'));
+  assert.ok(main.includes('class Io:'));
+  assert.ok(main.includes('IO = Io(SQL, BUS)'));
+  const sql = await readFile(join(dir, 'service', 'arcodsql.py'), 'utf8');
+  assert.ok(sql.includes('class Sql'));
+  const bus = await readFile(join(dir, 'service', 'arcodio.py'), 'utf8');
+  assert.ok(bus.includes('class Io'));
+
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  const probe = [
+    'import json',
+    'import os',
+    'import sys',
+    'sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "service"))',
+    'import main',
+    'out = {}',
+    'out["insert"] = main.IO.insert("Task", {"id": "t1", "title": "one", "priority": 1, "done": False})["id"]',
+    'out["has_get"] = callable(getattr(main.IO, "get"))',
+    'out["has_publish"] = callable(getattr(main.IO, "publish"))',
+    'out["has_remote"] = hasattr(main.IO, "remote")',
+    'print(json.dumps(out))',
+    '',
+  ].join(String.fromCharCode(10));
+  await writeFile(join(dir, 'run_compose.py'), probe, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_compose.py')], {
+    encoding: 'utf8',
+    cwd: join(dir, 'service'),
+    env: { ...process.env, DATABASE_URL: 'mysql://arcod:arcod@db.internal/board', PYTHONPATH: join(dir, 'fake') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+  // The row went through the sql side; the queue answers publish, and a name
+  // neither side declares (remote, without an external service) stays absent.
+  assert.equal(out.insert, 't1');
+  assert.equal(out.has_get, true);
+  assert.equal(out.has_publish, true);
+  assert.equal(out.has_remote, false);
 });
 
 // B108.8l: the kv surface at the service level, not only as a method. A

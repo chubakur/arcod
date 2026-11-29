@@ -31,9 +31,9 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
   if (sqlAlias !== undefined) {
-    // One facade owns IO: a service that also needs the queue or an external
-    // service waits for the composing slice.
-    if (queueBound(svc)) names.push('sql with a queue in one service');
+    // The queue composes: pythonMain wraps both facades in one Io, so a body
+    // reaches sql through store: and the queue through its own alias. An
+    // external service still waits for the remote slice.
     if (mod.services.some((item) => item.external)) names.push('sql with remote in one service');
     const prefix = sqlAlias + '.';
     // Both spellings count: the service-level allow-list and a per-op clause.
@@ -124,7 +124,31 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        super().__init__(name)');
   lines.push('        self.name = name');
   lines.push('');
-  lines.push(hasSql ? 'IO = arcodsql.connect()' : carries ? 'IO = arcodio.connect()' : 'IO = None');
+  if (hasSql && hasQueue) {
+    // sql and the queue are two facades, not one: `store:` is the sql client
+    // and the queue arrives as its own alias. A body still sees one io, and a
+    // name both sides carry (get/set) resolves to sql, because that is the
+    // declared store.
+    lines.push('SQL = arcodsql.connect()');
+    lines.push('BUS = arcodio.connect()');
+    lines.push('');
+    lines.push('');
+    lines.push('class Io:');
+    lines.push('    def __init__(self, sql, bus):');
+    lines.push('        self._sql = sql');
+    lines.push('        self._bus = bus');
+    lines.push('');
+    lines.push('    def __getattr__(self, name):');
+    lines.push('        try:');
+    lines.push('            return getattr(self._sql, name)');
+    lines.push('        except AttributeError:');
+    lines.push('            return getattr(self._bus, name)');
+    lines.push('');
+    lines.push('');
+    lines.push('IO = Io(SQL, BUS)');
+  } else {
+    lines.push(hasSql ? 'IO = arcodsql.connect()' : carries ? 'IO = arcodio.connect()' : 'IO = None');
+  }
   lines.push('');
   if (ops.length === 0) lines.push('');
   for (const op of ops) {
