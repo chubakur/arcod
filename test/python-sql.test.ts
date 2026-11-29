@@ -1445,6 +1445,62 @@ test('python sql: the composed sql+remote io answers over HTTP (B108.8n)', async
 });
 
 
+test('python sql: sql, the queue and an external service share one io (B108.8n)', async () => {
+  const spec = sqlRemoteSpec('http://127.0.0.1:9009').replace(
+    '  uses store: sql',
+    '  uses store: sql' + String.fromCharCode(10) + '  uses bus: queue',
+  );
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pysql-three-'));
+  await writeFile(join(dir, 'main.arc'), spec, 'utf8');
+  const built = await buildExample(parse(spec, 'main.arc'), dir);
+  const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+  assert.ok(main.includes('IO = Io(SQL, CLIENT)'));
+  assert.ok(main.includes('import arcodio'));
+  assert.ok(main.includes('import arcodsql'));
+  const dockerfile = await readFile(join(built.dir, 'service', 'Dockerfile'), 'utf8');
+  assert.ok(dockerfile.includes('COPY main.py arcodsql.py arcodio.py ./'));
+  // The queue speaks redis over a raw socket: the only package stays pymysql.
+  assert.ok(dockerfile.includes('pymysql'));
+  assert.ok(!dockerfile.includes('psycopg'));
+
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(
+    join(dir, 'run_three.py'),
+    [
+      'import json',
+      'import os',
+      'import sys',
+      'sys.path.insert(0, os.environ["SERVICE_DIR"])',
+      'import main',
+      'print(json.dumps({',
+      '    "insert": hasattr(main.IO, "insert"),',
+      '    "publish": hasattr(main.IO, "publish"),',
+      '    "remote": hasattr(main.IO, "remote"),',
+      '    "takeIf": hasattr(main.IO, "takeIf"),',
+      '}))',
+      '',
+    ].join(String.fromCharCode(10)),
+    'utf8',
+  );
+  const result = spawnSync('python3', [join(dir, 'run_three.py')], {
+    encoding: 'utf8',
+    cwd: join(built.dir, 'service'),
+    env: {
+      ...process.env,
+      DATABASE_URL: 'mysql://arcod:arcod@db.internal/board',
+      SERVICE_DIR: join(built.dir, 'service'),
+      LEDGER_URL: 'http://127.0.0.1:9009',
+      PYTHONPATH: join(dir, 'fake'),
+    },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+  // All three surfaces answer through the one io: the sql client first, the
+  // queue and the remote table from arcodio.
+  assert.deepEqual(out, { insert: true, publish: true, remote: true, takeIf: true });
+});
+
 // B108.8l: the kv surface at the service level, not only as a method. A
 // one-time vault: put writes through io.set, read takes through io.takeIf, so
 // the second GET answers Gone. This is the Python sql parallel of the
