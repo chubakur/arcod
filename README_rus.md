@@ -403,7 +403,9 @@ pip install; `del` — ключевое слово Python, поэтому эфф
 базовый URL — из `<ALIAS>_URL` (`endpointEnv`), path-captures подставляются,
 GET/DELETE/HEAD отправляет остальное в query (булевы — `true`/`false`), любой
 другой метод — JSON-телом; ответ — `{ status, body }`, не-2xx поднимает
-`RemoteError`. Без стора, очереди и внешнего сервиса `io` — None;
+`RemoteError`. `uses uuid: ids` добавляет `new()` — v4-uuid из stdlib, —
+а остальные имена по-прежнему уходят в фасад стора под обёрткой. Без стора,
+очереди и внешнего сервиса `io` — None;
 сервис с любой другой возможностью, ui-страницей, ролями, сагой, job или
 `auth` получает отказ по имени на сборке, а не половину контракта. `arcod test` запускает `main.py` через `python3` и
 прогоняет объявленные `examples` по HTTP, как у Node; `arcod test --url`

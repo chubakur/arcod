@@ -442,8 +442,10 @@ gives the facade `remote(service, op, input)`: the route comes from the
 contract, the base URL from `<ALIAS>_URL` (`endpointEnv`), path captures are
 substituted, a GET/DELETE/HEAD sends the rest as a query (booleans as
 `true`/`false`) and any other method as a JSON body; the answer is
-`{ status, body }` and a non-2xx response raises `RemoteError`. Without a
-store, a queue or an external service `io` is `None`;
+`{ status, body }` and a non-2xx response raises `RemoteError`. `uses uuid:
+ids` adds `new()`, a v4 uuid from the stdlib, and every other name still goes
+to the store facade underneath. Without a store, a queue or an external
+service `io` is `None`;
 a service that uses any other capability, a ui page, roles, a saga, a job or
 `auth` is refused by name at build time rather than answering half the
 contract. `arcod test` starts `main.py` with `python3`

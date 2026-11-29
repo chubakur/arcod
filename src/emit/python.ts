@@ -27,6 +27,9 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   for (const use of svc.uses) {
     if (use.capability === 'kv' || use.capability.endsWith('.kv')) continue;
     if (use.capability === 'queue' || use.capability.endsWith('.queue')) continue;
+    // ids (B108.8o): the facade gains new(), a v4 uuid from the stdlib; it
+    // needs no client and no binding, so it composes with every store.
+    if (use.capability === 'ids' || use.capability.endsWith('.ids')) continue;
     if (sqlAlias !== undefined && use.alias === sqlAlias) continue;
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
@@ -98,6 +101,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const hasSql = storageKind(svc) === 'sql';
   const hasQueue = queueBound(svc);
   const hasRemote = mod.services.some((item) => item.external);
+  const hasIds = svc.uses.some((use) => use.capability === 'ids' || use.capability.endsWith('.ids'));
   const carries = hasStore || hasQueue || hasRemote || hasSql;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
@@ -119,6 +123,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('from urllib.parse import parse_qs, unquote, urlparse');
   if (hasStore || hasQueue || hasRemote) lines.push('import arcodio');
   if (hasSql) lines.push('import arcodsql');
+  if (hasIds) lines.push('import uuid');
   lines.push('');
   lines.push('ERROR_STATUS = {');
   for (const [name, code] of ERROR_TABLE) lines.push('    ' + pythonString(name) + ': ' + code + ',');
@@ -130,6 +135,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        super().__init__(name)');
   lines.push('        self.name = name');
   lines.push('');
+  let base = 'None';
   if (hasSql && (hasQueue || hasRemote)) {
     // sql and the arcodio side are two facades, not one: `store:` is the sql
     // client, and the queue or the external services arrive through arcodio.
@@ -152,9 +158,29 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('            return getattr(self._client, name)');
     lines.push('');
     lines.push('');
-    lines.push('IO = Io(SQL, CLIENT)');
+    base = 'Io(SQL, CLIENT)';
   } else {
-    lines.push(hasSql ? 'IO = arcodsql.connect()' : carries ? 'IO = arcodio.connect()' : 'IO = None');
+    base = hasSql ? 'arcodsql.connect()' : carries ? 'arcodio.connect()' : 'None';
+  }
+  if (hasIds) {
+    // ids (B108.8o): `new()` is a v4 uuid from the stdlib, so it needs no
+    // client; a store still answers every other name through the base io.
+    lines.push('');
+    lines.push('');
+    lines.push('class IdsIo:');
+    lines.push('    def __init__(self, base):');
+    lines.push('        self._base = base');
+    lines.push('');
+    lines.push('    def new(self):');
+    lines.push('        return str(uuid.uuid4())');
+    lines.push('');
+    lines.push('    def __getattr__(self, name):');
+    lines.push('        return getattr(self._base, name)');
+    lines.push('');
+    lines.push('');
+    lines.push('IO = IdsIo(' + base + ')');
+  } else {
+    lines.push('IO = ' + base);
   }
   lines.push('');
   if (ops.length === 0) lines.push('');
