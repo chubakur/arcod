@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { runImpl, validatePythonBody } from '../src/impl.ts';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
@@ -89,6 +89,25 @@ async function mockModel(replies: Reply[]): Promise<{ endpoint: string; requests
   };
 }
 
+async function freePort(): Promise<number> {
+  const probe = http.createServer();
+  return new Promise((resolve) => {
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitFor(what: string, check: () => Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('timed out waiting for ' + what);
+}
+
 async function project(spec = SPEC): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-impl-py-'));
   await writeFile(join(dir, 'main.arc'), spec, 'utf8');
@@ -160,6 +179,50 @@ test('arcod impl writes the python body end to end, not only inside runImpl', as
     }
     assert.match(out.join('\n'), /impl: 2\/2 bodies/);
     assert.match(await readFile(join(dir, 'impl', 'echo.py'), 'utf8'), /raise ArcError\("Invalid"\)/);
+  } finally {
+    await model.close();
+  }
+});
+
+test('a body written by impl is served by the generated python service', async () => {
+  const model = await mockModel([
+    { body: { response: '```python\n' + PING + '```' } },
+    { body: { response: '```python\n' + ECHO + '```' } },
+  ]);
+  try {
+    const dir = await project();
+    const mod = parse(SPEC, 'main.arc');
+    const { results } = await runImpl(mod, dir, { endpoint: model.endpoint, cache: false });
+    assert.ok(results.every((item) => item.ok), JSON.stringify(results));
+    const built = await buildExample(mod, dir);
+    const port = await freePort();
+    const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+      env: { ...process.env, PORT: String(port) },
+      stdio: 'ignore',
+    });
+    try {
+      await waitFor('the generated service', async () => {
+        try {
+          const probe = await fetch('http://127.0.0.1:' + port + '/healthz');
+          return probe.status === 200;
+        } catch {
+          return false;
+        }
+      });
+      const ping = await fetch('http://127.0.0.1:' + port + '/v1/ping');
+      assert.equal(ping.status, 200);
+      assert.match(await ping.text(), /pong/);
+      const echo = await fetch('http://127.0.0.1:' + port + '/v1/echo', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'ada' }),
+      });
+      // A create-shaped operation answers 201; the contract decides, not the body.
+      assert.equal(echo.status, 201);
+      assert.match(await echo.text(), /ada/);
+    } finally {
+      child.kill();
+    }
   } finally {
     await model.close();
   }
