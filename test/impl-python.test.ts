@@ -177,6 +177,42 @@ test('the full prompt for a python service asks for a def and a python fence', (
   assert.match(echo.prompt, /raise ArcError\("Invalid"\)/);
 });
 
+test('a python prompt speaks arcodio names (get/set/delete), not the Node io', () => {
+  const KV = `module pykv @0.1.0 {}
+
+type KeyId = uuid
+
+service Vault : http {
+  language: python
+  uses store: kv
+
+  contract {
+    public op read(id: KeyId) -> { found: boolean, value: string } {
+      route: "GET /v1/kv/:id"
+      effects: store.get, store.has
+    }
+
+    public op drop(id: KeyId) -> { removed: boolean } {
+      route: "DELETE /v1/kv/:id"
+      effects: store.del
+    }
+  }
+}
+
+environment dev {
+  deploy docker
+}
+`;
+  const tasks = buildPrompts(parse(KV, 'main.arc')).tasks;
+  const read = tasks.find((task) => task.op === 'read')!;
+  assert.match(read.prompt, /io \(arcodio facade, sync methods\): get\(id\) -> record \| null; has\(id\) -> bool/);
+  const drop = tasks.find((task) => task.op === 'drop')!;
+  assert.match(drop.prompt, /delete\(id\) -> bool/);
+  const all = tasks.map((task) => task.prompt).join('\n');
+  assert.doesNotMatch(all, /\bload\(|\bsave\(|\bdel\(id/);
+  assert.doesNotMatch(all, /await them/);
+});
+
 test('a JS body is refused for a Python service instead of saved as .py', async () => {
   const model = await mockModel([
     { body: { response: '```js\nexport async function ping(input, io) {\n  return "pong";\n}\n```\n' } },

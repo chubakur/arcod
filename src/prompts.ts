@@ -185,6 +185,22 @@ function contractText(expr: Expr, svc: ServiceNode): string {
   return text;
 }
 
+// The Python facade is an arcodio instance, not the Node io object: the kv
+// effects the capability table spells load/save/del are get/set/delete there
+// (del is a keyword), and they are synchronous. A prompt that named io.save
+// would hand the model a method that does not exist.
+const PYTHON_IO: Record<string, { full: string; short: string }> = {
+  load: { full: 'get(id: string) -> any | null', short: 'get(id) -> record | null' },
+  save: { full: 'set(id: string, record: any) -> void', short: 'set(id, record)' },
+  del: { full: 'delete(id: string) -> bool', short: 'delete(id) -> bool' },
+  has: { full: 'has(id: string) -> bool', short: 'has(id) -> bool' },
+};
+
+function pythonIoName(signature: string, mode: 'full' | 'short' = 'short'): string {
+  const name = signature.slice(0, signature.indexOf('('));
+  return PYTHON_IO[name]?.[mode] ?? signature;
+}
+
 function ioLines(svc: ServiceNode, mod?: ModuleNode): string[] {
   const allowed = svc.effects?.allow ?? [];
   const capabilityOf = new Map(svc.uses.map((use) => [use.alias, use.capability]));
@@ -206,7 +222,8 @@ function ioLines(svc: ServiceNode, mod?: ModuleNode): string[] {
       continue;
     }
     const capability = capabilityOf.get(alias) ?? alias;
-    const signature = signatureFor(capability, op);
+    const found = signatureFor(capability, op);
+    const signature = found && svc.language === 'python' ? pythonIoName(found, 'full') : found;
     push(signature ?? op + '(...) — no signature registered', op);
   }
 
@@ -224,7 +241,9 @@ function storageLines(svc: ServiceNode, guarded: boolean): string[] {
   if (!storage) return [];
   const lines = ['io owns key layout, prefixes and TTL: pass ids, never keys.',
     'the provider behind io is the environment\'s choice: do not name one.'];
-  if (guarded) {
+  if (svc.language === 'python') {
+    lines.push('stored value = the payload itself: arcodio.set wraps it as { b, h: null } and get returns the payload back.');
+  } else if (guarded) {
     lines.push('stored value = JSON { b: string, h: string | null }', 'h is a salted password hash, null when the message is open.');
   } else {
     lines.push('stored value = the message text as is.');
@@ -478,13 +497,17 @@ function compactTask(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boo
   // vanished and the model never saw the call the contract requires.
   const externals = new Set(mod.services.filter((item) => item.external).map((item) => item.name));
   const io = opEffects(mod, svc, op, guarded)
-    .map(([alias, name]) =>
-      externals.has(alias)
-        ? 'remote(' + JSON.stringify(alias) + ', ' + JSON.stringify(name) + ', input) -> { status, body }'
-        : shortFor(capabilityOf.get(alias) ?? alias, name),
-    )
+    .map(([alias, name]) => {
+      if (externals.has(alias)) {
+        return 'remote(' + JSON.stringify(alias) + ', ' + JSON.stringify(name) + ', input) -> { status, body }';
+      }
+      const signature = shortFor(capabilityOf.get(alias) ?? alias, name);
+      return signature ? (python ? pythonIoName(signature) : signature) : null;
+    })
     .filter((item): item is string => Boolean(item));
-  if (io.length > 0) lines.push('io (all methods are async: await them): ' + io.join('; '));
+  if (io.length > 0) {
+    lines.push('io (' + (python ? 'arcodio facade, sync methods' : 'all methods are async: await them') + '): ' + io.join('; '));
+  }
   // B92.2: the response of a file operation is the body, so the model must
   // return bytes or one string and never wrap them in { id, content }.
   const fileClause = op.clauses.find((clause) => clause.kind === 'file');
@@ -501,10 +524,14 @@ function compactTask(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boo
       : stored.length === 1
         ? typeText(stored[0].type)
         : '{' + stored.map((param) => param.name + ': ' + typeText(param.type)).join(', ') + '}';
+    // arcodio.set wraps the payload itself and get unwraps it, so a Python
+    // prompt asks for the payload, not the Node envelope { b, h }.
     lines.push(
-      guarded
-        ? 'record: {b: ' + shape + ', h: string|null}; h = password hash or null'
-        : 'record: {b: ' + shape + ', h: null}',
+      python
+        ? 'record: ' + shape + ' (io.set stores it, io.get returns it)'
+        : guarded
+          ? 'record: {b: ' + shape + ', h: string|null}; h = password hash or null'
+          : 'record: {b: ' + shape + ', h: null}',
     );
   }
 
