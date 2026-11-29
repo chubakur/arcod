@@ -11,9 +11,9 @@ import { dialectNamed } from '../dialects.ts';
 import { storageKind } from '../capabilities.ts';
 
 // The record effects the generated facade carries (B108.8): insert, fetch,
-// update, remove, count, find and aggregate. A body may call them; any other effect on
-// the bound alias is a named refusal, not a 500 at runtime.
-export const PYTHON_SQL_EFFECTS = new Set(['insert', 'fetch', 'update', 'remove', 'find', 'count', 'aggregate']);
+// update, updateWhere, remove, count, find and aggregate. A body may call them; any
+// other effect on the bound alias is a named refusal, not a 500 at runtime.
+export const PYTHON_SQL_EFFECTS = new Set(['insert', 'fetch', 'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate']);
 
 // The same column resolution the DDL uses (recordColumns), so a required
 // column is required in Python too: the build's schema and the runtime can
@@ -336,8 +336,9 @@ def _decode_cursor(cursor):
   lines.push("# ---------- record surface (B108.8a): the five names a Node body already knows");
   lines.push("# fetch/insert/update/remove/count are rows, not keys: the same call a body");
   lines.push("# makes against the Node kit, spelled with %s parameters. find pages,");
-  lines.push("# updateWhere/takeIf are the next slice and are refused by name at build time,");
-  lines.push("# so a body never reaches a method that is not there.");
+  lines.push("# updateWhere guards a row and counts the write; takeIf is the next slice");
+  lines.push("# and is refused by name at build time, so a body never reaches a method");
+  lines.push("# that is not there.");
   lines.push("    def _meta(self, entity):");
   lines.push("        meta = TABLES.get(entity)");
   lines.push("        if meta is None:");
@@ -601,6 +602,70 @@ def _decode_cursor(cursor):
             return float(value)
         except (TypeError, ValueError):
             raise SqlInvalid('aggregate: field "' + field + '" is not numeric')
+
+    def _changes(self, meta, entity, patch):
+        \"\"\"updateWhere's patch is a record patch with arithmetic steps: a field
+        is a literal or one step {inc: 1}/{dec: 1}. One place decides which, so
+        {incr: 1} is Invalid by name, not a silent literal object.\"\"\"
+        bases = {column['name']: column['base'] for column in meta['columns']}
+        out = []
+        for field in patch:
+            if field not in bases:
+                raise SqlInvalid('updateWhere ' + str(entity) + ': unknown field ' + json.dumps(field) + '; declared: ' + ', '.join(bases))
+            item = patch[field]
+            keys = list(item) if isinstance(item, dict) else []
+            step = keys[0] if len(keys) == 1 and keys[0] in ('inc', 'dec') else None
+            if step is None:
+                out.append({'field': field, 'value': item})
+                continue
+            if bases[field] not in ('int', 'float', 'number', 'decimal'):
+                raise SqlInvalid('updateWhere ' + str(entity) + ': ' + field + ' is not numeric')
+            amount = item[step]
+            if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+                raise SqlInvalid('updateWhere ' + str(entity) + ': ' + step + ' of ' + field + ' must be a number')
+            out.append({'field': field, 'add': amount if step == 'inc' else -amount})
+        return out
+
+    def updateWhere(self, entity, where, patch):
+        \"\"\"The guard a body could not spell as read-modify-write: one UPDATE
+        carries the condition and the arithmetic, so two racing patches cannot
+        lose a step. A caller that no longer matches answers updated: 0, never
+        an error; the count is the statement's affected rows. The matching id
+        is read first because the patch can stop a row from matching (version
+        1 -> 2) and the answer still names the row it wrote.\"\"\"
+        meta = self._meta(entity)
+        if not isinstance(where, dict):
+            raise SqlInvalid('updateWhere ' + str(entity) + ': where must be an object')
+        if not isinstance(patch, dict) or not patch:
+            raise SqlInvalid('updateWhere ' + str(entity) + ': the patch must be a non-empty object')
+        if patch.get('id') is not None:
+            raise SqlInvalid('updateWhere ' + str(entity) + ': id cannot be changed')
+        changes = self._changes(meta, entity, patch)
+        where_sql, where_params = self._where(meta, where, 'updateWhere ' + str(entity))
+        sets = []
+        params = []
+        for change in changes:
+            column = self.quote(change['field'])
+            if 'add' in change:
+                sets.append(column + ' = COALESCE(' + column + ', 0) + ' + PLACEHOLDER)
+                params.append(change['add'])
+            else:
+                sets.append(column + ' = ' + PLACEHOLDER)
+                params.append(change['value'])
+        matched = self._select(meta, where_sql, where_params, limit=1)
+        sql = 'UPDATE ' + self.quote(meta['table']) + ' SET ' + ', '.join(sets)
+        if where_sql:
+            sql += ' WHERE ' + where_sql
+        try:
+            updated = self.execute(sql, tuple(params) + tuple(where_params))
+        except Exception as error:
+            if _is_conflict(error):
+                raise SqlConflict('updateWhere ' + str(entity) + ': unique value already taken')
+            raise
+        if not updated:
+            return {'updated': 0, 'record': None}
+        return {'updated': updated, 'record': self.fetch(entity, matched[0]['id']) if matched else None}
+
 `);
   lines.push("");
   lines.push('');

@@ -82,6 +82,11 @@ const AGG_SPEC = SQL_SPEC.replace(
   'allow store.insert, store.aggregate',
 );
 
+const UPD_SPEC = SQL_SPEC.replace(
+  'allow store.insert, store.fetch, store.update, store.remove, store.count',
+  'allow store.insert, store.fetch, store.updateWhere, store.find',
+);
+
 // A stand-in for pymysql: records every statement and answers from dicts. It
 // speaks the surface the kit uses (connect, cursor, execute, description,
 // fetchall, rowcount), so the generated module runs unmodified.
@@ -121,6 +126,8 @@ const FAKE_PYMYSQL = [
   '',
   '',
   'def _compare(value, op, want):',
+  '    if isinstance(value, bool):',
+  '        value = 1 if value else 0',
   '    if op == "=":',
   '        return str(value) == str(want)',
   '    if op == "<>":',
@@ -134,6 +141,34 @@ const FAKE_PYMYSQL = [
   '    if op == "<=":',
   '        return value is not None and value <= want',
   '    return False',
+  '',
+  '',
+  'def _match(row, clause, params):',
+  '    used = 0',
+  '    for condition in clause.split(" AND "):',
+  '        text = condition.strip()',
+  '        if text == "1 = 0":',
+  '            return False',
+  '        bits = text.split(" ")',
+  '        column = bits[0].strip(QUOTE)',
+  '        op = bits[1].strip(QUOTE).upper()',
+  '        value = row.get(column)',
+  '        if op == "IS":',
+  '            want_null = bits[2].strip(QUOTE).upper() == "NULL"',
+  '            if (value is None) != want_null:',
+  '                return False',
+  '            continue',
+  '        if op == "IN":',
+  '            count = text.count("%s")',
+  '            wanted = [str(item) for item in params[used:used + count]]',
+  '            used += count',
+  '            if str(value) not in wanted:',
+  '                return False',
+  '            continue',
+  '        if not _compare(value, bits[1], params[used]):',
+  '            return False',
+  '        used += 1',
+  '    return True',
   '',
   '',
   'class Cursor:',
@@ -182,9 +217,16 @@ const FAKE_PYMYSQL = [
   '        if upper.startswith("SELECT "):',
   '            columns = _names(flat[len("SELECT "):upper.index(" FROM ")])',
   '            table = _table(flat, "FROM")',
-  '            row = ROWS.get(table, {}).get(str(params[0])) if params else None',
+  '            base = list(ROWS.get(table, {}).values())',
+  '            clause = ""',
+  '            if " WHERE " in flat:',
+  '                clause = flat.split(" WHERE ", 1)[1]',
+  '                for stop in (" ORDER BY ", " LIMIT "):',
+  '                    if stop in clause:',
+  '                        clause = clause.split(stop, 1)[0]',
+  '            base = [row for row in base if not clause or _match(row, clause, params)]',
   '            self.description = [(name,) for name in columns]',
-  '            self._rows = [tuple(row.get(name) for name in columns)] if row else []',
+  '            self._rows = [tuple(row.get(name) for name in columns) for row in base]',
   '            self.rowcount = len(self._rows)',
   '            return',
   '        if upper.startswith("INSERT INTO"):',
@@ -200,15 +242,37 @@ const FAKE_PYMYSQL = [
   '            return',
   '        if upper.startswith("UPDATE"):',
   '            table = _table(flat, "UPDATE")',
-  '            sets = flat[flat.index(" SET ") + 5:upper.index(" WHERE ")]',
-  '            columns = [part.split("=")[0].strip().strip(QUOTE) for part in sets.split(",")]',
-  '            row = ROWS.get(table, {}).get(str(params[-1]))',
-  '            if row is None:',
-  '                self.rowcount = 0',
-  '                return',
-  '            for name, value in zip(columns, params[:-1]):',
-  '                row[name] = value',
-  '            self.rowcount = 1',
+  '            head = flat[flat.index(" SET ") + 5:]',
+  '            clause = ""',
+  '            if " WHERE " in head:',
+  '                head, clause = head.split(" WHERE ", 1)',
+  '            items = []',
+  '            depth = 0',
+  '            piece = ""',
+  '            for ch in head:',
+  '                if ch == "(":',
+  '                    depth += 1',
+  '                elif ch == ")":',
+  '                    depth -= 1',
+  '                if ch == "," and depth == 0:',
+  '                    items.append(piece.strip())',
+  '                    piece = ""',
+  '                    continue',
+  '                piece += ch',
+  '            if piece.strip():',
+  '                items.append(piece.strip())',
+  '            names = []',
+  '            steps = []',
+  '            for item in items:',
+  '                left, right = item.split("=", 1)',
+  '                names.append(left.strip().strip(QUOTE))',
+  '                steps.append("COALESCE" in right)',
+  '            used = len(items)',
+  '            hit = [row for row in ROWS.get(table, {}).values() if not clause or _match(row, clause, params[used:])]',
+  '            for row in hit:',
+  '                for name, step, value in zip(names, steps, params[:used]):',
+  '                    row[name] = (row.get(name) or 0) + value if step else value',
+  '            self.rowcount = len(hit)',
   '            return',
   '        if upper.startswith("DELETE"):',
   '            table = _table(flat, "FROM")',
@@ -729,6 +793,91 @@ test('python sql: aggregate sums one column with the same where', async () => {
   assert.match(out.bad_op, /aggregate: unknown op "median"; use sum, avg, min or max/);
   assert.match(out.text_field, /aggregate: field "title" is not numeric/);
   assert.match(out.unknown_field, /aggregate: unknown field "nope"/);
+});
+
+const UPD_RUNNER = `import json
+import os
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))
+sys.path.insert(0, os.environ["SERVICE_DIR"])
+import arcodsql
+import pymysql
+
+client = arcodsql.connect()
+out = {}
+client.insert("Task", {"id": "t1", "title": "write", "priority": 1, "done": False})
+client.insert("Task", {"id": "t2", "title": "ship", "priority": 3, "done": False})
+client.insert("Task", {"id": "t3", "title": "idle", "priority": 5, "done": True})
+out["open"] = client.count("Task", {"where": {"done": False}})
+result = client.updateWhere("Task", {"done": False}, {"priority": {"inc": 2}, "done": True})
+out["updated"] = result["updated"]
+out["record"] = result["record"]
+out["sql"] = [sql for sql, params in pymysql.LOG if sql.startswith("UPDATE")][-1]
+out["params"] = list([params for sql, params in pymysql.LOG if sql.startswith("UPDATE")][-1])
+out["now_open"] = client.count("Task", {"where": {"done": False}})
+out["miss"] = client.updateWhere("Task", {"title": "nope"}, {"priority": {"inc": 1}})
+out["dec"] = client.updateWhere("Task", {"id": "t3"}, {"priority": {"dec": 1}})["record"]["priority"]
+out["priorities"] = sorted(row["priority"] for row in client.find("Task", {"limit": 10})["items"])
+
+
+def refused(call):
+    try:
+        call()
+        return "no error"
+    except arcodsql.SqlInvalid as error:
+        return str(error)
+
+
+out["bad_step"] = refused(lambda: client.updateWhere("Task", {}, {"title": {"inc": 1}}))
+out["bad_amount"] = refused(lambda: client.updateWhere("Task", {}, {"priority": {"inc": "x"}}))
+out["bad_field"] = refused(lambda: client.updateWhere("Task", {}, {"nope": 1}))
+out["bad_where"] = refused(lambda: client.updateWhere("Task", [], {"priority": 1}))
+out["id_change"] = refused(lambda: client.updateWhere("Task", {}, {"id": "t9"}))
+out["empty_patch"] = refused(lambda: client.updateWhere("Task", {}, {}))
+print(json.dumps(out))`;
+
+// updateWhere (B108.8j): the condition and the arithmetic ride one UPDATE, so
+// two racing patches cannot lose a step. The fake engine evaluates the WHERE
+// and the step, so the count, the record and the parameter order are proven.
+test('python sql: updateWhere guards the row and counts the write (B108.8j)', async () => {
+  const dir = await build(UPD_SPEC);
+  const module = await readFile(join(dir, 'service', 'arcodsql.py'), 'utf8');
+  assert.ok(module.includes('def updateWhere(self, entity, where, patch):'));
+  assert.ok(module.includes('def _changes(self, meta, entity, patch):'));
+  assert.ok(pyCompile(join(dir, 'service', 'arcodsql.py')).ok);
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'run_upd.py'), UPD_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_upd.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'mysql://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  // Two open rows move in one statement; the third already holds done, so the
+  // count is the write, not the table size.
+  assert.equal(out.open, 2);
+  assert.equal(out.updated, 2);
+  assert.equal(out.now_open, 0);
+  // t1 1 -> 3 and t2 3 -> 5 took the step; the dec on t3 5 -> 4 landed after.
+  assert.deepEqual(out.priorities, [3, 4, 5]);
+  assert.equal(out.record.id, 't1');
+  assert.equal(out.record.priority, 3);
+  assert.equal(out.record.done, true);
+  // The step is SQL, not a read-modify-write: the column adds to itself.
+  assert.equal(out.sql, 'UPDATE ' + BT + 'task' + BT + ' SET ' + BT + 'priority' + BT + ' = COALESCE(' + BT + 'priority' + BT + ', 0) + %s, ' + BT + 'done' + BT + ' = %s WHERE ' + BT + 'done' + BT + ' = %s');
+  assert.deepEqual(out.params, [2, 1, 0]);
+  assert.equal(out.miss.updated, 0);
+  assert.equal(out.miss.record, null);
+  assert.equal(out.dec, 4);
+
+  assert.match(out.bad_step, /updateWhere Task: title is not numeric/);
+  assert.match(out.bad_amount, /updateWhere Task: inc of priority must be a number/);
+  assert.match(out.bad_field, /updateWhere Task: unknown field "nope"; declared: id, title, priority, done/);
+  assert.match(out.bad_where, /updateWhere Task: where must be an object/);
+  assert.match(out.id_change, /updateWhere Task: id cannot be changed/);
+  assert.match(out.empty_patch, /updateWhere Task: the patch must be a non-empty object/);
 });
 
 const PG_FIND_RUNNER = `import json
