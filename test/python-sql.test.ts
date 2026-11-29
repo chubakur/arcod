@@ -15,6 +15,7 @@ import { buildExample } from '../src/build.ts';
 import { parse } from '../src/parser.ts';
 
 const BT = String.fromCharCode(96);
+const DQ = String.fromCharCode(34);
 
 const SQL_SPEC = [
   'module pysql @0.1.0 {}',
@@ -128,6 +129,8 @@ const FAKE_PYMYSQL = [
   'def _compare(value, op, want):',
   '    if isinstance(value, bool):',
   '        value = 1 if value else 0',
+  '    if isinstance(want, bool):',
+  '        want = 1 if want else 0',
   '    if op == "=":',
   '        return str(value) == str(want)',
   '    if op == "<>":',
@@ -878,6 +881,50 @@ test('python sql: updateWhere guards the row and counts the write (B108.8j)', as
   assert.match(out.bad_where, /updateWhere Task: where must be an object/);
   assert.match(out.id_change, /updateWhere Task: id cannot be changed/);
   assert.match(out.empty_patch, /updateWhere Task: the patch must be a non-empty object/);
+});
+
+const PG_UPD_RUNNER = `import json
+import os
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))
+sys.path.insert(0, os.environ["SERVICE_DIR"])
+import arcodsql
+import psycopg
+
+client = arcodsql.connect()
+out = {}
+client.insert("Task", {"id": "p1", "title": "write", "priority": 1, "done": False})
+result = client.updateWhere("Task", {"done": False}, {"priority": {"inc": 2}, "done": True})
+out["updated"] = result["updated"]
+out["record"] = result["record"]
+updates = [(sql, params) for sql, params in psycopg.LOG if sql.startswith("UPDATE")]
+out["sql"] = updates[-1][0]
+out["params"] = list(updates[-1][1])
+print(json.dumps(out))`;
+
+// The same method on the other dialect: identifiers are double-quoted and a
+// bool stays a bool in the parameter tuple, so the statement is the one
+// postgres expects, not the mysql spelling.
+test('python sql: updateWhere on postgres quotes and binds by its own dialect (B108.8j)', async () => {
+  const dir = await build(UPD_SPEC, { dialect: 'postgres' });
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'fake', 'psycopg.py'), FAKE_PSYCOPG, 'utf8');
+  await writeFile(join(dir, 'run_pg_upd.py'), PG_UPD_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_pg_upd.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'postgres://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  assert.equal(out.updated, 1);
+  assert.equal(out.record.priority, 3);
+  assert.equal(out.record.done, true);
+  assert.equal(out.sql, 'UPDATE ' + DQ + 'task' + DQ + ' SET ' + DQ + 'priority' + DQ + ' = COALESCE(' + DQ + 'priority' + DQ + ', 0) + %s, ' + DQ + 'done' + DQ + ' = %s WHERE ' + DQ + 'done' + DQ + ' = %s');
+  // A bool travels as 1/0 on both dialects (_param does the mapping), so the
+  // tuple is the same shape the mysql statement binds.
+  assert.deepEqual(out.params, [2, 1, 0]);
 });
 
 const PG_FIND_RUNNER = `import json
