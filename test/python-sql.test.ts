@@ -113,6 +113,24 @@ const FAKE_PYMYSQL = [
   '    return [part.strip().strip(QUOTE) for part in text.split(",") if part.strip()]',
   '',
   '',
+  '',
+  '',
+  'def _compare(value, op, want):',
+  '    if op == "=":',
+  '        return str(value) == str(want)',
+  '    if op == "<>":',
+  '        return str(value) != str(want)',
+  '    if op == ">":',
+  '        return value is not None and value > want',
+  '    if op == ">=":',
+  '        return value is not None and value >= want',
+  '    if op == "<":',
+  '        return value is not None and value < want',
+  '    if op == "<=":',
+  '        return value is not None and value <= want',
+  '    return False',
+  '',
+  '',
   'class Cursor:',
   '    def __init__(self):',
   '        self.description = None',
@@ -150,8 +168,8 @@ const FAKE_PYMYSQL = [
   '            found = list(ROWS.get(table, {}).values())',
   '            if " WHERE " in flat:',
   '                for index, condition in enumerate(flat.split(" WHERE ", 1)[1].split(" AND ")):',
-  '                    name = condition.split(" = ")[0].strip().strip(QUOTE)',
-  '                    found = [row for row in found if str(row.get(name)) == str(params[index])]',
+  '                    bits = condition.replace(QUOTE[0], "").replace(QUOTE[1], "").split()',
+  '                    found = [row for row in found if _compare(row.get(bits[0]), bits[1], params[index])]',
   '            self.description = [("n",)]',
   '            self._rows = [(len(found),)]',
   '            self.rowcount = 1',
@@ -240,11 +258,9 @@ const RUNNER = [
   'out["second"] = client.insert("Task", {"id": "t2", "title": "other", "priority": 1, "done": False})',
   'out["count_all"] = client.count("Task")',
   'out["count_title"] = client.count("Task", {"where": {"title": "write"}})',
-  'try:',
-  '    client.count("Task", {"where": {"priority": {"gt": 1}}})',
-  '    out["count_operator"] = "no error"',
-  'except arcodsql.SqlInvalid as error:',
-  '    out["count_operator"] = str(error)',
+  'out["count_operator"] = client.count("Task", {"where": {"priority": {"gt": 1}}})',
+  'out["count_operator_sql"] = pymysql.LOG[-1][0]',
+  'out["count_operator_params"] = list(pymysql.LOG[-1][1])',
   'try:',
   '    client.count("Task", {"where": {"nope": 1}})',
   '    out["count_unknown"] = "no error"',
@@ -327,8 +343,14 @@ test('python sql: postgres is the same facade, another dialect', async () => {
   assert.ok(result.ok, result.out);
 });
 
-test('python sql: an effect the facade does not carry is refused by name', async () => {
-  await assert.rejects(build(FIND_SPEC), /does not carry sql effect find/);
+test('python sql: find is carried by the facade (B108.8h)', async () => {
+  const dir = await build(FIND_SPEC);
+  const module = await readFile(join(dir, 'service', 'arcodsql.py'), 'utf8');
+  assert.ok(module.includes('def find(self, entity, query=None):'));
+  assert.ok(module.includes('def _where(self, meta, where, label):'));
+  assert.ok(module.includes('def _keyset(self, meta, order, values, id):'));
+  const result = pyCompile(join(dir, 'service', 'arcodsql.py'));
+  assert.ok(result.ok, result.out);
 });
 
 test('python sql: the record surface speaks parameterized sql and one row shape', async () => {
@@ -367,7 +389,11 @@ test('python sql: the record surface speaks parameterized sql and one row shape'
   assert.deepEqual(out.second, { id: 't2', title: 'other', priority: 1, done: false });
   assert.equal(out.count_all, 2);
   assert.equal(out.count_title, 1);
-  assert.match(out.count_operator, /operator filters are not carried yet/);
+  // count asks the same _where find does, so an operator is a parameter and
+  // the total is the filtered one.
+  assert.equal(out.count_operator, 1);
+  assert.match(out.count_operator_sql, /COUNT\(\*\) AS n FROM \x60task\x60 WHERE \x60priority\x60 > %s$/);
+  assert.deepEqual(out.count_operator_params, [1]);
   assert.match(out.count_unknown, /count: unknown field nope; declared: id, title, priority, done/);
   assert.deepEqual(out.updated, { id: 't1', title: 'ship', priority: 2, done: false });
   assert.equal(out.duplicate, 'Conflict');
@@ -511,6 +537,112 @@ test('python sql: a body inserted through io is served over HTTP', async () => {
   } finally {
     child.kill();
   }
+});
+
+const FIND_RUNNER = `import json
+import os
+import sys
+import base64
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))
+sys.path.insert(0, os.environ["SERVICE_DIR"])
+import arcodsql
+
+client = arcodsql.connect()
+LOG = []
+ROWS = [
+    {"id": "t1", "title": "alpha", "priority": 2, "done": False},
+    {"id": "t2", "title": "beta", "priority": 1, "done": False},
+    {"id": "t3", "title": "gamma", "priority": 2, "done": True},
+]
+
+
+def query(sql, params=()):
+    LOG.append([sql, list(params)])
+    return [dict(row) for row in ROWS]
+
+
+client.query = query
+out = {}
+page = client.find("Task", {"where": {"priority": {"gte": 1}, "title": {"contains": "a%"}}, "order": "priority desc", "limit": 2})
+out["page"] = page
+out["sql0"] = LOG[-1][0]
+out["params0"] = LOG[-1][1]
+out["cursor"] = page["next"]
+out["cursor_payload"] = json.loads(base64.urlsafe_b64decode(page["next"] + "=" * (-len(page["next"]) % 4)))
+client.find("Task", {"order": "priority desc", "cursor": page["next"], "limit": 2})
+out["sql1"] = LOG[-1][0]
+out["params1"] = LOG[-1][1]
+null_cursor = base64.urlsafe_b64encode(json.dumps({"v": [None], "id": "t9", "s": "mysql"}).encode()).decode().rstrip("=")
+client.find("Task", {"order": "priority asc", "cursor": null_cursor})
+out["sql_null"] = LOG[-1][0]
+out["params_null"] = LOG[-1][1]
+client.find("Task", {})
+out["sql_default"] = LOG[-1][0]
+client.find("Task", {"limit": 9999})
+out["sql_cap"] = LOG[-1][0]
+
+
+def refused(call):
+    try:
+        call()
+        return "no error"
+    except arcodsql.SqlInvalid as error:
+        return str(error)
+
+
+out["unknown_field"] = refused(lambda: client.find("Task", {"where": {"nope": 1}}))
+out["unknown_op"] = refused(lambda: client.find("Task", {"where": {"priority": {"like": 1}}}))
+out["unknown_order"] = refused(lambda: client.find("Task", {"order": "nope asc"}))
+out["bad_cursor"] = refused(lambda: client.find("Task", {"cursor": "zzz"}))
+foreign = base64.urlsafe_b64encode(json.dumps({"v": [1], "id": "t2", "s": "postgres"}).encode()).decode().rstrip("=")
+out["foreign_cursor"] = refused(lambda: client.find("Task", {"cursor": foreign}))
+print(json.dumps(out))`;
+
+// find (B108.8h): one page from a stub instead of a database. The module
+// still writes its own SQL and mints its own cursor, so the text, the
+// parameters and the page shape are all proven here.
+test('python sql: find pages with operators, a null rank and a keyset cursor', async () => {
+  const dir = await build(FIND_SPEC);
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'run_find.py'), FIND_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_find.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'mysql://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  assert.equal(out.page.items.length, 2, 'the page is capped at the limit');
+  assert.deepEqual(out.page.items.map((row: any) => row.id), ['t1', 't2']);
+  assert.ok(out.cursor, 'a leftover row mints the cursor');
+  assert.deepEqual(out.cursor_payload, { v: [1], id: 't2', s: 'mysql' }, 'the cursor names the tail row and the store');
+
+  // WHERE: both operators are parameters, and contains escapes LIKE own
+  // metacharacters instead of letting a percent match anything.
+  assert.match(out.sql0, /WHERE \x60priority\x60 >= %s AND CAST\(\x60title\x60 AS CHAR\) LIKE %s ESCAPE '!'/);
+  assert.deepEqual(out.params0, [1, '%a!%%']);
+  // NULL is a rank: DESC puts it first, so the rank is spelled before the
+  // value, exactly like the Node store.
+  assert.match(out.sql0, /ORDER BY \(\x60priority\x60 IS NULL\) DESC, \x60priority\x60 DESC, \x60id\x60 ASC LIMIT 3$/);
+
+  // The cursor becomes the keyset: the range, the equality chain and the id
+  // tiebreak all ride as parameters.
+  assert.match(out.sql1, /WHERE \(\x60priority\x60 < %s OR \x60priority\x60 <=> %s AND \x60id\x60 > %s\) ORDER BY /);
+  assert.deepEqual(out.params1, [1, 1, 't2']);
+
+  // A NULL boundary keeps the null tail instead of comparing col > NULL.
+  assert.match(out.sql_null, /\(\x60priority\x60 <=> %s AND \x60id\x60 > %s\)/);
+  assert.deepEqual(out.params_null, [null, 't9']);
+
+  assert.match(out.sql_default, /LIMIT 51$/, 'the default page is 50 rows plus the lookahead');
+  assert.match(out.sql_cap, /LIMIT 501$/, 'a limit is capped at 500');
+
+  assert.match(out.unknown_field, /find: unknown field nope; declared: id, title, priority, done/);
+  assert.match(out.unknown_op, /unknown where operator "like"/);
+  assert.match(out.unknown_order, /order: unknown field "nope"/);
+  assert.match(out.bad_cursor, /cursor: not a page of this order \(expected 1 sort value\)/);
+  assert.match(out.foreign_cursor, /cursor: issued by the postgres store/);
 });
 
 // The composition is refused where it would be guessed: one io object cannot

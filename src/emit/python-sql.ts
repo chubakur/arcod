@@ -10,9 +10,10 @@ import { migrationPlan, recordColumns } from '../migrate.ts';
 import { dialectNamed } from '../dialects.ts';
 import { storageKind } from '../capabilities.ts';
 
-// The record effects the first sql slice carries. A body may call them; any
-// other effect on the bound alias is a named refusal, not a 500 at runtime.
-export const PYTHON_SQL_EFFECTS = new Set(['insert', 'fetch', 'update', 'remove', 'count']);
+// The record effects the generated facade carries (B108.8): insert, fetch,
+// update, remove, count and find. A body may call them; any other effect on
+// the bound alias is a named refusal, not a 500 at runtime.
+export const PYTHON_SQL_EFFECTS = new Set(['insert', 'fetch', 'update', 'remove', 'find', 'count']);
 
 // The same column resolution the DDL uses (recordColumns), so a required
 // column is required in Python too: the build's schema and the runtime can
@@ -87,6 +88,7 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('# into .arcod/build/migrations; this module only parses DATABASE_URL,');
   lines.push('# opens the declared driver, applies the changelog once and speaks');
   lines.push('# parameterized SQL with %s placeholders.');
+  lines.push('import base64');
   lines.push('import datetime');
   lines.push('import decimal');
   lines.push('import json');
@@ -179,6 +181,62 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('    return [part.strip().rstrip(";") for part in sql.split(";\\n") if part.strip()]');
   lines.push('');
   lines.push('');
+  // The filter vocabulary find and count share (B108.8h): one spelling of
+  // the operators, one null-safe equality per dialect, one cursor codec.
+  lines.push(`_OPS = ("eq", "ne", "in", "contains", "gt", "gte", "lt", "lte")
+_MARKS = ${pythonLiteral({ eq: '=', ne: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' })}
+# mysql spells null-safe equality <=>, postgres IS NOT DISTINCT FROM.
+NULL_SAFE = ${pythonLiteral(dialect === 'mysql' ? '<=>' : 'IS NOT DISTINCT FROM')}
+_CURSOR_STORE = DIALECT
+
+
+def _like_needle(value):
+    """A contains needle with LIKE's own metacharacters escaped: !, % and _
+    would otherwise be read as wildcards."""
+    out = ""
+    for ch in str(value):
+        if ch in "!%_":
+            out += "!"
+        out += ch
+    return out
+
+
+def _order(order):
+    """order as the Node kit reads it: a comma list or a list of entries,
+    "field" or "field desc", defaulting to the id so a page is stable."""
+    if order is None:
+        entries = ["id"]
+    elif isinstance(order, list):
+        entries = [str(item) for item in order]
+    else:
+        entries = str(order).split(",")
+    parsed = []
+    for entry in entries:
+        parts = entry.strip().split()
+        if not parts:
+            continue
+        parsed.append((parts[0], -1 if len(parts) > 1 and parts[1].lower() == "desc" else 1))
+    return parsed or [("id", 1)]
+
+
+def _encode_cursor(values, id, store):
+    """The same cursor the Node kit mints: base64url of {v, id, s}."""
+    raw = json.dumps({"v": values, "id": id, "s": store}, separators=(",", ":"), ensure_ascii=False)
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def _decode_cursor(cursor):
+    """A cursor this module can read, or None: a corrupt page is refused by
+    name, never mistaken for the first page."""
+    try:
+        text = str(cursor)
+        text += "=" * (-len(text) % 4)
+        return json.loads(base64.urlsafe_b64decode(text.encode("ascii")).decode("utf-8"))
+    except Exception:
+        return None
+
+
+`);
   lines.push('class Sql:');
   lines.push('    def __init__(self, url):');
   lines.push('        parsed = urlparse(url)');
@@ -277,8 +335,8 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push("");
   lines.push("# ---------- record surface (B108.8a): the five names a Node body already knows");
   lines.push("# fetch/insert/update/remove/count are rows, not keys: the same call a body");
-  lines.push("# makes against the Node kit, spelled with %s parameters. find/aggregate/");
-  lines.push("# updateWhere/takeIf are the next slice and are refused by name at build time,");
+  lines.push("# makes against the Node kit, spelled with %s parameters. find pages,");
+  lines.push("# aggregate/updateWhere/takeIf are the next slice and are refused by name at build time,");
   lines.push("# so a body never reaches a method that is not there.");
   lines.push("    def _meta(self, entity):");
   lines.push("        meta = TABLES.get(entity)");
@@ -373,35 +431,142 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push("        sql = \"DELETE FROM \" + self.quote(meta[\"table\"]) + \" WHERE \" + self.quote(\"id\") + \" = \" + PLACEHOLDER");
   lines.push("        return self.execute(sql, (id,)) > 0");
   lines.push("");
-  lines.push("    def _equals(self, meta, where, label):");
-  lines.push("        \"\"\"Scalar equality, the one filter count carries today (B108.8f):");
-  lines.push("        an operator object is the next slice and is refused by name.");
-  lines.push("        A NULL is IS NULL, never = NULL, which SQL would never match.\"\"\"");
-  lines.push("        if not where:");
-  lines.push("            return \"\", ()");
-  lines.push("        known = [column[\"name\"] for column in meta[\"columns\"]]");
-  lines.push("        clauses = []");
-  lines.push("        params = []");
-  lines.push("        for field, value in where.items():");
-  lines.push("            if field not in known:");
-  lines.push("                raise SqlInvalid(label + \": unknown field \" + str(field) + \"; declared: \" + \", \".join(known))");
-  lines.push("            if isinstance(value, dict):");
-  lines.push("                raise SqlInvalid(label + \": operator filters are not carried yet; pass a scalar for \" + str(field))");
-  lines.push("            if value is None:");
-  lines.push("                clauses.append(self.quote(field) + \" IS NULL\")");
-  lines.push("                continue");
-  lines.push("            clauses.append(self.quote(field) + \" = \" + PLACEHOLDER)");
-  lines.push("            params.append(value)");
-  lines.push("        return \" AND \".join(clauses), tuple(params)");
-  lines.push("");
-  lines.push("    def count(self, entity, query=None):");
-  lines.push("        meta = self._meta(entity)");
-  lines.push("        where, params = self._equals(meta, (query or {}).get(\"where\"), \"count\")");
-  lines.push("        sql = \"SELECT COUNT(*) AS n FROM \" + self.quote(meta[\"table\"])");
-  lines.push("        if where:");
-  lines.push("            sql += \" WHERE \" + where");
-  lines.push("        rows = self.query(sql, params)");
-  lines.push("        return int(rows[0][\"n\"]) if rows else 0");
+  // find is the page a Node body already knows (B108.8h): the same
+  // operators, the same NULL rank in ORDER BY and the same keyset cursor, so
+  // a client pages this service exactly like the Node one.
+  lines.push(`
+    def _where(self, meta, where, label):
+        """The predicates find and count share: one WHERE fragment and its
+        parameters. A NULL equals is IS NULL, never = NULL, which SQL would
+        never match."""
+        if not where:
+            return "", ()
+        known = [column["name"] for column in meta["columns"]]
+        bases = {column["name"]: column["base"] for column in meta["columns"]}
+        clauses = []
+        params = []
+        for field, cond in where.items():
+            if field not in known:
+                raise SqlInvalid(label + ": unknown field " + str(field) + "; declared: " + ", ".join(known))
+            column = self.quote(field)
+            base = bases[field]
+            ops = cond if isinstance(cond, dict) else {"eq": cond}
+            for op, value in ops.items():
+                if op not in _OPS:
+                    raise SqlInvalid("unknown where operator \\"" + str(op) + "\\"")
+                if op == "contains" and base == "datetime":
+                    raise SqlInvalid("where \\"contains\\" on \\"" + field + "\\" searches text, and a datetime is spelled differently by each store; use gt/gte/lt/lte")
+                if op == "contains" and base in ("bytes", "decimal", "float", "number"):
+                    raise SqlInvalid("where \\"contains\\" on \\"" + field + "\\" needs a stable text form; compare numbers with eq/ne/in or a range")
+                if op == "in":
+                    if not isinstance(value, list):
+                        raise SqlInvalid("where \\"in\\" on \\"" + field + "\\" needs a list, got " + ("null" if value is None else type(value).__name__))
+                    if len(value) == 0:
+                        clauses.append("1 = 0")
+                        continue
+                    clauses.append(column + " IN (" + ", ".join(PLACEHOLDER for _ in value) + ")")
+                    params.extend(value)
+                    continue
+                if value is None:
+                    if op == "eq":
+                        clauses.append(column + " IS NULL")
+                        continue
+                    if op == "ne":
+                        clauses.append(column + " IS NOT NULL")
+                        continue
+                    raise SqlInvalid("where \\"" + op + "\\" on \\"" + field + "\\" compares with null; a null never matches, use a concrete value")
+                if op == "contains":
+                    clauses.append("CAST(" + column + " AS CHAR) LIKE " + PLACEHOLDER + " ESCAPE '!'")
+                    params.append("%" + _like_needle(value) + "%")
+                    continue
+                clauses.append(column + " " + _MARKS[op] + " " + PLACEHOLDER)
+                params.append(value)
+        return " AND ".join(clauses), tuple(params)
+
+    def _keyset(self, meta, order, values, id):
+        """The page boundary as a predicate. A NULL boundary has a rank, not
+        a value: col > NULL is never true, and comparing it would drop the
+        null tail the cursor carried. Each equality chain travels as a
+        parameter in the order its text names it."""
+        terms = []
+        params = []
+        eqs = []
+        for index, (field, direction) in enumerate(order):
+            column = self.quote(field)
+            value = values[index]
+            prefix = [text for text, _ in eqs]
+            prefix_params = [item for _, item in eqs]
+            extra = []
+            extra_params = []
+            if value is not None:
+                if direction < 0:
+                    extra.append(column + " < " + PLACEHOLDER)
+                else:
+                    extra.append("((" + column + " IS NULL) OR " + column + " > " + PLACEHOLDER + ")")
+                extra_params.append(value)
+            elif direction < 0:
+                extra.append(column + " IS NOT NULL")
+            # A null boundary on ASC is the last rank, so nothing follows it
+            # but the id tiebreak; an empty term would leave a bare OR.
+            if extra:
+                terms.append(" AND ".join(prefix + extra))
+                params.extend(prefix_params + extra_params)
+            eqs.append((column + " " + NULL_SAFE + " " + PLACEHOLDER, value))
+        terms.append(" AND ".join([text for text, _ in eqs] + [self.quote("id") + " > " + PLACEHOLDER]))
+        params.extend([item for _, item in eqs])
+        params.append(id)
+        return "(" + " OR ".join(terms) + ")", tuple(params)
+
+    def find(self, entity, query=None):
+        """One page, not the table: where/order/limit and the keyset cursor.
+        The query reads one row more than the limit; that row mints the
+        cursor and is never returned."""
+        meta = self._meta(entity)
+        opts = query or {}
+        requested = opts.get("limit")
+        limit = 50
+        if isinstance(requested, (int, float)) and not isinstance(requested, bool) and requested > 0:
+            limit = min(500, int(requested))
+        order = _order(opts.get("order"))
+        known = [column["name"] for column in meta["columns"]]
+        for field, direction in order:
+            if field not in known:
+                raise SqlInvalid("order: unknown field \\"" + str(field) + "\\"; declared: " + ", ".join(known))
+        where, params = self._where(meta, opts.get("where"), "find")
+        terms = [where] if where else []
+        if opts.get("cursor"):
+            at = _decode_cursor(opts.get("cursor"))
+            if not isinstance(at, dict) or not isinstance(at.get("v"), list) or len(at["v"]) != len(order):
+                raise SqlInvalid("cursor: not a page of this order (expected " + str(len(order)) + " sort value" + ("" if len(order) == 1 else "s") + "); ask for the first page with this order")
+            if at.get("s") and at.get("s") != DIALECT:
+                raise SqlInvalid("cursor: issued by the " + str(at.get("s")) + " store; ask for the first page here")
+            clause, clause_params = self._keyset(meta, order, at["v"], at.get("id"))
+            terms.append(clause)
+            params = tuple(params) + tuple(clause_params)
+        tail = (" WHERE " + " AND ".join(terms)) if terms else ""
+        names = ", ".join(self.quote(column["name"]) for column in meta["columns"])
+        rank = ", ".join(
+            "(" + self.quote(field) + " IS NULL) " + ("DESC" if direction < 0 else "ASC") + ", " + self.quote(field) + " " + ("DESC" if direction < 0 else "ASC")
+            for field, direction in order
+        )
+        sql = "SELECT " + names + " FROM " + self.quote(meta["table"]) + tail + " ORDER BY " + rank + ", " + self.quote("id") + " ASC LIMIT " + str(limit + 1)
+        rows = self._coerce(meta, self.query(sql, params))
+        has_more = len(rows) > limit
+        page = rows[:limit] if has_more else rows
+        next_cursor = None
+        if has_more and page:
+            last = page[-1]
+            next_cursor = _encode_cursor([last.get(field) for field, direction in order], last.get("id"), DIALECT)
+        return {"items": page, "next": next_cursor}
+
+    def count(self, entity, query=None):
+        meta = self._meta(entity)
+        where, params = self._where(meta, (query or {}).get("where"), "count")
+        sql = "SELECT COUNT(*) AS n FROM " + self.quote(meta["table"])
+        if where:
+            sql += " WHERE " + where
+        rows = self.query(sql, params)
+        return int(rows[0]["n"]) if rows else 0`);
   lines.push("");
   lines.push('');
   lines.push('');
