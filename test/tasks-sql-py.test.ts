@@ -79,6 +79,18 @@ test('tasks-sql-py builds the same service for both live dialects', async () => 
   const mysqlDocker = await readFile(join(service, 'Dockerfile'), 'utf8');
   assert.ok(mysqlDocker.includes('pymysql'));
 
+  // A body writes a datetime as the ISO text now() returns; mysql rejects the
+  // T and the Z in a DATETIME column, so the kit converts at the column edge
+  // and leaves a text column alone (the live job found the 500 this fixes).
+  assert.ok(mysqlSql.includes('def _column_value(base, value):'));
+  const convert = spawnSync('python3', ['-c',
+    'import sys; sys.path.insert(0, ' + JSON.stringify(service) + '); import arcodsql; ' +
+    'print(arcodsql._column_value("datetime", "2026-11-29T23:05:35.123456Z")); ' +
+    'print(arcodsql._column_value("string", "2026-11-29T23:05:35Z"))',
+  ], { encoding: 'utf8' });
+  assert.equal(convert.status, 0, convert.stderr);
+  assert.deepEqual(convert.stdout.trim().split('\n'), ['2026-11-29 23:05:35.123', '2026-11-29T23:05:35Z']);
+
   // The DDL the live job applies is the one the schema describes.
   const migration = await readFile(join(dir, '.arcod', 'build', 'migrations', '0002_task.up.sql'), 'utf8');
   assert.ok(migration.includes('UNIQUE KEY `uq_task_title`'));

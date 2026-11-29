@@ -185,6 +185,31 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('    return value');
   lines.push('');
   lines.push('');
+  // A datetime reaches the kit as the ISO text now() and the wire speak; both
+  // dialects take 'YYYY-MM-DD HH:MM:SS.mmm' for a DATETIME/TIMESTAMP column and
+  // mysql rejects the T and the Z outright, so the conversion happens here, at
+  // the column boundary, and never for a text column that stores ISO on purpose.
+  lines.push('def _column_value(base, value):');
+  lines.push('    if base != "datetime" or not isinstance(value, str):');
+  lines.push('        return value');
+  lines.push('    text = value.strip()');
+  lines.push('    if len(text) < 19 or text[10] != "T":');
+  lines.push('        return value');
+  lines.push('    rest = text[19:]');
+  lines.push('    frac = ""');
+  lines.push('    if rest[:1] == ".":');
+  lines.push('        digits = ""');
+  lines.push('        for char in rest[1:]:');
+  lines.push('            if not char.isdigit():');
+  lines.push('                break');
+  lines.push('            digits += char');
+  lines.push('        rest = rest[1 + len(digits):]');
+  lines.push('        frac = "." + digits[:3]');
+  lines.push('    if rest not in ("", "Z"):');
+  lines.push('        return value');
+  lines.push('    return text[:10] + " " + text[11:19] + frac');
+  lines.push('');
+  lines.push('');
   // The kv table (B108.8k) is bytes in both dialects: mysql spells the key and
   // the value UNHEX, postgres keeps the key as text and the value as bytea
   // through decode. One hex spelling of a value keeps the two stores equal.
@@ -433,11 +458,13 @@ def _decode_cursor(cursor):
   lines.push("        for column in meta[\"columns\"]:");
   lines.push("            if column.get(\"required\") and column[\"name\"] not in record:");
   lines.push("                raise SqlInvalid(\"insert \" + str(entity) + \": missing \" + column[\"name\"])");
+  lines.push("        bases = {column[\"name\"]: column[\"base\"] for column in meta[\"columns\"]}");
   lines.push("        names = \", \".join(self.quote(name) for name in columns)");
   lines.push("        marks = \", \".join(PLACEHOLDER for _ in columns)");
   lines.push("        sql = \"INSERT INTO \" + self.quote(meta[\"table\"]) + \" (\" + names + \") VALUES (\" + marks + \")\"");
   lines.push("        try:");
-  lines.push("            self.execute(sql, tuple(record[name] for name in columns))");
+  lines.push("            values = tuple(_param(_column_value(bases[name], record[name])) for name in columns)");
+  lines.push("            self.execute(sql, values)");
   lines.push("        except Exception as error:");
   lines.push("            if _is_conflict(error):");
   lines.push("                raise SqlConflict(\"insert \" + str(entity) + \": \" + str(record.get(\"id\")) + \" already exists\")");
@@ -446,6 +473,7 @@ def _decode_cursor(cursor):
   lines.push("");
   lines.push("    def update(self, entity, id, patch):");
   lines.push("        meta = self._meta(entity)");
+  lines.push("        bases = {column[\"name\"]: column[\"base\"] for column in meta[\"columns\"]}");
   lines.push("        if not isinstance(patch, dict) or not patch:");
   lines.push("            raise SqlInvalid(\"update \" + str(entity) + \": the patch must be a non-empty object\")");
   lines.push("        columns = [name for name in self._checked(meta, patch) if name != \"id\"]");
@@ -456,7 +484,8 @@ def _decode_cursor(cursor):
   lines.push("        sets = \", \".join(self.quote(name) + \" = \" + PLACEHOLDER for name in columns)");
   lines.push("        sql = \"UPDATE \" + self.quote(meta[\"table\"]) + \" SET \" + sets + \" WHERE \" + self.quote(\"id\") + \" = \" + PLACEHOLDER");
   lines.push("        try:");
-  lines.push("            self.execute(sql, tuple(patch[name] for name in columns) + (id,))");
+  lines.push("            values = tuple(_param(_column_value(bases[name], patch[name])) for name in columns) + (id,)");
+  lines.push("            self.execute(sql, values)");
   lines.push("        except Exception as error:");
   lines.push("            if _is_conflict(error):");
   lines.push("                raise SqlConflict(\"update \" + str(entity) + \": unique value already taken\")");
@@ -678,6 +707,7 @@ def _decode_cursor(cursor):
             raise SqlInvalid('updateWhere ' + str(entity) + ': id cannot be changed')
         changes = self._changes(meta, entity, patch)
         where_sql, where_params = self._where(meta, where, 'updateWhere ' + str(entity))
+        bases = {column['name']: column['base'] for column in meta['columns']}
         sets = []
         params = []
         for change in changes:
@@ -687,7 +717,7 @@ def _decode_cursor(cursor):
                 params.append(change['add'])
             else:
                 sets.append(column + ' = ' + PLACEHOLDER)
-                params.append(change['value'])
+                params.append(_column_value(bases[change['field']], change['value']))
         matched = self._select(meta, where_sql, where_params, limit=1)
         sql = 'UPDATE ' + self.quote(meta['table']) + ' SET ' + ', '.join(sets)
         if where_sql:

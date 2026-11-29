@@ -27,7 +27,7 @@ async function sources(dir: string): Promise<string[]> {
   for (const entry of entries) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...(await sources(path)));
-    else if (entry.name.endsWith('.mjs') || entry.name.endsWith('.js')) out.push(path);
+    else if (entry.name.endsWith('.mjs') || entry.name.endsWith('.js') || entry.name.endsWith('.py')) out.push(path);
   }
   return out;
 }
@@ -58,7 +58,11 @@ for (const name of examples) {
       assert.ok(all.length > 0, 'a build emits at least the service entry');
       for (const file of all) {
         try {
-          await run(process.execPath, ['--check', file]);
+          // A node module must parse; a python body-spliced service must
+          // compile. main.py is not JavaScript, so --check would only ever
+          // report the language, not a slipped escape.
+          if (file.endsWith('.py')) await run('python3', ['-m', 'py_compile', file]);
+          else await run(process.execPath, ['--check', file]);
         } catch (error: any) {
           assert.fail(file.slice(built.dir.length + 1) + ' does not parse: ' + String(error.stderr || error.message).split('\n').slice(0, 4).join(' '));
         }
