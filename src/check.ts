@@ -2101,6 +2101,10 @@ export function checkIgnoredImplBodies(mod: ModuleNode, diags: Diagnostic[], ign
   for (const file of ignored) {
     // .py is the Python kit's body extension (B108), not a misplaced .mjs.
     if (file.endsWith('.py') && mod.services.some((svc) => !svc.external && svc.language === 'python')) continue;
+    // Notes and data living in impl/ (a README, a fixture) are not bodies saved
+    // under the wrong extension: only code extensions warn, or `arcod new`
+    // would greet every fresh project with a warning about its own README.
+    if (!/\.(js|cjs|ts|mts|cts|jsx|tsx)$/.test(file)) continue;
     // A file inside a service folder names that folder: impl/Store/create.js
     // is renamed in place, not moved up (which would make it the body of every
     // service).

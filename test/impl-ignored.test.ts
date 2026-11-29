@@ -58,6 +58,12 @@ test('W051: a .js body is named as not bundled, with the extension to use', () =
   assert.match(String(found[0].hint), /impl\/<operation>\.mjs/);
 });
 
+test('W051: notes in impl/ are not misplaced bodies', () => {
+  assert.deepEqual(w051(['README.md']), []);
+  assert.deepEqual(w051(['fixtures.json', 'notes.txt', 'data.csv']), []);
+  assert.equal(w051(['README.md', 'totals.js']).length, 1);
+});
+
 test('W051: no skipped files, no warning', () => {
   assert.deepEqual(w051(undefined), []);
   assert.deepEqual(w051([]), []);
