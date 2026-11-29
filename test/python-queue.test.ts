@@ -127,6 +127,8 @@ function fakeRedis(): Promise<FakeRedis> {
     };
     const answer = (args: string[]): string => {
       const [verb, key] = args;
+      // The Python /healthz probe pings the kv store, so the fake must answer.
+      if (verb === 'PING') return '+PONG\r\n';
       if (verb === 'RPUSH' && key !== undefined && args[2] !== undefined) {
         const list = lists.get(key) ?? [];
         list.push(args[2]!);
@@ -318,12 +320,13 @@ test('a Python service may carry both kv and queue: one facade, one broker', asy
   assert.match(facade, /def publish\(self, topic, message\)/, 'queue half arrives');
   assert.match(facade, /def __init__\(self, redis, queue\)/);
 
-  // QUEUE_REDIS_URL alone is enough: a service that binds both may still get
-  // one address for the broker, the same fallback the Node runtime makes.
+  // One broker serves both halves: with only REDIS_URL the queue falls back to
+  // the kv address, the same precedence the Node runtime uses. The kv half is
+  // bound too, so /healthz pings it and the probe is green.
   const redis = await fakeRedis();
   const port = await freePort();
   const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
-    env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
+    env: { ...process.env, PORT: String(port), REDIS_URL: 'redis://127.0.0.1:' + redis.port },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   try {

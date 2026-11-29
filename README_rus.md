@@ -377,7 +377,8 @@ MAIL/RCPT/DATA, поэтому в образ не попадает ни один
 `language: python` (B108, первый срез) собирает тот же контракт для сервиса
 на stdlib: `main.py` с `ThreadingHTTPServer`, маршруты, path-captures,
 слияние query/body, приведение входов и коды успеха из contract IR,
-`/healthz` и заглушка на каждую операцию. Тело — `impl/<op>.py` (или
+`/healthz` (пингует kv-стор и отвечает `503 {"status":"degraded","kv":"down"}`,
+когда стора нет, как остальные рантаймы) и заглушка на каждую операцию. Тело — `impl/<op>.py` (или
 `impl/<service>/<op>.py`), простая `def <op>(input, io)`: возвращает
 результат, объявленная ошибка — `raise ArcError(name)`. С `uses store: kv`
 сборка пишет ещё `arcodio.py`, и `io` — эта обёртка: `get(key)`, `set(key,

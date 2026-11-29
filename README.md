@@ -409,7 +409,9 @@ records the status first.
 `language: python` (B108, first slice) builds the same contract for a
 stdlib service: `main.py` with `ThreadingHTTPServer`, routes, path captures,
 query/body merge, input coercion and success statuses read from the contract
-IR, `/healthz`, and one stub per operation. A body at `impl/<op>.py` (or
+IR, `/healthz` (it pings the kv store and answers `503 {"status":"degraded",
+"kv":"down"}` when the store is gone, like the other runtimes), and one stub per
+operation. A body at `impl/<op>.py` (or
 `impl/<service>/<op>.py`) is a plain `def <op>(input, io)`; it returns the
 result value and raises `ArcError(name)` for a declared error. With
 `uses store: kv` the build also writes `arcodio.py`, and `io` is that facade:
