@@ -444,6 +444,29 @@ errors as `ArcError` names, and `py_compile` before the file is accepted — a
 JavaScript answer is refused rather than saved under a `.py` name. A Go body
 is still written by hand.
 
+`uses store: sql` (B108.8) gives the same service the record contract over a
+declared base. The build writes `arcodsql.py` — its own module, so the kv
+facade and the sql client never share a file — and `io` is that client. The
+dialect is decided at build time: `DIALECT` is `mysql` or `postgres`,
+identifiers are quoted the way the dialect spells them, every value travels as
+a `%s` parameter (never as SQL text), and a `bool` is 1/0 on mysql and
+TRUE/FALSE on postgres. `connect()` reads `DATABASE_URL_<SERVICE>` first and
+`DATABASE_URL` second, refuses a URL whose scheme is not the dialect the build
+speaks, and applies the changelog — the same version and checksum the build
+writes under `.arcod/build/migrations` — into `arcod_migrations`, so a fresh
+base ends in the expected state and an edited migration refuses to start.
+`/healthz` pings the base and answers `503 {"sql":"down"}` when it is gone.
+The facade carries `fetch(entity, id)`, `insert(entity, record)`,
+`update(entity, id, patch)`, `remove(entity, id)` and `count(entity)`;
+a duplicate key raises `SqlConflict` (409), a missing row on update
+`SqlNotFound` (404), a malformed record `SqlInvalid` (400). Rows come back in
+the declared shapes: a `bool` is a bool, a `Decimal` a float, a datetime its
+ISO instant. The image installs the one client it needs (`pymysql` or
+`psycopg[binary]`); a service without sql installs nothing. `find`,
+`aggregate`, `updateWhere`, `takeIf`, and a service that mixes sql with a
+queue or an external service are refused by name at build time — the next
+slice of B108.
+
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
 

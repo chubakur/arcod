@@ -424,12 +424,12 @@ test('language: python + uses store: kv gives bodies an arcodio facade over redi
 });
 
 test('a Python service refuses a capability the kit does not carry', async () => {
-  const spec = SPEC.replace('  language: python', '  language: python\n  uses store: sql');
+  const spec = SPEC.replace('  language: python', '  language: python\n  uses mail: mail');
   const dir = await mkdtemp(join(tmpdir(), 'arcod-python-unsupported-'));
   await writeFile(join(dir, 'main.arc'), spec, 'utf8');
   await assert.rejects(
     () => buildExample(parse(spec, 'main.arc'), dir),
-    (error: Error) => /language: python.*does not carry.*store: sql/s.test(error.message),
+    (error: Error) => /language: python.*does not carry.*mail/s.test(error.message),
   );
 });
 

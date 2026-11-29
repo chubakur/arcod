@@ -7,6 +7,7 @@ import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
 import { goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goUnsupported } from './emit/go.ts';
 import { pythonArcodio, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
+import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
@@ -608,15 +609,19 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         );
       }
       const { bodies } = await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
-      const hasStore = storageKind(svc) === 'kv';
+      const hasKv = storageKind(svc) === 'kv';
+      // sql (B108.8): the dialect layer is its own module, so the facade of a
+      // kv service and the client of a sql service never share a file.
+      const hasSql = storageKind(svc) === 'sql';
       const hasQueue = svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'));
       const hasRemote = mod.services.some((item) => item.external);
-      const carries = hasStore || hasQueue || hasRemote;
+      const carries = hasKv || hasQueue || hasRemote;
       files.push(
         [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies)],
-        [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries)],
+        [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null)],
       );
       if (carries) files.push([join(serviceDir, 'arcodio.py'), pythonArcodio(mod, svc)]);
+      if (hasSql) files.push([join(serviceDir, 'arcodsql.py'), pythonSqlModule(mod, svc, dialect)]);
       continue;
     }
     if ((build.service?.language ?? 'node') === 'go') {

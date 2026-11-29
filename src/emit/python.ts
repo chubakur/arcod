@@ -9,6 +9,7 @@ import { contractOps, successStatus, type ContractOp } from './contract.ts';
 import { storageKind } from '../capabilities.ts';
 import { endpointEnv } from '../providers.ts';
 import { routeOf, storageTtlMs } from './service.ts';
+import { PYTHON_SQL_EFFECTS, pythonSqlDockerLine } from './python-sql.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
@@ -19,10 +20,34 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   // body gets the arcodio facade for get/set/delete/has over redis and for
   // publish/publishLater/dead/drop on the same broker. Every other store or
   // effect is still a named refusal.
+  // sql (B108.8) is carried too, but only the record effects the facade has:
+  // a body that names find/aggregate/updateWhere/takeIf is refused here by
+  // name instead of reaching a method that does not exist and answering 500.
+  const sqlAlias = svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias;
   for (const use of svc.uses) {
     if (use.capability === 'kv' || use.capability.endsWith('.kv')) continue;
     if (use.capability === 'queue' || use.capability.endsWith('.queue')) continue;
+    if (sqlAlias !== undefined && use.alias === sqlAlias) continue;
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
+  }
+  if (sqlAlias !== undefined) {
+    // One facade owns IO: a service that also needs the queue or an external
+    // service waits for the composing slice.
+    if (queueBound(svc)) names.push('sql with a queue in one service');
+    if (mod.services.some((item) => item.external)) names.push('sql with remote in one service');
+    const prefix = sqlAlias + '.';
+    // Both spellings count: the service-level allow-list and a per-op clause.
+    const claimed: string[] = [...(svc.effects?.allow ?? [])];
+    for (const op of svc.contract) {
+      if (op.kind !== 'op') continue;
+      const effects = op.clauses.find((clause) => clause.kind === 'effects');
+      if (effects && effects.kind === 'effects') claimed.push(...effects.names);
+    }
+    for (const name of claimed) {
+      if (!name.startsWith(prefix)) continue;
+      const effect = name.slice(prefix.length);
+      if (!PYTHON_SQL_EFFECTS.has(effect)) names.push('sql effect ' + effect);
+    }
   }
   if (mod.uis.length > 0) names.push('ui page');
   if (svc.roles.length > 0) names.push('roles');
@@ -64,9 +89,10 @@ function opEntries(mod: ModuleNode, svc: ServiceNode): ContractOp[] {
 export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}): string {
   const ops = opEntries(mod, svc);
   const hasStore = storageKind(svc) === 'kv';
+  const hasSql = storageKind(svc) === 'sql';
   const hasQueue = queueBound(svc);
   const hasRemote = mod.services.some((item) => item.external);
-  const carries = hasStore || hasQueue || hasRemote;
+  const carries = hasStore || hasQueue || hasRemote || hasSql;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
   const lines: string[] = [];
@@ -85,7 +111,8 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('import sys');
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
   lines.push('from urllib.parse import parse_qs, unquote, urlparse');
-  if (carries) lines.push('import arcodio');
+  if (hasStore || hasQueue || hasRemote) lines.push('import arcodio');
+  if (hasSql) lines.push('import arcodsql');
   lines.push('');
   lines.push('ERROR_STATUS = {');
   for (const [name, code] of ERROR_TABLE) lines.push('    ' + pythonString(name) + ': ' + code + ',');
@@ -97,7 +124,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        super().__init__(name)');
   lines.push('        self.name = name');
   lines.push('');
-  lines.push(carries ? 'IO = arcodio.connect()' : 'IO = None');
+  lines.push(hasSql ? 'IO = arcodsql.connect()' : carries ? 'IO = arcodio.connect()' : 'IO = None');
   lines.push('');
   if (ops.length === 0) lines.push('');
   for (const op of ops) {
@@ -172,7 +199,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        parsed = urlparse(self.path)');
   lines.push('        path = unquote(parsed.path)');
   lines.push('        if method == "GET" and path == "/healthz":');
-  if (hasStore) {
+  if (hasSql) {
+    lines.push('            try:');
+    lines.push('                IO.ping()');
+    lines.push('            except Exception:');
+    lines.push('                return self.reply(503, {"status": "degraded", "sql": "down"})');
+    lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + ', "sql": "up"})');
+  } else if (hasStore) {
     // The probe names the store it pinged, like the Node and Go runtimes: a
     // service whose redis is gone answers 503 degraded, not 200 ok.
     lines.push('            try:');
@@ -207,6 +240,19 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            except ArcError as error:');
   lines.push('                name = error.name');
   lines.push('                return self.reply(ERROR_STATUS.get(name, 500), {"error": name, "message": name.lower()})');
+  if (hasSql) {
+    // A typed sql failure becomes the declared error the contract already
+    // names: a duplicate key is Conflict, a missing row NotFound, a bad
+    // record Invalid -- never a 500 with a driver trace.
+    lines.push('            except arcodsql.SqlConflict:');
+    lines.push('                return self.reply(409, {"error": "Conflict", "message": "conflict"})');
+    lines.push('            except arcodsql.SqlNotFound:');
+    lines.push('                return self.reply(404, {"error": "NotFound", "message": "not found"})');
+    lines.push('            except arcodsql.SqlInvalid as error:');
+    lines.push('                return self.reply(400, {"error": "Invalid", "message": str(error)})');
+    lines.push('            except arcodsql.SqlError:');
+    lines.push('                return self.reply(500, {"error": "Internal", "message": "internal error"})');
+  }
   lines.push('            except Exception:');
   lines.push('                return self.reply(500, {"error": "Internal", "message": "internal error"})');
   lines.push('            return self.reply(SUCCESS.get(name, 200), result)');
@@ -237,11 +283,15 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   return lines.join('\n');
 }
 
-export function pythonDockerfile(carries = false): string {
+export function pythonDockerfile(carries = false, sql: 'mysql' | 'postgres' | null = null): string {
+  const copies = sql !== null ? 'COPY main.py arcodsql.py ./' : carries ? 'COPY main.py arcodio.py ./' : 'COPY main.py ./';
   return [
     'FROM python:3.12-slim',
     'WORKDIR /app',
-    carries ? 'COPY main.py arcodio.py ./' : 'COPY main.py ./',
+    // The only third-party dependencies of the kit: the client of the store
+    // the service declared. A service without sql installs nothing.
+    ...(sql !== null ? [pythonSqlDockerLine(sql)] : []),
+    copies,
     'EXPOSE 3000',
     'CMD ["python3", "main.py"]',
     '',
