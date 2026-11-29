@@ -818,6 +818,7 @@ out["record"] = result["record"]
 out["sql"] = [sql for sql, params in pymysql.LOG if sql.startswith("UPDATE")][-1]
 out["params"] = list([params for sql, params in pymysql.LOG if sql.startswith("UPDATE")][-1])
 out["now_open"] = client.count("Task", {"where": {"done": False}})
+out["cas"] = client.updateWhere("Task", {"done": False}, {"priority": {"inc": 1}})
 out["miss"] = client.updateWhere("Task", {"title": "nope"}, {"priority": {"inc": 1}})
 out["dec"] = client.updateWhere("Task", {"id": "t3"}, {"priority": {"dec": 1}})["record"]["priority"]
 out["priorities"] = sorted(row["priority"] for row in client.find("Task", {"limit": 10})["items"])
@@ -863,6 +864,10 @@ test('python sql: updateWhere guards the row and counts the write (B108.8j)', as
   assert.equal(out.open, 2);
   assert.equal(out.updated, 2);
   assert.equal(out.now_open, 0);
+  // The loser of a race re-matches nothing and writes nothing: 0, not an error
+  // and not a second step.
+  assert.equal(out.cas.updated, 0);
+  assert.equal(out.cas.record, null);
   // t1 1 -> 3 and t2 3 -> 5 took the step; the dec on t3 5 -> 4 landed after.
   assert.deepEqual(out.priorities, [3, 4, 5]);
   assert.equal(out.record.id, 't1');
