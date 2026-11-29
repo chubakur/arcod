@@ -308,3 +308,48 @@ test('go is still refused by name: impl has no Go body template', async () => {
     /service Go is language: go; impl writes node and python bodies only/,
   );
 });
+
+// B108.8: a Python service whose store is sql is told about the arcodsql
+// client, not the kv facade. Saying "io.set wraps the payload as { b, h }"
+// would teach the model a method this build does not emit.
+test('a python sql prompt names the record surface, not the kv facade', () => {
+  const SQL = [
+    'module pysql @0.1.0 {}',
+    '',
+    'use capability arcod.std.sql @1',
+    '',
+    'type Task = {',
+    '  id: string,',
+    '  title: string',
+    '}',
+    '',
+    'service Board : http {',
+    '  language: python',
+    '  uses store: sql',
+    '',
+    '  contract {',
+    '    public op create(title: string) -> { id: string } {',
+    '      route: "POST /v1/tasks"',
+    '      effects: store.insert',
+    '    }',
+    '',
+    '    public op read(id: string) -> { title: string } {',
+    '      route: "GET /v1/tasks/:id"',
+    '      effects: store.fetch',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  deploy docker',
+    '}',
+    '',
+  ].join('\n');
+  const tasks = buildPrompts(parse(SQL, 'main.arc')).tasks;
+  const create = tasks.find((task) => task.op === 'create')!;
+  assert.ok(create.prompt.includes('io (arcodsql client, sync methods): insert(entity, record)'));
+  const read = tasks.find((task) => task.op === 'read')!;
+  assert.ok(read.prompt.includes('fetch(entity, id)'));
+  const all = tasks.map((task) => task.prompt).join('\n');
+  assert.ok(!/arcodio|stored value = the payload|await them/.test(all));
+});

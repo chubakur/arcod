@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Expr, ModuleNode, OpNode, ServiceNode, TypeExpr } from './ast.ts';
 import { buildPlan } from './plan.ts';
 import { isGuarded, routeOf } from './emit/service.ts';
-import { signatureFor, shortFor, storageUse } from './capabilities.ts';
+import { signatureFor, shortFor, storageKind, storageUse } from './capabilities.ts';
 import { opEffects, payloadOf, planBody, planText } from './plan-body.ts';
 
 // The prompt folder is an artifact, so it may only hold the prompts the
@@ -239,6 +239,17 @@ function ioLines(svc: ServiceNode, mod?: ModuleNode): string[] {
 function storageLines(svc: ServiceNode, guarded: boolean): string[] {
   const storage = storageUse(svc);
   if (!storage) return [];
+  // A Python sql service has no key layout and no { b, h } envelope: io is the
+  // arcodsql client, and a prompt that taught arcodio.set would hand the model
+  // a method the build refuses (B108.8).
+  if (svc.language === 'python' && storageKind(svc) === 'sql') {
+    return [
+      'io owns table names, column names and the dialect: pass an entity and a record, never SQL text.',
+      'every value travels as a %s parameter: never build a statement from a value.',
+      'fetch(entity, id) -> dict | null; insert(entity, record) -> dict; update(entity, id, patch) -> dict; remove(entity, id) -> bool; count(entity) -> int.',
+      'a row that is not there on update raises NotFound; a duplicate unique value raises Conflict.',
+    ];
+  }
   const lines = ['io owns key layout, prefixes and TTL: pass ids, never keys.',
     'the provider behind io is the environment\'s choice: do not name one.'];
   if (svc.language === 'python') {
@@ -506,7 +517,10 @@ function compactTask(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boo
     })
     .filter((item): item is string => Boolean(item));
   if (io.length > 0) {
-    lines.push('io (' + (python ? 'arcodio facade, sync methods' : 'all methods are async: await them') + '): ' + io.join('; '));
+    const label = python
+      ? (storageKind(svc) === 'sql' ? 'arcodsql client, sync methods' : 'arcodio facade, sync methods')
+      : 'all methods are async: await them';
+    lines.push('io (' + label + '): ' + io.join('; '));
   }
   // B92.2: the response of a file operation is the body, so the model must
   // return bytes or one string and never wrap them in { id, content }.
