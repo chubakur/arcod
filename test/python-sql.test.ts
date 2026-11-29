@@ -1199,6 +1199,10 @@ test('python sql: sql with a queue composes into one io (B108.8m)', async () => 
   assert.ok(sql.includes('class Sql'));
   const bus = await readFile(join(dir, 'service', 'arcodio.py'), 'utf8');
   assert.ok(bus.includes('class Io'));
+  // The image installs the one client the sql side needs; the queue speaks
+  // redis over a raw socket and adds no package.
+  const dockerfile = await readFile(join(dir, 'service', 'Dockerfile'), 'utf8');
+  assert.ok(dockerfile.includes('pymysql'));
 
   await mkdir(join(dir, 'fake'), { recursive: true });
   await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
