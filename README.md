@@ -469,8 +469,10 @@ writes under `.arcod/build/migrations` — into `arcod_migrations`, so a fresh
 base ends in the expected state and an edited migration refuses to start.
 `/healthz` pings the base and answers `503 {"sql":"down"}` when it is gone.
 The facade carries `fetch(entity, id)`, `insert(entity, record)`,
-`update(entity, id, patch)`, `remove(entity, id)`, `count(entity, where?)`
-and `find(entity, {where, order, limit, cursor})`. A `where` takes the same
+`update(entity, id, patch)`, `updateWhere(entity, where, patch)`,
+`remove(entity, id)`, `count(entity, {where})`,
+`find(entity, {where, order, limit, cursor})` and
+`aggregate(entity, {field, op, where})`. A `where` takes the same
 operators the Node kit answers (`eq`, `ne`, `in`, `contains`, `gt`, `gte`,
 `lt`, `lte`) and `count` and `find` both send them as parameters; `find`
 orders by `<field>` or `<field> desc` with NULL as a rank (last on ASC, first

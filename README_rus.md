@@ -427,8 +427,9 @@ SQL), а `bool` — 1/0 у mysql и TRUE/FALSE у postgres. `connect()` чита
 нужное состояние, а отредактированная миграция не даёт сервису стартовать.
 `/healthz` пингует базу и отвечает `503 {"sql":"down"}`, когда её нет. Обёртка
 несёт `fetch(entity, id)`, `insert(entity, record)`, `update(entity, id,
-patch)`, `remove(entity, id)`, `count(entity, where?)` и
-`find(entity, {where, order, limit, cursor})`. `where` принимает те же
+patch)`, `updateWhere(entity, where, patch)`, `remove(entity, id)`,
+`count(entity, {where})`, `find(entity, {where, order, limit, cursor})` и
+`aggregate(entity, {field, op, where})`. `where` принимает те же
 операторы, что и Node-набор (`eq`, `ne`, `in`, `contains`, `gt`, `gte`, `lt`,
 `lte`), и `count` с `find` шлют их параметрами; `find` сортирует по
 `<поле>` или `<поле> desc`, где NULL — ранг (в конце при ASC, в начале при
