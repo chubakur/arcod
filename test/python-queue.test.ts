@@ -303,3 +303,48 @@ test('language: python dead() and drop() read the dead letter the runtime writes
     await redis.close();
   }
 });
+
+test('a Python service may carry both kv and queue: one facade, one broker', async () => {
+  const spec = SPEC.replace('  uses bus: queue', '  uses store: kv\n  uses bus: queue');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-both-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), spec, 'utf8');
+  for (const [name, body] of Object.entries(BODIES)) {
+    await writeFile(join(dir, 'impl', name + '.py'), body, 'utf8');
+  }
+  const built = await buildExample(parse(spec, 'main.arc'), dir);
+  const facade = await readFile(join(built.dir, 'service', 'arcodio.py'), 'utf8');
+  assert.match(facade, /def get\(self, key\)/, 'kv half stays');
+  assert.match(facade, /def publish\(self, topic, message\)/, 'queue half arrives');
+  assert.match(facade, /def __init__\(self, redis, queue\)/);
+
+  // QUEUE_REDIS_URL alone is enough: a service that binds both may still get
+  // one address for the broker, the same fallback the Node runtime makes.
+  const redis = await fakeRedis();
+  const port = await freePort();
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const base = 'http://127.0.0.1:' + port;
+    await waitFor('the service to listen', async () => {
+      try {
+        return (await fetch(base + '/healthz')).ok;
+      } catch {
+        return false;
+      }
+    });
+    const publish = await fetch(base + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'both', body: 'x' }),
+    });
+    assert.deepEqual(await publish.json(), { ok: true });
+    assert.deepEqual(redis.lists.get('arcod:q:both'), ['{"payload":{"text":"x"},"attempts":0}']);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await redis.close();
+  }
+});
