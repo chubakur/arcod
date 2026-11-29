@@ -15,8 +15,11 @@ import { runImpl, validatePythonBody } from '../src/impl.ts';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
 import { buildPrompts } from '../src/prompts.ts';
+import { main } from '../src/cli.ts';
 
 const SPEC = `module pydemo @0.1.0 {}
+
+error Invalid
 
 service Py : http {
   language: python
@@ -29,6 +32,7 @@ service Py : http {
     public op echo(name: string) -> string {
       route: "POST /v1/echo"
       errors: Invalid
+      on error Invalid: result != null
     }
   }
 }
@@ -126,6 +130,36 @@ test('impl writes impl/<op>.py: def, provenance, py_compile, and the build splic
     assert.match(main, /def ping\(input, io\):\n    return "pong"/);
     assert.match(main, /raise ArcError\("Invalid"\)/);
     assert.doesNotMatch(main, /def ping\(input, io\):\n    raise ArcError\("NotImplemented"\)/);
+  } finally {
+    await model.close();
+  }
+});
+
+test('arcod impl writes the python body end to end, not only inside runImpl', async () => {
+  const model = await mockModel([
+    { body: { response: '```python\n' + PING + '```' } },
+    { body: { response: '```python\n' + ECHO + '```' } },
+  ]);
+  try {
+    const dir = await project();
+    const file = join(dir, 'main.arc');
+    const out: string[] = [];
+    const realLog = console.log;
+    const realError = console.error;
+    const before = process.exitCode;
+    process.exitCode = 0;
+    console.log = (...args: unknown[]) => { out.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')); };
+    console.error = () => {};
+    try {
+      await main(['impl', file, '--endpoint', model.endpoint, '--no-cache']);
+      assert.equal(Number(process.exitCode ?? 0), 0, out.join('\n'));
+    } finally {
+      console.log = realLog;
+      console.error = realError;
+      process.exitCode = before;
+    }
+    assert.match(out.join('\n'), /impl: 2\/2 bodies/);
+    assert.match(await readFile(join(dir, 'impl', 'echo.py'), 'utf8'), /raise ArcError\("Invalid"\)/);
   } finally {
     await model.close();
   }
