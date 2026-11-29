@@ -1187,6 +1187,13 @@ test('python sql: an effect the kv edge does not carry is still refused (B108.8k
 // B108.8m: sql and the queue in one service. store: is the sql client, the
 // queue arrives as its own alias, and one composed io answers both, so a body
 // can insert a row and publish the fact without a second service.
+test('python sql: a second key store next to sql is refused by name', async () => {
+  // store: already answers get/set through arcod_kv; a kv alias beside it would
+  // silently read the other table, so the build names the conflict.
+  const spec = SQL_SPEC.replace('  uses store: sql', '  uses store: sql\n  uses cache: kv');
+  await assert.rejects(build(spec), /does not carry sql with kv in one service/);
+});
+
 test('python sql: sql with a queue composes into one io (B108.8m)', async () => {
   const spec = SQL_SPEC.replace('  uses store: sql', '  uses store: sql\n  uses bus: queue');
   const dir = await build(spec);

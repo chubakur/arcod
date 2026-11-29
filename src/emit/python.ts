@@ -35,6 +35,12 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     // reaches sql through store: and the queue through its own alias. An
     // external service still waits for the remote slice.
     if (mod.services.some((item) => item.external)) names.push('sql with remote in one service');
+    // A second key store would be ambiguous: `store:` already answers get/set
+    // through arcod_kv, so a separate kv alias is refused by name instead of
+    // quietly reading the sql table under the other alias.
+    if (svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv'))) {
+      names.push('sql with kv in one service');
+    }
     const prefix = sqlAlias + '.';
     // Both spellings count: the service-level allow-list and a per-op clause.
     const claimed: string[] = [...(svc.effects?.allow ?? [])];
