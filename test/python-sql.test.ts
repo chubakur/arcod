@@ -77,6 +77,11 @@ const FIND_SPEC = SQL_SPEC.replace(
   'allow store.insert, store.find',
 );
 
+const AGG_SPEC = SQL_SPEC.replace(
+  'allow store.insert, store.fetch, store.update, store.remove, store.count',
+  'allow store.insert, store.aggregate',
+);
+
 // A stand-in for pymysql: records every statement and answers from dicts. It
 // speaks the surface the kit uses (connect, cursor, execute, description,
 // fetchall, rowcount), so the generated module runs unmodified.
@@ -643,6 +648,87 @@ test('python sql: find pages with operators, a null rank and a keyset cursor', a
   assert.match(out.unknown_order, /order: unknown field "nope"/);
   assert.match(out.bad_cursor, /cursor: not a page of this order \(expected 1 sort value\)/);
   assert.match(out.foreign_cursor, /cursor: issued by the postgres store/);
+});
+
+const AGG_RUNNER = `import json
+import os
+import sys
+import decimal
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))
+sys.path.insert(0, os.environ["SERVICE_DIR"])
+import arcodsql
+
+client = arcodsql.connect()
+LOG = []
+ROW = [{"v": 5}]
+
+
+def query(sql, params=()):
+    LOG.append([sql, list(params)])
+    return [dict(item) for item in ROW]
+
+
+client.query = query
+out = {}
+out["sum"] = client.aggregate("Task", {"field": "priority", "op": "sum"})
+out["sql"] = LOG[-1][0]
+out["params"] = LOG[-1][1]
+out["avg_where"] = client.aggregate("Task", {"field": "priority", "op": "avg", "where": {"done": False}})
+out["where_sql"] = LOG[-1][0]
+out["where_params"] = LOG[-1][1]
+ROW[0] = {"v": None}
+out["empty_sum"] = client.aggregate("Task", {"field": "priority", "op": "sum"})
+out["empty_max"] = client.aggregate("Task", {"field": "priority", "op": "max"})
+ROW[0] = {"v": decimal.Decimal("1.50")}
+out["decimal"] = client.aggregate("Task", {"field": "priority", "op": "min"})
+
+
+def refused(call):
+    try:
+        call()
+        return "no error"
+    except arcodsql.SqlInvalid as error:
+        return str(error)
+
+
+out["bad_op"] = refused(lambda: client.aggregate("Task", {"field": "priority", "op": "median"}))
+out["text_field"] = refused(lambda: client.aggregate("Task", {"field": "title", "op": "sum"}))
+out["unknown_field"] = refused(lambda: client.aggregate("Task", {"field": "nope", "op": "sum"}))
+print(json.dumps(out))`;
+
+// aggregate (B108.8i): one statement over one column, the same predicates
+// find and count build. The stub answers the row; the module still writes
+// the SQL, so the text and the parameters are proven here.
+test('python sql: aggregate sums one column with the same where', async () => {
+  const dir = await build(AGG_SPEC);
+  const module = await readFile(join(dir, 'service', 'arcodsql.py'), 'utf8');
+  assert.ok(module.includes('def aggregate(self, entity, query=None):'));
+  assert.ok(pyCompile(join(dir, 'service', 'arcodsql.py')).ok);
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'run_agg.py'), AGG_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_agg.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'mysql://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  assert.equal(out.sum, 5);
+  assert.ok(out.sql.includes('SELECT SUM(' + BT + 'priority' + BT + ') AS v FROM ' + BT + 'task' + BT), out.sql);
+  assert.deepEqual(out.params, []);
+  assert.equal(out.avg_where, 5);
+  assert.ok(out.where_sql.endsWith('WHERE ' + BT + 'done' + BT + ' = %s'), out.where_sql);
+  assert.deepEqual(out.where_params, [false]);
+
+  // An empty sum is zero, an empty max is null: no report invents a number.
+  assert.equal(out.empty_sum, 0);
+  assert.equal(out.empty_max, null);
+  assert.equal(out.decimal, 1.5, 'a Decimal is a float, like a row value');
+
+  assert.match(out.bad_op, /aggregate: unknown op "median"; use sum, avg, min or max/);
+  assert.match(out.text_field, /aggregate: field "title" is not numeric/);
+  assert.match(out.unknown_field, /aggregate: unknown field "nope"/);
 });
 
 // The composition is refused where it would be guessed: one io object cannot

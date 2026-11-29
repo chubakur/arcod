@@ -11,9 +11,9 @@ import { dialectNamed } from '../dialects.ts';
 import { storageKind } from '../capabilities.ts';
 
 // The record effects the generated facade carries (B108.8): insert, fetch,
-// update, remove, count and find. A body may call them; any other effect on
+// update, remove, count, find and aggregate. A body may call them; any other effect on
 // the bound alias is a named refusal, not a 500 at runtime.
-export const PYTHON_SQL_EFFECTS = new Set(['insert', 'fetch', 'update', 'remove', 'find', 'count']);
+export const PYTHON_SQL_EFFECTS = new Set(['insert', 'fetch', 'update', 'remove', 'find', 'count', 'aggregate']);
 
 // The same column resolution the DDL uses (recordColumns), so a required
 // column is required in Python too: the build's schema and the runtime can
@@ -336,7 +336,7 @@ def _decode_cursor(cursor):
   lines.push("# ---------- record surface (B108.8a): the five names a Node body already knows");
   lines.push("# fetch/insert/update/remove/count are rows, not keys: the same call a body");
   lines.push("# makes against the Node kit, spelled with %s parameters. find pages,");
-  lines.push("# aggregate/updateWhere/takeIf are the next slice and are refused by name at build time,");
+  lines.push("# updateWhere/takeIf are the next slice and are refused by name at build time,");
   lines.push("# so a body never reaches a method that is not there.");
   lines.push("    def _meta(self, entity):");
   lines.push("        meta = TABLES.get(entity)");
@@ -566,7 +566,42 @@ def _decode_cursor(cursor):
         if where:
             sql += " WHERE " + where
         rows = self.query(sql, params)
-        return int(rows[0]["n"]) if rows else 0`);
+        return int(rows[0]["n"]) if rows else 0
+
+    def aggregate(self, entity, query=None):
+        """sum/avg/min/max over one column with the same predicates find and
+        count build: one statement and no rows, so a report never walks the
+        table. An unknown op, an unknown field and a non-numeric column are
+        Invalid by name, never a quiet None."""
+        meta = self._meta(entity)
+        opts = query or {}
+        field = str(opts.get("field") or "")
+        op = str(opts.get("op") or "")
+        fn = {"sum": "SUM", "avg": "AVG", "min": "MIN", "max": "MAX"}.get(op)
+        if fn is None:
+            raise SqlInvalid('aggregate: unknown op "' + op + '"; use sum, avg, min or max')
+        bases = {column["name"]: column["base"] for column in meta["columns"]}
+        if field not in bases:
+            raise SqlInvalid('aggregate: unknown field "' + field + '"')
+        if bases[field] not in ("int", "float", "number", "decimal"):
+            raise SqlInvalid("aggregate: field " + json.dumps(field) + " is not numeric")
+        where, params = self._where(meta, opts.get("where"), "aggregate")
+        sql = "SELECT " + fn + "(" + self.quote(field) + ") AS v FROM " + self.quote(meta["table"])
+        if where:
+            sql += " WHERE " + where
+        rows = self.query(sql, params)
+        value = rows[0].get("v") if rows else None
+        # An empty sum is zero, an empty avg/min/max is null: the same answer
+        # the Node kit gives, so a report does not invent a number.
+        if value is None:
+            return 0 if op == "sum" else None
+        if isinstance(value, bool):
+            raise SqlInvalid('aggregate: field "' + field + '" is not numeric')
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            raise SqlInvalid('aggregate: field "' + field + '" is not numeric')
+`);
   lines.push("");
   lines.push('');
   lines.push('');

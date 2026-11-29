@@ -479,14 +479,17 @@ on DESC, the same comparator every other store uses), reads one row past
 so the next page is a keyset rather than an offset; a cursor from another
 order or another dialect's store is refused by name. A `contains` filter on
 a datetime, bytes or a non-integer number is refused too: those values have
-no text form the stores share.
+no text form the stores share. `aggregate(entity, {field, op, where?})`
+answers `sum`, `avg`, `min` or `max` over one numeric column in one
+statement, with the same predicates: an empty sum is 0 and an empty
+avg/min/max is null, so a report never invents a number.
 a duplicate key raises `SqlConflict` (409), a missing row on update
 `SqlNotFound` (404), a malformed record `SqlInvalid` (400). Rows come back in
 the declared shapes: a `bool` is a bool, a `Decimal` a float, a datetime its
 ISO instant. The image installs the one client it needs (`pymysql` or
-`psycopg[binary]`); a service without sql installs nothing. `aggregate`,
-`updateWhere`, `takeIf`, and a service that mixes sql with a queue or an
-external service are refused by name at build time — the next slice of B108.
+`psycopg[binary]`); a service without sql installs nothing. `updateWhere`,
+`takeIf`, and a service that mixes sql with a queue or an external service are
+refused by name at build time — the next slice of B108.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
