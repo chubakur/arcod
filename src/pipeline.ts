@@ -74,10 +74,13 @@ export async function runPipeline(
   const ops = mod.services
     .filter((svc) => !svc.external)
     .flatMap((svc) => svc.contract.filter((op) => op.kind === 'op').map((op) => op.name));
+  // A body is a body in either language: counting only .mjs made a python
+  // service look empty on every run, so make asked the model for files that
+  // were already there.
   const existing = new Set(
     (await readdir(join(dir, 'impl')).catch(() => [] as string[]))
-      .filter((name: string) => name.endsWith('.mjs'))
-      .map((name: string) => name.slice(0, -4)),
+      .filter((name: string) => name.endsWith('.mjs') || name.endsWith('.py'))
+      .map((name: string) => name.replace(/\.(?:mjs|py)$/, '')),
   );
   const bodiesReady = ops.length > 0 && ops.every((name) => existing.has(name));
 

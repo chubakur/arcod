@@ -121,6 +121,36 @@ test('bodies already in impl/ skip both the model and the rewrite', async () => 
   assert.match(impl.detail, /use --force to regenerate/);
 });
 
+test('make counts impl/<op>.py as an existing body for a python service', async () => {
+  const SPEC = `module pydemo @0.1.0 {}
+
+service Py : http {
+  language: python
+
+  contract {
+    public op ping() -> string {
+      route: "GET /v1/ping"
+    }
+  }
+}
+
+environment dev {
+  deploy docker
+}
+`;
+  const dir = await project(SPEC);
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'impl', 'ping.py'), 'def ping(input, io):\n    return "pong"\n', 'utf8');
+  const result = await runPipeline(parse(SPEC, 'main.arc'), dir, { noTest: true });
+  assert.ok(result.ok, JSON.stringify(result.steps));
+  const prompts = result.steps.find((step) => step.name === 'prompts')!;
+  assert.ok(prompts.skipped);
+  assert.match(prompts.detail, /1\/1 bodies already in impl\//);
+  const impl = result.steps.find((step) => step.name === 'impl')!;
+  assert.ok(impl.skipped);
+  assert.match(impl.detail, /use --force to regenerate/);
+});
+
 test('a spec with no examples reports the test step as skipped, not passed', async () => {
   const dir = await project(BARE);
   const result = await runPipeline(parse(BARE, 'main.arc'), dir, { skipImpl: true });
