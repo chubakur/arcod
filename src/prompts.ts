@@ -250,6 +250,8 @@ function storageLines(svc: ServiceNode, guarded: boolean): string[] {
       'find(entity, {where, order, limit, cursor}) -> {items, next}; count(entity, {where}) -> int; aggregate(entity, {field, op, where}) -> number | null.',
       'updateWhere(entity, where, patch) -> {updated, record}: one statement carries the condition and the step, so {inc: n} never loses a race.',
       'a row that is not there on update raises NotFound; a duplicate unique value raises Conflict.',
+      'the kv surface rides the same client: get(id) -> payload | None; set(id, value); delete(id) -> bool; has(id) -> bool; seen(id) -> bool; scan() -> list<{id, b}>.',
+      'takeIf(id, value) -> bool is one transaction: it compares the value get returned and answers False when another request took it.',
     ];
   }
   const lines = ['io owns key layout, prefixes and TTL: pass ids, never keys.',

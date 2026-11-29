@@ -493,9 +493,17 @@ ISO instant. The image installs the one client it needs (`pymysql` or
 where, patch)` writes one `UPDATE` whose `SET` and `WHERE` travel together: a
 field is a literal or one step `{inc: n}`/`{dec: n}`, so a counter adds to
 itself and two racing patches cannot lose a step; it answers `{updated, record}`
-with `updated: 0` when nothing matched, never an error. `takeIf`, and a service
-that mixes sql with a queue or an external service are refused by name at build
-time — the next slice of B108.
+with `updated: 0` when nothing matched, never an error. The same client carries
+the kv surface over `arcod_kv` (migration 0001): `get(id)`, `set(id, value)`,
+`delete(id)`, `has(id)`, `seen(id)`, `scan()` and `takeIf(id, value)`. The value
+is the payload, not the Node `{b, h}` envelope: `set` wraps it and `get` unwraps
+it, so a Python body reads what it wrote. Keys and values travel as hex
+(`UNHEX(%s)` on mysql; on postgres the key stays text and the value goes through
+`decode(%s, 'hex')`), so a row the Node store wrote stays readable. `seen` reads
+the `gone:` marker, not the message, and `takeIf` is one transaction — `SELECT
+... FOR UPDATE`, compare, `DELETE`, marker, commit — so a second take answers
+`false` instead of taking twice. A service that mixes sql with a queue or an
+external service is still refused by name at build time.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
