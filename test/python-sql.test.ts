@@ -1245,6 +1245,37 @@ test('python sql: sql with a queue composes into one io (B108.8m)', async () => 
   assert.equal(out.has_remote, false);
 });
 
+// B108.8n: sql plus an external service in one service. Both tests below build
+// the same spec; only the way the body is driven differs (direct call vs HTTP).
+function sqlRemoteSpec(baseUrl: string): string {
+  return SQL_SPEC
+    .replace(
+      'use capability arcod.std.sql @1',
+      [
+        'use capability arcod.std.sql @1',
+        '',
+        'external service Ledger : http {',
+        '  contract {',
+        '    op record(amount: int) -> { id: string } {',
+        '      route: "POST /v1/entries"',
+        '    }',
+        '  }',
+        '}',
+      ].join(String.fromCharCode(10)),
+    )
+    .replace(
+      '    public op read(',
+      [
+        '    public op relay(title: string, priority: int) -> { id: string, entry: string } {',
+        '      route: "POST /v1/relay"',
+        '    }',
+        '',
+        '    public op read(',
+      ].join(String.fromCharCode(10)),
+    )
+    .replace('  deploy docker', '  deploy docker' + String.fromCharCode(10) + '  bind Ledger -> endpoint(url: "' + baseUrl + '")');
+}
+
 test('python sql: sql and an external service share one io (B108.8n)', async () => {
   const seen: Array<{ method: string; url: string; body: string }> = [];
   const upstream = http.createServer((req, res) => {
@@ -1260,32 +1291,7 @@ test('python sql: sql and an external service share one io (B108.8n)', async () 
   const address = upstream.address();
   const port = typeof address === 'object' && address !== null ? address.port : 0;
   try {
-    const spec = SQL_SPEC
-      .replace(
-        'use capability arcod.std.sql @1',
-        [
-          'use capability arcod.std.sql @1',
-          '',
-          'external service Ledger : http {',
-          '  contract {',
-          '    op record(amount: int) -> { id: string } {',
-          '      route: "POST /v1/entries"',
-          '    }',
-          '  }',
-          '}',
-        ].join(String.fromCharCode(10)),
-      )
-      .replace(
-        '    public op read(',
-        [
-          '    public op relay(title: string, priority: int) -> { id: string, entry: string } {',
-          '      route: "POST /v1/relay"',
-          '    }',
-          '',
-          '    public op read(',
-        ].join(String.fromCharCode(10)),
-      )
-      .replace('  deploy docker', '  deploy docker' + String.fromCharCode(10) + '  bind Ledger -> endpoint(url: "http://127.0.0.1:' + port + '")');
+    const spec = sqlRemoteSpec('http://127.0.0.1:' + port);
     const dir = await mkdtemp(join(tmpdir(), 'arcod-pysql-remote-'));
     await writeFile(join(dir, 'main.arc'), spec, 'utf8');
     await mkdir(join(dir, 'impl'), { recursive: true });
@@ -1360,6 +1366,84 @@ test('python sql: sql and an external service share one io (B108.8n)', async () 
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
   }
 });
+
+test('python sql: the composed sql+remote io answers over HTTP (B108.8n)', async () => {
+  const seen: Array<{ method: string; url: string; body: string }> = [];
+  const upstream = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk.toString('utf8'); });
+    req.on('end', () => {
+      seen.push({ method: req.method ?? '', url: req.url ?? '', body });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'entry-2' }));
+    });
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', () => resolve()));
+  const address = upstream.address();
+  const upstreamPort = typeof address === 'object' && address !== null ? address.port : 0;
+  const port = 40000 + Math.floor(Math.random() * 20000);
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pysql-relay-'));
+  await writeFile(join(dir, 'main.arc'), sqlRemoteSpec('http://127.0.0.1:' + upstreamPort), 'utf8');
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(
+    join(dir, 'impl', 'relay.py'),
+    [
+      'def relay(input, io):',
+      '    row = io.insert("Task", {"id": "t1", "title": input["title"], "priority": input["priority"]})',
+      '    out = io.remote("Ledger", "record", {"amount": input["priority"]})',
+      '    return {"id": row["id"], "entry": out["body"]["id"]}',
+      '',
+    ].join(String.fromCharCode(10)),
+    'utf8',
+  );
+  const built = await buildExample(parse(sqlRemoteSpec('http://127.0.0.1:' + upstreamPort), 'main.arc'), dir);
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  const child = spawn('python3', ['main.py'], {
+    cwd: join(built.dir, 'service'),
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DATABASE_URL: 'mysql://arcod:arcod@db.internal/board',
+      LEDGER_URL: 'http://127.0.0.1:' + upstreamPort,
+      PYTHONPATH: join(dir, 'fake'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const log: string[] = [];
+  child.stderr.on('data', (chunk) => { log.push(chunk.toString('utf8')); });
+  const call = async (method: string, path: string, payload?: unknown) => {
+    const text = payload === undefined ? undefined : JSON.stringify(payload);
+    const response = await fetch('http://127.0.0.1:' + port + path, {
+      method,
+      headers: text === undefined ? {} : { 'content-type': 'application/json' },
+      body: text,
+    });
+    const raw = await response.text();
+    return { status: response.status, body: raw ? JSON.parse(raw) : null };
+  };
+  try {
+    const deadline = Date.now() + 20000;
+    for (;;) {
+      try {
+        const health = await call('GET', '/healthz');
+        if (health.status === 200 && health.body?.sql === 'up') break;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+      }
+      if (Date.now() > deadline) throw new Error('the generated service did not answer /healthz: ' + log.join(''));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    const relay = await call('POST', '/v1/relay', { title: 'two', priority: 4 });
+    assert.equal(relay.status, 201, log.join(''));
+    assert.deepEqual(relay.body, { id: 't1', entry: 'entry-2' });
+    assert.deepEqual(seen.map((item) => [item.method, item.url, item.body]), [['POST', '/v1/entries', '{"amount":4}']]);
+  } finally {
+    child.kill();
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+});
+
 
 // B108.8l: the kv surface at the service level, not only as a method. A
 // one-time vault: put writes through io.set, read takes through io.takeIf, so
