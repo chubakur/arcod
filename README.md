@@ -417,9 +417,16 @@ result value and raises `ArcError(name)` for a declared error. With
 as RESP from the stdlib so the image needs no pip install (`del` is a Python
 keyword, hence `delete`). The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
-two languages share one redis. Without a store `io` is `None`; a service that
-uses any other capability, a ui page, roles, a saga, a job or `auth` is refused
-by name at build time rather than answering half the contract. `arcod test` starts `main.py` with `python3`
+two languages share one redis. With `uses bus: queue` (any alias) the same
+facade also carries `publish(topic, message)`, `publishLater(topic, message,
+delaySeconds)`, `dead(topic)` and `drop(topic, payload)` on the broker:
+`RPUSH` on `arcod:q:<topic>` with the envelope `{ payload, attempts }`,
+`arcod:q:<topic>:later` scored by the due millisecond, and
+`arcod:q:<topic>:dead` for the dead letter — the Node runtime wire, so either
+language drains the other's topics. Without a store or a queue `io` is `None`;
+a service that uses any other capability, a ui page, roles, a saga, a job or
+`auth` is refused by name at build time rather than answering half the
+contract. `arcod test` starts `main.py` with `python3`
 and runs the declared `examples` over HTTP, like a Node service; `arcod test
 --url` holds an already running Python service to the same examples. `arcod
 impl` still writes Node bodies only, so a Python body is written by hand.

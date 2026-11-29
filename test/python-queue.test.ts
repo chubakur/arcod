@@ -1,0 +1,305 @@
+// B108.6: the queue side of the Python kit. A service that `uses bus: queue`
+// gets the arcodio facade for publish/publishLater/dead/drop, and the wire is
+// the Node runtime one: RPUSH on 'arcod:q:<topic>' with the envelope
+// { payload, attempts }, '<topic>:later' scored by the due millisecond, and
+// '<topic>:dead' for the dead letter. The test runs the generated main.py
+// against a fake redis, so the key layout is proven, not assumed.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { buildExample } from '../src/build.ts';
+import { parse } from '../src/parser.ts';
+
+const SPEC = [
+  'module pyqueue @0.1.0 {}',
+  '',
+  'service Outbox : http {',
+  '  language: python',
+  '  uses bus: queue',
+  '',
+  '  contract {',
+  '    public op send(topic: string, body: string) -> { ok: boolean } {',
+  '      route: "POST /v1/send"',
+  '    }',
+  '',
+  '    public op later(topic: string, body: string) -> { ok: boolean } {',
+  '      route: "POST /v1/later"',
+  '    }',
+  '',
+  '    public op failures(topic: string) -> { count: int } {',
+  '      route: "GET /v1/dead/:topic"',
+  '    }',
+  '',
+  '    public op has(topic: string, payload: string) -> { found: boolean } {',
+  '      route: "POST /v1/has"',
+  '    }',
+  '',
+  '    public op clear(topic: string, payload: string) -> { removed: boolean } {',
+  '      route: "POST /v1/clear"',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  deploy docker',
+  '}',
+  '',
+].join('\n');
+
+const BODIES: Record<string, string> = {
+  send: [
+    'def send(input, io):',
+    '    return {"ok": io.publish(input["topic"], {"text": input["body"]})}',
+    '',
+  ].join('\n'),
+  later: [
+    'def later(input, io):',
+    '    return {"ok": io.publishLater(input["topic"], input["body"], 30)}',
+    '',
+  ].join('\n'),
+  failures: [
+    'def failures(input, io):',
+    '    return {"count": len(io.dead(input["topic"]))}',
+    '',
+  ].join('\n'),
+  has: [
+    'def has(input, io):',
+    '    entries = io.dead(input["topic"])',
+    '    return {"found": any(entry["payload"] == input["payload"] for entry in entries)}',
+    '',
+  ].join('\n'),
+  clear: [
+    'def clear(input, io):',
+    '    return {"removed": io.drop(input["topic"], input["payload"])}',
+    '',
+  ].join('\n'),
+};
+
+interface FakeRedis {
+  port: number;
+  lists: Map<string, string[]>;
+  zsets: Map<string, Array<{ score: number; member: string }>>;
+  commands: string[][];
+  close: () => Promise<void>;
+}
+
+function fakeRedis(): Promise<FakeRedis> {
+  const lists = new Map<string, string[]>();
+  const zsets = new Map<string, Array<{ score: number; member: string }>>();
+  const commands: string[][] = [];
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      for (;;) {
+        const args = readCommand();
+        if (args === null) return;
+        commands.push(args);
+        socket.write(answer(args));
+      }
+    });
+    const readCommand = (): string[] | null => {
+      const end = buffer.indexOf('\r\n');
+      if (end === -1) return null;
+      if (!buffer.startsWith('*')) throw new Error('fake redis: expected an array');
+      const count = Number(buffer.slice(1, end));
+      let offset = end + 2;
+      const args: string[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const head = buffer.indexOf('\r\n', offset);
+        if (head === -1) return null;
+        const size = Number(buffer.slice(offset + 1, head));
+        const start = head + 2;
+        if (buffer.length < start + size + 2) return null;
+        args.push(buffer.slice(start, start + size));
+        offset = start + size + 2;
+      }
+      buffer = buffer.slice(offset);
+      return args;
+    };
+    const bulk = (value: string | null): string => {
+      if (value === null) return '$-1\r\n';
+      return '$' + Buffer.byteLength(value) + '\r\n' + value + '\r\n';
+    };
+    const answer = (args: string[]): string => {
+      const [verb, key] = args;
+      if (verb === 'RPUSH' && key !== undefined && args[2] !== undefined) {
+        const list = lists.get(key) ?? [];
+        list.push(args[2]!);
+        lists.set(key, list);
+        return ':' + list.length + '\r\n';
+      }
+      if (verb === 'LLEN' && key !== undefined) return ':' + (lists.get(key)?.length ?? 0) + '\r\n';
+      if (verb === 'LRANGE' && key !== undefined) {
+        const list = lists.get(key) ?? [];
+        const stop = Number(args[3]);
+        const chunk = list.slice(Number(args[2]), stop < 0 ? list.length : stop + 1);
+        return '*' + chunk.length + '\r\n' + chunk.map((item) => bulk(item)).join('');
+      }
+      if (verb === 'LREM' && key !== undefined && args[3] !== undefined) {
+        const list = lists.get(key) ?? [];
+        const index = list.indexOf(args[3]!);
+        if (index === -1) return ':0\r\n';
+        list.splice(index, 1);
+        return ':1\r\n';
+      }
+      if (verb === 'ZADD' && key !== undefined && args[2] !== undefined && args[3] !== undefined) {
+        const set = zsets.get(key) ?? [];
+        set.push({ score: Number(args[2]), member: args[3]! });
+        zsets.set(key, set);
+        return ':1\r\n';
+      }
+      return '-ERR unknown command ' + String(verb) + '\r\n';
+    };
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      resolve({ port, lists, zsets, commands, close: () => new Promise<void>((done) => server.close(() => done())) });
+    });
+  });
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitFor(what: string, check: () => Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('timed out waiting for ' + what);
+}
+
+test('language: python + uses queue publishes on the Node runtime wire', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-queue-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
+  for (const [name, body] of Object.entries(BODIES)) {
+    await writeFile(join(dir, 'impl', name + '.py'), body, 'utf8');
+  }
+  const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+  const dockerfile = await readFile(join(built.dir, 'service', 'Dockerfile'), 'utf8');
+  assert.match(dockerfile, /COPY main\.py arcodio\.py \.\//, 'the facade ships with the service');
+  const facade = await readFile(join(built.dir, 'service', 'arcodio.py'), 'utf8');
+  assert.match(facade, /QUEUE_PREFIX = "arcod:q:"/);
+  assert.match(facade, /def publishLater\(self, topic, message, delaySeconds\)/);
+
+  const redis = await fakeRedis();
+  const port = await freePort();
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const base = 'http://127.0.0.1:' + port;
+    await waitFor('the service to listen', async () => {
+      try {
+        return (await fetch(base + '/healthz')).ok;
+      } catch {
+        return false;
+      }
+    });
+
+    const publish = await fetch(base + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'orders', body: 'hi' }),
+    });
+    assert.deepEqual(await publish.json(), { ok: true });
+    // The Node runtime envelope and key: a Node consumer drains this message.
+    assert.deepEqual(redis.lists.get('arcod:q:orders'), ['{"payload":{"text":"hi"},"attempts":0}']);
+    const push = redis.commands.find((args) => args[0] === 'RPUSH');
+    assert.deepEqual(push?.slice(0, 2), ['RPUSH', 'arcod:q:orders']);
+
+    const before = Date.now();
+    const later = await fetch(base + '/v1/later', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'orders', body: 'later' }),
+    });
+    assert.deepEqual(await later.json(), { ok: true });
+    const parked = redis.zsets.get('arcod:q:orders:later') ?? [];
+    assert.equal(parked.length, 1);
+    const dueIn = parked[0]!.score - before;
+    assert.ok(dueIn > 25_000 && dueIn < 40_000, 'the score is the due millisecond, ~30s out: ' + dueIn);
+    // The member carries a nonce, so two identical payloads do not collapse in
+    // the sorted set; the consumer strips everything up to the first space.
+    assert.match(parked[0]!.member, /^[0-9a-z-]+ \{"payload":"later","attempts":0\}$/);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await redis.close();
+  }
+});
+
+test('language: python dead() and drop() read the dead letter the runtime writes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-dead-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
+  for (const [name, body] of Object.entries(BODIES)) {
+    await writeFile(join(dir, 'impl', name + '.py'), body, 'utf8');
+  }
+  const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+  const redis = await fakeRedis();
+  const port = await freePort();
+  // Two dead letters: the runtime envelope and a legacy plain string.
+  redis.lists.set('arcod:q:orders:dead', [
+    '{"payload":"alpha","attempts":3,"lastError":"boom"}',
+    'plain',
+  ]);
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const base = 'http://127.0.0.1:' + port;
+    await waitFor('the service to listen', async () => {
+      try {
+        return (await fetch(base + '/healthz')).ok;
+      } catch {
+        return false;
+      }
+    });
+    const count = await fetch(base + '/v1/dead/orders');
+    assert.deepEqual(await count.json(), { count: 2 });
+    const has = await fetch(base + '/v1/has', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'orders', payload: 'alpha' }),
+    });
+    assert.deepEqual(await has.json(), { found: true }, 'the envelope payload is what dead() reports');
+    const clear = await fetch(base + '/v1/clear', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'orders', payload: 'plain' }),
+    });
+    assert.deepEqual(await clear.json(), { removed: true });
+    assert.deepEqual(redis.lists.get('arcod:q:orders:dead'), [
+      '{"payload":"alpha","attempts":3,"lastError":"boom"}',
+    ]);
+    const gone = await fetch(base + '/v1/clear', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'orders', payload: 'plain' }),
+    });
+    assert.deepEqual(await gone.json(), { removed: false }, 'a second drop of the same payload is false');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await redis.close();
+  }
+});

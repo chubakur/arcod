@@ -14,11 +14,13 @@ import { storageTtlMs } from './service.ts';
 // declared op is worse than a build error that says what is missing.
 export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   const names: string[] = [];
-  // kv is the first capability the kit carries (B108.3): a body gets the
-  // arcodio facade for get/set/delete/has over redis. Every other store or
+  // kv (B108.3) and queue (B108.6) are the capabilities the kit carries: a
+  // body gets the arcodio facade for get/set/delete/has over redis and for
+  // publish/publishLater/dead/drop on the same broker. Every other store or
   // effect is still a named refusal.
   for (const use of svc.uses) {
     if (use.capability === 'kv' || use.capability.endsWith('.kv')) continue;
+    if (use.capability === 'queue' || use.capability.endsWith('.queue')) continue;
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
   if (mod.uis.length > 0) names.push('ui page');
@@ -27,6 +29,13 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   if (svc.contract.some((op) => op.kind === 'job')) names.push('job');
   if (svc.contract.some((op) => op.auth)) names.push('auth');
   return [...new Set(names)];
+}
+
+// queueBound: the service declares the queue capability, whatever alias it
+// bound it to. The facade is emitted from this, not from the presence of a
+// job, so a plain op can publish.
+function queueBound(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'));
 }
 
 function pathPattern(path: string): string {
@@ -54,6 +63,8 @@ function opEntries(mod: ModuleNode, svc: ServiceNode): ContractOp[] {
 export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}): string {
   const ops = opEntries(mod, svc);
   const hasStore = storageKind(svc) === 'kv';
+  const hasQueue = queueBound(svc);
+  const carries = hasStore || hasQueue;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
   const lines: string[] = [];
@@ -71,7 +82,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('import sys');
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
   lines.push('from urllib.parse import parse_qs, unquote, urlparse');
-  if (hasStore) lines.push('import arcodio');
+  if (carries) lines.push('import arcodio');
   lines.push('');
   lines.push('ERROR_STATUS = {');
   for (const [name, code] of ERROR_TABLE) lines.push('    ' + pythonString(name) + ': ' + code + ',');
@@ -83,7 +94,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        super().__init__(name)');
   lines.push('        self.name = name');
   lines.push('');
-  lines.push(hasStore ? 'IO = arcodio.connect()' : 'IO = None');
+  lines.push(carries ? 'IO = arcodio.connect()' : 'IO = None');
   lines.push('');
   if (ops.length === 0) lines.push('');
   for (const op of ops) {
@@ -213,11 +224,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   return lines.join('\n');
 }
 
-export function pythonDockerfile(hasStore = false): string {
+export function pythonDockerfile(carries = false): string {
   return [
     'FROM python:3.12-slim',
     'WORKDIR /app',
-    hasStore ? 'COPY main.py arcodio.py ./' : 'COPY main.py ./',
+    carries ? 'COPY main.py arcodio.py ./' : 'COPY main.py ./',
     'EXPOSE 3000',
     'CMD ["python3", "main.py"]',
     '',
@@ -233,6 +244,8 @@ export function pythonDockerfile(hasStore = false): string {
 // the Docker image stays python:3.12-slim with no pip install.
 export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   const ttl = storageTtlMs(svc);
+  const hasKv = storageKind(svc) === 'kv';
+  const hasQueue = queueBound(svc);
   const lines: string[] = [];
   lines.push('#!/usr/bin/env python3');
   lines.push('# Code generated from ' + mod.file + ' by arcod. DO NOT EDIT.');
@@ -240,13 +253,28 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('# What a body reaches for through `io`. The key layout (\'msg:<id>\') and the');
   lines.push('# stored envelope { b, h } match the Node and Go runtimes, so services on one');
   lines.push('# redis read the same records. `del` is a Python keyword, so the capability');
-  lines.push('# effect `del` is io.delete(key); get/set/has keep their names.');
+  lines.push('# effect `del` is io.delete(key); get/set/has keep their names. The queue');
+  lines.push('# side (B108.6) uses the Node runtime wire: RPUSH on \'arcod:q:<topic>\' with');
+  lines.push('# the envelope { payload, attempts }, \'<topic>:later\' scored by the due');
+  lines.push('# millisecond, and \'<topic>:dead\' for the dead letter, so a Python service');
+  lines.push('# and a Node service on one broker drain each other\'s topics.');
   lines.push('import json');
   lines.push('import os');
   lines.push('import socket');
+  if (hasQueue) {
+    lines.push('import itertools');
+    lines.push('import time');
+  }
   lines.push('');
   lines.push('TIMEOUT_S = 5.0');
   lines.push('TTL_MS = ' + ttl);
+  if (hasQueue) {
+    lines.push('# The namespace the Node queue runtime writes under (B25).');
+    lines.push('QUEUE_PREFIX = \"arcod:q:\"');
+    lines.push('# publishLater members must stay distinct: a sorted set holds one copy of');
+    lines.push('# a member, so two identical payloads would collapse into one.');
+    lines.push('_LATER_SEQ = itertools.count(1)');
+  }
   lines.push('');
   lines.push('');
   lines.push('class RedisError(RuntimeError):');
@@ -302,10 +330,12 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('');
   lines.push('');
   lines.push('class Io:');
-  lines.push('    def __init__(self, redis):');
+  lines.push('    def __init__(self, redis, queue):');
   lines.push('        self.redis = redis');
+  lines.push('        self.queue = queue');
   lines.push('');
-  lines.push('    def _call(self, *args):');
+  if (hasKv) {
+    lines.push('    def _call(self, *args):');
   lines.push('        if self.redis is None:');
   lines.push('            raise RedisError("arcodio: no kv store is bound to this service")');
   lines.push('        return self.redis.call(*args)');
@@ -338,7 +368,67 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('    def has(self, key):');
   lines.push('        return self._call("EXISTS", "msg:" + key) > 0');
   lines.push('');
+  }
+  if (hasQueue) {
+    lines.push('');
+    lines.push('    def _queue_call(self, *args):');
+    lines.push('        if self.queue is None:');
+    lines.push('            raise RedisError("arcodio: no queue is bound to this service")');
+    lines.push('        return self.queue.call(*args)');
+    lines.push('');
+    lines.push('    def publish(self, topic, message):');
+    lines.push('        # The Node runtime envelope, so a Python publisher feeds a Node or');
+    lines.push('        # Go consumer on the same broker.');
+    lines.push('        text = json.dumps({"payload": message, "attempts": 0}, separators=(",", ":"), ensure_ascii=False)');
+    lines.push('        self._queue_call("RPUSH", QUEUE_PREFIX + topic, text)');
+    lines.push('        return True');
+    lines.push('');
+    lines.push('    def publishLater(self, topic, message, delaySeconds):');
+    lines.push('        if delaySeconds < 0:');
+    lines.push('            raise ValueError("arcodio: publishLater needs a non-negative delay")');
+    lines.push('        text = json.dumps({"payload": message, "attempts": 0}, separators=(",", ":"), ensure_ascii=False)');
+    lines.push('        now = time.time()');
+    lines.push('        due = int(now * 1000) + int(delaySeconds * 1000)');
+    lines.push('        nonce = "%d-%d" % (int(now * 1000000), next(_LATER_SEQ))');
+    lines.push('        self._queue_call("ZADD", QUEUE_PREFIX + topic + ":later", str(due), nonce + " " + text)');
+    lines.push('        return True');
+    lines.push('');
+    lines.push('    def dead(self, topic):');
+    lines.push('        key = QUEUE_PREFIX + topic + ":dead"');
+    lines.push('        count = self._queue_call("LLEN", key)');
+    lines.push('        if not count:');
+    lines.push('            return []');
+    lines.push('        values = self._queue_call("LRANGE", key, "0", str(count - 1)) or []');
+    lines.push('        return [_dead_entry(item) for item in values]');
+    lines.push('');
+    lines.push('    def drop(self, topic, payload):');
+    lines.push('        key = QUEUE_PREFIX + topic + ":dead"');
+    lines.push('        count = self._queue_call("LLEN", key)');
+    lines.push('        if not count:');
+    lines.push('            return False');
+    lines.push('        values = self._queue_call("LRANGE", key, "0", str(count - 1)) or []');
+    lines.push('        for item in values:');
+    lines.push('            if _dead_entry(item)["payload"] == payload:');
+    lines.push('                return self._queue_call("LREM", key, "1", item) > 0');
+    lines.push('        return False');
+  }
   lines.push('');
+  if (hasQueue) {
+    lines.push('def _dead_entry(item):');
+    lines.push('    """A dead letter line as the contract declares it; a plain string is a');
+    lines.push('    payload with no retry history."""');
+    lines.push('    try:');
+    lines.push('        record = json.loads(item)');
+    lines.push('    except ValueError:');
+    lines.push('        record = None');
+    lines.push('    if isinstance(record, dict) and "payload" in record:');
+    lines.push('        return {"payload": record["payload"], "attempts": record.get("attempts", 0),');
+    lines.push('                "lastError": record.get("lastError") or ""}');
+    lines.push('    return {"payload": item, "attempts": 0, "lastError": ""}');
+    lines.push('');
+    lines.push('');
+  }
+
   lines.push('def _address(url):');
   lines.push('    rest = url.split("://", 1)[-1].split("/", 1)[0]');
   lines.push('    if ":" in rest:');
@@ -349,14 +439,22 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('');
   lines.push('');
   lines.push('def connect():');
+  lines.push('    redis = None');
   lines.push('    url = os.environ.get("KV_URL") or os.environ.get("REDIS_URL")');
   lines.push('    if url:');
-  lines.push('        return Io(Redis(*_address(url)))');
-  lines.push('    host = os.environ.get("KV_HOST")');
-  lines.push('    port = os.environ.get("KV_PORT")');
-  lines.push('    if host and port:');
-  lines.push('        return Io(Redis(host, int(port)))');
-  lines.push('    return Io(None)');
+  lines.push('        redis = Redis(*_address(url))');
+  lines.push('    else:');
+  lines.push('        host = os.environ.get("KV_HOST")');
+  lines.push('        port = os.environ.get("KV_PORT")');
+  lines.push('        if host and port:');
+  lines.push('            redis = Redis(host, int(port))');
+  lines.push('    # One redis may carry both stores: the queue falls back to the kv');
+  lines.push('    # address, the Node and Go precedence.');
+  lines.push('    queue = redis');
+  lines.push('    qurl = os.environ.get("QUEUE_REDIS_URL") or os.environ.get("QUEUE_URL")');
+  lines.push('    if qurl:');
+  lines.push('        queue = Redis(*_address(qurl))');
+  lines.push('    return Io(redis, queue)');
   lines.push('');
   return lines.join('\n');
 }

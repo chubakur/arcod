@@ -609,11 +609,13 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       }
       const { bodies } = await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
       const hasStore = storageKind(svc) === 'kv';
+      const hasQueue = svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'));
+      const carries = hasStore || hasQueue;
       files.push(
         [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies)],
-        [join(serviceDir, 'Dockerfile'), pythonDockerfile(hasStore)],
+        [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries)],
       );
-      if (hasStore) files.push([join(serviceDir, 'arcodio.py'), pythonArcodio(mod, svc)]);
+      if (carries) files.push([join(serviceDir, 'arcodio.py'), pythonArcodio(mod, svc)]);
       continue;
     }
     if ((build.service?.language ?? 'node') === 'go') {
