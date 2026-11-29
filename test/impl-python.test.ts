@@ -14,6 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { runImpl, validatePythonBody } from '../src/impl.ts';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
+import { buildPrompts } from '../src/prompts.ts';
 
 const SPEC = `module pydemo @0.1.0 {}
 
@@ -128,6 +129,18 @@ test('impl writes impl/<op>.py: def, provenance, py_compile, and the build splic
   } finally {
     await model.close();
   }
+});
+
+test('the full prompt for a python service asks for a def and a python fence', () => {
+  const set = buildPrompts(parse(SPEC, 'main.arc'), { format: 'full' });
+  const ping = set.tasks.find((task) => task.op === 'ping')!;
+  assert.equal(ping.file, 'impl/ping.py');
+  assert.match(ping.prompt, /def ping\(input, io\):/);
+  assert.match(ping.prompt, /No imports: main\.py already imports json, os, re and sys/);
+  assert.match(ping.prompt, /Reply with exactly one ```python block/);
+  assert.doesNotMatch(ping.prompt, /export async function/);
+  const echo = set.tasks.find((task) => task.op === 'echo')!;
+  assert.match(echo.prompt, /raise ArcError\("Invalid"\)/);
 });
 
 test('a JS body is refused for a Python service instead of saved as .py', async () => {
