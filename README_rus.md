@@ -4,6 +4,39 @@
 
 Arcod — это язык описания и компилятор. Вы пишете `.arc`-файл: типы, операции, ошибки, правила, эффекты, привязки к инфраструктуре. Компилятор проверяет модель, строит план работ и генерирует код, тесты и окружение.
 
+## Быстрый старт
+
+Нужен Node.js 24+ (компилятор — обычный ESM); Docker — только для `arcod run`:
+запуск демо поднимает его привязки и UI как compose-проект. В npm пакета пока нет,
+поэтому самый короткий путь — клон. Первые две команды — уже рабочий прогон, без
+Docker:
+
+```bash
+git clone https://github.com/chubakur/arcod.git
+cd arcod && npm ci --no-audit --no-fund
+
+node bin/arcod.mjs check examples/quiz          # 0 ошибок: спека согласована
+node bin/arcod.mjs test  examples/quiz --impl   # сборка, запуск в процессе, прогон примеров: 1 passed
+```
+
+Демо с Redis и сгенерированным UI:
+
+```bash
+node bin/arcod.mjs run examples/onetimemessage          # нужен Docker
+# http://localhost:8080 — создайте сообщение, откройте ссылку дважды: второе чтение — 410 Gone
+node bin/arcod.mjs run examples/onetimemessage --down
+```
+
+Свой сервис начинается с `new`:
+
+```bash
+node bin/arcod.mjs new chat && cd chat
+node ../bin/arcod.mjs check .     # каркас отвечает 501, пока в impl/ нет тел
+node ../bin/arcod.mjs make .      # тела от локальной модели (нужна Ollama)
+```
+
+Как выглядит спека:
+
 ```arcod
 service OneTimeMessage : http {
   uses store: kv(ttl: 999s)
@@ -47,39 +80,12 @@ environment dev {
 
 Сайт: <https://chubakur.github.io/arcod/> · Актуальная версия (английская): [README.md](README.md) · Дорожная карта: [ROADMAP.md](ROADMAP.md).
 
-## Быстрый старт
-
-Нужны Node.js >= 22.18 и Docker.
-
-```bash
-git clone git@github.com:chubakur/arcod.git
-cd arcod
-npm link            # ставит команду arcod глобально
-
-cd examples/onetimemessage     # без пароля
-# или
-cd examples/onetimemessage-pwd # с необязательным паролем (--port 8081)
-arcod run
-```
-
-Откройте <http://localhost:8080>. Создайте сообщение, скопируйте ссылку, откройте её. Второй раз — 410 Gone.
+## Демо
 
 Каждый каталог в `examples/` — работающий сервис, а не сниппет: что именно
 доказывает каждый и как его запустить — в [docs/examples.md](docs/examples.md).
 Правила, которым обязана отвечать запись до сохранения, и сообщение на каждое
 нарушение — в [docs/record-rules.md](docs/record-rules.md).
-
-Остановить:
-
-```bash
-arcod run --down
-```
-
-Без `npm link`:
-
-```bash
-node ../../bin/arcod.mjs run
-```
 
 Файл спеки — заголовок модуля и объявления после него. В скобках заголовка
 живёт один блок `meta { ... }` и больше ничего: `type`, `enum`, `error`,

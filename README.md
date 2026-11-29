@@ -8,6 +8,39 @@ operations, errors, rules, effects, infrastructure bindings — and the compiler
 checks the model, builds a work plan, and generates the service, its UI, tests,
 prompts for a coding model, and the environment to run it.
 
+## Quick start
+
+Node 24+ (the compiler is plain ESM) and, only for `arcod run`, Docker: running a
+demo brings its bindings and UI up as a compose project. Nothing is published to
+npm yet, so the shortest path is a clone — the first two commands are the whole
+demo, no Docker needed:
+
+```bash
+git clone https://github.com/chubakur/arcod.git
+cd arcod && npm ci --no-audit --no-fund
+
+node bin/arcod.mjs check examples/quiz          # 0 errors: the spec is consistent
+node bin/arcod.mjs test  examples/quiz --impl   # build, start in-process, replay: 1 passed
+```
+
+To serve a demo with its Redis and the generated UI:
+
+```bash
+node bin/arcod.mjs run examples/onetimemessage          # needs Docker
+# http://localhost:8080 — create a message, open the link twice: the second read is 410 Gone
+node bin/arcod.mjs run examples/onetimemessage --down
+```
+
+Your own service starts from `new`:
+
+```bash
+node bin/arcod.mjs new chat && cd chat
+node ../bin/arcod.mjs check .     # the scaffold answers 501 until impl/ has bodies
+node ../bin/arcod.mjs make .      # bodies from a local model (needs Ollama)
+```
+
+What a spec looks like:
+
 ```arcod
 service OneTimeMessage : http {
   uses store: kv(ttl: 999s)
@@ -57,23 +90,7 @@ API and the service port, nothing else.
 
 Website: <https://chubakur.github.io/arcod/> · Russian version: [README_rus.md](README_rus.md) · Roadmap: [ROADMAP.md](ROADMAP.md).
 
-## Quick start
-
-Requires Node.js >= 22.18 and Docker.
-
-```bash
-git clone git@github.com:chubakur/arcod.git
-cd arcod
-npm link            # installs the arcod command globally
-
-cd examples/onetimemessage     # no password
-# or
-cd examples/onetimemessage-pwd # optional password (--port 8081)
-arcod run
-```
-
-Open <http://localhost:8080>, create a message, copy the link, open it. The
-second read returns 410 Gone.
+## Demos
 
 Every demo under `examples/` is a working service, not a snippet:
 [docs/examples.md](docs/examples.md) says what each one proves and how to run
@@ -82,11 +99,6 @@ one answers — is in [docs/record-rules.md](docs/record-rules.md). Why a name
 such as `toString` or `__proto__` is looked up by ownership everywhere the
 compiler keys a table by a model name is
 [docs/model-names.md](docs/model-names.md).
-
-```bash
-arcod run --down   # stop
-node ../../bin/arcod.mjs run   # without npm link
-```
 
 A spec file is a module header followed by declarations. The header braces hold
 one `meta { ... }` block and nothing else: `type`, `enum`, `error`, `service`,
