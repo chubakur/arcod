@@ -5,7 +5,8 @@
 // pymysql, so the SQL text, the parameter binding and the value shapes are
 // proven without a live database.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import http from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -126,6 +127,11 @@ const FAKE_PYMYSQL = [
   '        LOG.append((sql, params))',
   '        flat = " ".join(sql.split())',
   '        upper = flat.upper()',
+  '        if upper.startswith("SELECT 1 AS OK"):',
+  '            self.description = [("ok",)]',
+  '            self._rows = [(1,)]',
+  '            self.rowcount = 1',
+  '            return',
   '        if upper.startswith("CREATE"):',
   '            self.rowcount = 0',
   '            return',
@@ -407,4 +413,78 @@ test('python sql: postgres connects with dbname, quotes with double quotes', asy
   const insert = out.statements.find((sql: string) => sql.indexOf('INSERT INTO') === 0 && sql.indexOf('task') !== -1);
   assert.ok(insert.includes('"task"'));
   assert.ok(insert.includes('%s'));
+});
+
+// The wiring, not only the module: a body at impl/create.py reaches the base
+// through io.insert, and the generated main.py serves it over HTTP. This is
+// the Python parallel of B108.7f for the Node kit.
+test('python sql: a body inserted through io is served over HTTP', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pysql-http-'));
+  await writeFile(join(dir, 'main.arc'), SQL_SPEC, 'utf8');
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(
+    join(dir, 'impl', 'create.py'),
+    [
+      'def create(input, io):',
+      '    row = io.insert("Task", {"id": "t-" + str(input["priority"]), "title": input["title"], "priority": input["priority"]})',
+      '    return {"id": row["id"], "title": row["title"]}',
+      '',
+    ].join(String.fromCharCode(10)),
+    'utf8',
+  );
+  const built = await buildExample(parse(SQL_SPEC, 'main.arc'), dir);
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const child = spawn('python3', ['main.py'], {
+    cwd: join(built.dir, 'service'),
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DATABASE_URL: 'mysql://arcod:arcod@db.internal/board',
+      PYTHONPATH: join(dir, 'fake'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const answer = await new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const deadline = Date.now() + 15000;
+      const attempt = () => {
+        const request = http.request({ host: '127.0.0.1', port, path: '/healthz', method: 'GET' }, (response) => {
+          let raw = '';
+          response.setEncoding('utf8');
+          response.on('data', (chunk) => { raw += chunk; });
+          response.on('end', () => resolve({ status: response.statusCode ?? 0, body: JSON.parse(raw) }));
+        });
+        request.on('error', (error) => {
+          if (Date.now() > deadline) reject(error);
+          else setTimeout(attempt, 200);
+        });
+        request.end();
+      };
+      attempt();
+    });
+    assert.equal(answer.status, 200);
+    assert.equal(answer.body.sql, 'up');
+
+    const created = await new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const payload = JSON.stringify({ title: 'through io', priority: 7 });
+      const request = http.request(
+        { host: '127.0.0.1', port, path: '/v1/tasks', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } },
+        (response) => {
+          let raw = '';
+          response.setEncoding('utf8');
+          response.on('data', (chunk) => { raw += chunk; });
+          response.on('end', () => resolve({ status: response.statusCode ?? 0, body: JSON.parse(raw) }));
+        },
+      );
+      request.on('error', reject);
+      request.end(payload);
+    });
+    assert.equal(created.status, 201);
+    assert.deepEqual(created.body, { id: 't-7', title: 'through io' });
+  } finally {
+    child.kill();
+  }
 });
