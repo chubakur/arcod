@@ -78,6 +78,10 @@ function fakeStore(latencyMs = 0): Promise<{ port: number; close: () => Promise<
             socket.write(':' + (data.delete(args[0]!) ? 1 : 0) + '\r\n');
           } else if (name === 'EXISTS') {
             socket.write(':' + (data.has(args[0]!) ? 1 : 0) + '\r\n');
+          } else if (name === 'INCRBY') {
+            const next = Number(data.get(args[0]!) ?? '0') + Number(args[1]!);
+            data.set(args[0]!, String(next));
+            socket.write(':' + next + '\r\n');
           } else if (name === 'PING') {
             socket.write('+PONG\r\n');
           } else if (name === 'EVAL') {
@@ -213,6 +217,29 @@ test(
       const losses = codes.filter((code) => code === 404 || code === 410).length;
       assert.equal(wins, 1, 'the record was taken ' + wins + ' times: ' + codes.join(','));
       assert.equal(losses, 9, 'a losing read did not say Gone/NotFound: ' + codes.join(','));
+
+      // B126.2: ten concurrent creates take ten counter steps through
+      // INCRBY, so every id is unique; a read-modify-write counter would hand
+      // the same id to two of them.
+      const make = (): Promise<string> =>
+        new Promise((resolve, reject) => {
+          const req = httpRequest(
+            url + '/v1/api/messages',
+            { method: 'POST', agent: false, headers: { 'content-type': 'application/json' } },
+            (res) => {
+              let text = '';
+              res.setEncoding('utf8');
+              res.on('data', (chunk: string) => {
+                text += chunk;
+              });
+              res.on('end', () => resolve(text));
+            },
+          );
+          req.on('error', reject);
+          req.end(JSON.stringify({ author: 'counter', body: 'race' }));
+        });
+      const ids = await Promise.all(Array.from({ length: 10 }, make));
+      assert.equal(new Set(ids).size, 10, 'duplicate ids: ' + ids.join(','));
     } finally {
       service?.kill('SIGKILL');
       await store.close();

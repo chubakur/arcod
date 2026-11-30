@@ -88,6 +88,11 @@ const UPD_SPEC = SQL_SPEC.replace(
   'allow store.insert, store.fetch, store.updateWhere, store.find',
 );
 
+const INCR_SPEC = SQL_SPEC.replace(
+  'allow store.insert, store.fetch, store.update, store.remove, store.count',
+  'allow store.insert, store.fetch, store.incr',
+);
+
 // A stand-in for pymysql: records every statement and answers from dicts. It
 // speaks the surface the kit uses (connect, cursor, execute, description,
 // fetchall, rowcount), so the generated module runs unmodified.
@@ -398,6 +403,30 @@ const RUNNER = [
   '    out["update_missing"] = "no error"',
   'except arcodsql.SqlNotFound:',
   '    out["update_missing"] = "NotFound"',
+  'out["incr_one"] = client.incr("Task", "t1", "priority", 3)',
+  'out["incr_sql"] = pymysql.LOG[-2][0]',
+  'out["incr_params"] = list(pymysql.LOG[-2][1])',
+  'out["incr_two"] = client.incr("Task", "t1", "priority", 1)',
+  'try:',
+  '    client.incr("Task", "t1", "nope", 1)',
+  '    out["incr_unknown"] = "no error"',
+  'except arcodsql.SqlInvalid as error:',
+  '    out["incr_unknown"] = str(error)',
+  'try:',
+  '    client.incr("Task", "t1", "title", 1)',
+  '    out["incr_text"] = "no error"',
+  'except arcodsql.SqlInvalid as error:',
+  '    out["incr_text"] = str(error)',
+  'try:',
+  '    client.incr("Task", "t1", "priority", "x")',
+  '    out["incr_step"] = "no error"',
+  'except arcodsql.SqlInvalid as error:',
+  '    out["incr_step"] = str(error)',
+  'try:',
+  '    client.incr("Task", "gone", "priority", 1)',
+  '    out["incr_missing"] = "no error"',
+  'except arcodsql.SqlNotFound:',
+  '    out["incr_missing"] = "NotFound"',
   'out["removed"] = client.remove("Task", "t1")',
   'out["removed_again"] = client.remove("Task", "t1")',
   'out["applied"] = pymysql.MIGRATIONS',
@@ -474,6 +503,15 @@ test('python sql: find is carried by the facade (B108.8h)', async () => {
   assert.ok(result.ok, result.out);
 });
 
+test('python sql: store.incr is a carried effect and the facade has the method', async () => {
+  const dir = await build(INCR_SPEC);
+  const module = await readFile(join(dir, 'service', 'arcodsql.py'), 'utf8');
+  assert.ok(module.includes('def incr(self, entity, id, field, by):'));
+  assert.ok(module.includes('COALESCE('));
+  const result = pyCompile(join(dir, 'service', 'arcodsql.py'));
+  assert.ok(result.ok, result.out);
+});
+
 test('python sql: the record surface speaks parameterized sql and one row shape', async () => {
   const dir = await build(SQL_SPEC);
   await mkdir(join(dir, 'fake'), { recursive: true });
@@ -519,6 +557,17 @@ test('python sql: the record surface speaks parameterized sql and one row shape'
   assert.deepEqual(out.updated, { id: 't1', title: 'ship', priority: 2, done: false });
   assert.equal(out.duplicate, 'Conflict');
   assert.equal(out.update_missing, 'NotFound');
+
+  // B126.2: incr adds to one column in a single UPDATE, so the answer is the
+  // new value and the step never travels as SQL text.
+  assert.equal(out.incr_one, 5);
+  assert.equal(out.incr_two, 6);
+  assert.match(out.incr_sql, /UPDATE .* SET .* = COALESCE\(.*, 0\) \+ %s WHERE .* = %s$/);
+  assert.deepEqual(out.incr_params, [3, 't1']);
+  assert.match(out.incr_unknown, /incr Task: unknown field "nope"/);
+  assert.match(out.incr_text, /incr Task: title is not numeric/);
+  assert.match(out.incr_step, /incr Task: step must be a number/);
+  assert.equal(out.incr_missing, 'NotFound');
   assert.equal(out.removed, true);
   assert.equal(out.removed_again, false);
 

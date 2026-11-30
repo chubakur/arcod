@@ -221,6 +221,22 @@ func (kv *KV) Has(key string) (bool, error) {
 	return ok && count > 0, nil
 }
 
+// Incr adds by to the counter stored at key in one step (INCRBY), so two
+// racing writers never lose a step. The Go kit carries keys, not records:
+// the counter is the key's whole value. A missing key starts at zero, as on
+// redis, and the ttl of an existing key is left alone (INCRBY keeps it).
+func (kv *KV) Incr(key string, by int64) (int64, error) {
+	reply, err := kv.call("INCRBY", key, strconv.FormatInt(by, 10))
+	if err != nil {
+		return 0, err
+	}
+	number, ok := reply.(int64)
+	if !ok {
+		return 0, errors.New("arcodio: INCRBY answered a non-integer")
+	}
+	return number, nil
+}
+
 // luaRead is the one-step read (B116), the Go twin of the Node runtime's
 // LUA_READ: GET, DEL and the gone marker share one EVAL, so two concurrent
 // reads cannot both see the value.

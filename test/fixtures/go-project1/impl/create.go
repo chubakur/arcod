@@ -10,7 +10,10 @@ func opCreate(io *arcodio.IO, in map[string]any) (any, error) {
 	if len(body) < 1 || len(body) > 65536 {
 		return nil, ErrInvalid
 	}
-	id := newMessageId(io)
+	id, err := newMessageId(io)
+	if err != nil {
+		return nil, err
+	}
 	record := map[string]any{
 		"b": map[string]any{"author": author, "body": body},
 		"h": nil,
@@ -27,12 +30,10 @@ func opCreate(io *arcodio.IO, in map[string]any) (any, error) {
 
 // newMessageId counts in the store instead of asking for a uuid capability:
 // the first Go kit carries kv only.
-func newMessageId(io *arcodio.IO) string {
-	next := 0
-	if raw, ok, err := io.KV.Get("counter"); err == nil && ok {
-		next, _ = strconv.Atoi(raw)
+func newMessageId(io *arcodio.IO) (string, error) {
+	next, err := io.KV.Incr("counter", 1)
+	if err != nil {
+		return "", err
 	}
-	next++
-	_ = io.KV.Set("counter", strconv.Itoa(next), 0)
-	return "id-" + strconv.Itoa(next)
+	return "id-" + strconv.FormatInt(next, 10), nil
 }

@@ -11,10 +11,10 @@ import { dialectNamed } from '../dialects.ts';
 import { storageKind } from '../capabilities.ts';
 
 // The record effects the generated facade carries (B108.8): insert, fetch,
-// update, updateWhere, remove, count, find and aggregate. A body may call them; any
+// update, updateWhere, incr, remove, count, find and aggregate. A body may call them; any
 // other effect on the bound alias is a named refusal, not a 500 at runtime.
 export const PYTHON_SQL_EFFECTS = new Set([
-  'insert', 'fetch', 'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate',
+  'insert', 'fetch', 'update', 'updateWhere', 'incr', 'remove', 'find', 'count', 'aggregate',
   'get', 'set', 'del', 'has', 'seen', 'scan', 'takeIf',
 ]);
 
@@ -735,6 +735,34 @@ def _decode_cursor(cursor):
         if not updated:
             return {'updated': 0, 'record': None}
         return {'updated': updated, 'record': self.fetch(entity, matched[0]['id']) if matched else None}
+
+    # B126.2: incr is one UPDATE with COALESCE, so two racing writers never
+    # lose a step on sql either. The read-back is the new value, not a guess;
+    # a missing row is NotFound, a non-numeric column or step is Invalid.
+    def incr(self, entity, id, field, by):
+        meta = self._meta(entity)
+        bases = {column['name']: column['base'] for column in meta['columns']}
+        if field not in bases:
+            raise SqlInvalid('incr ' + str(entity) + ': unknown field ' + json.dumps(field) + '; declared: ' + ', '.join(bases))
+        if bases[field] not in ('int', 'float', 'number', 'decimal'):
+            raise SqlInvalid('incr ' + str(entity) + ': ' + field + ' is not numeric')
+        if isinstance(by, bool) or not isinstance(by, (int, float)):
+            raise SqlInvalid('incr ' + str(entity) + ': step must be a number')
+        column = self.quote(field)
+        sql = 'UPDATE ' + self.quote(meta['table']) + ' SET ' + column + ' = COALESCE(' + column + ', 0) + ' + PLACEHOLDER + ' WHERE ' + self.quote('id') + ' = ' + PLACEHOLDER
+        try:
+            updated = self.execute(sql, (by, id))
+        except Exception as error:
+            if _is_conflict(error):
+                raise SqlConflict('incr ' + str(entity) + ': unique value already taken')
+            raise
+        if not updated:
+            raise SqlNotFound('incr ' + str(entity) + ': no row ' + str(id))
+        row = self.fetch(entity, id)
+        value = row.get(field) if row else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise SqlInvalid('incr ' + str(entity) + ': ' + field + ' is not a number')
+        return value
 
     # ---------- kv surface (B108.8k): the get/set/delete/has/seen/scan a body
     # already knows, over the same arcod_kv table the kv runtime writes. The
