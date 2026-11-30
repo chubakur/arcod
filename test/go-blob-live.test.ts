@@ -12,6 +12,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHmac, createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer as createNetServer, connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -275,6 +276,251 @@ test(
     } finally {
       service?.kill('SIGKILL');
       await bucket.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+// A queue for the job half: RESP enough for the consumer loop (LPOP, RPUSH,
+// LPUSH and the due set). No kv verbs: this job answers into the bucket, which
+// is the point of B144.
+type FakeQueue = { port: number; lists: Map<string, string[]>; close: () => Promise<void> };
+
+function fakeQueue(): Promise<FakeQueue> {
+  const lists = new Map<string, string[]>();
+  const zsets = new Map<string, Map<string, number>>();
+  const list = (key: string): string[] => {
+    const found = lists.get(key);
+    if (found) return found;
+    const created: string[] = [];
+    lists.set(key, created);
+    return created;
+  };
+  const zset = (key: string): Map<string, number> => {
+    const found = zsets.get(key);
+    if (found) return found;
+    const created = new Map<string, number>();
+    zsets.set(key, created);
+    return created;
+  };
+  const bulk = (value: string): string => '$' + Buffer.byteLength(value) + '\r\n' + value + '\r\n';
+  const take = (buf: Buffer): { args: string[]; used: number } | null => {
+    if (buf.length === 0 || buf[0] !== 42) return null;
+    let pos = buf.indexOf('\r\n');
+    if (pos < 0) return null;
+    const count = Number(buf.subarray(1, pos).toString());
+    pos += 2;
+    const args: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      if (buf[pos] !== 36) return null;
+      const end = buf.indexOf('\r\n', pos);
+      if (end < 0) return null;
+      const length = Number(buf.subarray(pos + 1, end).toString());
+      const start = end + 2;
+      if (buf.length < start + length + 2) return null;
+      args.push(buf.subarray(start, start + length).toString());
+      pos = start + length + 2;
+    }
+    return { args, used: pos };
+  };
+  const server = createNetServer((socket: Socket) => {
+    let buf = Buffer.alloc(0);
+    socket.on('data', (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      for (;;) {
+        const parsed = take(buf);
+        if (parsed === null) return;
+        buf = buf.subarray(parsed.used);
+        const [command, ...args] = parsed.args;
+        const name = (command ?? '').toUpperCase();
+        if (name === 'LPOP') {
+          const target = lists.get(args[0]!);
+          const value = target && target.length > 0 ? target.shift()! : undefined;
+          socket.write(value === undefined ? '$-1\r\n' : bulk(value));
+        } else if (name === 'RPUSH') {
+          const target = list(args[0]!);
+          for (const value of args.slice(1)) target.push(value);
+          socket.write(':' + target.length + '\r\n');
+        } else if (name === 'LPUSH') {
+          const target = list(args[0]!);
+          for (const value of args.slice(1)) target.unshift(value);
+          socket.write(':' + target.length + '\r\n');
+        } else if (name === 'ZADD') {
+          const target = zset(args[0]!);
+          target.set(args[2]!, Number(args[1]));
+          socket.write(':1\r\n');
+        } else if (name === 'ZRANGEBYSCORE') {
+          const target = zset(args[0]!);
+          const max = args[2] === '+inf' ? Infinity : Number(args[2]);
+          const members = [...target.entries()].filter(([, score]) => score <= max).map(([member]) => member);
+          socket.write('*' + members.length + '\r\n' + members.map(bulk).join(''));
+        } else if (name === 'ZREM') {
+          socket.write(':' + (zset(args[0]!).delete(args[1]!) ? 1 : 0) + '\r\n');
+        } else if (name === 'LLEN') {
+          socket.write(':' + (lists.get(args[0]!) ?? []).length + '\r\n');
+        } else {
+          socket.write('-ERR unknown command ' + name + '\r\n');
+        }
+      }
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      resolve({
+        port,
+        lists,
+        close: () =>
+          new Promise((done) => {
+            server.close(() => done());
+          }),
+      });
+    });
+  });
+}
+
+function respCommand(port: number, args: string[]): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1');
+    let buf = '';
+    socket.setEncoding('utf8');
+    const parts = ['*' + args.length + '\r\n'];
+    for (const arg of args) parts.push('$' + Buffer.byteLength(arg) + '\r\n' + arg + '\r\n');
+    socket.on('connect', () => {
+      socket.write(parts.join(''));
+    });
+    socket.on('data', (chunk: string) => {
+      buf += chunk;
+      const line = buf.split('\r\n')[0] ?? '';
+      if (line.length === 0) return;
+      if (line[0] === '$') {
+        const size = Number(line.slice(1));
+        const start = buf.indexOf('\r\n') + 2;
+        socket.end();
+        resolve(size < 0 ? null : buf.slice(start, start + size));
+      } else {
+        socket.end();
+        resolve(line.slice(1));
+      }
+    });
+    socket.on('error', reject);
+  });
+}
+
+// The job half of B144: the message carries a key, never the file. The job
+// reads the object the message names and leaves its answer in the bucket, so a
+// 100k-row CSV costs one blob read instead of one Redis message.
+const jobSpec = `module importer @0.1.0 {}
+
+use capability arcod.std.blob @1
+use capability arcod.std.queue @1
+
+type Key = string
+error NotFound
+
+service Import : http {
+  language: go
+  uses files: blob
+  uses events: queue
+
+  contract {
+    public op status() -> { state: string } {
+      route: "GET /v1/status"
+      errors: none
+    }
+
+    job ingest(key: Key) {
+      on: events.import
+      retry: 0
+    }
+  }
+}
+
+environment dev {
+  bind files -> s3(host: "s3", port: 9000)
+  bind events -> redis(host: "q", port: 6379)
+  deploy docker
+}
+`;
+
+const ingestBody = `func opIngest(io *arcodio.IO, in map[string]any) (any, error) {
+	key, _ := in["key"].(string)
+	body, found, err := io.BlobGet(key)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errors.New("blob " + key + " is missing")
+	}
+	if err := io.BlobPut("done/"+key, strconv.Itoa(len(body)), "text/plain"); err != nil {
+		return nil, err
+	}
+	return map[string]any{"bytes": len(body)}, nil
+}
+`;
+
+const statusBody = `func opStatus(io *arcodio.IO, in map[string]any) (any, error) {
+	return map[string]any{"state": "ready"}, nil
+}
+`;
+
+test(
+  'the go job reads the file by the key in the message, not the file in the message',
+  { skip: hasGo ? false : 'no go toolchain on PATH' },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-gojobblob-'));
+    const bucket = await fakeS3();
+    const queue = await fakeQueue();
+    let service: ReturnType<typeof spawn> | null = null;
+    try {
+      await mkdir(join(dir, 'impl'), { recursive: true });
+      await writeFile(join(dir, 'impl', 'ingest.go'), ingestBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'status.go'), statusBody, 'utf8');
+      await buildExample(parse(jobSpec, 'main.arc'), dir, { reference: true });
+      const serviceDir = join(dir, '.arcod', 'build', 'service');
+      const binary = join(dir, 'service');
+      const built = spawnSync('go', ['build', '-o', binary, '.'], {
+        cwd: serviceDir,
+        encoding: 'utf8',
+        env: { ...process.env, GOFLAGS: '-mod=mod' },
+      });
+      assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+
+      // A 100k-row CSV stands in as one object; the message carries its key.
+      bucket.objects.set('imports/orders.csv', 'id,sku\n' + '1,A\n'.repeat(100000));
+
+      const port = await freePort();
+      const url = 'http://127.0.0.1:' + port;
+      service = spawn(binary, [], {
+        env: {
+          ...process.env,
+          PORT: String(port),
+          S3_ENDPOINT: 'http://127.0.0.1:' + bucket.port,
+          S3_BUCKET: BUCKET,
+          S3_ACCESS_KEY: ACCESS,
+          S3_SECRET_KEY: SECRET,
+          S3_REGION: REGION,
+          QUEUE_REDIS_URL: 'redis://127.0.0.1:' + queue.port,
+        },
+        stdio: 'ignore',
+      });
+      await waitFor('the service to answer /healthz', () => health(url));
+
+      await respCommand(queue.port, [
+        'RPUSH',
+        'arcod:q:import',
+        JSON.stringify({ payload: { key: 'imports/orders.csv' }, attempts: 0 }),
+      ]);
+      await waitFor('the job to leave its answer in the bucket', async () => bucket.objects.has('done/imports/orders.csv'));
+      // 'id,sku\n' (7 bytes) plus 100000 rows of '1,A\n' (4 each).
+      assert.equal(bucket.objects.get('done/imports/orders.csv'), '400007');
+      assert.equal((queue.lists.get('arcod:q:import') ?? []).length, 0, 'the message was acked');
+      assert.deepEqual(bucket.rejected, []);
+    } finally {
+      service?.kill('SIGKILL');
+      await bucket.close();
+      await queue.close();
       await rm(dir, { recursive: true, force: true });
     }
   },
