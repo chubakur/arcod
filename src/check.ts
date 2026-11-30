@@ -9,7 +9,7 @@ import { CLOUD_PROVIDERS, MANAGED_PROVIDERS, managedEndpoint, managedResource } 
 import { baseType, defaultValue } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
-import { implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
+import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
 import { runtimeTopLevelNames } from './emit/service.ts';
 import { pythonUnsupported } from './emit/python.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
@@ -124,6 +124,10 @@ export interface CheckOptions {
   // The bodies of a `language: python` service live in impl/*.py, not *.mjs;
   // without them check would report W018 for a service whose bodies exist.
   implPython?: Record<string, string>;
+  // The Go bodies the build will splice, as <service>/<op> keys: a Go service
+  // owns its body in impl/<service>/<op>.go, so W050 must not call it missing
+  // because no *.mjs file carries that name (B147).
+  implGo?: Set<string>;
   // Files in impl/ that the build will not bundle (anything but *.mjs).
   implIgnored?: string[];
   // Directories in impl/ that hold bodies the build never reads: readImpl is
@@ -2049,7 +2053,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkOrphanImplBodies(mod, diags, options.impl);
   checkIgnoredImplBodies(mod, diags, options.implIgnored);
   checkIgnoredImplDirs(mod, diags, options.implIgnoredDirs, importedDirs);
-  checkMissingImplBodies(mod, diags, options.impl, options.implScanned);
+  checkMissingImplBodies(mod, diags, options.impl, options.implScanned, options.implGo);
   checkServiceLanguage(mod, diags);
   checkPythonUnsupported(mod, diags);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
@@ -2079,10 +2083,11 @@ export function checkImplCollisions(mod: ModuleNode, diags: Diagnostic[], impl: 
   // reports after a successful build (B140). Only the names the template
   // actually declares are refused; the list moves with the template.
   const runtime = new Set(runtimeTopLevelNames());
-  for (const op of Object.keys(impl ?? {}).sort()) {
-    const file = 'impl/' + op + '.mjs';
+  for (const key of Object.keys(impl ?? {}).sort()) {
+    const op = implBodyName(key);
+    const file = implBodyPath(key);
     const seen = new Set<string>();
-    for (const site of topLevelDeclarationSites(impl![op])) {
+    for (const site of topLevelDeclarationSites(impl![key])) {
       const effective = site.name === op ? 'impl' + op.charAt(0).toUpperCase() + op.slice(1) : site.name;
       if (!runtime.has(effective) || seen.has(effective)) continue;
       seen.add(effective);
@@ -2106,10 +2111,12 @@ export function checkOrphanImplBodies(mod: ModuleNode, diags: Diagnostic[], impl
   const declared = new Set<string>();
   for (const svc of mod.services) for (const op of svc.contract) declared.add(op.name);
   for (const name of Object.keys(impl).sort()) {
-    if (declared.has(name)) continue;
+    // A nested body (Api/stats) implements the operation its last segment
+    // names; the folder only says which service owns it (B147).
+    if (declared.has(implBodyName(name))) continue;
     diags.push(
-      diag('W049', 'warning', 'impl/' + name + '.mjs', { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.' + name,
-        'impl/' + name + '.mjs matches no operation',
+      diag('W049', 'warning', implBodyPath(name), { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.' + name,
+        implBodyPath(name) + ' matches no operation',
         declared.size > 0
           ? 'name the file after the operation it implements: ' + [...declared].sort().join(', ')
           : 'this module declares no operations, so no body file is bundled'),
@@ -2190,7 +2197,7 @@ export function checkImplLanguage(mod: ModuleNode, diags: Diagnostic[], impl: Re
 // server bug from the client's side. An external service describes someone
 // else's API and a saga job is orchestrated by its steps, so neither owns a
 // body here.
-export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined, implScanned?: boolean): void {
+export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined, implScanned?: boolean, implGo?: Set<string>): void {
   const needsBody = (svc: ServiceNode): number =>
     svc.contract.filter((op) => !op.clauses.some((clause) => clause.kind === 'saga')).length;
   if (!impl) {
@@ -2217,8 +2224,12 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
       // function"), which already names that file. Saying "add impl/x.mjs"
       // next to it sends the author to a file they are looking at.
       // Own key, not `in`: an operation named toString has a body only when
-      // impl/toString.mjs exists, not because Object.prototype has one.
-      if (Object.hasOwn(impl, op.name)) continue;
+      // impl/toString.mjs exists, not because Object.prototype has one. A body
+      // under this service's folder answers this service alone (B147).
+      if (implBodyKeyFor(impl, svc.name, op.name) !== null) continue;
+      // A Go body is spliced from impl/<service>/<op>.go, so the *.mjs map
+      // cannot see it; the caller passes the keys it found (B147).
+      if (svc.language === 'go' && (implGo?.has(svc.name + '/' + op.name) || implGo?.has(op.name))) continue;
       if (op.clauses.some((clause) => clause.kind === 'saga')) continue;
       diags.push(
         diag('W050', 'warning', mod.file, op.loc, 'services.' + svc.name + '.ops.' + op.name,
@@ -2428,7 +2439,9 @@ export function checkStatusOutcomeLiterals(mod: ModuleNode, diags: Diagnostic[],
       if (!declared || declared.kind !== 'status') continue;
       const named = declared.outcomes.filter((outcome) => outcome.name).map((outcome) => outcome.name as string);
       if (named.length === 0) continue;
-      const source = impl[op.name];
+      const bodyKey = implBodyKeyFor(impl, svc.name, op.name);
+      if (bodyKey === null) continue;
+      const source = impl[bodyKey];
       if (typeof source !== 'string') continue;
       // Only the envelope the body returns names an outcome: a record field
       // called status (issue #70) is data, not an answer, and a status nested
@@ -2438,7 +2451,7 @@ export function checkStatusOutcomeLiterals(mod: ModuleNode, diags: Diagnostic[],
           const name = found.name;
           if (named.includes(name)) continue;
           const line = source.slice(0, found.at).split(String.fromCharCode(10)).length;
-          diags.push(diag('A097', 'error', 'impl/' + op.name + '.mjs', { ...mod.loc, line, endLine: line }, 'services.' + svc.name + '.contract.' + op.name + '.' + name,
+          diags.push(diag('A097', 'error', implBodyPath(bodyKey), { ...mod.loc, line, endLine: line }, 'services.' + svc.name + '.contract.' + op.name + '.' + name,
             'operation ' + op.name + ' answers outcome "' + name + '", which its status clause does not declare',
             'declare it in the clause or use one of: ' + named.join(', ')));
         }
@@ -2519,9 +2532,11 @@ export function checkImplEffects(mod: ModuleNode, diags: Diagnostic[], impl: Rec
     for (const op of svc.contract) {
       if (op.kind !== 'op') continue;
       // A plain object inherits toString and friends: an operation by that
-      // name has no body, and the prototype is not one.
-      if (!Object.hasOwn(impl, op.name)) continue;
-      const body = impl[op.name];
+      // name has no body, and the prototype is not one. The body belongs to
+      // this service's folder first, the flat file second (B147).
+      const bodyKey = implBodyKeyFor(impl, svc.name, op.name);
+      if (bodyKey === null) continue;
+      const body = impl[bodyKey];
       if (!body) continue;
       const seen = new Set<string>();
       for (const match of body.matchAll(BODY_IO_CALL)) {
@@ -2538,7 +2553,7 @@ export function checkImplEffects(mod: ModuleNode, diags: Diagnostic[], impl: Rec
           if (!caps || caps.size !== 1) continue;
           const capability = [...caps][0]!;
           seen.add(method);
-          diags.push(diag('A027', 'error', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
+          diags.push(diag('A027', 'error', implBodyPath(bodyKey), loc, 'impl.' + op.name,
             'body calls io.' + method + ', but the service declares no uses of ' + capability,
             'add uses <alias>: ' + capability + ' or remove the call'));
           continue;
@@ -2548,11 +2563,11 @@ export function checkImplEffects(mod: ModuleNode, diags: Diagnostic[], impl: Rec
         if (isAllowed(svc.effects.allow, alias, effect)) continue;
         seen.add(method);
         if (isDenied(svc.effects.deny, alias, effect)) {
-          diags.push(diag('A021', 'error', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
+          diags.push(diag('A021', 'error', implBodyPath(bodyKey), loc, 'impl.' + op.name,
             'body calls io.' + method + ' (' + alias + '.' + effect + '), which the service denies',
             'remove ' + alias + '.' + effect + ' from deny or stop calling it in the body'));
         } else {
-          diags.push(diag('A004', 'error', 'impl/' + op.name + '.mjs', loc, 'impl.' + op.name,
+          diags.push(diag('A004', 'error', implBodyPath(bodyKey), loc, 'impl.' + op.name,
             'body calls io.' + method + ' (' + alias + '.' + effect + '), which effects { allow … } does not name',
             'add ' + alias + '.' + effect + ' to allow, or remove the call'));
         }

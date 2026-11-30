@@ -604,13 +604,51 @@ export interface ImplCollision {
 // renamed to impl<Op> by the emitter -- so that is the name that actually lands
 // in the module. A collision is reported with both files, because a lone name
 // does not tell the author where the other copy is.
+// A body key is its path from impl/ without the extension: `totals` for a
+// flat body and `Api/totals` for one filed under its service (B147). The
+// operation a body implements is the last segment; the folder names the
+// service, so two services may each own an operation with the same name.
+export function implBodyName(key: string): string {
+  const at = key.lastIndexOf('/');
+  return at < 0 ? key : key.slice(at + 1);
+}
+
+export function implBodyPath(key: string, ext = '.mjs'): string {
+  return 'impl/' + key + ext;
+}
+
+// The key a body for one service/operation answers to: the service folder
+// first, then the flat impl/<op> a one-service module has always used.
+export function implBodyKeyFor(
+  impl: Record<string, string> | undefined,
+  service: string | null | undefined,
+  op: string,
+): string | null {
+  if (!impl) return null;
+  if (service) {
+    const key = service + '/' + op;
+    if (Object.hasOwn(impl, key)) return key;
+  }
+  return Object.hasOwn(impl, op) ? op : null;
+}
+
+export function implBodyFor(
+  impl: Record<string, string> | undefined,
+  service: string | null | undefined,
+  op: string,
+): string | undefined {
+  const key = implBodyKeyFor(impl, service, op);
+  return key === null ? undefined : impl![key];
+}
+
 export function implCollisions(impl: Record<string, string>): ImplCollision[] {
   const declared = new Map<string, { file: string; line: number }>();
   const out: ImplCollision[] = [];
-  for (const op of Object.keys(impl).sort()) {
-    const file = 'impl/' + op + '.mjs';
+  for (const key of Object.keys(impl).sort()) {
+    const op = implBodyName(key);
+    const file = implBodyPath(key);
     const inFile = new Set<string>();
-    for (const site of topLevelDeclarationSites(impl[op])) {
+    for (const site of topLevelDeclarationSites(impl[key])) {
       const effective = site.name === op ? 'impl' + op.charAt(0).toUpperCase() + op.slice(1) : site.name;
       if (inFile.has(effective)) continue;
       inFile.add(effective);
@@ -710,11 +748,12 @@ function valueDeclaredAt(source: string, op: string): number | null {
 
 export function implSignatureProblems(impl: Record<string, string>): ImplSignatureProblem[] {
   const out: ImplSignatureProblem[] = [];
-  for (const op of Object.keys(impl).sort()) {
-    const file = 'impl/' + op + '.mjs';
-    const header = functionHeader(impl[op]);
+  for (const key of Object.keys(impl).sort()) {
+    const op = implBodyName(key);
+    const file = implBodyPath(key);
+    const header = functionHeader(impl[key]);
     if (!header) {
-      const at = valueDeclaredAt(impl[op], op);
+      const at = valueDeclaredAt(impl[key], op);
       if (at !== null) {
         out.push({
           op, file, line: at,

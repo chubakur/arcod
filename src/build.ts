@@ -19,7 +19,7 @@ import { dialectNamed } from './dialects.ts';
 import { kebab } from './plan.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
 import { helmChart, k8sManifests, type K8sOptions } from './emit/k8s.ts';
-import { implCollisions, implImportBundle, implSignatureProblems, sandboxViolation, topLevelDeclarationSites, topLevelDeclarations } from './impl.ts';
+import { implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, sandboxViolation, topLevelDeclarationSites, topLevelDeclarations } from './impl.ts';
 
 export { topLevelDeclarations };
 import { providerFor } from './providers.ts';
@@ -84,6 +84,9 @@ export interface ImplFile {
   op: string;
   file: string;
   content: string;
+  // The service folder the body was filed under (B147); undefined for a flat
+  // impl/<op>.mjs.
+  service?: string;
 }
 
 // One operation, two bodies. The build keys bodies by operation name (that is
@@ -113,11 +116,11 @@ export async function scanImplFiles(dir: string, serviceNames: string[] = []): P
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
   if (!entries) return [];
   const files: ImplFile[] = [];
-  const read = async (name: string, file: string): Promise<void> => {
+  const read = async (name: string, file: string, service?: string): Promise<void> => {
     if (!name.endsWith('.mjs')) return;
     const op = name.slice(0, -'.mjs'.length);
     if (op === LIB_BODY) return;
-    files.push({ op, file, content: await readFile(join(dir, file), 'utf8') });
+    files.push({ op, file, content: await readFile(join(dir, file), 'utf8'), service });
   };
   for (const entry of entries) {
     if (entry.isFile()) await read(entry.name, entry.name);
@@ -128,7 +131,7 @@ export async function scanImplFiles(dir: string, serviceNames: string[] = []): P
     const inner = await readdir(join(dir, entry.name), { withFileTypes: true }).catch(() => null);
     if (!inner) continue;
     for (const item of inner) {
-      if (item.isFile()) await read(item.name, entry.name + '/' + item.name);
+      if (item.isFile()) await read(item.name, entry.name + '/' + item.name, entry.name);
     }
   }
   return files;
@@ -219,10 +222,18 @@ async function readPythonBodies(
   return { bodies, files };
 }
 
+// Two bodies for one key (B147): the key is the service folder plus the
+// operation, so impl/Api/stats.mjs and impl/Progress/stats.mjs are two bodies,
+// not one duplicate.
+function implFileKey(item: ImplFile): string {
+  return item.service ? item.service + '/' + item.op : item.op;
+}
+
 function duplicatesIn(files: ImplFile[]): ImplDuplicate[] {
   const placed = new Map<string, string[]>();
   for (const item of files) {
-    placed.set(item.op, [...(placed.get(item.op) ?? []), 'impl/' + item.file]);
+    const key = implFileKey(item);
+    placed.set(key, [...(placed.get(key) ?? []), 'impl/' + item.file]);
   }
   return [...placed]
     .filter(([, found]) => found.length > 1)
@@ -235,7 +246,8 @@ export async function implScanFor(exampleDir: string, serviceNames: string[] = [
   const flat = new Set<string>();
   for (const item of files) {
     if (!item.file.includes('/')) flat.add(item.op);
-    if (!(item.op in bodies)) bodies[item.op] = item.content;
+    const key = implFileKey(item);
+    if (!Object.hasOwn(bodies, key)) bodies[key] = item.content;
   }
   return {
     bodies: Object.keys(bodies).length > 0 ? bodies : undefined,
@@ -262,6 +274,26 @@ export async function implBodiesFor(exampleDir: string, serviceNames: string[] =
 export async function pythonBodiesFor(exampleDir: string, serviceNames: string[] = []): Promise<Record<string, string> | undefined> {
   const { bodies } = await readPythonBodies(await implDirFor(exampleDir), serviceNames, serviceNames.length === 1);
   return Object.keys(bodies).length > 0 ? bodies : undefined;
+}
+
+// The Go bodies the build will splice, as <service>/<op> keys (B147): check
+// only receives *.mjs bodies, so without this evidence a Go service whose body
+// is impl/Progress/stats.go looked body-less and W050 blamed the author for a
+// file that exists.
+export async function goBodyKeysFor(exampleDir: string, serviceNames: string[] = []): Promise<Set<string>> {
+  const dir = await implDirFor(exampleDir);
+  const keys = new Set<string>();
+  const visit = async (base: string, prefix: string): Promise<void> => {
+    const entries = await readdir(base, { withFileTypes: true }).catch(() => null);
+    if (!entries) return;
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith('.go')) continue;
+      keys.add(prefix + entry.name.slice(0, -'.go'.length));
+    }
+  };
+  if (serviceNames.length <= 1) await visit(dir, '');
+  for (const name of serviceNames) await visit(join(dir, name), name + '/');
+  return keys;
 }
 
 // The same operation filed twice is a build error and a check error, so both
@@ -328,7 +360,8 @@ async function readImpl(dir: string, serviceNames: string[] = []): Promise<Recor
   const files = await scanImplFiles(dir, serviceNames);
   const impl: Record<string, string> = {};
   for (const item of files) {
-    if (!(item.op in impl)) impl[item.op] = item.content;
+    const key = implFileKey(item);
+    if (!Object.hasOwn(impl, key)) impl[key] = item.content;
   }
   return Object.keys(impl).length > 0 ? impl : undefined;
 }
@@ -439,11 +472,12 @@ function checkImplDeclarations(impl: Record<string, string>, lib?: string): void
   // (B140). check names the same collision first; the build keeps its own gate
   // because a body can be built without check.
   const runtime = new Set(runtimeTopLevelNames());
-  for (const op of Object.keys(impl).sort()) {
-    for (const site of topLevelDeclarationSites(impl[op])) {
+  for (const key of Object.keys(impl).sort()) {
+    const op = implBodyName(key);
+    for (const site of topLevelDeclarationSites(impl[key])) {
       const effective = site.name === op ? 'impl' + op.charAt(0).toUpperCase() + op.slice(1) : site.name;
       if (!runtime.has(effective)) continue;
-      throw new BuildError('top-level name "' + site.name + '" in impl/' + op + '.mjs:' + site.line + ' is already bound by the generated runtime; rename it');
+      throw new BuildError('top-level name "' + site.name + '" in ' + implBodyPath(key) + ':' + site.line + ' is already bound by the generated runtime; rename it');
     }
   }
   // The signature is the contract between the emitter and the body: the
@@ -617,12 +651,12 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   }
   if (impl) {
     checkImplDeclarations(impl, implLib);
-    for (const op of Object.keys(impl).sort()) {
-      const violation = sandboxViolation(impl[op]);
-      if (violation) throw new Error('impl body ' + op + '.mjs violates the sandbox: ' + violation);
-      implManifest[op] = {
-        sha256: createHash('sha256').update(impl[op]).digest('hex'),
-        bytes: Buffer.byteLength(impl[op]),
+    for (const key of Object.keys(impl).sort()) {
+      const violation = sandboxViolation(impl[key]);
+      if (violation) throw new Error('impl body ' + implBodyPath(key) + ' violates the sandbox: ' + violation);
+      implManifest[key] = {
+        sha256: createHash('sha256').update(impl[key]).digest('hex'),
+        bytes: Buffer.byteLength(impl[key]),
         source: 'impl',
       };
     }

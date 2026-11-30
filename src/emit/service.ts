@@ -1,5 +1,5 @@
 import type { CapUse, ModuleNode, OpNode, ServiceNode, TypeDecl, TypeExpr } from '../ast.ts';
-import { topLevelDeclarations } from '../impl.ts';
+import { implBodyFor, implBodyKeyFor, implBodyPath, topLevelDeclarations } from '../impl.ts';
 import { dialectNamed } from '../dialects.ts';
 import { asOnce } from '../check.ts';
 import { HANDLER_TEMPLATES, templateFor } from '../templates.ts';
@@ -3168,7 +3168,10 @@ function implHandlers(
   plugins: PluginBinding[],
   implLib?: string,
 ): string {
-  const bodies = svc.contract.filter((op) => Object.hasOwn(impl, op.name));
+  // A body filed under impl/<service>/ answers that service alone, so two
+  // services may each own an operation named stats (B147); the flat
+  // impl/<op>.mjs stays the fallback a one-service module uses.
+  const bodies = svc.contract.filter((op) => implBodyKeyFor(impl, svc.name, op.name) !== null);
   const ops = bodies.filter((op) => op.kind === 'op');
   const names = bodies.map((op) => op.name);
   const parts: string[] = [];
@@ -3285,8 +3288,9 @@ function implHandlers(
   }
 
   for (const name of names) {
-    const source = Object.hasOwn(impl, name) ? impl[name] : undefined;
-    if (!source) continue;
+    const key = implBodyKeyFor(impl, svc.name, name);
+    const source = key === null ? undefined : implBodyFor(impl, svc.name, name);
+    if (!source || key === null) continue;
     const fn = 'impl' + name.charAt(0).toUpperCase() + name.slice(1);
     // The declared name need not be the identifier: `delete` is not one in
     // JavaScript, so a generated body spells it delete_ and is still the body
@@ -3298,7 +3302,7 @@ function implHandlers(
       .replace(/export\s+function\s+[A-Za-z_$][\w$]*\s*\(/, 'async function ' + fn + '(')
       .replace(/^export\s+/gm, '');
 
-    parts.push('// impl/' + name + '.mjs');
+    parts.push('// ' + implBodyPath(key));
     parts.push(renamed);
     parts.push('');
   }
