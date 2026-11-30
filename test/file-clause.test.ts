@@ -186,6 +186,25 @@ test('a token parameter value is kept verbatim', () => {
   assert.equal(clause.contentType, 'text/csv; header=present');
 });
 
+// B163: an escaped newline in a quoted media type is a real newline in the
+// value. Node refuses it in writeHead with ERR_INVALID_CHAR, so a spec that
+// passed check answered 500 on every call. OWS around `;` is SP and HTAB
+// only; the gate must refuse the characters the header cannot hold.
+test('B163: a media type cannot carry a newline the header would reject', () => {
+  for (const gap of ['\\n', '\\r']) {
+    const bad = spec.replace('file: "text/csv", "report.csv"', 'file: "text/csv;' + gap + 'charset=utf-8", "report.csv"');
+    assert.throws(() => parse(bad, 'main.arc'), (error: unknown) => error instanceof ParseError && /media type must look like/.test(error.message));
+  }
+});
+
+test('B163: a tab is still OWS around a parameter', () => {
+  const withTab = spec.replace('file: "text/csv", "report.csv"', 'file: "text/csv;\theader=present", "report.csv"');
+  const mod = parse(withTab, 'main.arc');
+  const op = mod.services[0]!.contract.find((item) => item.name === 'report')!;
+  const clause = op.clauses.find((item) => item.kind === 'file') as { contentType: string };
+  assert.equal(clause.contentType, 'text/csv;\theader=present');
+});
+
 test('fmt prints the file clause back and stays idempotent', () => {
   const once = formatSource(spec, 'main.arc');
   assert.match(once, /file: "text\/csv", "report\.csv"/);
