@@ -135,3 +135,43 @@ test('the build refuses the same collision with the same words', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// B140: the body is pasted beside the template, so a name the template binds
+// is a SyntaxError the container reported after a green build.
+const RUNTIME_BODY = (name: string, inner: string) =>
+  'const ' + name + ' = ' + inner + ';\n' +
+  'export async function create(input, io) {\n' +
+  '  return { id: io.new(), label: String(input.label) };\n' +
+  '}\n';
+
+test('check refuses a body that rebinds a runtime top-level name', () => {
+  const impl = { create: RUNTIME_BODY('METRICS', "new Set(['x'])") };
+  const diags = check(parse(SPEC, 'main.arc'), { impl });
+  const found = diags.filter((item) => item.code === 'A093');
+  assert.equal(found.length, 1, diags.map((item) => item.code).join(','));
+  assert.equal(found[0].severity, 'error');
+  assert.match(found[0].message, /top-level name "METRICS" is already bound by the generated runtime/);
+  assert.equal(found[0].file, 'impl/create.mjs');
+  assert.equal(found[0].range.line, 1);
+});
+
+test('a body name the runtime does not own passes', () => {
+  const impl = { create: RUNTIME_BODY('LABELS', "new Set(['x'])") };
+  const diags = check(parse(SPEC, 'main.arc'), { impl });
+  assert.equal(diags.filter((item) => item.code === 'A093').length, 0);
+});
+
+test('the build refuses the runtime collision with the file and line', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-runtime-name-'));
+  try {
+    await writeFile(join(dir, 'main.arc'), SPEC);
+    await mkdir(join(dir, 'impl'));
+    await writeFile(join(dir, 'impl', 'create.mjs'), RUNTIME_BODY('METRICS', "new Set(['x'])"));
+    await assert.rejects(
+      buildExample(parse(SPEC, 'main.arc'), dir, { implDir: join(dir, 'impl') }),
+      /top-level name "METRICS" in impl\/create\.mjs:1 is already bound by the generated runtime/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

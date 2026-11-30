@@ -9,7 +9,8 @@ import { CLOUD_PROVIDERS, MANAGED_PROVIDERS, managedEndpoint, managedResource } 
 import { baseType, defaultValue } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
-import { implCollisions, implImportBundle, implSignatureProblems } from './impl.ts';
+import { implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
+import { runtimeTopLevelNames } from './emit/service.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -2034,6 +2035,25 @@ export function checkImplCollisions(mod: ModuleNode, diags: Diagnostic[], impl: 
         'duplicate top-level name "' + collision.name + '" in ' + collision.firstFile + ' and ' + collision.file,
         'rename one of them, or keep the shared helper in one body and pass it in'),
     );
+  }
+  // A body lands in the generated service's top-level scope, beside the
+  // template's own bindings, so `const METRICS` is a SyntaxError the container
+  // reports after a successful build (B140). Only the names the template
+  // actually declares are refused; the list moves with the template.
+  const runtime = new Set(runtimeTopLevelNames());
+  for (const op of Object.keys(impl ?? {}).sort()) {
+    const file = 'impl/' + op + '.mjs';
+    const seen = new Set<string>();
+    for (const site of topLevelDeclarationSites(impl![op])) {
+      const effective = site.name === op ? 'impl' + op.charAt(0).toUpperCase() + op.slice(1) : site.name;
+      if (!runtime.has(effective) || seen.has(effective)) continue;
+      seen.add(effective);
+      diags.push(
+        diag('A093', 'error', file, { ...mod.loc, line: site.line, endLine: site.line }, 'impl.' + op,
+          'top-level name "' + site.name + '" is already bound by the generated runtime',
+          'rename it; the runtime owns ' + effective + ' at module scope'),
+      );
+    }
   }
 }
 

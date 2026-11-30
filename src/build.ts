@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import type { EnvironmentNode, ModuleNode } from './ast.ts';
-import { emitService, maxBodyBytes, pickService } from './emit/service.ts';
+import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
 import { goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goUnsupported } from './emit/go.ts';
@@ -17,7 +17,7 @@ import { dialectNamed } from './dialects.ts';
 import { kebab } from './plan.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
 import { helmChart, k8sManifests, type K8sOptions } from './emit/k8s.ts';
-import { implCollisions, implImportBundle, implSignatureProblems, sandboxViolation, topLevelDeclarations } from './impl.ts';
+import { implCollisions, implImportBundle, implSignatureProblems, sandboxViolation, topLevelDeclarationSites, topLevelDeclarations } from './impl.ts';
 
 export { topLevelDeclarations };
 import { providerFor } from './providers.ts';
@@ -431,6 +431,18 @@ function checkImplDeclarations(impl: Record<string, string>, lib?: string): void
   const collision = implCollisions(lib ? { ...impl, [LIB_BODY]: lib } : impl)[0];
   if (collision) {
     throw new BuildError('duplicate top-level name "' + collision.name + '" in ' + collision.firstFile + ' and ' + collision.file);
+  }
+  // The body is pasted beside the template's own top-level bindings, so a name
+  // the runtime already owns compiles to a module the container refuses
+  // (B140). check names the same collision first; the build keeps its own gate
+  // because a body can be built without check.
+  const runtime = new Set(runtimeTopLevelNames());
+  for (const op of Object.keys(impl).sort()) {
+    for (const site of topLevelDeclarationSites(impl[op])) {
+      const effective = site.name === op ? 'impl' + op.charAt(0).toUpperCase() + op.slice(1) : site.name;
+      if (!runtime.has(effective)) continue;
+      throw new BuildError('top-level name "' + site.name + '" in impl/' + op + '.mjs:' + site.line + ' is already bound by the generated runtime; rename it');
+    }
   }
   // The signature is the contract between the emitter and the body: the
   // handler calls implFn(input, io). A body that exports another name, or that

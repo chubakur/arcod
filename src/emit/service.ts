@@ -1,4 +1,5 @@
 import type { CapUse, ModuleNode, OpNode, ServiceNode, TypeDecl, TypeExpr } from '../ast.ts';
+import { topLevelDeclarations } from '../impl.ts';
 import { dialectNamed } from '../dialects.ts';
 import { asOnce } from '../check.ts';
 import { HANDLER_TEMPLATES, templateFor } from '../templates.ts';
@@ -4174,4 +4175,25 @@ function errorInfo(name: string): { status: number; message: string } {
     Unavailable: { status: 503, message: 'temporarily unavailable' },
   };
   return table[name] ?? { status: 500, message: name };
+}
+
+// A body is concatenated into this module's top-level scope, so a name the
+// template already binds (METRICS, io, handleRecord) is a SyntaxError that
+// only the container sees (B140). The list is read from the template itself:
+// a hand-kept copy of runtime names would drift the first time a helper is
+// renamed, and the drift would be silent.
+export function runtimeTopLevelNames(): string[] {
+  const names = new Set(topLevelDeclarations(SERVICE_TEMPLATE));
+  for (const line of SERVICE_TEMPLATE.split('\n')) {
+    const named = /^import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s/.exec(line);
+    if (named) names.add(named[1]);
+    const braces = /^import\s+\{([^}]*)\}\s+from\s/.exec(line);
+    if (braces) {
+      for (const part of braces[1].split(',')) {
+        const alias = part.trim().split(/\s+as\s+/).pop()?.trim();
+        if (alias) names.add(alias);
+      }
+    }
+  }
+  return [...names].sort();
 }
