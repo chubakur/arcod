@@ -37,6 +37,10 @@ const SPEC = [
   '      on: events.tally',
   '      retry: 0',
   '    }',
+  '',
+  '    public op failures(topic: string) -> { count: int } {',
+  '      route: "GET /v1/dead/:topic"',
+  '    }',
   '  }',
   '}',
   '',
@@ -58,6 +62,11 @@ const BODIES: Record<string, string> = {
   fail: [
     'def fail(input, io):',
     '    raise ArcError("Unavailable")',
+    '',
+  ].join('\n'),
+  failures: [
+    'def failures(input, io):',
+    '    return {"count": len(io.dead(input["topic"]))}',
     '',
   ].join('\n'),
   tally: [
@@ -267,10 +276,17 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
     const requeued = redis.commands.find((args) => args[0] === 'LPUSH' && args[1] === 'arcod:q:failures');
     assert.match(String(requeued?.[2]), /"attempts":1/, 'the retry keeps the payload and counts the attempt');
 
+    // The same dead letter is readable through the facade an op uses, so a
+    // consumer and an operation in one service see one list.
+    const listed = await fetch('http://127.0.0.1:' + port + '/v1/dead/failures');
+    assert.deepEqual(await listed.json(), { count: 1 });
+
     // An unreadable line is dead on arrival, with no payload echoed back.
     redis.lists.set('arcod:q:failures', ['not json']);
     await waitFor('the unreadable message to reach the dead letter', () => deadEntries(redis, 'failures').length === 2);
     assert.deepEqual(deadEntries(redis, 'failures')[1], { payload: null, attempts: 0, lastError: 'unreadable message' });
+    const listedAgain = await fetch('http://127.0.0.1:' + port + '/v1/dead/failures');
+    assert.deepEqual(await listedAgain.json(), { count: 2 });
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
