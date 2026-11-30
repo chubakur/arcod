@@ -267,22 +267,65 @@ environment dev {
 }
 `;
 
-test('a build that refuses two bodies stops the pipeline at build', async () => {
-  // The build step owns body validation: two impl files that declare the same
-  // top-level name make the tree ambiguous. The pipeline has to stop there,
-  // name the collision and never run the examples against that tree.
+test('two bodies that declare the same name stop make at check, not build', async () => {
+  // Check reads the bodies the build will splice, so it owns the duplicate-name
+  // verdict (A093). Before this, make's check ran without impl/ and the same
+  // project failed later, at build; the earlier, specific message is the one
+  // `arcod check` already printed.
   const dir = await project(WITH_EXAMPLE);
   await mkdir(join(dir, 'impl'), { recursive: true });
   await writeFile(join(dir, 'impl', 'ping.mjs'), 'const LINES = [];\nexport async function ping() { return "pong"; }\n', 'utf8');
   await writeFile(join(dir, 'impl', 'echo.mjs'), 'const LINES = [];\nexport async function echo(input) { return input.text; }\n', 'utf8');
   const result = await runPipeline(parse(WITH_EXAMPLE, 'main.arc'), dir, { skipImpl: true });
   assert.equal(result.ok, false);
-  assert.deepEqual(result.steps.map((step) => step.name), ['check', 'prompts', 'impl', 'build']);
-  const build = result.steps[3];
-  assert.equal(build.ok, false);
-  assert.match(build.error ?? '', /duplicate top-level name "LINES"/);
-  assert.ok(!result.steps.some((step) => step.name === 'test'), 'no test on a tree that did not build');
-  assert.match(formatPipeline(result, 'demo@0.1.0'), /build +fail /);
+  assert.deepEqual(result.steps.map((step) => step.name), ['check']);
+  assert.match(result.steps[0].error ?? '', /A093/);
+  assert.match(result.steps[0].error ?? '', /duplicate top-level name "LINES"/);
+  assert.match(formatPipeline(result, 'demo@0.1.0'), /check +fail /);
+});
+
+test('make check reports the body-language error arcod check reports', async () => {
+  // A go service with a flat node body is A105. Make used to check the module
+  // without impl/, call the project clean, and build a scaffold; the same
+  // directory under `arcod check` was one error.
+  const GO = `module gomake @0.1.0 {}
+
+service Ledger {
+  language: go
+
+  contract {
+    public op ledger(period: string) -> { total: int } {
+      route: "GET /v1/ledger"
+    }
+  }
+}
+`;
+  const dir = await project(GO);
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'impl', 'ledger.mjs'), 'export function ledger() { return { total: 1 }; }\n', 'utf8');
+  const result = await runPipeline(parse(GO, 'main.arc'), dir, { skipImpl: true, noTest: true });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.steps.map((step) => step.name), ['check']);
+  assert.match(result.steps[0].error ?? '', /A105/);
+  assert.match(result.steps[0].error ?? '', /language go/);
+});
+
+test('make counts impl/<service>/<op>.mjs as an existing body', async () => {
+  // The documented multi-service layout is also valid for a one-service module
+  // (implBodyKeyFor prefers the service folder). Counting only flat impl/*.mjs
+  // made make ask the model for bodies that were already there.
+  const dir = await project(BARE);
+  await mkdir(join(dir, 'impl', 'Ping'), { recursive: true });
+  await writeFile(join(dir, 'impl', 'Ping', 'ping.mjs'), 'export async function ping() { return "pong"; }\n', 'utf8');
+  const result = await runPipeline(parse(BARE, 'main.arc'), dir, { noTest: true });
+  assert.ok(result.ok, JSON.stringify(result.steps));
+  const prompts = result.steps.find((step) => step.name === 'prompts')!;
+  assert.ok(prompts.skipped);
+  assert.match(prompts.detail, /1\/1 bodies already in impl\//);
+  const impl = result.steps.find((step) => step.name === 'impl')!;
+  assert.ok(impl.skipped);
+  const build = result.steps.find((step) => step.name === 'build')!;
+  assert.match(build.detail, /^impl · /);
 });
 
 test('a cached body says so and never reaches the model again', async () => {

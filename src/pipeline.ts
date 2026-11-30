@@ -1,10 +1,22 @@
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type { ModuleNode } from './ast.ts';
+import type { ModuleNode, ServiceNode } from './ast.ts';
 import { check } from './check.ts';
 import { buildPrompts, promptManifest, promptPath, prunePromptFiles } from './prompts.ts';
-import { runImpl } from './impl.ts';
-import { buildExample } from './build.ts';
+import { implBodyKeyFor, runImpl } from './impl.ts';
+import {
+  buildExample,
+  goBodyKeysFor,
+  hasImplBodies,
+  implBodiesFor,
+  implDuplicatesFor,
+  implFlatFor,
+  implIgnoredDirs,
+  implIgnoredFiles,
+  implLibFor,
+  implModulesFor,
+  pythonBodiesFor,
+} from './build.ts';
 import { runExamples } from './test.ts';
 
 export interface PipelineOptions {
@@ -60,7 +72,23 @@ export async function runPipeline(
     }
   };
 
-  const diags = check(mod, { environment: undefined });
+  // The check step must see the same evidence `arcod check` sees, or make can
+  // call a project clean while the standalone command reports A105/A106 (a body
+  // in the wrong language) or misses W050/W052 entirely.
+  const bodyServices = mod.services.filter((svc) => !svc.external).map((svc) => svc.name);
+  const diags = check(mod, {
+    environment: undefined,
+    impl: await implBodiesFor(dir, bodyServices),
+    implPython: await pythonBodiesFor(dir, bodyServices),
+    implGo: await goBodyKeysFor(dir, bodyServices),
+    implScanned: true,
+    implIgnored: await implIgnoredFiles(dir, bodyServices),
+    implIgnoredDirs: await implIgnoredDirs(dir, bodyServices),
+    implDuplicates: await implDuplicatesFor(dir, bodyServices),
+    implFlat: await implFlatFor(dir, bodyServices),
+    implLib: await implLibFor(dir),
+    implModules: await implModulesFor(dir),
+  });
   const errors = diags.filter((item) => item.severity === 'error');
   const failedCheck = await step('check', async () => {
     if (errors.length > 0) {
@@ -71,18 +99,31 @@ export async function runPipeline(
   if (!failedCheck.ok) return { steps, ok: false, dir, buildDir };
 
   // A foreign service has no bodies to write: only our own services count.
+  // A saga job has no body at all (check skips it for the same reason), so make
+  // must not ask the model to write one to an operation that cannot carry it.
   const ops = mod.services
     .filter((svc) => !svc.external)
-    .flatMap((svc) => svc.contract.filter((op) => op.kind === 'op').map((op) => op.name));
-  // A body is a body in either language: counting only .mjs made a python
-  // service look empty on every run, so make asked the model for files that
-  // were already there.
-  const existing = new Set(
-    (await readdir(join(dir, 'impl')).catch(() => [] as string[]))
-      .filter((name: string) => name.endsWith('.mjs') || name.endsWith('.py'))
-      .map((name: string) => name.replace(/\.(?:mjs|py)$/, '')),
-  );
-  const bodiesReady = ops.length > 0 && ops.every((name) => existing.has(name));
+    .flatMap((svc) =>
+      svc.contract
+        .filter((op) => !op.clauses.some((clause) => clause.kind === 'saga'))
+        .map((op) => ({ service: svc, name: op.name })),
+    );
+  // The body the build reads is not always a flat impl/<op>.mjs: a multi-service
+  // module keeps impl/<service>/<op>.mjs, python uses .py and go .go. Counting
+  // only flat *.mjs made make ask the model to rewrite bodies that already
+  // exist (B153 fixed the same question for `arcod test`/`arcod run`).
+  const implBodies = await implBodiesFor(dir, bodyServices);
+  const pythonBodies = await pythonBodiesFor(dir, bodyServices);
+  const goBodies = await goBodyKeysFor(dir, bodyServices);
+  const hasBody = ({ service, name }: { service: ServiceNode; name: string }): boolean => {
+    const language = service.language ?? 'node';
+    if (language === 'go') return goBodies.has(service.name + '/' + name) || goBodies.has(name);
+    if (language === 'python') return implBodyKeyFor(pythonBodies, service.name, name) !== null;
+    return implBodyKeyFor(implBodies, service.name, name) !== null;
+  };
+  const missing = ops.filter((op) => !hasBody(op));
+  const present = ops.length - missing.length;
+  const bodiesReady = ops.length > 0 && missing.length === 0;
 
   // Prompts exist to produce bodies. When every operation already has one and
   // the caller did not ask for regeneration, there is nothing to ask the model.
@@ -90,7 +131,7 @@ export async function runPipeline(
     steps.push({
       name: 'prompts',
       ok: true,
-      detail: 'skipped · ' + existing.size + '/' + ops.length + ' bodies already in impl/',
+      detail: 'skipped · ' + present + '/' + ops.length + ' bodies already in impl/',
       skipped: true,
       ms: 0,
     });
@@ -119,11 +160,10 @@ export async function runPipeline(
   if (!promptStep.ok) return { steps, ok: false, dir, buildDir };
   }
 
-  const missing = ops.filter((name) => !existing.has(name));
   const implStep = await step('impl', async () => {
     if (options.skipImpl) return { detail: 'skipped (--skip-impl)', skipped: true };
-    if (!options.force && missing.length === 0 && existing.size > 0) {
-      return { detail: existing.size + '/' + ops.length + ' bodies already in impl/ (use --force to regenerate)', skipped: true };
+    if (!options.force && missing.length === 0 && present > 0) {
+      return { detail: present + '/' + ops.length + ' bodies already in impl/ (use --force to regenerate)', skipped: true };
     }
     // A language impl cannot write (go) throws by name; a make run reports it
     // as a failed step instead of crashing the pipeline.
@@ -150,7 +190,7 @@ export async function runPipeline(
   });
   if (!implStep.ok) return { steps, ok: false, dir, buildDir };
 
-  const hasBodies = (await readdir(join(dir, 'impl')).catch(() => [] as string[])).some((name) => name.endsWith('.mjs'));
+  const hasBodies = await hasImplBodies(dir, bodyServices);
   const built = await step('build', async () => {
     const result = await buildExample(mod, dir, {
       port: options.port,
