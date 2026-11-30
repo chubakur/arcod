@@ -184,6 +184,29 @@ function objectSchema(mod: ModuleNode | null, fields: Param[]): Schema {
 // keeps the contract stable. Component bodies are built with mod = null so a
 // recursive type (type A = { next: A }) expands through $ref instead of
 // recursing forever.
+// Which builtin a declared type finally names, and the keywords its call-site
+// arguments add to the `$ref`. Returns null when nothing is refinable: a
+// record/enum/union, an unknown builtin (uuid, json) or an alias cycle.
+function aliasRefinement(mod: ModuleNode, name: string, args: TypeArg[]): Schema | null {
+  const seen = new Set<string>();
+  let current = name;
+  for (;;) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    const decl = mod.types.find((item) => item.name === current);
+    if (!decl || decl.type.kind !== 'named') return null;
+    current = decl.type.name;
+    if (!BUILTINS.has(current)) continue;
+    break;
+  }
+  const base = builtinSchema(current, args);
+  const out: Schema = {};
+  for (const key of ['minLength', 'maxLength', 'minimum', 'maximum', 'format'] as const) {
+    if (base[key] !== undefined) out[key] = base[key];
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+
 function schemaFor(mod: ModuleNode | null, type: TypeExpr): Schema {
   if (type.kind === 'optional') {
     return { anyOf: [schemaFor(mod, type.inner), { type: 'null' }] };
@@ -195,7 +218,14 @@ function schemaFor(mod: ModuleNode | null, type: TypeExpr): Schema {
     return objectSchema(mod, type.fields);
   }
   if (!BUILTINS.has(type.name)) {
-    return { $ref: '#/components/schemas/' + type.name };
+    const ref: Schema = { $ref: '#/components/schemas/' + type.name };
+    // B128: a use site may refine a type that finally names a builtin
+    // (`type Slug = string` plus `Slug(max: 40)`). JSON Schema 2020-12 applies
+    // keywords written beside `$ref`, so the bound travels with the reference
+    // instead of disappearing: the component stays one name, the call site
+    // narrows it.
+    const refined = mod === null || type.args.length === 0 ? null : aliasRefinement(mod, type.name, type.args);
+    return refined === null ? ref : { ...ref, ...refined };
   }
   // A builtin with arguments (bytes(min, max)) is a refinement, not a new
   // name. A declaration can no longer share a builtin name (A089), so the

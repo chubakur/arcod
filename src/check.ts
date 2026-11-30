@@ -1,5 +1,5 @@
 import type { Diagnostic } from './diagnostics.ts';
-import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode, TypeExpr, UiNode } from './ast.ts';
+import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode, TypeArg, TypeExpr, UiNode } from './ast.ts';
 import { templateFor } from './templates.ts';
 import { BIND_ARGS, providerImplements } from './providers.ts';
 import { builtinRegistry, type ProviderRegistry } from './registry.ts';
@@ -33,6 +33,29 @@ const BUILTIN_ARG_RULES: Record<string, { named: string[]; positional: number; h
   list: { named: [], positional: 1, hint: 'list takes one type argument, e.g. list<Item>' },
   map: { named: [], positional: 2, hint: 'map takes two type arguments, e.g. map<string, int>' },
 };
+// B128: a declared type refined at the use site. Follow the alias chain to the
+// builtin it finally names; a record, an enum, a union or a cycle has no
+// scalar to refine and gets A086 instead.
+function aliasBuiltinOf(mod: ModuleNode, name: string): string | null {
+  const seen = new Set<string>();
+  let current = name;
+  for (;;) {
+    if (BUILTIN_TYPE_NAMES.has(current)) return current;
+    if (seen.has(current)) return null;
+    seen.add(current);
+    const decl = mod.types.find((item) => item.name === current);
+    if (!decl || decl.type.kind !== 'named') return null;
+    current = decl.type.name;
+  }
+}
+
+// email/url/uri are spellings of string, so a bound on an alias of either is a
+// length bound; every other builtin reads its own rule (or none at all).
+function aliasArgRule(builtin: string): { named: string[]; positional: number; hint: string } | null {
+  const target = builtin === 'email' || builtin === 'url' || builtin === 'uri' ? 'string' : builtin;
+  return BUILTIN_ARG_RULES[target] ?? null;
+}
+
 export const BUILTIN_TYPE_NAMES = new Set([
   'string', 'bytes', 'int', 'float', 'number', 'bool', 'boolean', 'uuid',
   'json', 'datetime', 'decimal', 'list', 'map', 'void', 'null',
@@ -688,12 +711,12 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     }
   }
 
-  // A086 — arguments refine a builtin name: `string(max: 80)`,
-  // `list<Item>`, `string(format: email)`. Written on a declared type they
-  // cannot reach anything: every consumer resolves the alias to its
-  // declaration and reads the arguments there, so `name: Title(min: 3)`
-  // checked clean while the schema kept `$ref Title` and `min: 3` vanished
-  // from both the contract and the runtime.
+  // B128 — a declared type may be refined at the point of use when it names a
+  // builtin: `type Slug = string` plus `Slug(max: 40)`. The owner chose this
+  // (DECISIONS 2026-11-19): every emitter publishes the bound next to the
+  // `$ref`, and check reads the arguments against the builtin's own rule.
+  // A086 stays for the case that has no reader anywhere: arguments on a record,
+  // an enum or a union, where there is no scalar to refine.
   const declaredTypeNames = new Set([
     ...mod.types.map((decl) => decl.name),
     ...mod.enums.map((decl) => decl.name),
@@ -722,6 +745,56 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       const key = type.loc.offset + ':' + type.name;
       if (seenRefinements.has(key)) return;
       seenRefinements.add(key);
+      // A type that finally names a builtin has a scalar to refine, so the
+      // arguments are read the way the builtin's own are (A087 for a typo or a
+      // bound that is not a number). Everything else keeps A086: a record, an
+      // enum or a union has no bound for an emitter to publish.
+      const builtin = aliasBuiltinOf(mod, type.name);
+      const rule = builtin === null ? null : aliasArgRule(builtin);
+      if (builtin !== null && rule === null) {
+        diags.push(diag('A087', 'error', mod.file, type.loc, 'types.' + type.name,
+          type.name + ' refines ' + builtin + ', which takes no arguments',
+          'drop the arguments: ' + builtin + ' has no bound to refine'));
+        return;
+      }
+      if (builtin !== null && rule !== null) {
+        for (const arg of type.args) {
+          if (arg.isType) {
+            diags.push(diag('A087', 'error', mod.file, arg.loc, 'types.' + type.name,
+              type.name + ' refines ' + builtin + ', which takes no type argument',
+              'drop the argument on the use site and write it on the declaration'));
+            continue;
+          }
+          if (arg.name === undefined || !rule.named.includes(arg.name)) {
+            diags.push(diag('A087', 'error', mod.file, arg.loc, 'types.' + type.name,
+              'unknown argument ' + (arg.name === undefined ? '(positional)' : '"' + arg.name + '"') + ' for ' + type.name
+                + ' (it refines ' + builtin + ')',
+              'known arguments on ' + type.name + ': ' + rule.named.join(', ')));
+            continue;
+          }
+          if (arg.name === 'min' || arg.name === 'max') {
+            const numeric = (arg.value.kind === 'literal' && typeof arg.value.value === 'number') || arg.value.kind === 'duration';
+            if (!numeric) {
+              diags.push(diag('A087', 'error', mod.file, arg.loc, 'types.' + type.name,
+                type.name + '(' + arg.name + ':) needs a number',
+                'write a literal bound, e.g. ' + type.name + '(max: 80)'));
+            }
+          }
+          if (arg.name === 'format' && builtin === 'string') {
+            const written = arg.value.kind === 'literal' ? arg.value.value : arg.value.kind === 'ident' ? arg.value.name : null;
+            if (typeof written !== 'string' || written === '') {
+              diags.push(diag('A087', 'error', mod.file, arg.loc, 'types.' + type.name,
+                type.name + '(format: ...) needs a format name',
+                'known formats: email, url'));
+            } else if (written !== 'email' && written !== 'url' && written !== 'uri') {
+              diags.push(diag('A087', 'error', mod.file, arg.loc, 'types.' + type.name,
+                'unknown string format ' + written + ' on ' + type.name,
+                'known formats: email, url'));
+            }
+          }
+        }
+        return;
+      }
       diags.push(diag('A086', 'error', mod.file, type.loc, 'types.' + type.name,
         'arguments on ' + type.name + ' are ignored: ' + type.name + ' is a declared type, not a builtin',
         'write them where ' + type.name + ' is declared, e.g. type ' + type.name + ' = string(min: …)'));

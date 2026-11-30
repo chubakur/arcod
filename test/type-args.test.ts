@@ -1,8 +1,9 @@
-// A086 — arguments refine a builtin name. `string(max: 80)` is a fact about
-// the scalar; written on a declared type the arguments were dropped: check
-// stayed silent, OpenAPI emitted `$ref Title` and `min: 3` reached neither the
-// schema nor the runtime. The resolver always follows the alias to its
-// declaration, so the only legal place for arguments is that declaration.
+// A086/A087 — arguments refine a builtin name. B128 (owner, 2026-11-19): a
+// declared type that finally names a builtin may be refined where it is used
+// (`type Slug = string` plus `Slug(max: 40)`); check reads those arguments
+// against the builtin's own rule and every emitter publishes the bound. A086
+// is reserved for the case nothing can read: arguments on a record, an enum or
+// a union.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
@@ -26,19 +27,34 @@ function a099(body: string): ReturnType<typeof check> {
 
 const title = 'type Title = string(max: 80)\n';
 
-test('arguments on a declared type are A086, not silently dropped', () => {
+test('a refinement on a type that names a builtin is clean (B128)', () => {
   const diags = a086(title + 'type Account = { name: Title(min: 3) }');
-  assert.equal(diags.length, 1);
-  assert.equal(diags[0].severity, 'error');
-  assert.equal(diags[0].path, 'types.Title');
-  assert.match(diags[0].message, /Title\(min: 3\)|arguments on Title are ignored/);
-  assert.match(diags[0].hint ?? '', /type Title = string\(min: …\)/);
+  assert.deepEqual(diags, []);
 });
 
-test('an alias declared with arguments is A086 too', () => {
-  const diags = a086(title + 'type Short = Title(min: 5)');
+test('a chain of aliases still reaches the builtin', () => {
+  const diags = a086(title + 'type Short = Title(min: 5)\ntype Account = { name: Short(max: 20) }');
+  assert.deepEqual(diags, []);
+});
+
+test('an argument the builtin does not read is A087 on the use site', () => {
+  const diags = a087(title + 'type Account = { name: Title(mx: 3) }');
   assert.equal(diags.length, 1);
-  assert.match(diags[0].message, /declared type, not a builtin/);
+  assert.equal(diags[0].severity, 'error');
+  assert.match(diags[0].message, /unknown argument "mx" for Title/);
+  assert.match(diags[0].hint ?? '', /known arguments on Title: min, max, format/);
+});
+
+test('a bound on an alias must still be a number', () => {
+  const diags = a087(title + 'type Account = { name: Title(max: unlimited) }');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].message, /Title\(max:\) needs a number/);
+});
+
+test('an alias of a builtin that reads nothing rejects every argument', () => {
+  const diags = a087('type Id = uuid\ntype Account = { id: Id(max: 5) }');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].message, /Id refines uuid, which takes no arguments/);
 });
 
 test('an enum takes no arguments either', () => {
@@ -47,12 +63,12 @@ test('an enum takes no arguments either', () => {
   assert.match(diags[0].message, /Plan/);
 });
 
-test('a parameter, its return and a nested list all report the call site', () => {
-  const body = title + [
+test('a record alias has nothing to refine: every call site is A086', () => {
+  const body = [
     'type Item = { id: uuid }',
     'service Items : http {',
     '  contract {',
-    '    public op read(name: Title(min: 2)) -> list<Title(max: 4)> {',
+    '    public op read(name: Item(min: 2)) -> list<Item(max: 4)> {',
     '      route: "GET /v1/items"',
     '    }',
     '  }',
@@ -60,7 +76,7 @@ test('a parameter, its return and a nested list all report the call site', () =>
   ].join('\n');
   const diags = a086(body);
   assert.equal(diags.length, 2, diags.map((item) => item.message).join('; '));
-  assert.deepEqual(diags.map((item) => item.range.line).sort((a, b) => a - b), [8, 8]);
+  assert.deepEqual(diags.map((item) => item.range.line).sort((a, b) => a - b), [7, 7]);
 });
 
 test('the same fact written where the builtin is declared is clean', () => {
