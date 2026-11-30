@@ -879,6 +879,11 @@ a non-boolean where `bool` is declared, is a 400 naming the parameter
 a fraction where `int` is declared is refused the same way, so a typed
 parameter never reaches the store's own message. Send JSON types in a body.
 
+The body is decoded as JSON when `content-type` names it: the comparison ignores
+case and a structured `+json` suffix counts (`Application/JSON`,
+`application/vnd.api+json`), because a media type carries no case and the suffix
+still names JSON (RFC 9110, RFC 6839); any other type is a 400.
+
 Checks: `A037` no `route`; `A038` `uses` or effects declared for a foreign
 service; `A039` bound to something other than `endpoint`; `W026` called but no
 address configured.

@@ -1953,6 +1953,16 @@ function readBody(req, limit) {
   });
 }
 
+// A media type is case-insensitive (RFC 9110) and a structured +json suffix
+// still names JSON (RFC 6839): Application/JSON and application/vnd.api+json
+// carry the same format as application/json. Comparing the raw header refused
+// both with 400 while the body was readable; parameters after the semicolon
+// never change the type either.
+function isJsonBody(req) {
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  return type === 'application/json' || type.endsWith('+json');
+}
+
 // __HANDLERS_START__
 async function handleCreate(req, res) {
   let raw;
@@ -1963,8 +1973,7 @@ async function handleCreate(req, res) {
   }
 
   let body = raw;
-  const type = String(req.headers['content-type'] || '');
-  if (type.includes('application/json')) {
+  if (isJsonBody(req)) {
     try {
       const parsed = JSON.parse(raw || '{}');
       body = typeof parsed.body === 'string' ? parsed.body : '';
@@ -2728,8 +2737,7 @@ function guardedHandlers(svc: ServiceNode): string {
       '',
       '  let body = raw;',
       "  let password = '';",
-      "  const type = String(req.headers['content-type'] || '');",
-      "  if (type.includes('application/json')) {",
+      "  if (isJsonBody(req)) {",
       '    try {',
       "      const parsed = JSON.parse(raw || '{}');",
       "      body = typeof parsed.body === 'string' ? parsed.body : '';",
@@ -3630,8 +3638,7 @@ function implHandlers(
     "  if (missing.length > 0 && (req.method || 'GET') !== 'GET') {",
     '    let raw;',
     "    try { raw = await readBody(req, CONFIG.maxBody + 4096); } catch { return { error: 'Invalid' }; }",
-    "    const type = String(req.headers['content-type'] || '');",
-    "    if (type.includes('application/json')) {",
+    "    if (isJsonBody(req)) {",
     '      let parsed;',
     "      try { parsed = JSON.parse(raw || '{}'); } catch { return { error: 'Invalid' }; }",
     '      for (const name of missing) { fromBody.add(name); input[name] = parsed && Object.hasOwn(parsed, name) ? parsed[name] : null; }',
