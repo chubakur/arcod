@@ -84,6 +84,18 @@ const runtimeSource = [
   '}',
 ].join('\n');
 
+test('a use-site bound that contradicts the declaration admits nothing (A090)', () => {
+  const a090 = (body: string) => check(parse('module m @0.1.0 {\n}\n' + body, 'x.arc')).filter((item) => item.code === 'A090');
+  const tight = a090('type Slug = string(max: 40)\ntype Account = { slug: Slug(min: 50) }');
+  assert.equal(tight.length, 1);
+  assert.equal(tight[0].severity, 'error');
+  assert.match(tight[0].message, /admits no value/);
+  const range = a090('type Count = int(max: 100)\ntype Page = { size: Count(min: 200) }');
+  assert.equal(range.length, 1);
+  assert.match(range[0].message, /admits no value/);
+  assert.deepEqual(a090('type Slug = string(max: 40)\ntype Account = { slug: Slug(min: 2, max: 30) }'), []);
+});
+
 test('the runtime narrows a use-site bound and keeps the declaration bound', async () => {
   assert.deepEqual(check(parse(runtimeSource, 'main.arc')).filter((item) => item.severity === 'error'), []);
   const svc = await startService(runtimeSource, { impl: { read: 'export async function read(input) { return { result: { slug: input.name, page: input.page } }; }' } });

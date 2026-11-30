@@ -793,6 +793,23 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
             }
           }
         }
+        // A090 on the narrowed bound: `type Slug = string(max: 40)` plus
+        // `Slug(min: 50)` admits nothing, and each half alone looked fine.
+        if (type.args.some((arg) => arg.name === 'min' || arg.name === 'max')) {
+          const lengths = lengthBoundsOf(mod, type);
+          const numeric = boundsOf(mod, type);
+          const empty = lengths.min !== null && lengths.max !== null && lengths.min > lengths.max
+            ? lengths
+            : numeric.min !== null && numeric.max !== null && numeric.min > numeric.max
+              ? numeric
+              : null;
+          if (empty !== null) {
+            const written = mod.source.slice(type.loc.offset, type.loc.end).replace(/\s+/g, ' ');
+            diags.push(diag('A090', 'error', mod.file, type.loc, 'types.' + type.name,
+              written + ' admits no value',
+              'write min no greater than max'));
+          }
+        }
         return;
       }
       diags.push(diag('A086', 'error', mod.file, type.loc, 'types.' + type.name,
