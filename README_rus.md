@@ -980,7 +980,9 @@ public op exportCsv(id: uuid) -> bytes {
 }
 ```
 
-`file:` принимает медиатип и имя файла: рантайм отдаёт байты тела (или его
+`file:` принимает медиатип и имя файла; медиатип может нести параметры
+(`file: "text/plain; charset=utf-8", "note.txt"`), и вся строка уходит в
+`content-type` ответа. Рантайм отдаёт байты тела (или его
 строку как UTF-8) с этим `content-type`, заголовком
 `content-disposition: attachment; filename=...` и точной длиной, а OpenAPI
 публикует тип со схемой `format: binary`. Операция без клаузы сохраняет

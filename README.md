@@ -1108,7 +1108,9 @@ public op exportCsv(id: uuid) -> bytes {
 }
 ```
 
-`file:` takes the media type and the download name; the runtime answers the
+`file:` takes the media type and the download name; the media type may carry
+parameters (`file: "text/plain; charset=utf-8", "note.txt"`), and the whole
+string is the `content-type` the client sees. The runtime answers the
 body's bytes (or its string as UTF-8) with that `content-type`, a
 `content-disposition: attachment; filename=...` and the exact byte length, and
 OpenAPI publishes the type with `format: binary`. An operation without the
