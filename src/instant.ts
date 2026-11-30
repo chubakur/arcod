@@ -13,6 +13,13 @@ function withColonOffset(text: string): string {
 export function isIsoInstant(text: string): boolean {
   const parts = ISO.exec(text);
   if (!parts) return false;
+  // Date.parse accepts 24:00 and rolls it into the next day, but the runtime
+  // field validator refuses any hour past 23: a default written 24:00 passed
+  // check and was published as the next day while the same string in a body
+  // answered 400 (B165). A time of day has hours 00-23.
+  const [hour, minute] = parts[2].split(':').map(Number);
+  const second = parts[3] === undefined ? 0 : Number(parts[3]);
+  if (hour > 23 || minute > 59 || second > 59) return false;
   const at = Date.parse(withColonOffset(text));
   if (Number.isNaN(at)) return false;
   // Date.parse rolls an impossible day over into the next month; compare the

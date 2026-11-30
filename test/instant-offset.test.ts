@@ -52,3 +52,33 @@ test('a default with a crossing offset passes check and is published in UTC', ()
   };
   assert.equal(doc.components.schemas.Event.properties.at.default, '2026-11-29T21:30:00Z');
 });
+
+// B165: Date.parse accepts 24:00 and rolls it into the next day, but the
+// runtime field validator refuses any hour past 23. A default written 24:00
+// passed check and was published as the next day while the same string in a
+// body answered 400; the gate now refuses it too.
+test('hour 24 is not a time of day', () => {
+  assert.equal(isIsoInstant('2026-11-30T24:00:00Z'), false);
+  assert.equal(canonicalInstant('2026-11-30T24:00:00Z'), null);
+  assert.equal(isIsoInstant('2026-11-30T23:59:59Z'), true);
+  const source = [
+    'module m @0.1.0 {',
+    '}',
+    'type Event = {',
+    '  id: uuid,',
+    '  at: datetime = "2026-11-30T24:00:00Z"',
+    '}',
+    '',
+    'service Events : http {',
+    '  contract {',
+    '    public op one(id: uuid) -> Event {',
+    '      route: "GET /v1/events/:id"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const errors = check(parse(source, 'hour24.arc')).filter((item) => item.severity === 'error');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0]!.code, 'A059');
+});
