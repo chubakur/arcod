@@ -85,3 +85,53 @@ test('build: each python service gets its own body for the same operation', asyn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// The flat impl/<op>.py layout of a one-service module stays valid, and W018
+// reads the same key as the node bodies: a body filed under its service
+// suppresses the "body is not specified" warning for a templated operation.
+const FLAT_SPEC = `module flatpy @0.1.0 {}
+
+service Items {
+  language: python
+
+  contract {
+    public op read(id: string) -> { value: string } {
+      route: "GET /v1/items/:id"
+      errors: none
+    }
+  }
+}
+
+environment dev {
+  deploy docker
+}
+`;
+
+test('pythonBodiesFor keeps the flat <op> key for a one-service module', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pyflat-'));
+  try {
+    await writeFile(join(dir, 'main.arc'), FLAT_SPEC, 'utf8');
+    await mkdir(join(dir, 'impl'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'read.py'), 'def read(input, io):\n    return {"value": "x"}\n', 'utf8');
+    const bodies = await pythonBodiesFor(dir, ['Items']);
+    assert.deepEqual(Object.keys(bodies ?? {}), ['read']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('W018: a python body under its service suppresses the warning', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pyflat-'));
+  try {
+    await writeFile(join(dir, 'main.arc'), FLAT_SPEC, 'utf8');
+    const mod = parse(FLAT_SPEC, 'main.arc');
+    const without = check(mod, { implPython: await pythonBodiesFor(dir, ['Items']), implScanned: true });
+    assert.ok(without.some((item) => item.code === 'W018'), 'no body yet: W018 names the operation');
+    await mkdir(join(dir, 'impl', 'Items'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'Items', 'read.py'), 'def read(input, io):\n    return {"value": "x"}\n', 'utf8');
+    const withBody = check(mod, { implPython: await pythonBodiesFor(dir, ['Items']), implScanned: true });
+    assert.ok(!withBody.some((item) => item.code === 'W018'), JSON.stringify(withBody));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
