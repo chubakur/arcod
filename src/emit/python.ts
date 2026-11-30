@@ -433,6 +433,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('class Handler(BaseHTTPRequestHandler):');
   lines.push('    server_version = "arcod/python"');
+  lines.push('    # HEAD answers the GET route with the same status and headers but no');
+  lines.push('    # body, as the Node and Go runtimes do; without it Python answered 501.');
+  lines.push('    head_only = False');
+  lines.push('');
+  lines.push('    def do_HEAD(self):');
+  lines.push('        self.head_only = True');
+  lines.push('        self.route("GET")');
   lines.push('');
   lines.push('    def do_GET(self):');
   lines.push('        self.route("GET")');
@@ -525,7 +532,8 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        self.send_header("content-type", "application/json")');
   lines.push('        self.send_header("content-length", str(len(raw)))');
   lines.push('        self.end_headers()');
-  lines.push('        self.wfile.write(raw)');
+  lines.push('        if not self.head_only:');
+  lines.push('            self.wfile.write(raw)');
   lines.push('');
   lines.push('    def log_message(self, fmt, *args):');
   lines.push('        sys.stderr.write("arcod: " + (fmt % args) + "\\n")');
