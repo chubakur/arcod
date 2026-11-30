@@ -548,7 +548,7 @@ contract IR as Node, `/healthz`, one `ops.go` stub per operation, a `go.mod`
 and a multi-stage `Dockerfile`; the route pattern uses Go 1.22's `{id}` form.
 The kit is deliberately narrow: `store: kv` comes with the generated
 `arcodio` package, and a bound `queue` comes with both halves; a service
-that uses another store (`sql`), `stream`, `graphql`, `olap`, `mail`, `files`,
+that uses another store (`sql`), `stream`, `graphql`, `olap`, `mail`,
 a ui page, roles, a saga, a job that drives a saga, or `auth` is refused by
 name at build time. A Go body at `impl/<op>.go` (or
 `impl/<service>/<op>.go` beside other services) is spliced into `ops.go`
@@ -582,7 +582,15 @@ attempt count and the last error: the same three places the Node runtime
 writes, so either language drains a topic the other filled. An empty topic is
 polled every 100ms rather than blocked on, because one socket serves the whole
 service. A service without a queue carries no queue code and a call says
-`arcodio.ErrNoQueue`. A service without a store gets `IO{}` and a store call
+`arcodio.ErrNoQueue`. A service that declares `uses files: blob` carries
+`arcodio/blob.go`: `io.BlobGet(key)` (string, found, error), `io.BlobGetBytes`,
+`io.BlobPut`, `io.BlobPutBytes` and `io.BlobDelete`, spoken over S3 with the
+same hand-written SigV4 canonical request as the Node runtime, so a Go job
+reads an object a Node service wrote instead of carrying the file inside a
+queue message. The settings are the Node ones — `S3_ENDPOINT` (default
+`http://s3:9000`), `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`
+— and `BLOB_DRIVER=memory` backs the store with maps. A service without a
+store gets `IO{}` and a store call
 returns `arcodio.ErrNoStore`. A body cannot add its own `import` line —
 Go imports are per file, and `main.go`'s imports are invisible in `ops.go`.
 The build instead adds the stdlib imports the body actually spells:

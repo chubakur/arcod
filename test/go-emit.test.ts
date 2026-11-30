@@ -120,7 +120,9 @@ test('every feature the go kit cannot carry is named', () => {
   assert.deepEqual(named({ uses: [{ alias: 'api', capability: 'arcod.std.graphql', params: {}, loc }] }), ['graphql']);
   assert.deepEqual(named({ uses: [{ alias: 'reports', capability: 'arcod.std.olap', params: {}, loc }] }), ['olap']);
   assert.deepEqual(named({ uses: [{ alias: 'mailer', capability: 'arcod.std.mail', params: {}, loc }] }), ['mail']);
-  assert.deepEqual(named({ uses: [{ alias: 'files', capability: 'arcod.std.files', params: {}, loc }] }), ['files']);
+  // files/blob is carried by arcodio/blob.go (B144).
+  assert.deepEqual(named({ uses: [{ alias: 'files', capability: 'arcod.std.files', params: {}, loc }] }), []);
+  assert.deepEqual(named({ uses: [{ alias: 'files', capability: 'arcod.std.blob', params: {}, loc }] }), []);
   assert.deepEqual(named({}, { uis: [{}] }), ['ui page']);
   assert.deepEqual(named({ roles: ['admin'] }), ['roles']);
   assert.deepEqual(named({ sagas: [{}] }), ['saga']);
@@ -179,6 +181,33 @@ environment dev {
     assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'queue.go'))));
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a blob store comes with its own file and no refusal (B144)', async () => {
+  const source = 'module goblob @0.1.0 {}\n\nuse capability arcod.std.blob @1\n\ntype Key = string\n\nservice Vault : http {\n  language: go\n  uses files: blob\n\n  contract {\n    public op read(key: Key) -> string {\n      route: "GET /v1/objects/:key"\n    }\n  }\n}\n\nenvironment dev {\n  bind files -> s3(host: "s3", port: 9000)\n}\n';
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-go-'));
+  const plain = await mkdtemp(join(tmpdir(), 'arcod-go-'));
+  try {
+    const result = await buildExample(parse(source, 'main.arc'), dir, { reference: true, implDir: null });
+    const blob = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio', 'blob.go'), 'utf8');
+    assert.match(blob, /^package arcodio$/m);
+    // SigV4 with the Node client's canonical request: host, payload hash and
+    // date, then the same string-to-sign.
+    assert.match(blob, /signedHeaders := "host;x-amz-content-sha256;x-amz-date"/);
+    assert.match(blob, /toSign := "AWS4-HMAC-SHA256/);
+    assert.match(blob, /blobValue\("S3_ENDPOINT", "http:\/\/s3:9000"\)/);
+    assert.match(blob, /func \(s \*IO\) BlobGet\(key string\) \(string, bool, error\)/);
+    assert.match(blob, /func \(s \*IO\) BlobPut\(key, value, contentType string\) error/);
+    assert.match(blob, /BLOB_DRIVER/);
+    assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'blob.go'))));
+
+    // A service that declares no blob carries no blob code at all.
+    const without = await buildExample(parse(spec(), 'main.arc'), plain, { reference: true, implDir: null });
+    assert.equal(without.files.some((file) => file.endsWith(join('arcodio', 'blob.go'))), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(plain, { recursive: true, force: true });
   }
 });
 

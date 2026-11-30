@@ -26,7 +26,8 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     if (capability === 'graphql') names.push('graphql');
     if (capability === 'olap') names.push('olap');
     if (capability === 'mail' || use.alias === 'mail') names.push('mail');
-    if (capability === 'files' || use.alias === 'files') names.push('files');
+    // files/blob is carried by arcodio/blob.go (B144): a body reads an
+    // object by key, and a job no longer needs the file inside the message.
   }
   if (mod.uis.length > 0) names.push('ui page');
   if (svc.roles.length > 0) names.push('roles');
@@ -41,6 +42,16 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   }
   if (svc.contract.some((op) => op.auth)) names.push('auth');
   return [...new Set(names)];
+}
+
+// A blob-bound Go service gets the object store in its own file
+// (arcodio/blob.go). The alias the spec uses is `files`; the capability is
+// `blob` (or the older `files` name), and both mean the same store.
+export function goBlobBound(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => {
+    const capability = use.capability.replace(/^arcod\.std\./, '');
+    return capability === 'blob' || capability === 'files' || use.alias === 'files';
+  });
 }
 
 // A queue-bound Go service gets the queue half in its own file

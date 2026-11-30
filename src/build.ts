@@ -5,10 +5,11 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
-import { goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goUnsupported } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goUnsupported } from './emit/go.ts';
 import { pythonArcodio, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
+import { arcodioBlobSource } from './emit/arcodio-blob.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
@@ -691,6 +692,12 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // carries no queue code at all.
         ...(goQueueBound(svc)
           ? [[join(serviceDir, 'arcodio', 'queue.go'), arcodioQueueSource()] as [string, string]]
+          : []),
+        // The object store is a third file, emitted only for a service that
+        // declares it: a job reads a blob by key instead of carrying the
+        // file inside the queue message (B144).
+        ...(goBlobBound(svc)
+          ? [[join(serviceDir, 'arcodio', 'blob.go'), arcodioBlobSource()] as [string, string]]
           : []),
         [join(serviceDir, 'go.mod'), goMod(svc)],
         [join(serviceDir, 'Dockerfile'), goDockerfile()],
