@@ -15,8 +15,10 @@ export interface SqlDialect {
   name: DialectName;
   quote(identifier: string): string;
   // Column type for a resolved base type. Unique strings are bounded because
-  // an index needs a fixed-width key.
-  type(base: string, unique: boolean): string;
+  // an index needs a fixed-width key. A length bound written in the spec
+  // (string(max: 40), through aliases) becomes the column's width, so the
+  // database refuses the 41st character the contract already refuses.
+  type(base: string, unique: boolean, max?: number | null): string;
   // `base` is the column's resolved type: a datetime default needs a
   // dialect-specific spelling, every other scalar is a plain literal.
   defaultLiteral(value: string | number | boolean | null, base: string): string;
@@ -57,6 +59,18 @@ const POSTGRES_TYPES: Record<string, string> = {
   enum: 'VARCHAR(64)',
 };
 
+// The width of a bounded string column, or null when the column stays TEXT.
+// An indexed string is a key, so the dialect's index width caps it — but a
+// tighter bound written in the spec still wins, because narrower is always
+// safe. A bound too wide for VARCHAR also falls back to TEXT: the runtime
+// keeps enforcing the number the contract promises.
+function stringWidth(unique: boolean, max: number | null | undefined, cap: number): number | null {
+  if (typeof max !== 'number' || !(max > 0)) return unique ? 191 : null;
+  const width = unique ? Math.min(max, 191) : max;
+  if (width <= cap) return width;
+  return unique ? 191 : null;
+}
+
 function quoteWith(open: string, close: string): (name: string) => string {
   return (name: string) => open + String(name).split(close).join(close + close) + close;
 }
@@ -68,8 +82,12 @@ function stringDefault(value: string): string {
 export const MYSQL: SqlDialect = {
   name: 'mysql',
   quote: quoteWith('`', '`'),
-  type(base, unique) {
-    if (base === 'string' || base === 'email' || base === 'url' || base === 'uri') return unique ? 'VARCHAR(191)' : 'TEXT';
+  type(base, unique, max) {
+    if (base === 'string' || base === 'email' || base === 'url' || base === 'uri') {
+      // 16383 is the largest VARCHAR utf8mb4 allows.
+      const width = stringWidth(unique, max, 16383);
+      return width === null ? 'TEXT' : 'VARCHAR(' + width + ')';
+    }
     // hasOwn first: a field whose type is an undeclared name like `toString`
     // would otherwise answer a function, and that source text would become the
     // column type in the DDL.
@@ -99,8 +117,12 @@ export const MYSQL: SqlDialect = {
 export const POSTGRES: SqlDialect = {
   name: 'postgres',
   quote: quoteWith('"', '"'),
-  type(base, unique) {
-    if (base === 'string' || base === 'email' || base === 'url' || base === 'uri') return unique ? 'VARCHAR(191)' : 'TEXT';
+  type(base, unique, max) {
+    if (base === 'string' || base === 'email' || base === 'url' || base === 'uri') {
+      // Postgres caps a VARCHAR at 10 MB of characters.
+      const width = stringWidth(unique, max, 10485760);
+      return width === null ? 'TEXT' : 'VARCHAR(' + width + ')';
+    }
     return Object.hasOwn(POSTGRES_TYPES, base) ? POSTGRES_TYPES[base] : 'JSONB';
   },
   defaultLiteral(value, base) {

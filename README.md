@@ -167,7 +167,10 @@ builtin may be refined where it is used — `type Slug = string` plus
 `Slug(max: 40)` — and the bound is published beside the reference
 (`{"$ref": "#/components/schemas/Slug", "maxLength": 40}`, JSON Schema
 2020-12), while arguments on a record, an enum or a union still refine
-nothing and `check` answers `A086`. The boundary reads the same narrowing:
+nothing and `check` answers `A086`. The same bound is the SQL column width
+(`Slug(max: 40)` is `VARCHAR(40)`, a unique key stays at 191) and travels as
+a note beside the field in the GraphQL and gRPC emitters, which have no
+`maxLength` keyword of their own. The boundary reads the same narrowing:
 with `type Slug = string(max: 40)`, `Slug(max: 12)` rejects a 13-character
 value with `400 Invalid`, and a use-site bound never widens the declaration's.
 `string`, `bytes`, `int`, `number`, `float` and `decimal` read

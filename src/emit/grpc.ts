@@ -19,6 +19,7 @@ import type {
 } from '../ast.ts';
 import { pickService, statusForError } from './service.ts';
 import { parseRoute } from './contract.ts';
+import { boundsNote } from '../constraints.ts';
 
 export interface GrpcOptions {
   service?: string;
@@ -228,6 +229,10 @@ class Registry {
         && !rendered.labels.includes('optional')
         && !rendered.labels.includes('repeated');
       const labels = needsPresence ? ['optional', ...rendered.labels] : rendered.labels;
+      // proto3 has no field-level constraint either: the refinement travels as
+      // a comment so a reader of the .proto still sees what validation runs.
+      const note = boundsNote(this.mod, field.type);
+      if (note !== null) lines.push('  // ' + note);
       lines.push('  ' + [...labels, rendered.type, field.name + ' = ' + (index + 1) + ';'].join(' '));
     });
     lines.push('}');

@@ -17,6 +17,7 @@ import type {
 } from '../ast.ts';
 import { accessNotes, pickService, statusForError } from './service.ts';
 import { parseRoute } from './contract.ts';
+import { boundsNote } from '../constraints.ts';
 
 export interface GraphqlOptions {
   service?: string;
@@ -224,9 +225,14 @@ class Registry {
     const target = mode === 'in' ? this.inputs : this.outputs;
     if (target.has(key)) return key;
     target.set(key, '');
-    const lines = fields.map((field) => {
+    const lines = fields.flatMap((field) => {
       const rendered = this.ref(field.type, key + pascal(field.name), mode);
-      return '  ' + field.name + ': ' + rendered.ref + (rendered.nonNull ? '!' : '');
+      const fieldLine = '  ' + field.name + ': ' + rendered.ref + (rendered.nonNull ? '!' : '');
+      // GraphQL has no maxLength keyword. A refinement the contract carries is
+      // still part of the schema a reader sees, so it travels as a comment
+      // instead of disappearing from this emitter alone.
+      const note = boundsNote(this.mod, field.type);
+      return note === null ? [fieldLine] : ['  # ' + note, fieldLine];
     });
     target.set(key, lines.join('\n'));
     return key;

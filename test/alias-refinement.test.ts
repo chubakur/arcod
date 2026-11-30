@@ -7,7 +7,63 @@ import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
+import { MYSQL, POSTGRES } from '../src/dialects.ts';
+import { migrationPlan } from '../src/migrate.ts';
+import { graphqlSchema } from '../src/emit/graphql.ts';
+import { grpcProto } from '../src/emit/grpc.ts';
 import { startService } from './harness.ts';
+
+// A bound that lives only in the OpenAPI document is half a contract: the
+// database still accepts the 41st character. The same resolver feeds the DDL,
+// so the column width is the bound written in the spec.
+test('a length bound is the SQL column width, in both dialects', () => {
+  const spec = [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'type Slug = string',
+    'type Account = { id: uuid, slug: Slug, short: Slug(max: 12), wide: Slug(max: 20000) }',
+    'service Api : http {',
+    '  uses store: sql',
+    '  rules { unique Account.slug }',
+    '  contract { public op create(slug: Slug) -> Account { route: "POST /v1/accounts" } }',
+    '}',
+    'environment prod { bind store -> postgres }',
+  ].join('\n');
+  const mod = parse(spec, 'alias.arc');
+  const svc = mod.services[0];
+  const ddl = (dialect: typeof MYSQL) => migrationPlan(mod, svc, { dialect }).migrations.map((m) => m.up).join('\n');
+  const mysql = ddl(MYSQL);
+  assert.match(mysql, /`short` VARCHAR\(12\)/);
+  assert.match(mysql, /`slug` VARCHAR\(191\)/, 'a unique string is an index key');
+  assert.match(mysql, /`wide` TEXT/, 'a bound past VARCHAR stays TEXT and the runtime enforces it');
+  const pg = ddl(POSTGRES);
+  assert.match(pg, /"short" VARCHAR\(12\)/);
+  assert.match(pg, /"wide" VARCHAR\(20000\)/);
+});
+
+// GraphQL and proto3 have no maxLength keyword, so the refinement travels as a
+// note beside the field: dropping it from these two emitters made the limit a
+// REST-only promise.
+test('graphql and proto carry the bound beside the field', () => {
+  const spec = [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'type Slug = string',
+    'type Account = { id: uuid, short: Slug(max: 12), count: int(max: 5) }',
+    'service Api : http {',
+    '  uses store: sql',
+    '  contract { public op create(short: Slug) -> Account { route: "POST /v1/accounts" } }',
+    '}',
+    'environment prod { bind store -> postgres }',
+  ].join('\n');
+  const mod = parse(spec, 'alias.arc');
+  const gql = graphqlSchema(mod);
+  assert.match(gql, /# up to 12 characters\n  short: String!/);
+  assert.match(gql, /# at most 5\n  count: Int!/);
+  const proto = grpcProto(mod);
+  assert.match(proto, /\/\/ up to 12 characters\n  string short = /);
+  assert.match(proto, /\/\/ at most 5\n  int64 count = /);
+});
 
 function doc(body: string): any {
   const spec = 'module m @0.1.0 {\n}\n\n' + body + '\n';

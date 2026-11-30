@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Expr, ModuleNode, Param, ServiceNode, TypeDecl, TypeExpr } from './ast.ts';
 import { MYSQL, type SqlDialect } from './dialects.ts';
 import { storageUse } from './capabilities.ts';
+import { lengthBoundsOf } from './constraints.ts';
 import { canonicalInstant, isIsoInstant } from './instant.ts';
 
 export interface Migration {
@@ -155,7 +156,9 @@ export function recordColumns(mod: ModuleNode, decl: TypeDecl, uniques: string[]
       base,
       nullable: field.type.kind === 'optional',
       unique,
-      sql: dialect.type(base, unique),
+      // The spec's own length bound is the column width: an entity field
+      // typed Slug(max: 40) becomes VARCHAR(40), not TEXT.
+      sql: dialect.type(base, unique, lengthBoundsOf(mod, field.type).max),
       default: fieldDefault(mod, field),
     };
   });
@@ -164,7 +167,7 @@ export function recordColumns(mod: ModuleNode, decl: TypeDecl, uniques: string[]
 function columnDef(mod: ModuleNode, field: Param, unique: boolean, dialect: SqlDialect): string {
   const optional = field.type.kind === 'optional';
   const base = baseType(mod, field.type);
-  let def = dialect.quote(field.name) + ' ' + dialect.type(base, unique);
+  let def = dialect.quote(field.name) + ' ' + dialect.type(base, unique, lengthBoundsOf(mod, field.type).max);
   if (!optional) def += ' NOT NULL';
   const resolved = field.default ? defaultValue(mod, field.type, field.default) : null;
   if (resolved && resolved.ok) def += ' DEFAULT ' + dialect.defaultLiteral(resolved.value, base);

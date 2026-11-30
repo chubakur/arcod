@@ -11,7 +11,12 @@ use capability arcod.std.ids @1
 use capability arcod.std.queue @1
 
 type OrderId = uuid
-type Order = { id: OrderId, sku: string, qty: int, placedAt: datetime }
+
+// A bound written once, on the declaration: the same 40 characters are the
+// OpenAPI maxLength, the GraphQL/proto note and the VARCHAR(40) column.
+type Sku = string(max: 40)
+
+type Order = { id: OrderId, sku: Sku, qty: int, placedAt: datetime }
 
 error Invalid
 error Conflict
