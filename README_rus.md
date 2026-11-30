@@ -502,8 +502,11 @@ healthcheck, томом и env; порты публикуются только �
 приведением типов входа и кодами успеха из того же contract IR, что у Node,
 `/healthz`, по заглушке на операцию в `ops.go`, `go.mod` и многоступенчатый
 `Dockerfile`; шаблон маршрута — в форме Go 1.22 `{id}`. Кит намеренно узкий:
-`store: kv` и привязанная `queue` (обе половины) собираются, а
-сервис с другим стором, `stream`, `graphql`, `olap`, `mail`, `files`,
+`store: kv`, postgres-стор `sql` (`arcodio/pg.go`: `io.StoreGet`,
+`StoreSet`, `StoreDel`, `StoreHas`, `StoreScan` поверх тех же строк
+`arcod_kv`, что пишут Node- и Python-рантаймы; клиент протокола написан
+руками, `go.mod` без зависимостей) и привязанная `queue` (обе половины)
+собираются, а сервис с mysql-стором, `stream`, `graphql`, `olap`, `mail`, `files`,
 ui-страницей, ролями, сагой, job-с-saga или `auth` получает отказ по имени на
 сборке. Привязанная
 очередь добавляет `arcodio/queue.go`: `io.QueuePublish(topic, message)` кладёт

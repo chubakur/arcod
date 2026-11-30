@@ -212,6 +212,51 @@ jobs:
           node bin/arcod.mjs test examples/tasks-sql-py --url http://127.0.0.1:8094
           kill "$service_pid"
 
+  # The Go kit's postgres client, against a real server: the fake in
+  # test/go-pg-live.test.ts proves the wire, this job proves SCRAM against
+  # postgres:16 and the store round trip through the generated binary. Go is
+  # installed only here: the other live jobs do not need it.
+  live-go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: arcod
+          POSTGRES_PASSWORD: arcod
+          POSTGRES_DB: arcod
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U arcod -d arcod"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: install
+        run: npm ci --no-audit --no-fund
+      - name: create the kv table
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$DB_CONTAINER" psql -U arcod -d arcod -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE arcod_kv (k VARCHAR(255) NOT NULL PRIMARY KEY, v BYTEA NOT NULL, expires_at BIGINT NOT NULL);
+          CREATE INDEX arcod_kv_expires ON arcod_kv (expires_at);
+          SQL
+      - name: go postgres — build, run, store round trip
+        env:
+          ARCOD_PG_URL: postgres://arcod:arcod@127.0.0.1:5432/arcod
+        run: node --test test/go-pg-live.test.ts
+
   # B122.2: the live half of the mail contract. examples/mail is built and run
   # against a real Mailpit container: three letters through the HTTP API, one
   # of them Cyrillic in subject and body, then the relay is stopped and the

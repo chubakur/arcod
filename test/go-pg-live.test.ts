@@ -10,6 +10,7 @@
 // while no Go toolchain is on PATH.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash, createHmac, pbkdf2Sync } from 'node:crypto';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -117,11 +118,12 @@ type FakePg = {
   close: () => Promise<void>;
 };
 
-// The fake speaks the subset the facade writes: startup + AuthenticationOk,
+// The fake speaks the subset the facade writes: startup, SCRAM-SHA-256
+// (AuthenticationSASL, the two client messages, the server signature) and then
 // simple Query, RowDescription/DataRow/CommandComplete/ReadyForQuery. It keeps
 // the rows the INSERT carries and answers the SELECTs from them, so a Go body
 // that wrote a key can read it back only if the SQL matches the Node dialect.
-function fakePg(): Promise<FakePg> {
+function fakePg(auth: 'trust' | 'scram' = 'trust'): Promise<FakePg> {
   const rows = new Map<string, { value: string; expires: number }>();
   const queries: string[] = [];
   const cstr = (value: string): Buffer => Buffer.concat([Buffer.from(value, 'utf8'), Buffer.from([0])]);
@@ -170,9 +172,25 @@ function fakePg(): Promise<FakePg> {
   };
   const complete = (tag: string): Buffer => message('C', cstr(tag));
   const unquote = (value: string): string => value.split("''").join("'");
+  const password = 'arcod';
+  const salt = Buffer.from('arcod test salt');
+  const authCode = (code: number, text = ''): Buffer => {
+    const payload = Buffer.alloc(4);
+    payload.writeInt32BE(code, 0);
+    return message('R', Buffer.concat([payload, Buffer.from(text, 'utf8')]));
+  };
   const server = createServer((socket: Socket) => {
     let buffer = Buffer.alloc(0);
     let started = false;
+    let sasl: { bare: string; serverFirst: string } | null = null;
+    let stage: 'startup' | 'initial' | 'final' | 'ready' = 'startup';
+    const authenticate = (): void => {
+      socket.write(message('R', Buffer.alloc(4)));
+      socket.write(message('S', Buffer.concat([cstr('server_version'), cstr('16.0')])));
+      socket.write(message('K', Buffer.alloc(8)));
+      socket.write(ready());
+      stage = 'ready';
+    };
     socket.on('data', (chunk: Buffer) => {
       buffer = Buffer.concat([buffer, chunk]);
       for (;;) {
@@ -188,10 +206,12 @@ function fakePg(): Promise<FakePg> {
             return;
           }
           started = true;
-          socket.write(message('R', Buffer.from([0, 0, 0, 0])));
-          socket.write(message('S', Buffer.concat([cstr('server_version'), cstr('16.0')])));
-          socket.write(message('K', Buffer.alloc(8)));
-          socket.write(ready());
+          if (auth === 'trust') {
+            authenticate();
+          } else {
+            socket.write(authCode(10, 'SCRAM-SHA-256' + String.fromCharCode(0)));
+            stage = 'initial';
+          }
           continue;
         }
         if (buffer.length < 5) return;
@@ -200,6 +220,49 @@ function fakePg(): Promise<FakePg> {
         const type = String.fromCharCode(buffer[0]!);
         const payload = buffer.subarray(5, 1 + length);
         buffer = buffer.subarray(1 + length);
+        if (stage === 'initial') {
+          if (type !== 'p') {
+            socket.destroy();
+            return;
+          }
+          const at = payload.indexOf(0) + 1;
+          const size = payload.readInt32BE(at);
+          const first = payload.subarray(at + 4, at + 4 + size).toString('utf8');
+          const bare = first.startsWith('n,,') ? first.slice(3) : first;
+          const nonce = /(?:^|,)r=([^,]+)/.exec(bare)?.[1] ?? '';
+          sasl = { bare, serverFirst: 'r=' + nonce + 'srv,s=' + salt.toString('base64') + ',i=4096' };
+          socket.write(authCode(11, sasl.serverFirst));
+          stage = 'final';
+          continue;
+        }
+        if (stage === 'final') {
+          if (type !== 'p') {
+            socket.destroy();
+            return;
+          }
+          const final = payload.toString('utf8');
+          const attrs = new Map(
+            final.split(',').map((part) => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)]),
+          );
+          const withoutProof = 'c=biws,r=' + (attrs.get('r') ?? '');
+          const full = sasl!.bare + ',' + sasl!.serverFirst + ',' + withoutProof;
+          const salted = pbkdf2Sync(password, salt, 4096, 32, 'sha256');
+          const clientKey = createHmac('sha256', salted).update('Client Key').digest();
+          const stored = createHash('sha256').update(clientKey).digest();
+          const signature = createHmac('sha256', stored).update(full).digest();
+          const proof = Buffer.alloc(clientKey.length);
+          for (let index = 0; index < proof.length; index += 1) proof[index] = clientKey[index]! ^ signature[index]!;
+          if (attrs.get('p') !== proof.toString('base64')) {
+            socket.destroy();
+            return;
+          }
+          const serverSignature = createHmac('sha256', createHmac('sha256', salted).update('Server Key').digest())
+            .update(full)
+            .digest('base64');
+          socket.write(authCode(12, 'v=' + serverSignature));
+          authenticate();
+          continue;
+        }
         if (type === 'X') {
           socket.end();
           return;
@@ -321,7 +384,7 @@ test(
   { skip: hasGo ? false : 'no go toolchain on PATH' },
   async () => {
     const dir = await mkdtemp(join(tmpdir(), 'arcod-gopg-'));
-    const pg = await fakePg();
+    const pg = await fakePg('scram');
     let service: ReturnType<typeof spawn> | null = null;
     try {
       await mkdir(join(dir, 'impl'), { recursive: true });
@@ -385,3 +448,61 @@ test(
     }
   },
 );
+
+// The same service against a real postgres (CI live-go): the fake proves the
+// wire and SCRAM, a server proves the dialect — BYTEA text cells, ON CONFLICT
+// and the expires_at stamp. Skipped unless ARCOD_PG_URL names the base, so a
+// local run without docker stays green.
+test(
+  'the go service stores rows in a real postgres',
+  { skip: !process.env.ARCOD_PG_URL ? 'ARCOD_PG_URL is not set' : hasGo ? false : 'no go toolchain on PATH' },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-gopg-live-'));
+    let service: ReturnType<typeof spawn> | null = null;
+    const key = 'go-live-' + Date.now();
+    try {
+      await mkdir(join(dir, 'impl'), { recursive: true });
+      await writeFile(join(dir, 'impl', 'read.go'), readBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'write.go'), writeBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'drop.go'), dropBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'list.go'), listBody, 'utf8');
+      await buildExample(parse(spec, 'main.arc'), dir, { reference: true });
+      const serviceDir = join(dir, '.arcod', 'build', 'service');
+      const binary = join(dir, 'service');
+      const built = spawnSync('go', ['build', '-o', binary, '.'], {
+        cwd: serviceDir,
+        encoding: 'utf8',
+        env: { ...process.env, GOFLAGS: '-mod=mod' },
+      });
+      assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+
+      const port = await freePort();
+      const url = 'http://127.0.0.1:' + port;
+      service = spawn(binary, [], {
+        env: { ...process.env, PORT: String(port), DATABASE_URL: process.env.ARCOD_PG_URL! },
+        stdio: 'ignore',
+      });
+      await waitFor('the service to answer /healthz', () => health(url));
+
+      const write = await fetch(url + '/v1/kv/' + key, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ key, body: 'from go' }),
+      });
+      assert.equal(write.status, 201, 'write answered ' + write.status + ': ' + (await write.text()));
+
+      const read = await fetch(url + '/v1/kv/' + key);
+      assert.equal(read.status, 200, 'read answered ' + read.status);
+      assert.deepEqual(await read.json(), { body: 'from go' });
+
+      const dropped = await fetch(url + '/v1/kv/' + key, { method: 'DELETE' });
+      assert.deepEqual(await dropped.json(), { removed: true });
+      const gone = await fetch(url + '/v1/kv/' + key);
+      assert.equal(gone.status, 404);
+    } finally {
+      service?.kill('SIGKILL');
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
