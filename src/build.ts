@@ -273,8 +273,22 @@ export async function implBodiesFor(exampleDir: string, serviceNames: string[] =
 // impl/*.py, so a check that only looked at *.mjs warned W018 on a service
 // whose bodies were all present (B108.8o.3).
 export async function pythonBodiesFor(exampleDir: string, serviceNames: string[] = []): Promise<Record<string, string> | undefined> {
-  const { bodies } = await readPythonBodies(await implDirFor(exampleDir), serviceNames, serviceNames.length === 1);
-  return Object.keys(bodies).length > 0 ? bodies : undefined;
+  const dir = await implDirFor(exampleDir);
+  // Keyed like the node bodies (B147): <service>/<op> for a body filed under
+  // its service, flat <op> for a one-service module. Reading every Python
+  // service into one op-keyed map made two services with an operation of the
+  // same name a scan-time error -- the documented impl/<service>/<op>.py
+  // layout was refused before check could see it.
+  const out: Record<string, string> = {};
+  if (serviceNames.length <= 1) {
+    const { bodies } = await readPythonBodies(dir, serviceNames, true);
+    Object.assign(out, bodies);
+  }
+  for (const name of serviceNames) {
+    const { bodies } = await readPythonBodies(dir, [name], false);
+    for (const [op, text] of Object.entries(bodies)) out[name + '/' + op] = text;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 // The Go bodies the build will splice, as <service>/<op> keys (B147): check

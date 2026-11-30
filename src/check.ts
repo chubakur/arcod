@@ -1490,7 +1490,9 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     const bodies = svc.language === 'python' ? options.implPython : options.impl;
     const templated = svc.contract
       .filter((op) => op.kind === 'op' && templateFor(op.name))
-      .filter((op) => !(bodies && Object.prototype.hasOwnProperty.call(bodies, op.name)))
+      // A Python body is keyed <service>/<op> when it sits in its service
+      // folder, flat <op> otherwise, the same rule the node bodies use (B147).
+      .filter((op) => implBodyKeyFor(bodies, svc.name, op.name) === null)
       .map((op) => op.name);
     if (templated.length > 0) {
       diags.push(diag('W018', 'warning', mod.file, svc.loc, `services.${svc.name}`, 'operation bodies are not specified: ' + templated.join(', '), 'arcod impl generates them, build --reference substitutes a demo body, scaffold leaves a TODO'));
