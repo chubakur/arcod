@@ -2501,10 +2501,11 @@ Warnings:
   client's side. An external service describes someone else's API and a saga job
   is orchestrated by its steps, so neither is reported. A file that exists but
   declares no function is not "missing": `A096` names it with the line.
-- `W051` a file in `impl/` is not a `.mjs` body: the build reads only
+- `W051` a file in `impl/` is not a body the build reads: the build reads
   `impl/<op>.mjs`, so `impl/totals.js` was never bundled and its operation
-  looked bodiless. A warning that names the file and the extension the build
-  reads. The same code names a `subdirectory` of `impl/` that holds `.mjs`
+  looked bodiless. A warning that names the file and the extension its
+  service's language reads — `.mjs`, `.go` for a Go service, `.py` for a
+  Python one — so the rename it asks for is the file the build will read. The same code names a `subdirectory` of `impl/` that holds `.mjs`
   files: bodies are read one level deep, so `impl/ops/totals.mjs` is dead
   weight — shared code belongs in the file `impl/lib.mjs`, not a `lib/`
   directory — and with no top-level body `W050` stays quiet. An empty
@@ -2518,7 +2519,10 @@ Warnings:
   bodies" and "has not started" stop looking the same. A project with some
   bodies keeps the per-operation `W050`. A `language: go` service counts its
   own `impl/<service>/<op>.go` files: only a service with no Go body at all
-  gets `W052`, and its hint names the `.go` layout.
+  gets `W052`, and its hint names the `.go` layout. In a module with services
+  in more than one language the hint names `impl/<service>/<operation>.mjs`,
+  because A106 refuses a flat body there; a one-language module keeps the
+  flat `impl/<operation>.mjs`.
 - `W053` a literal `io.call` would fail every request: the path carries a
   scheme or a leading `//` (a host the binding does not own, answered `403
   Forbidden`), it does not start with `/`, its alias names no `endpoint` bind in
