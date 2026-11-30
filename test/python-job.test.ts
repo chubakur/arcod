@@ -294,6 +294,40 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
   }
 });
 
+test('a python consumer logs one receive failure per outage, as Node does (B143.2)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-job-outage-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
+  for (const [name, body] of Object.entries(BODIES)) {
+    await writeFile(join(dir, 'impl', name + '.py'), body, 'utf8');
+  }
+  const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+  const port = await freePort();
+  // Nothing listens on this port: every receive fails, as when the broker is
+  // down for a while.
+  const deadPort = await freePort();
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + deadPort },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk.toString('utf8');
+  });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  const orders = stderr.split('\n').filter((line) => line.includes('queue orders: receive failed'));
+  assert.equal(orders.length, 1, stderr);
+  assert.match(orders[0]!, /\(1 in a row\)/);
+  // And the recovery is one line with the count, not silence.
+  const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+  assert.match(main, /receive recovered after /);
+});
+
 test('a python job that drives a saga is still refused by name (B143)', async () => {
   const source = [
     'module pyjob @0.1.0 {}',
