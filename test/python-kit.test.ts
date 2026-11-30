@@ -476,8 +476,8 @@ test('python /healthz names the kv store it pinged', async () => {
   }
 });
 
-// B143: a Python job is refused by build; check names the same feature with
-// the same words, so the gap is visible before anyone runs `build --impl`.
+// B143: a Python job is carried now: the check is clean and the build writes
+// the consumer loop beside the stub body (B143.2 proves the loop live).
 const JOB_SPEC = [
   'module pyjob @0.1.0 {}',
   '',
@@ -505,18 +505,50 @@ const JOB_SPEC = [
   '',
 ].join('\n');
 
-test('check names the Python job refusal before a build (B143)', async () => {
+test('a Python job is carried by check and build (B143)', async () => {
   const mod = parse(JOB_SPEC, 'main.arc');
-  const diags = check(mod);
-  const found = diags.filter((item) => item.code === 'A115');
-  assert.equal(found.length, 1, diags.map((item) => item.code).join(','));
-  assert.equal(found[0].severity, 'error');
-  assert.match(found[0].message, /is language: python, but the Python kit does not carry job yet/);
-  assert.equal(found[0].file, 'main.arc');
+  const found = check(mod).filter((item) => item.code === 'A115');
+  assert.deepEqual(found.map((item) => item.message), []);
   const dir = await mkdtemp(join(tmpdir(), 'arcod-python-job-'));
   await writeFile(join(dir, 'main.arc'), JOB_SPEC, 'utf8');
+  const built = await buildExample(parse(JOB_SPEC, 'main.arc'), dir);
+  const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+  assert.match(main, /def consume_fulfil\(\):/);
+  assert.match(main, /retry = 2/);
+  // No impl body: the job is stubbed by name, not dropped from the service.
+  assert.match(main, /def fulfil\(input, io\):\n {4}raise ArcError\("NotImplemented"\)/);
+});
+
+test('a Python job that drives a saga is still refused by name (B143)', async () => {
+  const spec = [
+    'module pyjob @0.1.0 {}',
+    '',
+    'use capability arcod.std.queue @1',
+    '',
+    'service Py : http {',
+    '  language: python',
+    '  uses events: queue',
+    '',
+    '  contract {',
+    '    job fulfil(id: string) {',
+    '      on: events.orders',
+    '      saga: checkout',
+    '    }',
+    '  }',
+    '',
+    '  saga checkout {',
+    '    step mark { call: fulfil }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-job-saga-'));
+  await writeFile(join(dir, 'main.arc'), spec, 'utf8');
   await assert.rejects(
-    () => buildExample(parse(JOB_SPEC, 'main.arc'), dir),
-    /language: python, but the Python kit does not carry job yet/,
+    () => buildExample(parse(spec, 'main.arc'), dir),
+    /language: python, but the Python kit does not carry saga yet/,
   );
+  const found = check(parse(spec, 'main.arc')).filter((item) => item.code === 'A115');
+  assert.equal(found.length, 1);
+  assert.match(found[0].message, /does not carry saga yet/);
 });

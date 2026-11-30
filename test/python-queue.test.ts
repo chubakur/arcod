@@ -239,8 +239,10 @@ test('language: python + uses queue publishes on the Node runtime wire', async (
     const dueIn = parked[0]!.score - before;
     assert.ok(dueIn > 25_000 && dueIn < 40_000, 'the score is the due millisecond, ~30s out: ' + dueIn);
     // The member carries a nonce, so two identical payloads do not collapse in
-    // the sorted set; the consumer strips everything up to the first space.
-    assert.match(parked[0]!.member, /^[0-9a-z-]+ \{"payload":"later","attempts":0\}$/);
+    // the sorted set; the consumer strips everything up to the first newline,
+    // the Node member format (a space here was a wire bug: the Node promote
+    // would have pushed the nonce into the payload).
+    assert.match(parked[0]!.member, /^[0-9a-z-]+\n\{"payload":"later","attempts":0\}$/);
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));

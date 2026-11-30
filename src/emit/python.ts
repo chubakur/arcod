@@ -5,7 +5,7 @@
 // plain function `def <op>(input, io)`, the answer is its return value, and a
 // declared error is raised as ArcError(name).
 import type { ModuleNode, OpNode, ServiceNode } from '../ast.ts';
-import { contractOps, successStatus, type ContractOp } from './contract.ts';
+import { contractOps, inputKinds, successStatus, type ContractOp } from './contract.ts';
 import { storageKind } from '../capabilities.ts';
 import { endpointEnv } from '../providers.ts';
 import { routeOf, storageTtlMs } from './service.ts';
@@ -61,7 +61,10 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   if (mod.uis.length > 0) names.push('ui page');
   if (svc.roles.length > 0) names.push('roles');
   if (svc.sagas.length > 0) names.push('saga');
-  if (svc.contract.some((op) => op.kind === 'job')) names.push('job');
+  // job is carried (B143): the kit runs a consumer per job off
+  // arcod:q:<topic> on the Node wire. A job that drives a saga is still
+  // refused by the `saga` line below: a consumer that silently skips the
+  // saga would be worse than a build error.
   if (svc.contract.some((op) => op.auth)) names.push('auth');
   return [...new Set(names)];
 }
@@ -70,7 +73,43 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // bound it to. The facade is emitted from this, not from the presence of a
 // job, so a plain op can publish.
 function queueBound(svc: ServiceNode): boolean {
+  // A job consumes a queue without naming the capability, so the jobs count
+  // too: a service that only declares `job` still carries arcodio.py.
+  if (svc.contract.some((op) => op.kind === 'job')) return true;
   return svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'));
+}
+
+// One consumer per queue-backed job, the same fields goJobs reads (B111.2):
+// the topic, the parameters, the retry budget and whether the contract
+// promises a result. Only the loop around them is Python.
+export interface PythonJob {
+  name: string;
+  topic: string;
+  params: string[];
+  retry: number;
+  declaresResult: boolean;
+  inputKinds: Record<string, string>;
+}
+
+export function pythonJobs(mod: ModuleNode, svc: ServiceNode): PythonJob[] {
+  const jobs: PythonJob[] = [];
+  for (const op of svc.contract) {
+    if (op.kind !== 'job') continue;
+    const consume = op.clauses.find((clause) => clause.kind === 'consume');
+    if (!consume || consume.kind !== 'consume') continue;
+    const retry = op.clauses.find((clause) => clause.kind === 'retry');
+    jobs.push({
+      name: op.name,
+      // 'queue.orders.created' is alias plus topic; the wire key carries the
+      // topic alone, as in the Node and Go runtimes.
+      topic: consume.source.split('.').slice(1).join('.'),
+      params: op.params.map((param) => param.name),
+      retry: retry && retry.kind === 'retry' ? retry.value : 3,
+      declaresResult: op.returns !== null,
+      inputKinds: inputKinds(mod, op),
+    });
+  }
+  return jobs;
 }
 
 function pathPattern(path: string): string {
@@ -95,11 +134,77 @@ function opEntries(mod: ModuleNode, svc: ServiceNode): ContractOp[] {
   return contractOps(mod, svc.contract).filter((op) => op.route !== null);
 }
 
+// The consumer loop of one job (B143). It is runtime code, not body code: a
+// body stays a plain function of one message, and the retry/dead-letter rules
+// live in one place per language — this is the Node one, key for key.
+function pythonConsumer(job: PythonJob): string {
+  const params = '[' + job.params.map(pythonString).join(', ') + ']';
+  const lines: string[] = [];
+  lines.push('def consume_' + job.name + '():');
+  lines.push('    """Drain arcod:q:' + job.topic + ' and run ' + job.name + ' on one message at a time.');
+  lines.push('');
+  lines.push('    A failed body is retried with the Node backoff and then written to the');
+  lines.push('    dead letter, so a Python service and a node publisher agree on the wire."""');
+  lines.push('    topic = ' + pythonString(job.topic));
+  lines.push('    retry = ' + job.retry);
+  lines.push('    params = ' + params);
+  lines.push('    while True:');
+  lines.push('        try:');
+  lines.push('            raw = IO.receive(topic)');
+  lines.push('        except Exception as error:');
+  lines.push('            sys.stderr.write("arcod: queue " + topic + ": receive failed: " + str(error) + ", retrying\\n")');
+  lines.push('            time.sleep(QUEUE_POLL)');
+  lines.push('            continue');
+  lines.push('        if raw is None:');
+  lines.push('            time.sleep(QUEUE_POLL)');
+  lines.push('            continue');
+  lines.push('        try:');
+  lines.push('            envelope = json.loads(raw)');
+  lines.push('        except ValueError:');
+  lines.push('            # The topic and a fixed phrase only: the raw message is user data.');
+  lines.push('            sys.stderr.write("arcod: queue " + topic + ": unreadable message, moved to dead letter\\n")');
+  lines.push('            try:');
+  lines.push('                IO.toDead(topic, json.dumps({"payload": None, "attempts": 0, "lastError": "unreadable message"}))');
+  lines.push('            except Exception as error:');
+  lines.push('                sys.stderr.write("arcod: queue " + topic + ": could not record an unreadable message: " + str(error) + "\\n")');
+  lines.push('            continue');
+  lines.push('        payload = envelope.get("payload") if isinstance(envelope, dict) else None');
+  lines.push('        attempts = _attempts(envelope.get("attempts") if isinstance(envelope, dict) else 0)');
+  lines.push('        try:');
+  lines.push('            values = job_input(params, payload)');
+  for (const [name, kind] of Object.entries(job.inputKinds)) {
+    lines.push('            values[' + pythonString(name) + '] = coerce(' + pythonString(kind) + ', values.get(' + pythonString(name) + '))');
+  }
+  lines.push('            result = ' + job.name + '(values, IO)');
+  if (job.declaresResult) {
+    // A job that declares a result promises one: returning nothing means the
+    // body fell through, and acking it would lose the work.
+    lines.push('            if result is None:');
+    lines.push('                raise RuntimeError("consumer returned no result for its input")');
+  }
+  lines.push('        except Exception as error:');
+  lines.push('            attempts = attempts + 1');
+  lines.push('            last_error = str(error) or type(error).__name__');
+  lines.push('            try:');
+  lines.push('                if attempts > retry:');
+  lines.push('                    sys.stderr.write("arcod: queue " + topic + ": attempt " + str(attempts) + "/" + str(retry + 1) + " failed: " + last_error + ", moved to dead letter\\n")');
+  lines.push('                    IO.toDead(topic, json.dumps({"payload": payload, "attempts": attempts, "lastError": last_error}, separators=(",", ":"), ensure_ascii=False))');
+  lines.push('                else:');
+  lines.push('                    delay = retry_delay(attempts)');
+  lines.push('                    sys.stderr.write("arcod: queue " + topic + ": attempt " + str(attempts) + "/" + str(retry + 1) + " failed: " + last_error + ", requeued in " + str(int(delay * 1000)) + "ms\\n")');
+  lines.push('                    time.sleep(delay)');
+  lines.push('                    IO.requeue(topic, json.dumps({"payload": payload, "attempts": attempts}, separators=(",", ":"), ensure_ascii=False))');
+  lines.push('            except Exception as store_error:');
+  lines.push('                sys.stderr.write("arcod: queue " + topic + ": could not record a failed attempt: " + str(store_error) + "\\n")');
+  return lines.join('\n');
+}
+
 export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}): string {
   const ops = opEntries(mod, svc);
   const hasStore = storageKind(svc) === 'kv';
   const hasSql = storageKind(svc) === 'sql';
   const hasQueue = queueBound(svc);
+  const jobs = pythonJobs(mod, svc);
   const hasRemote = mod.services.some((item) => item.external);
   const hasIds = svc.uses.some((use) => use.capability === 'ids' || use.capability.endsWith('.ids'));
   const carries = hasStore || hasQueue || hasRemote || hasSql;
@@ -120,6 +225,12 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('import os');
   lines.push('import re');
   lines.push('import sys');
+  // A job consumer runs beside the http server: one thread per job, so a
+  // slow body does not stop health checks or other routes.
+  if (jobs.length > 0) {
+    lines.push('import threading');
+    lines.push('import time');
+  }
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
   lines.push('from urllib.parse import parse_qs, unquote, urlparse');
   if (hasStore || hasQueue || hasRemote) lines.push('import arcodio');
@@ -202,6 +313,16 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('def ' + op.name + '(input, io):');
     lines.push('    raise ArcError("NotImplemented")');
   }
+  for (const job of jobs) {
+    lines.push('');
+    const body = bodies[job.name];
+    if (body !== undefined) {
+      lines.push(body.trimEnd());
+      continue;
+    }
+    lines.push('def ' + job.name + '(input, io):');
+    lines.push('    raise ArcError("NotImplemented")');
+  }
   lines.push('');
   lines.push('ROUTES = [');
   for (const op of ops) lines.push('    (' + pythonString(op.route!.method) + ', re.compile(' + pythonString(pathPattern(op.route!.path)) + '), ' + pythonString(op.name) + '),');
@@ -220,6 +341,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('    },');
   }
   lines.push('}');
+  for (const job of jobs) {
+    const table = Object.entries(job.inputKinds);
+    if (table.length === 0) continue;
+    lines.push('    ' + pythonString(job.name) + ': {');
+    for (const [name, kind] of table) lines.push('        ' + pythonString(name) + ': ' + pythonString(kind) + ',');
+    lines.push('    },');
+  }
   lines.push('');
   lines.push('');
   lines.push('def coerce(kind, value):');
@@ -240,6 +368,51 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('    for field, kind in INPUT_KINDS.get(name, {}).items():');
   lines.push('        values[field] = coerce(kind, values.get(field))');
   lines.push('    return globals()[name](values, IO)');
+  if (jobs.length > 0) {
+    lines.push('');
+    lines.push('');
+    // The retry/dead-letter wire is the Node runtime one (B143): a Python
+    // consumer drains a topic a Node or Go publisher wrote, and the other
+    // way round, because the keys, the envelope and the backoff match.
+    lines.push('QUEUE_POLL = 0.1  # the Node runtime polls every 100ms');
+    lines.push('');
+    lines.push('');
+    lines.push('def _attempts(value):');
+    lines.push('    try:');
+    lines.push('        return int(value or 0)');
+    lines.push('    except (TypeError, ValueError):');
+    lines.push('        return 0');
+    lines.push('');
+    lines.push('');
+    lines.push('def retry_delay(attempts):');
+    lines.push('    """The Node backoff: 250ms, 500ms, 1s, ... capped at 30s."""');
+    lines.push('    delay = 0.25');
+    lines.push('    for _ in range(max(0, attempts - 1)):');
+    lines.push('        if delay >= 30.0:');
+    lines.push('            break');
+    lines.push('        delay *= 2');
+    lines.push('    return min(30.0, delay)');
+    lines.push('');
+    lines.push('');
+    lines.push('def job_input(params, payload):');
+    lines.push('    """The Node consumerInput: one parameter takes the field of that name,');
+    lines.push('    or the whole payload when it has no such field; several take their own');
+    lines.push('    fields and None where the publisher sent nothing."""');
+    lines.push('    if not params:');
+    lines.push('        return {}');
+    lines.push('    if len(params) == 1:');
+    lines.push('        name = params[0]');
+    lines.push('        if isinstance(payload, dict) and name in payload:');
+    lines.push('            return {name: payload[name]}');
+    lines.push('        return {name: payload}');
+    lines.push('    values = payload if isinstance(payload, dict) else {params[0]: payload}');
+    lines.push('    return {name: values.get(name) for name in params}');
+    for (const job of jobs) {
+      lines.push('');
+      lines.push('');
+      lines.push(pythonConsumer(job));
+    }
+  }
   lines.push('');
   lines.push('');
   lines.push('class Handler(BaseHTTPRequestHandler):');
@@ -337,6 +510,12 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('def main():');
   lines.push('    port = int(os.environ.get("PORT") or 3000)');
+  if (jobs.length > 0) {
+    // The consumers start with the service and keep draining while it serves:
+    // a job does not wait for an http request to exist.
+    lines.push('    for worker in (' + jobs.map((job) => 'consume_' + job.name).join(', ') + (jobs.length === 1 ? ',):' : '):'));
+    lines.push('        threading.Thread(target=worker, daemon=True).start()');
+  }
   lines.push('    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)');
   lines.push('    print("arcod python service ' + svc.name + ' listening on " + str(port), file=sys.stderr)');
   lines.push('    server.serve_forever()');
@@ -563,7 +742,37 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('        now = time.time()');
     lines.push('        due = int(now * 1000) + int(delaySeconds * 1000)');
     lines.push('        nonce = "%d-%d" % (int(now * 1000000), next(_LATER_SEQ))');
-    lines.push('        self._queue_call("ZADD", QUEUE_PREFIX + topic + ":later", str(due), nonce + " " + text)');
+    // The member is '<nonce>\\n<json>', the Node format: a consumer in any
+    // language strips the nonce at the first newline, not at a space.
+    lines.push('        self._queue_call("ZADD", QUEUE_PREFIX + topic + ":later", str(due), nonce + "\\n" + text)');
+    lines.push('        return True');
+    lines.push('');
+    lines.push('    def _promote(self, topic):');
+    lines.push('        """Move due arcod:q:<topic>:later members into the list, as the Node');
+    lines.push('        runtime does. ZREM is the claim: two replicas polling one topic race');
+    lines.push('        here and only the one that removed the member enqueues it."""');
+    lines.push('        key = QUEUE_PREFIX + topic + ":later"');
+    lines.push('        due = self._queue_call("ZRANGEBYSCORE", key, "-inf", str(int(time.time() * 1000)), "LIMIT", "0", "100") or []');
+    lines.push('        for member in due:');
+    lines.push('            if self._queue_call("ZREM", key, member) > 0:');
+    lines.push('                # The nonce before the newline only keeps sorted-set members');
+    lines.push('                # unique; the message itself follows it.');
+    lines.push('                self._queue_call("RPUSH", QUEUE_PREFIX + topic, member.split("\\n", 1)[-1])');
+    lines.push('        return len(due)');
+    lines.push('');
+    lines.push('    def receive(self, topic):');
+    lines.push('        """One message for a job consumer: promote what is due, then LPOP."""');
+    lines.push('        self._promote(topic)');
+    lines.push('        return self._queue_call("LPOP", QUEUE_PREFIX + topic)');
+    lines.push('');
+    lines.push('    def requeue(self, topic, text):');
+    lines.push('        """Put a failed attempt back at the head of the topic, as Node does."""');
+    lines.push('        self._queue_call("LPUSH", QUEUE_PREFIX + topic, text)');
+    lines.push('        return True');
+    lines.push('');
+    lines.push('    def toDead(self, topic, text):');
+    lines.push('        """Append a message to the dead letter, where dead() reads it."""');
+    lines.push('        self._queue_call("RPUSH", QUEUE_PREFIX + topic + ":dead", text)');
     lines.push('        return True');
     lines.push('');
     lines.push('    def dead(self, topic):');

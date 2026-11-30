@@ -447,7 +447,14 @@ delaySeconds)`, `dead(topic)` and `drop(topic, payload)` on the broker:
 `RPUSH` on `arcod:q:<topic>` with the envelope `{ payload, attempts }`,
 `arcod:q:<topic>:later` scored by the due millisecond, and
 `arcod:q:<topic>:dead` for the dead letter — the Node runtime wire, so either
-language drains the other's topics. A module with an `external service` also
+language drains the other's topics. A `job` with `on: <alias>.<topic>` runs as
+a consumer thread beside the http server: the build writes `consume_<job>()`,
+which drains `arcod:q:<topic>` on that wire (`LPOP` after promoting `:later`,
+the `{payload, attempts}` envelope, the 250 ms·2^n backoff capped at 30 s, and
+`:dead` with `lastError` once `retry` is spent), maps the payload onto the
+declared parameters as the Node runtime does, and calls the body
+`def <job>(input, io)`. A job that drives a saga is still refused: the kit has
+no saga runner. A module with an `external service` also
 gives the facade `remote(service, op, input)`: the route comes from the
 contract, the base URL from `<ALIAS>_URL` (`endpointEnv`), path captures are
 substituted, a GET/DELETE/HEAD sends the rest as a query (booleans as
@@ -456,9 +463,8 @@ substituted, a GET/DELETE/HEAD sends the rest as a query (booleans as
 ids` adds `new()`, a v4 uuid from the stdlib, and every other name still goes
 to the store facade underneath. Without a store, a queue or an external
 service `io` is `None`;
-a service that uses any other capability, a ui page, roles, a saga, a job or
-`auth` is refused by name at build time rather than answering half the
-contract. `arcod test` starts `main.py` with `python3`
+a service that uses any other capability, a ui page, roles, a saga or `auth`
+is refused by name at build time rather than answering half the contract. `arcod test` starts `main.py` with `python3`
 and runs the declared `examples` over HTTP, like a Node service; `arcod test
 --url` holds an already running Python service to the same examples. `arcod
 impl` writes the body in the service's language: `impl/<op>.py` (`impl/
@@ -2396,7 +2402,7 @@ Errors:
 - `A114` a service names two `sql` stores and a record has no `store` rule: one store would take the record by default, two have no default, so the table would land in whichever base the build picked. The error names the record, the aliases and the rule to write (`store Doc -> main`); a service with one `sql` store is unchanged.
 - `A111` a `store` rule names something that is not a record type (`store Taskk -> main`): the binding has no table to point at, so it is a typo, not a default. The hint spells the rule out with a declared record.
 - `A112` a `store` rule names an alias that is not a `sql` store of this service (`store Log -> cold` where the service declares `main` and `archive`): the entity would be bound to a base the service does not open. The message lists the aliases that exist.
-- `A115` a `language: python` service declares a feature the Python kit does not carry (a `job`, a `ui page`, a `saga`, a capability or a `sql` effect outside the facade): `build --impl` refused it, and `check` used to stay silent, so the gap surfaced only at the build. `check` now names the feature with the build's words — on the `job` or on the `language:` clause — before a build starts.
+- `A115` a `language: python` service declares a feature the Python kit does not carry (a `ui page`, a `saga`, a capability or a `sql` effect outside the facade): `build --impl` refused it, and `check` used to stay silent, so the gap surfaced only at the build. `check` now names the feature with the build's words before a build starts (a `job` is carried since B143.2; a job that drives a saga is refused through its `saga`).
 - `A113` two `store` rules put one entity in two bases (`store Doc -> main` and `store Doc -> archive`): one record type becomes one table in one database, so a disagreement is refused instead of letting the last rule win.
 - `A089` a type or enum is declared with a builtin name (`type int = string`):
   OpenAPI listed the declaration under components while every use site resolved

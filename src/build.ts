@@ -650,7 +650,10 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       // sql (B108.8): the dialect layer is its own module, so the facade of a
       // kv service and the client of a sql service never share a file.
       const hasSql = storageKind(svc) === 'sql';
-      const hasQueue = svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'));
+      // A job consumes a queue without naming the capability: its consumer
+      // needs arcodio.py in the image, so the jobs count too (B143).
+      const hasQueue = svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'))
+        || svc.contract.some((op) => op.kind === 'job');
       const hasRemote = mod.services.some((item) => item.external);
       const carries = hasKv || hasQueue || hasRemote;
       files.push(
