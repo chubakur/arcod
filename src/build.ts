@@ -612,6 +612,10 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   const implDir = options.implDir ?? (await implDirFor(exampleDir));
   let impl =
     options.implDir === null ? undefined : await readImpl(implDir, bodyServices);
+  // Python and Go bodies are spliced from their own files, not the node map, so
+  // the report has to collect them too: a build that used them is an impl
+  // build, not a scaffold (the CLI prints the mode from this list).
+  const otherBodies = new Set<string>();
   // One operation, two bodies: the emitter keys bodies by operation name, so
   // choosing one by directory order would run a body nobody asked for. The
   // check names the same pair before a build starts (A107).
@@ -696,7 +700,12 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
           ' yet; keep the service in node or wait for the next Python slice',
         );
       }
-      const { bodies } = await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
+      // implDir === null is build --reference / a plain scaffold build: it must
+      // not splice a body from impl/, the same rule the node bodies follow.
+      const { bodies } = options.implDir === null
+        ? { bodies: {} as Record<string, string> }
+        : await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
+      for (const op of Object.keys(bodies)) otherBodies.add(op);
       const hasKv = storageKind(svc) === 'kv';
       // sql (B108.8): the dialect layer is its own module, so the facade of a
       // kv service and the client of a sql service never share a file.
@@ -731,7 +740,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
           ' — the capture names differ but the patterns are the same; rename one route',
         );
       }
-      const { bodies } = await readGoBodies(implDir, [svc.name], ownServices.length === 1);
+      // Same gate as Python and node: a scaffold/reference build has no bodies.
+      const { bodies } = options.implDir === null
+        ? { bodies: {} as Record<string, string> }
+        : await readGoBodies(implDir, [svc.name], ownServices.length === 1);
+      for (const op of Object.keys(bodies)) otherBodies.add(op);
       files.push(
         [join(serviceDir, 'main.go'), goMain(mod, svc)],
         [join(serviceDir, 'ops.go'), goOps(mod, svc, bodies)],
@@ -983,7 +996,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     dialect,
     // The report names operations, not body paths: the folder is layout, and
     // the CLI prints this list beside the built routes (B147).
-    impl: impl ? [...new Set(Object.keys(impl).map(implBodyName))].sort() : [],
+    impl: [...new Set([...(impl ? Object.keys(impl).map(implBodyName) : []), ...otherBodies])].sort(),
     files: files.map(([path]) => path),
     plugins: pluginEntries.map((entry) => entry.provider),
     images: [

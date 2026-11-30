@@ -135,3 +135,23 @@ test('W018: a python body under its service suppresses the warning', async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('build: a scaffold build does not splice an impl body, and --impl reports it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pyflat-'));
+  try {
+    await writeFile(join(dir, 'main.arc'), FLAT_SPEC, 'utf8');
+    await mkdir(join(dir, 'impl', 'Items'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'Items', 'read.py'), 'def read(input, io):\n    return {"value": "x"}\n', 'utf8');
+    const mod = parse(FLAT_SPEC, 'main.arc');
+    const scaffold = await buildExample(mod, dir, { implDir: null });
+    assert.deepEqual(scaffold.impl, []);
+    const stub = await readFile(join(dir, '.arcod', 'build', 'service', 'main.py'), 'utf8');
+    assert.match(stub, /def read\(input, io\):\n    raise ArcError\("NotImplemented"\)/);
+    const built = await buildExample(mod, dir, {});
+    assert.deepEqual(built.impl, ['read']);
+    const real = await readFile(join(dir, '.arcod', 'build', 'service', 'main.py'), 'utf8');
+    assert.match(real, /return \{"value": "x"\}/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
