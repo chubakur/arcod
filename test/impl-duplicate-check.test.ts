@@ -175,3 +175,14 @@ test('the build refuses the runtime collision with the file and line', async () 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// B140: the list is read from the template, so it must move when the template
+// does. Pin one declaration and one import binding instead of the whole list.
+test('the runtime name list comes from the template itself', async () => {
+  const { runtimeTopLevelNames } = await import('../src/emit/service.ts');
+  const names = runtimeTopLevelNames();
+  assert.ok(names.includes('METRICS'), 'a template const is listed');
+  assert.ok(names.includes('randomUUID'), 'an import binding is listed');
+  assert.ok(names.includes('ROUTES'), 'the route table is listed');
+  assert.ok(!names.includes('__CONFIG__'), 'placeholders are data, not bindings');
+});
