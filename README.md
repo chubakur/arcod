@@ -2442,7 +2442,8 @@ Errors:
 
 Warnings:
 
-- `W011` a capability is declared but never used;
+- `W011` a capability is declared but never used; a `job` consuming its
+  topic (`on: events.payment`) counts as a use;
 - `W012` an operation without examples;
 - `W013` no budget — only with `--strict`, budgets are optional by default;
 - `W015` an error is declared but never used;
@@ -2515,7 +2516,9 @@ Warnings:
   `.mjs` body, means every route answers `501 NotImplemented` and `W050` had
   no operation to name. One warning per service names it, so "forgot the
   bodies" and "has not started" stop looking the same. A project with some
-  bodies keeps the per-operation `W050`.
+  bodies keeps the per-operation `W050`. A `language: go` service counts its
+  own `impl/<service>/<op>.go` files: only a service with no Go body at all
+  gets `W052`, and its hint names the `.go` layout.
 - `W053` a literal `io.call` would fail every request: the path carries a
   scheme or a leading `//` (a host the binding does not own, answered `403
   Forbidden`), it does not start with `/`, its alias names no `endpoint` bind in

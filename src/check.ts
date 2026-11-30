@@ -2204,6 +2204,10 @@ export function checkImplLanguage(mod: ModuleNode, diags: Diagnostic[], impl: Re
 export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined, implScanned?: boolean, implGo?: Set<string>): void {
   const needsBody = (svc: ServiceNode): number =>
     svc.contract.filter((op) => !op.clauses.some((clause) => clause.kind === 'saga')).length;
+  // A Go body is spliced from impl/<service>/<op>.go, so the *.mjs map cannot
+  // see it; the caller passes the keys it found (B147).
+  const hasGoBody = (svc: ServiceNode, op: OpNode): boolean =>
+    implGo?.has(svc.name + '/' + op.name) === true || implGo?.has(op.name) === true;
   if (!impl) {
     // No body at all is a different silence from a half-filled impl/: one
     // warning per service says the project has not started, instead of one
@@ -2213,6 +2217,29 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
       // A Python service reads impl/<op>.py, not .mjs (B108): the missing-body
       // warning would name a file the kit never reads.
       if (svc.external || svc.language === 'python' || needsBody(svc) === 0) continue;
+      // "No *.mjs body" is not "no body" for a Go service: issue #69 had a Go
+      // service with every body in impl/<service>/<op>.go called body-less.
+      // Count its own files; a partly filled one gets the per-operation W050.
+      if (svc.language === 'go') {
+        const bodyless = svc.contract.filter((op) => !op.clauses.some((clause) => clause.kind === 'saga') && !hasGoBody(svc, op));
+        if (bodyless.length === 0) continue;
+        const goHint = (op: OpNode) => 'add impl/' + svc.name + '/' + op.name + '.go, or the route answers 501 NotImplemented';
+        if (bodyless.length === needsBody(svc)) {
+          diags.push(
+            diag('W052', 'warning', mod.file, svc.loc, 'services.' + svc.name,
+              'service ' + svc.name + ' has no body in impl/',
+              'add impl/' + svc.name + '/<operation>.go for each operation, or its routes answer 501 NotImplemented'),
+          );
+        } else {
+          for (const op of bodyless) {
+            diags.push(
+              diag('W050', 'warning', mod.file, op.loc, 'services.' + svc.name + '.ops.' + op.name,
+                'operation ' + op.name + ' has no body in impl/', goHint(op)),
+            );
+          }
+        }
+        continue;
+      }
       diags.push(
         diag('W052', 'warning', mod.file, svc.loc, 'services.' + svc.name,
           'service ' + svc.name + ' has no body in impl/',
@@ -2231,9 +2258,7 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
       // impl/toString.mjs exists, not because Object.prototype has one. A body
       // under this service's folder answers this service alone (B147).
       if (implBodyKeyFor(impl, svc.name, op.name) !== null) continue;
-      // A Go body is spliced from impl/<service>/<op>.go, so the *.mjs map
-      // cannot see it; the caller passes the keys it found (B147).
-      if (svc.language === 'go' && (implGo?.has(svc.name + '/' + op.name) || implGo?.has(op.name))) continue;
+      if (svc.language === 'go' && hasGoBody(svc, op)) continue;
       if (op.clauses.some((clause) => clause.kind === 'saga')) continue;
       diags.push(
         diag('W050', 'warning', mod.file, op.loc, 'services.' + svc.name + '.ops.' + op.name,
@@ -3309,6 +3334,11 @@ function mentionsBareAlias(svc: ServiceNode, alias: string): boolean {
   });
   for (const op of svc.contract) {
     for (const clause of op.clauses) {
+      // A consume clause is a use too: the job consumes that queue and the
+      // runtime wires it, so the alias never appears in an expression. Missing
+      // this made W011 call a declared queue unused on every consumer job
+      // (issue #69).
+      if (clause.kind === 'consume' && clause.source.split('.')[0] === alias) return true;
       if (clause.kind === 'pre' || clause.kind === 'post' || clause.kind === 'onerror') visit(clause.expr);
     }
   }
