@@ -2404,7 +2404,8 @@ Errors:
   build owns.
 - `A105` a Go or Python service has an `.mjs` body: the build bundles `*.mjs`,
   so the container would run Node code under a Go label. The error names the
-  service and the file; the hint asks for `impl/<op>.go` or `.py`.
+  service and the file; the hint asks for `impl/<service>/<op>.go` (or `.py`),
+  whether the Node body sat flat or under the service folder.
 - `A106` a flat `impl/*.mjs` sits in a module whose services mix languages: a
   flat file cannot say which service it belongs to, so one code per body asks
   for `impl/<service>/<op>.<ext>`.
