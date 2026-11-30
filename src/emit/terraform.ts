@@ -154,6 +154,106 @@ function awsNetwork(name: string, region: string): string {
   ].join('\n');
 }
 
+// ElastiCache: a single-node redis in the VPC's two subnets, reachable only
+// from the service security group. The address is exported as kv_host/kv_port.
+function awsRedisBlock(bind: BindNode, name: string): string {
+  const version = literal(bind, 'version') ?? '7.1';
+  return [
+    'resource "aws_elasticache_subnet_group" "kv" {',
+    '  name       = ' + hclString(name + '-kv'),
+    '  subnet_ids = [aws_subnet.a.id, aws_subnet.b.id]',
+    '',
+    '  tags = {',
+    '    Name = ' + hclString(name + '-kv'),
+    '  }',
+    '}',
+    '',
+    'resource "aws_security_group" "kv" {',
+    '  name        = ' + hclString(name + '-kv-sg'),
+    '  description = "arcod: managed redis"',
+    '  vpc_id      = aws_vpc.main.id',
+    '',
+    '  ingress {',
+    '    description     = "redis from the service security group"',
+    '    from_port       = 6379',
+    '    to_port         = 6379',
+    '    protocol        = "tcp"',
+    '    security_groups = [aws_security_group.main.id]',
+    '  }',
+    '',
+    '  egress {',
+    '    from_port   = 0',
+    '    to_port     = 0',
+    '    protocol    = "-1"',
+    '    cidr_blocks = ["0.0.0.0/0"]',
+    '  }',
+    '',
+    '  tags = {',
+    '    Name = ' + hclString(name + '-kv'),
+    '  }',
+    '}',
+    '',
+    'resource "aws_elasticache_cluster" "kv" {',
+    '  cluster_id         = ' + hclString(name + '-kv'),
+    '  engine             = "redis"',
+    '  engine_version     = ' + hclString(version),
+    '  node_type          = "cache.t3.micro"',
+    '  num_cache_nodes    = 1',
+    '  port               = 6379',
+    '  subnet_group_name  = aws_elasticache_subnet_group.kv.name',
+    '  security_group_ids = [aws_security_group.kv.id]',
+    '',
+    '  tags = {',
+    '    Name = ' + hclString(name + '-kv'),
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
+// S3: private by default, versioned, encrypted with the provider's AES256, and
+// with every public-access block on. Credentials are not rendered: the service
+// reads its own key pair from the environment, an IAM user or task role.
+function awsBucketBlock(bind: BindNode, name: string): string {
+  const bucket = hclString(name + '-objects');
+  return [
+    'resource "aws_s3_bucket" "objects" {',
+    '  bucket = ' + bucket,
+    '',
+    '  tags = {',
+    '    Name = ' + hclString(name + '-objects'),
+    '  }',
+    '}',
+    '',
+    'resource "aws_s3_bucket_versioning" "objects" {',
+    '  bucket = aws_s3_bucket.objects.id',
+    '',
+    '  versioning_configuration {',
+    '    status = "Enabled"',
+    '  }',
+    '}',
+    '',
+    'resource "aws_s3_bucket_server_side_encryption_configuration" "objects" {',
+    '  bucket = aws_s3_bucket.objects.id',
+    '',
+    '  rule {',
+    '    apply_server_side_encryption_by_default {',
+    '      sse_algorithm = "AES256"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'resource "aws_s3_bucket_public_access_block" "objects" {',
+    '  bucket                  = aws_s3_bucket.objects.id',
+    '  block_public_acls       = true',
+    '  block_public_policy     = true',
+    '  ignore_public_acls      = true',
+    '  restrict_public_buckets = true',
+    '}',
+    '',
+  ].join('\n');
+}
+
 // RDS: one instance per engine, in the VPC's two subnets, reachable only from
 // the service security group. The password is an input, never a literal; the
 // endpoint reaches the plan as db address/port outputs (B6.4).
@@ -333,6 +433,7 @@ export const MANAGED_ENDPOINTS: Record<string, ManagedEndpoint> = {
 export const MANAGED_ENDPOINTS_AWS: Record<string, ManagedEndpoint> = {
   postgres: { port: 5432, resource: 'aws_db_instance.db', output: 'db', hostExpr: 'aws_db_instance.db.address', portExpr: 'aws_db_instance.db.port' },
   mysql: { port: 3306, resource: 'aws_db_instance.db_mysql', output: 'db_mysql', hostExpr: 'aws_db_instance.db_mysql.address', portExpr: 'aws_db_instance.db_mysql.port' },
+  redis: { port: 6379, resource: 'aws_elasticache_cluster.kv', output: 'kv', hostExpr: 'aws_elasticache_cluster.kv.cache_nodes[0].address', portExpr: 'aws_elasticache_cluster.kv.port' },
 };
 
 // The endpoint a bind gets in one plan. Yandex uses host[0].fqdn, AWS the
@@ -374,6 +475,8 @@ export function managedResource(provider: string, cloud: string = 'yandex'): str
     // instance, mariadb is not rendered yet and is named by check() as W046.
     if (provider === 'postgres') return 'postgres';
     if (provider === 'mysql') return 'mysql';
+    if (provider === 'redis') return 'redis';
+    if (provider === 's3' || provider === 'minio') return 'bucket';
     return null;
   }
   if (provider === 'postgres') return 'postgres';
@@ -533,6 +636,13 @@ function cloudNetworkOutputs(cloud: CloudProvider): string[] {
   ];
 }
 
+// A bucket has no host/port: its name is what the service reads, so the plan
+// exports it (AWS only; the yandex bucket block carries the name itself).
+function bucketOutputs(cloud: CloudProvider, rendered: Set<string>): string {
+  if (cloud !== 'aws' || !rendered.has('bucket')) return '';
+  return 'output "bucket" {\n  value = aws_s3_bucket.objects.bucket\n}\n';
+}
+
 function cloudVariables(cloud: CloudProvider, args: Record<string, string>, external: ExternalProvider[]): string {
   if (cloud === 'aws') {
     return [
@@ -685,8 +795,11 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
       shared.push(bind.alias + ' (' + bind.provider + ')');
     } else if (kind) {
       rendered.add(kind);
-      if (target === 'aws') resources.push(awsDbBlock(bind, name, kind as 'postgres' | 'mysql'));
-      else if (kind === 'postgres') resources.push(postgresBlock(bind, name));
+      if (target === 'aws') {
+        if (kind === 'postgres' || kind === 'mysql') resources.push(awsDbBlock(bind, name, kind));
+        else if (kind === 'redis') resources.push(awsRedisBlock(bind, name));
+        else resources.push(awsBucketBlock(bind, name));
+      } else if (kind === 'postgres') resources.push(postgresBlock(bind, name));
       else if (kind === 'redis') resources.push(redisBlock(bind, name));
       else resources.push(bucketBlock(bind, name));
     }
@@ -715,6 +828,7 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
     ...cloudNetworkOutputs(target),
     ...imageOutputs,
     endpointOutputs(endpoints),
+    bucketOutputs(target, rendered),
   ].filter((part) => part.length > 0).join('\n');
 
   const variables = cloudVariables(target, args, external);

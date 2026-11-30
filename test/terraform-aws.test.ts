@@ -94,18 +94,45 @@ test('a zone written as the region is not suffixed twice', () => {
   assert.doesNotMatch(main, /eu-west-1aa/);
 });
 
-test('aws renders RDS for a sql bind and names what it still cannot provision', () => {
+test('aws provisions every managed bind of the fixture', () => {
   const { main } = plan(AWS);
   assert.match(main, /resource "aws_db_instance" "db" \{[\s\S]*?engine                 = "postgres"/);
-  assert.doesNotMatch(main, /# No managed equivalent rendered for: postgres/);
-  assert.match(main, /# No managed equivalent rendered for: redis, s3/);
-  assert.doesNotMatch(main, /aws_elasticache|aws_s3_bucket/);
+  assert.match(main, /resource "aws_elasticache_cluster" "kv" \{/);
+  assert.match(main, /resource "aws_s3_bucket" "objects" \{/);
+  assert.doesNotMatch(main, /# No managed equivalent rendered for:/);
   const diags = check(parse(spec(AWS), 'main.arc'));
-  const w046 = diags.filter((item) => item.code === 'W046');
-  assert.equal(w046.length, 2, JSON.stringify(diags.map((item) => item.code + ' ' + item.message)));
-  assert.match(w046[0].message, /deploy aws provisions no (redis|s3) resource/);
-  assert.match(w046[0].hint ?? '', /does not render this provider yet/);
   assert.deepEqual(diags.filter((item) => item.severity === 'error'), []);
+  assert.deepEqual(diags.filter((item) => item.code === 'W046'), []);
+});
+
+test('ElastiCache is a redis cluster in both subnets with its endpoint exported', () => {
+  const { main } = plan(AWS);
+  assert.match(main, /resource "aws_elasticache_subnet_group" "kv" \{[\s\S]*?subnet_ids = \[aws_subnet\.a\.id, aws_subnet\.b\.id\]/);
+  assert.match(main, /engine             = "redis"/);
+  assert.match(main, /node_type          = "cache\.t3\.micro"/);
+  assert.match(main, /output "kv_host" \{\n  value = aws_elasticache_cluster\.kv\.cache_nodes\[0\]\.address\n\}/);
+  assert.match(main, /output "kv_port" \{\n  value = aws_elasticache_cluster\.kv\.port\n\}/);
+});
+
+test('the aws bucket is private, versioned, encrypted, and its name is exported', () => {
+  const { main } = plan(AWS);
+  assert.match(main, /resource "aws_s3_bucket" "objects" \{\n  bucket = "shop-objects"/);
+  assert.match(main, /resource "aws_s3_bucket_versioning" "objects" \{[\s\S]*?status = "Enabled"/);
+  assert.match(main, /apply_server_side_encryption_by_default \{\n      sse_algorithm = "AES256"/);
+  assert.match(main, /resource "aws_s3_bucket_public_access_block" "objects" \{[\s\S]*?block_public_acls       = true[\s\S]*?restrict_public_buckets = true/);
+  assert.match(main, /output "bucket" \{\n  value = aws_s3_bucket\.objects\.bucket\n\}/);
+});
+
+test('a provider aws cannot provision is still named (mariadb)', () => {
+  const mariadb = spec(AWS).replace('bind db -> postgres(version: "16")', 'bind db -> mariadb(version: "10.11")');
+  const files = terraformFiles(parse(mariadb, 'main.arc'), { environment: 'prod' });
+  const main = files.find((file) => file.path === 'main.tf')!.content;
+  assert.match(main, /# No managed equivalent rendered for: mariadb/);
+  assert.doesNotMatch(main, /aws_db_instance/);
+  const diags = check(parse(mariadb, 'main.arc'));
+  const w046 = diags.filter((item) => item.code === 'W046');
+  assert.equal(w046.length, 1, JSON.stringify(diags.map((item) => item.code)));
+  assert.match(w046[0].message, /deploy aws provisions no mariadb resource/);
 });
 
 test('RDS sits in both subnets, takes a variable password and exports its endpoint', () => {
