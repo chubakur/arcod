@@ -831,7 +831,7 @@ mysql на `ReadWriteOnce`-claim), и две такие реплики за од
 смонтирует новый, и два инстанса никогда не работают одновременно.
 
 **Секреты** объявляет сам провайдер, а не догадка по имени: `postgres` помечает
-`POSTGRES_PASSWORD` и `DATABASE_URL`, `s3` — `MINIO_ROOT_PASSWORD`/`S3_SECRET_KEY`,
+`POSTGRES_PASSWORD` и `DATABASE_URL`, `s3` — `S3_SECRET_KEY`,
 `vault` — `VAULT_TOKEN` и т.д. Kubernetes-таргет кладёт их в `Secret`, а не в
 `ConfigMap`. Если привязать возможность `secrets`, тот же Secret заменяется на
 `ExternalSecret` (external-secrets.io) из Vault — ни один кред не пишется на диск:
@@ -953,7 +953,7 @@ public op exportCsv(id: uuid) -> bytes {
 публикует тип со схемой `format: binary`. Операция без клаузы сохраняет
 прежний JSON/text-ответ.
 Провайдер по-прежнему выбирается в окружении: в модели нет ни Keycloak, ни
-MinIO.
+S3-эндпоинта.
 
 Эффекты операции объявляются явно: `effects: store.get, auth.actor, files.get`.
 Запись `allow store.*` разрешает все эффекты одной возможности сразу; запись

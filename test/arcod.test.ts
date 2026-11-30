@@ -575,7 +575,7 @@ test('every provider in the registry renders a compose service', () => {
     'mariadb:11',
     'mongo:7',
     'quay.io/keycloak/keycloak:26.0',
-    'minio/minio:latest',
+    'motoserver/moto:5.2.6',
     'rabbitmq:3.13-management-alpine',
     'apache/kafka:3.8.0',
     'nginx:1.27-alpine',
@@ -598,7 +598,9 @@ test('every provider in the registry renders a compose service', () => {
   assert.match(yaml, /CLICKHOUSE_USER: "arcod"/);
   assert.match(yaml, /CLICKHOUSE_PASSWORD: "arcod"/);
   assert.match(yaml, /^volumes:\n(  \w+:\n)*  pgdata:\n/m);
-  assert.ok(yaml.includes('"9001:9001"'), 'minio console port');
+  // The dev emulator publishes no console UI: moto serves the API on 9000 and
+  // nothing else, so a second port would be a promise the image cannot keep.
+  assert.ok(!yaml.includes('"9001:9001"'), 'no console port');
   assert.match(yaml, /SENTRY_DSN: "https:\/\/key@sentry\.example\/1"/);
   assert.ok(!yaml.includes('\n  sentry:\n'), 'sentry is external, not a container');
   assert.match(yaml, /OTEL_EXPORTER_OTLP_ENDPOINT: "http:\/\/jaeger:4318"/);

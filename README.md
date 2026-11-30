@@ -945,7 +945,7 @@ one mounts it, and the two never serve side by side.
 
 **Secrets** are declared by the providers, not guessed from names: `postgres`
 marks `POSTGRES_PASSWORD` and `DATABASE_URL` sensitive, `s3` marks
-`MINIO_ROOT_PASSWORD`/`S3_SECRET_KEY`, `vault` marks `VAULT_TOKEN`, and so on.
+`S3_SECRET_KEY`, `vault` marks `VAULT_TOKEN`, and so on.
 The Kubernetes target writes them to a `Secret`, never to the `ConfigMap`.
 Bind a `secrets` capability to replace that Secret with an `ExternalSecret`
 (external-secrets.io) sourced from Vault, so no credential is written to disk:
@@ -1065,7 +1065,7 @@ body's bytes (or its string as UTF-8) with that `content-type`, a
 OpenAPI publishes the type with `format: binary`. An operation without the
 clause keeps its JSON/text answer.
 The provider is still chosen in the
-environment: neither Keycloak nor MinIO is named in the model.
+environment: neither Keycloak nor the S3 endpoint is named in the model.
 
 Effects are declared explicitly: `effects: store.get, files.get`.
 The planner derives the procedure from effects and type shapes, not from

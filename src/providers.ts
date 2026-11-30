@@ -205,17 +205,21 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
       ...(args.dim == null ? {} : { LLM_EMBED_DIM: String(args.dim) }),
     }),
   },
+  // Dev transport for blob: S3 without a cloud account. The service talks to
+  // it with the same hand-written SigV4 client it uses against AWS, and it
+  // listens on 9000, so a spec that writes s3(host: "s3", port: 9000) does not
+  // change. It replaced minio/minio, which left Docker Hub in November 2025 —
+  // compose answered "pull access denied" and every s3 example stopped
+  // starting. moto answers bucket create, put, get and delete; a production
+  // binding is still the managed bucket, not this container.
   s3: {
     name: 's3',
-    secrets: ['MINIO_ROOT_PASSWORD', 'S3_SECRET_KEY'],
+    secrets: ['S3_SECRET_KEY'],
     capability: 'blob',
-    image: 'minio/minio:latest',
+    image: 'motoserver/moto:5.2.6',
     port: 9000,
-    extraPorts: [9001],
-    command: ['server', '/data', '--console-address', ':9001'],
-    env: { MINIO_ROOT_USER: 'minio', MINIO_ROOT_PASSWORD: 'minio123' },
-    healthcheck: { test: '["CMD", "mc", "ready", "local"]', interval: '5s', timeout: '3s', retries: 30 },
-    volumes: ['s3data:/data'],
+    command: ['-H', '0.0.0.0', '-p', '9000'],
+    healthcheck: { test: '["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000"]', interval: '5s', timeout: '3s', retries: 30 },
     appEnv: ({ host, port }) => ({ S3_ENDPOINT: 'http://' + host + ':' + port, S3_ACCESS_KEY: 'minio', S3_SECRET_KEY: 'minio123' }),
   },
   // Dev transport: Mailpit accepts SMTP on 1025 and shows what arrived on
