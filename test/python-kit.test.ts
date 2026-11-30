@@ -433,6 +433,10 @@ test('a Python service refuses a capability the kit does not carry', async () =>
     () => buildExample(parse(spec, 'main.arc'), dir),
     (error: Error) => /language: python.*does not carry.*mail/s.test(error.message),
   );
+  // B143: check names the same feature with the same words, before a build.
+  const found = check(parse(spec, 'main.arc')).filter((item) => item.code === 'A115');
+  assert.equal(found.length, 1);
+  assert.match(found[0].message, /is language: python, but the Python kit does not carry uses mail: mail yet/);
 });
 
 // B108.6c: /healthz pings the kv store, the Node and Go contract. A service
