@@ -2342,13 +2342,22 @@ export function checkIgnoredImplBodies(mod: ModuleNode, diags: Diagnostic[], ign
     const onlyLanguage = languages.size === 1 ? [...languages][0] : null;
     const language = owner ? (owner.language ?? 'node') : folder ? 'node' : (onlyLanguage ?? 'node');
     const ext = LANG_EXT[language] ?? '.mjs';
+    // A flat body is refused outright when the module builds more than one
+    // language (A106): the hint must send the author to the service folder,
+    // the same layout W052 asks for, not to impl/<op>.mjs.
+    const mixed = languages.size > 1;
     const target = folder
       ? 'impl/' + folder + '/<operation>' + ext
-      : 'impl/<operation>' + ext;
+      : mixed
+        ? 'impl/<service>/<operation>' + ext
+        : 'impl/<operation>' + ext;
+    const reason = mixed && !folder
+      ? 'this module builds more than one language, so each body lives under its service folder'
+      : 'the build reads only ' + ext + ' bodies';
     diags.push(
       diag('W051', 'warning', 'impl/' + file, { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.' + file,
         'impl/' + file + ' is not a ' + ext + ' body and is not bundled',
-        'rename it to ' + target + ': the build reads only ' + ext + ' bodies'),
+        'rename it to ' + target + ': ' + reason),
     );
   }
 }

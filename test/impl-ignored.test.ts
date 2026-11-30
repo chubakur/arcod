@@ -245,3 +245,38 @@ test('W051: a body directory in a mixed-language module names the service folder
   assert.match(String(found[0].hint), /\.mjs for node/);
   assert.match(String(found[0].hint), /\.go for go/);
 });
+
+// B159: in a mixed-language module a flat body is refused outright (A106),
+// so W051 must not rename impl/totals.js to a flat impl/<operation>.mjs.
+test('W051: a flat .js in a mixed-language module names the service folder', () => {
+  const MIXED = [
+    'module mixed2 @0.1.0 {}',
+    '',
+    'service Api {',
+    '  contract {',
+    '    public op ping() -> string {',
+    '      route: "GET /v1/ping"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'service Ledger {',
+    '  language: go',
+    '',
+    '  contract {',
+    '    public op ledger(period: string) -> { total: int } {',
+    '      route: "GET /v1/ledger"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const found = check(parse(MIXED, 'main.arc'), { implIgnored: ['totals.js'] })
+    .filter((item) => item.code === 'W051');
+  assert.equal(found.length, 1);
+  assert.equal(found[0].file, 'impl/totals.js');
+  assert.match(String(found[0].hint), /impl\/<service>\/<operation>\.mjs/);
+  assert.match(String(found[0].hint), /service folder/);
+  assert.doesNotMatch(String(found[0].hint), /rename it to impl\/<operation>\.mjs/);
+});
+
