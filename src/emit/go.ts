@@ -10,14 +10,16 @@ import { goModulePath } from './arcodio.ts';
 // Features the first Go kit does not carry. It refuses by name instead of
 // emitting a service that silently answers half the contract: a store-less
 // skeleton that returns 404 for a declared op is worse than a build error.
-export function goUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
+export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysql'): string[] {
   const names: string[] = [];
   for (const use of svc.uses) {
     const capability = use.capability.replace(/^arcod\.std\./, '');
-    // kv is carried by the arcodio facade; every other store needs a dialect
-    // layer the kit does not have yet.
+    // kv is carried by the arcodio facade, sql by the hand-written postgres
+    // client (B144). mysql is still refused: one dialect in the kit, not two
+    // without a test.
     if (use.alias === 'store') {
-      if (capability !== 'kv') names.push('store: ' + capability);
+      const carried = capability === 'kv' || (capability === 'sql' && dialect === 'postgres');
+      if (!carried) names.push('store: ' + capability);
       continue;
     }
     if (capability === 'stream') names.push('stream');
@@ -51,6 +53,16 @@ export function goBlobBound(svc: ServiceNode): boolean {
   return svc.uses.some((use) => {
     const capability = use.capability.replace(/^arcod\.std\./, '');
     return capability === 'blob' || capability === 'files' || use.alias === 'files';
+  });
+}
+
+// A sql-bound Go service gets the postgres client in its own file
+// (arcodio/pg.go, B144). Only postgres is carried: the dialect the build
+// resolved decides whether a sql service builds at all.
+export function goSqlBound(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => {
+    const capability = use.capability.replace(/^arcod\.std\./, '');
+    return capability === 'sql';
   });
 }
 

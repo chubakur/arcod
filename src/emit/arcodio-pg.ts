@@ -1,0 +1,610 @@
+// The Postgres store of a Go service (B144). The kit carries no modules — a
+// Go build in CI runs without network — so this is the twin of the Node
+// pg-store (src/emit/pg-store.ts): the frontend/backend text protocol over
+// net, written by hand. Slice 1 is the connection: startup, trust/cleartext/
+// MD5/SCRAM-SHA-256 auth, simple query, RowDescription/DataRow and SQLSTATE
+// errors. The kv facade (StoreGet/StoreSet/StoreDel/StoreHas/StoreScan) reads
+// and writes the same arcod_kv rows as the Node and Python runtimes, so one
+// database serves a writer of one language and a reader of another.
+//
+// One connection per query: a pool is a later slice, and a wrong shared
+// socket would be worse than a dial. The connection opens only when a body
+// calls the store, so a service boots while the database is still starting.
+export function arcodioPgSource(): string {
+  return `// Code generated from the .arc model by arcod. DO NOT EDIT.
+//
+// Package arcodio: the postgres half. io.StoreGet/StoreSet/StoreDel/StoreHas/
+// StoreScan speak the dialect of the Node runtime over arcod_kv; PG.Query is
+// the raw escape hatch a body uses for a statement the facade does not cover.
+package arcodio
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/hmac"
+	"crypto/md5"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// PGError is a SQLSTATE answer. The code carries the meaning: 23505 is a
+// unique violation (the kit's Conflict), P0002/02000 a missing row (NotFound).
+type PGError struct {
+	Code     string
+	Message  string
+	Severity string
+}
+
+func (e *PGError) Error() string { return "postgres " + e.Code + ": " + e.Message }
+
+// Conflict says whether the server refused a duplicate write (SQLSTATE 23505).
+func (e *PGError) Conflict() bool { return e.Code == "23505" }
+
+// NotFound says whether a statement matched no row (P0002, or 02000 no data).
+func (e *PGError) NotFound() bool { return e.Code == "P0002" || e.Code == "02000" }
+
+// PGResult is the answer of one simple query: column names, text cells (empty
+// for NULL) and the command tag count (INSERT 0 3 -> 3).
+type PGResult struct {
+	Fields   []string
+	Rows     [][]string
+	Affected int
+}
+
+// StoreItem is one alive arcod_kv row a scan returns.
+type StoreItem struct {
+	Key   string
+	Value string
+}
+
+type pgOptions struct {
+	user     string
+	password string
+	host     string
+	port     string
+	database string
+}
+
+// pgParseURL reads the same postgres:// URL the compose provider writes. A
+// malformed URL is a wiring error and is named as such, not left to the dialer.
+func pgParseURL(raw string) (pgOptions, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") {
+		return pgOptions{}, errors.New("postgres: cannot parse DATABASE_URL")
+	}
+	options := pgOptions{user: "arcod", host: "localhost", port: "5432", database: "arcod"}
+	if parsed.User != nil {
+		options.user = parsed.User.Username()
+		options.password, _ = parsed.User.Password()
+	}
+	if host := parsed.Hostname(); host != "" {
+		options.host = host
+	}
+	if port := parsed.Port(); port != "" {
+		options.port = port
+	}
+	if database := strings.TrimPrefix(parsed.Path, "/"); database != "" {
+		options.database = database
+	}
+	return options, nil
+}
+
+// PG is the store client of one service; the mutex keeps one statement in
+// flight per client, exactly as the Node runtimes queue statements.
+type PG struct {
+	mu      sync.Mutex
+	options pgOptions
+}
+
+// NewPG points a client at a postgres:// URL; the socket opens on the query.
+func NewPG(raw string) (*PG, error) {
+	options, err := pgParseURL(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &PG{options: options}, nil
+}
+
+// PGConnect builds the client from the environment the compose provider
+// writes: PG_URL first, the plain DATABASE_URL as the fallback.
+func PGConnect() (*PG, error) {
+	raw := os.Getenv("PG_URL")
+	if raw == "" {
+		raw = os.Getenv("DATABASE_URL")
+	}
+	if raw == "" {
+		return nil, errors.New("arcodio: DATABASE_URL is not set: a sql service names its base")
+	}
+	return NewPG(raw)
+}
+
+// Query runs one simple-query statement and answers its rows. A SQLSTATE
+// error is returned as *PGError; the socket is closed either way.
+func (pg *PG) Query(sql string) (*PGResult, error) {
+	pg.mu.Lock()
+	defer pg.mu.Unlock()
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(pg.options.host, pg.options.port), 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	r := bufio.NewReader(conn)
+	w := bufio.NewWriter(conn)
+	if err := pg.startup(conn, r, w); err != nil {
+		return nil, err
+	}
+	if err := pgSend(w, 'Q', append([]byte(sql), 0)); err != nil {
+		return nil, err
+	}
+	result := &PGResult{}
+	var failure error
+	for {
+		kind, payload, err := pgReadMessage(r)
+		if err != nil {
+			return nil, err
+		}
+		switch kind {
+		case 'T':
+			result.Fields = pgFields(payload)
+		case 'D':
+			row, err := pgRow(payload)
+			if err != nil {
+				return nil, err
+			}
+			result.Rows = append(result.Rows, row)
+		case 'C':
+			result.Affected = pgTagCount(payload)
+		case 'E':
+			if failure == nil {
+				failure = pgError(payload)
+			}
+		case 'Z':
+			if failure != nil {
+				return nil, failure
+			}
+			return result, nil
+		}
+	}
+}
+
+func (pg *PG) startup(conn net.Conn, r *bufio.Reader, w *bufio.Writer) error {
+	var body bytes.Buffer
+	var number [4]byte
+	binary.BigEndian.PutUint32(number[:], 196608)
+	body.Write(number[:])
+	for _, pair := range [][2]string{
+		{"user", pg.options.user},
+		{"database", pg.options.database},
+		{"client_encoding", "UTF8"},
+	} {
+		body.WriteString(pair[0])
+		body.WriteByte(0)
+		body.WriteString(pair[1])
+		body.WriteByte(0)
+	}
+	body.WriteByte(0)
+	var frame bytes.Buffer
+	binary.BigEndian.PutUint32(number[:], uint32(body.Len()+4))
+	frame.Write(number[:])
+	frame.Write(body.Bytes())
+	if _, err := w.Write(frame.Bytes()); err != nil {
+		return err
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	raw := make([]byte, 18)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	nonce := base64.StdEncoding.EncodeToString(raw)
+	clientFirstBare := "n=,r=" + nonce
+	serverSignature := ""
+	for {
+		kind, payload, err := pgReadMessage(r)
+		if err != nil {
+			return err
+		}
+		switch kind {
+		case 'R':
+			if len(payload) < 4 {
+				return errors.New("postgres: short authentication message")
+			}
+			code := int32(binary.BigEndian.Uint32(payload[:4]))
+			switch code {
+			case 0:
+				// AuthenticationOk: nothing to send.
+			case 3:
+				if err := pgSend(w, 'p', append([]byte(pg.options.password), 0)); err != nil {
+					return err
+				}
+			case 5:
+				if len(payload) < 8 {
+					return errors.New("postgres: short md5 challenge")
+				}
+				inner := md5.Sum([]byte(pg.options.password + pg.options.user))
+				outer := md5.Sum(append([]byte(hex.EncodeToString(inner[:])), payload[4:8]...))
+				if err := pgSend(w, 'p', append([]byte("md5"+hex.EncodeToString(outer[:])), 0)); err != nil {
+					return err
+				}
+			case 10:
+				offered := strings.Split(string(payload[4:]), "\\x00")
+				found := false
+				for _, name := range offered {
+					if name == "SCRAM-SHA-256" {
+						found = true
+					}
+				}
+				if !found {
+					return fmt.Errorf("postgres: server offers no SCRAM-SHA-256 (%s)", strings.Join(offered, ", "))
+				}
+				first := "n,," + clientFirstBare
+				message := []byte("SCRAM-SHA-256")
+				message = append(message, 0)
+				binary.BigEndian.PutUint32(number[:], uint32(len(first)))
+				message = append(message, number[:]...)
+				message = append(message, first...)
+				if err := pgSend(w, 'p', message); err != nil {
+					return err
+				}
+			case 11:
+				serverFirst := string(payload[4:])
+				attrs := pgAttrs(serverFirst)
+				if !strings.HasPrefix(attrs["r"], nonce) {
+					return errors.New("postgres: SCRAM nonce mismatch")
+				}
+				clientFinal, signature, err := pgScramFinal(pg.options.password, serverFirst, clientFirstBare)
+				if err != nil {
+					return err
+				}
+				serverSignature = signature
+				if err := pgSend(w, 'p', []byte(clientFinal)); err != nil {
+					return err
+				}
+			case 12:
+				attrs := pgAttrs(string(payload[4:]))
+				if !hmac.Equal([]byte(attrs["v"]), []byte(serverSignature)) {
+					return errors.New("postgres: SCRAM server signature mismatch")
+				}
+			default:
+				return fmt.Errorf("postgres: unsupported auth method %d", code)
+			}
+		case 'E':
+			return pgError(payload)
+		case 'Z':
+			return nil
+		}
+	}
+}
+
+func pgSend(w *bufio.Writer, kind byte, payload []byte) error {
+	head := make([]byte, 5)
+	head[0] = kind
+	binary.BigEndian.PutUint32(head[1:], uint32(len(payload)+4))
+	if _, err := w.Write(head); err != nil {
+		return err
+	}
+	if _, err := w.Write(payload); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
+func pgReadMessage(r *bufio.Reader) (byte, []byte, error) {
+	head := make([]byte, 5)
+	if _, err := io.ReadFull(r, head); err != nil {
+		return 0, nil, err
+	}
+	length := int(binary.BigEndian.Uint32(head[1:]))
+	if length < 4 {
+		return 0, nil, errors.New("postgres: bad message length")
+	}
+	payload := make([]byte, length-4)
+	if _, err := io.ReadFull(r, payload); err != nil {
+		return 0, nil, err
+	}
+	return head[0], payload, nil
+}
+
+func pgError(payload []byte) *PGError {
+	fields := map[byte]string{}
+	for at := 0; at < len(payload) && payload[at] != 0; {
+		key := payload[at]
+		at++
+		end := bytes.IndexByte(payload[at:], 0)
+		if end < 0 {
+			end = len(payload) - at
+		}
+		fields[key] = string(payload[at : at+end])
+		at += end + 1
+	}
+	code := fields['C']
+	if code == "" {
+		code = "XX000"
+	}
+	message := fields['M']
+	if message == "" {
+		message = "server error"
+	}
+	severity := fields['S']
+	if severity == "" {
+		severity = "ERROR"
+	}
+	return &PGError{Code: code, Message: message, Severity: severity}
+}
+
+func pgFields(payload []byte) []string {
+	if len(payload) < 2 {
+		return nil
+	}
+	count := int(binary.BigEndian.Uint16(payload[:2]))
+	fields := make([]string, 0, count)
+	at := 2
+	for i := 0; i < count; i++ {
+		end := bytes.IndexByte(payload[at:], 0)
+		if end < 0 {
+			break
+		}
+		fields = append(fields, string(payload[at:at+end]))
+		// name c-string, table oid, column, type oid, size, modifier, format.
+		at += end + 1 + 4 + 2 + 4 + 2 + 4 + 2
+	}
+	return fields
+}
+
+func pgRow(payload []byte) ([]string, error) {
+	if len(payload) < 2 {
+		return nil, errors.New("postgres: short data row")
+	}
+	count := int(binary.BigEndian.Uint16(payload[:2]))
+	row := make([]string, 0, count)
+	at := 2
+	for i := 0; i < count; i++ {
+		if at+4 > len(payload) {
+			return nil, errors.New("postgres: short data row")
+		}
+		length := int(int32(binary.BigEndian.Uint32(payload[at : at+4])))
+		at += 4
+		if length < 0 {
+			row = append(row, "")
+			continue
+		}
+		if at+length > len(payload) {
+			return nil, errors.New("postgres: short data row")
+		}
+		row = append(row, string(payload[at:at+length]))
+		at += length
+	}
+	return row, nil
+}
+
+// pgTagCount reads the row count of a command tag: INSERT 0 3, UPDATE 2,
+// DELETE 1; a tag without one (BEGIN) counts zero.
+func pgTagCount(payload []byte) int {
+	text := strings.TrimSpace(strings.ReplaceAll(string(payload), "\\x00", ""))
+	parts := strings.Fields(text)
+	if len(parts) == 0 {
+		return 0
+	}
+	count, err := strconv.Atoi(parts[len(parts)-1])
+	if err != nil {
+		return 0
+	}
+	return count
+}
+
+func pgAttrs(list string) map[string]string {
+	out := map[string]string{}
+	for _, part := range strings.Split(list, ",") {
+		if at := strings.Index(part, "="); at > 0 {
+			out[part[:at]] = part[at+1:]
+		}
+	}
+	return out
+}
+
+// pbkdf2SHA256 is RFC 8018 PBKDF2 with HMAC-SHA-256. The stdlib has no
+// pbkdf2, and importing golang.org/x/crypto would break the no-modules rule.
+func pbkdf2SHA256(password, salt []byte, iterations, length int) []byte {
+	hashLen := sha256.Size
+	blocks := (length + hashLen - 1) / hashLen
+	out := make([]byte, 0, blocks*hashLen)
+	for block := 1; block <= blocks; block++ {
+		mac := hmac.New(sha256.New, password)
+		mac.Write(salt)
+		var index [4]byte
+		binary.BigEndian.PutUint32(index[:], uint32(block))
+		mac.Write(index[:])
+		u := mac.Sum(nil)
+		t := append([]byte(nil), u...)
+		for i := 1; i < iterations; i++ {
+			mac.Reset()
+			mac.Write(u)
+			u = mac.Sum(nil)
+			for j := range t {
+				t[j] ^= u[j]
+			}
+		}
+		out = append(out, t...)
+	}
+	return out[:length]
+}
+
+func pgHMAC(key []byte, text string) []byte {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(text))
+	return mac.Sum(nil)
+}
+
+// pgScramFinal is the RFC 5802/7677 client-final for SCRAM-SHA-256, the same
+// computation as pgScramFinal in src/emit/pg-store.ts: the published vector in
+// the test is the oracle, so both clients answer a server alike.
+func pgScramFinal(password, serverFirst, clientFirstBare string) (string, string, error) {
+	attrs := pgAttrs(serverFirst)
+	if attrs["r"] == "" || attrs["s"] == "" || attrs["i"] == "" {
+		return "", "", errors.New("postgres: malformed SCRAM server-first message")
+	}
+	salt, err := base64.StdEncoding.DecodeString(attrs["s"])
+	if err != nil {
+		return "", "", err
+	}
+	iterations, err := strconv.Atoi(attrs["i"])
+	if err != nil || iterations <= 0 {
+		return "", "", errors.New("postgres: malformed SCRAM iteration count")
+	}
+	salted := pbkdf2SHA256([]byte(password), salt, iterations, sha256.Size)
+	clientKey := pgHMAC(salted, "Client Key")
+	stored := sha256.Sum256(clientKey)
+	withoutProof := "c=biws,r=" + attrs["r"]
+	authMessage := clientFirstBare + "," + serverFirst + "," + withoutProof
+	signature := pgHMAC(stored[:], authMessage)
+	proof := make([]byte, len(clientKey))
+	for i := range proof {
+		proof[i] = clientKey[i] ^ signature[i]
+	}
+	serverSignature := pgHMAC(pgHMAC(salted, "Server Key"), authMessage)
+	return withoutProof + ",p=" + base64.StdEncoding.EncodeToString(proof),
+		base64.StdEncoding.EncodeToString(serverSignature), nil
+}
+
+// pgQuote renders a text literal; every value travels quoted, never spliced
+// from a request body.
+func pgQuote(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", "''") + "'"
+}
+
+// pgBytes renders a bytea literal: the Node stores the body value as bytes, so
+// a Go writer and a Node reader see the same cell.
+func pgBytes(value string) string {
+	return "decode('" + hex.EncodeToString([]byte(value)) + "', 'hex')"
+}
+
+// pgTextOf reads a BYTEA text cell (backslash-x hex) back into a string.
+func pgTextOf(cell string) string {
+	if strings.HasPrefix(cell, "\\\\x") {
+		if raw, err := hex.DecodeString(cell[2:]); err == nil {
+			return string(raw)
+		}
+	}
+	return cell
+}
+
+var (
+	pgOnce   sync.Once
+	pgClient *PG
+	pgErr    error
+)
+
+// pgFor is the one client of this process; the environment is read on the
+// first store call, not at boot, so the service starts before the database.
+func pgFor() (*PG, error) {
+	pgOnce.Do(func() {
+		pgClient, pgErr = PGConnect()
+	})
+	return pgClient, pgErr
+}
+
+func pgNow(ttl time.Duration) int64 {
+	// B124: no ttl keeps the row; MAX_SAFE_INTEGER is the no-expiry stamp a
+	// unique claim writes, so every expires_at > now filter reads it alive.
+	if ttl > 0 {
+		return time.Now().UnixMilli() + ttl.Milliseconds()
+	}
+	return 9007199254740991
+}
+
+// StoreSet writes a kv row. The value is the body's payload string; a ttl of
+// zero means no expiry.
+func (s *IO) StoreSet(key, value string, ttl time.Duration) error {
+	client, err := pgFor()
+	if err != nil {
+		return err
+	}
+	sql := "INSERT INTO arcod_kv (k, v, expires_at) VALUES (" + pgQuote(key) + ", " + pgBytes(value) + ", " +
+		strconv.FormatInt(pgNow(ttl), 10) + ") ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, expires_at = EXCLUDED.expires_at"
+	_, err = client.Query(sql)
+	return err
+}
+
+// StoreGet reads a kv row; found is false for a missing or expired key.
+func (s *IO) StoreGet(key string) (string, bool, error) {
+	client, err := pgFor()
+	if err != nil {
+		return "", false, err
+	}
+	result, err := client.Query("SELECT v FROM arcod_kv WHERE k = " + pgQuote(key) +
+		" AND expires_at > " + strconv.FormatInt(time.Now().UnixMilli(), 10) + " LIMIT 1")
+	if err != nil {
+		return "", false, err
+	}
+	if len(result.Rows) == 0 {
+		return "", false, nil
+	}
+	return pgTextOf(result.Rows[0][0]), true, nil
+}
+
+// StoreDel drops a kv row; removed is false when there was nothing to drop.
+func (s *IO) StoreDel(key string) (bool, error) {
+	client, err := pgFor()
+	if err != nil {
+		return false, err
+	}
+	result, err := client.Query("DELETE FROM arcod_kv WHERE k = " + pgQuote(key))
+	if err != nil {
+		return false, err
+	}
+	return result.Affected > 0, nil
+}
+
+// StoreHas answers whether the key is still alive.
+func (s *IO) StoreHas(key string) (bool, error) {
+	client, err := pgFor()
+	if err != nil {
+		return false, err
+	}
+	result, err := client.Query("SELECT k FROM arcod_kv WHERE k = " + pgQuote(key) +
+		" AND expires_at > " + strconv.FormatInt(time.Now().UnixMilli(), 10) + " LIMIT 1")
+	if err != nil {
+		return false, err
+	}
+	return len(result.Rows) > 0, nil
+}
+
+// StoreScan lists the alive rows, filtered by prefix when one is named. The
+// shape matches the Node scan: {key, value}.
+func (s *IO) StoreScan(prefix string) ([]StoreItem, error) {
+	client, err := pgFor()
+	if err != nil {
+		return nil, err
+	}
+	result, err := client.Query("SELECT k, v FROM arcod_kv WHERE expires_at > " +
+		strconv.FormatInt(time.Now().UnixMilli(), 10))
+	if err != nil {
+		return nil, err
+	}
+	items := make([]StoreItem, 0, len(result.Rows))
+	for _, row := range result.Rows {
+		key := pgTextOf(row[0])
+		if prefix != "" && !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		items = append(items, StoreItem{Key: key, Value: pgTextOf(row[1])})
+	}
+	return items, nil
+}
+`;
+}

@@ -5,11 +5,12 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
-import { goBlobBound, goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goUnsupported } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
 import { pythonArcodio, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { arcodioBlobSource } from './emit/arcodio-blob.ts';
+import { arcodioPgSource } from './emit/arcodio-pg.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
@@ -667,7 +668,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     }
     if ((build.service?.language ?? 'node') === 'go') {
       const svc = build.service!;
-      const missing = goUnsupported(mod, svc);
+      const missing = goUnsupported(mod, svc, dialect);
       if (missing.length > 0) {
         throw new BuildError(
           'service ' + svc.name + ' is language: go, but the Go kit does not carry ' + missing.join(', ') +
@@ -698,6 +699,12 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // file inside the queue message (B144).
         ...(goBlobBound(svc)
           ? [[join(serviceDir, 'arcodio', 'blob.go'), arcodioBlobSource()] as [string, string]]
+          : []),
+        // The postgres client is a fourth file, emitted only for a service
+        // bound to sql (B144): a body reads and writes the same arcod_kv rows
+        // a Node or Python service writes.
+        ...(goSqlBound(svc)
+          ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource()] as [string, string]]
           : []),
         [join(serviceDir, 'go.mod'), goMod(svc)],
         [join(serviceDir, 'Dockerfile'), goDockerfile()],
