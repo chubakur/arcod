@@ -437,6 +437,9 @@ test('a Python service refuses a capability the kit does not carry', async () =>
   const found = check(parse(spec, 'main.arc')).filter((item) => item.code === 'A115');
   assert.equal(found.length, 1);
   assert.match(found[0].message, /is language: python, but the Python kit does not carry uses mail: mail yet/);
+  // The address is the clause that asks for the feature, not the header.
+  const mailLine = spec.split('\n').findIndex((line) => line.includes('uses mail: mail')) + 1;
+  assert.equal(found[0].range.line, mailLine);
 });
 
 // B108.6c: /healthz pings the kv store, the Node and Go contract. A service

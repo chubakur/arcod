@@ -3465,10 +3465,14 @@ export function checkPythonUnsupported(mod: ModuleNode, diags: Diagnostic[]): vo
   for (const svc of mod.services) {
     if (svc.external || svc.language !== 'python') continue;
     const loc = svc.languageLoc ?? svc.loc;
-    const job = svc.contract.find((op) => op.kind === 'job');
     for (const missing of pythonUnsupported(mod, svc)) {
+      // Point at the clause that asks for the feature: a `uses mail: mail`
+      // line is a better address than the service header. A job is carried
+      // since B143, so its line must not be blamed for another feature.
+      const alias = missing.startsWith('uses ') ? missing.slice('uses '.length).split(':')[0]!.trim() : null;
+      const use = alias === null ? undefined : svc.uses.find((item) => item.alias === alias);
       diags.push(
-        diag('A115', 'error', mod.file, job?.loc ?? loc, 'services.' + svc.name,
+        diag('A115', 'error', mod.file, use?.loc ?? loc, 'services.' + svc.name,
           'service ' + svc.name + ' is language: python, but the Python kit does not carry ' + missing + ' yet',
           'keep the service in node or wait for the next Python slice'),
       );
