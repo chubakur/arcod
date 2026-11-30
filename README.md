@@ -547,8 +547,9 @@ routes, the input-kind coercion and the success statuses read from the same
 contract IR as Node, `/healthz`, one `ops.go` stub per operation, a `go.mod`
 and a multi-stage `Dockerfile`; the route pattern uses Go 1.22's `{id}` form.
 The kit is deliberately narrow: `store: kv` comes with the generated
-`arcodio` package, and a bound `queue` comes with both halves; a service
-that uses another store (`sql`), `stream`, `graphql`, `olap`, `mail`,
+`arcodio` package, a postgres `store: sql` comes with `arcodio/pg.go`, and a
+bound `queue` comes with both halves; a service that uses a mysql `sql`
+store, `stream`, `graphql`, `olap`, `mail`,
 a ui page, roles, a saga, a job that drives a saga, or `auth` is refused by
 name at build time. A Go body at `impl/<op>.go` (or
 `impl/<service>/<op>.go` beside other services) is spliced into `ops.go`
@@ -589,9 +590,20 @@ same hand-written SigV4 canonical request as the Node runtime, so a Go job
 reads an object a Node service wrote instead of carrying the file inside a
 queue message. The settings are the Node ones — `S3_ENDPOINT` (default
 `http://s3:9000`), `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`
-— and `BLOB_DRIVER=memory` backs the store with maps. A service without a
-store gets `IO{}` and a store call
-returns `arcodio.ErrNoStore`. A body cannot add its own `import` line —
+— and `BLOB_DRIVER=memory` backs the store with maps. A service that
+declares `uses store: sql` and binds postgres carries `arcodio/pg.go`: the
+frontend/backend text protocol written by hand (startup, trust/cleartext/MD5/
+SCRAM-SHA-256 auth, simple query), with no module in `go.mod`, because a CI
+build has no network. `io.StoreSet(key, value, ttl)`, `StoreGet(key)`,
+`StoreDel(key)`, `StoreHas(key)` and `StoreScan(prefix)` read and write the
+same `arcod_kv` rows as the Node and Python runtimes (bytea cells, `ON
+CONFLICT` upsert, the no-expiry stamp), so one database serves a writer of one
+language and a reader of another; `PG.Query(sql)` is the raw escape hatch.
+The URL is `DATABASE_URL` (or `PG_URL`). mysql is still refused by name: one
+dialect in the kit, not two without a test. `test/go-pg-live.test.ts` builds
+the service and drives it against an in-process postgres server that answers
+the four statements the facade writes. A service without a store gets `IO{}`
+and a store call returns `arcodio.ErrNoStore`. A body cannot add its own `import` line —
 Go imports are per file, and `main.go`'s imports are invisible in `ops.go`.
 The build instead adds the stdlib imports the body actually spells:
 `encoding/json`, `errors`, `fmt`, `sort`, `strconv`, `strings`, `time`;

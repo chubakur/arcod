@@ -107,3 +107,17 @@ request fails cleanly and the following one tries again.
 Still open (B5.3): one example on both dialects end to end with a live server
 (the host has neither postgres nor docker — see DECISIONS), and k8s picking the
 postgres image when the build dialect is postgres.
+
+## The Go kit (B144)
+
+`language: go` with `store: sql` bound to postgres emits `arcodio/pg.go`, the
+same protocol written a second time in Go: startup, trust/cleartext/MD5/
+SCRAM-SHA-256, simple query, RowDescription/DataRow, SQLSTATE errors. The kit
+has no modules (`go.mod` stays empty besides the module line), so a CI build
+with no network still compiles. `io.StoreSet/StoreGet/StoreDel/StoreHas/
+StoreScan` write the same `arcod_kv` rows as the Node and Python runtimes
+(bytea cells, `ON CONFLICT` upsert, the no-expiry stamp); `PG.Query(sql)` is
+the raw escape hatch. One connection per statement for now — a pool is a
+later slice, and a shared socket with a pending reply would be worse than a
+dial. mysql is refused for Go by name; the live test is
+`test/go-pg-live.test.ts` against an in-process server.
