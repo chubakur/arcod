@@ -11,6 +11,7 @@ import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, u
 import { isIsoInstant } from './instant.ts';
 import { implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
 import { runtimeTopLevelNames } from './emit/service.ts';
+import { pythonUnsupported } from './emit/python.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -2014,6 +2015,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkIgnoredImplDirs(mod, diags, options.implIgnoredDirs, importedDirs);
   checkMissingImplBodies(mod, diags, options.impl, options.implScanned);
   checkServiceLanguage(mod, diags);
+  checkPythonUnsupported(mod, diags);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
   checkStatusOutcomeLiterals(mod, diags, options.impl);
   checkDuplicateImplBodies(mod, diags, options.implDuplicates);
@@ -3454,4 +3456,22 @@ function findCycle(pairs: Array<[string, string]>): string[] | null {
     }
   }
   return null;
+}
+
+// B143: the build refuses a Python feature the kit does not carry, but that
+// refusal used to arrive only at `build --impl`. check has the same service in
+// hand, so it names the feature with the same words before a build starts.
+export function checkPythonUnsupported(mod: ModuleNode, diags: Diagnostic[]): void {
+  for (const svc of mod.services) {
+    if (svc.external || svc.language !== 'python') continue;
+    const loc = svc.languageLoc ?? svc.loc;
+    const job = svc.contract.find((op) => op.kind === 'job');
+    for (const missing of pythonUnsupported(mod, svc)) {
+      diags.push(
+        diag('A115', 'error', mod.file, job?.loc ?? loc, 'services.' + svc.name,
+          'service ' + svc.name + ' is language: python, but the Python kit does not carry ' + missing + ' yet',
+          'keep the service in node or wait for the next Python slice'),
+      );
+    }
+  }
 }

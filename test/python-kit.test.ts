@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { check } from '../src/check.ts';
 import { runExamples } from '../src/test.ts';
 import { parse } from '../src/parser.ts';
 import { main } from '../src/cli.ts';
@@ -469,4 +470,49 @@ test('python /healthz names the kv store it pinged', async () => {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+});
+
+// B143: a Python job is refused by build; check names the same feature with
+// the same words, so the gap is visible before anyone runs `build --impl`.
+const JOB_SPEC = [
+  'module pyjob @0.1.0 {}',
+  '',
+  'use capability arcod.std.kv @1',
+  'use capability arcod.std.queue @1',
+  '',
+  'service Py : http {',
+  '  language: python',
+  '  uses store: kv',
+  '  uses events: queue',
+  '',
+  '  contract {',
+  '    job fulfil(id: string) {',
+  '      on: events.orders',
+  '      retry: 2',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind store -> redis',
+  '  bind events -> redis',
+  '  deploy docker',
+  '}',
+  '',
+].join('\n');
+
+test('check names the Python job refusal before a build (B143)', async () => {
+  const mod = parse(JOB_SPEC, 'main.arc');
+  const diags = check(mod);
+  const found = diags.filter((item) => item.code === 'A115');
+  assert.equal(found.length, 1, diags.map((item) => item.code).join(','));
+  assert.equal(found[0].severity, 'error');
+  assert.match(found[0].message, /is language: python, but the Python kit does not carry job yet/);
+  assert.equal(found[0].file, 'main.arc');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-job-'));
+  await writeFile(join(dir, 'main.arc'), JOB_SPEC, 'utf8');
+  await assert.rejects(
+    () => buildExample(parse(JOB_SPEC, 'main.arc'), dir),
+    /language: python, but the Python kit does not carry job yet/,
+  );
 });
