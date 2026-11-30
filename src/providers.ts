@@ -219,7 +219,18 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
     image: 'motoserver/moto:5.2.6',
     port: 9000,
     command: ['-H', '0.0.0.0', '-p', '9000'],
-    healthcheck: { test: '["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000"]', interval: '5s', timeout: '3s', retries: 30 },
+    // The image is python-slim: no curl, no wget, and its /bin/sh is dash, which
+    // has no /dev/tcp — so the first version of this check reported moto
+    // unhealthy while it was serving requests (run 46372234511). python is the
+    // one interpreter guaranteed here; the S3 round-trip itself is asserted by
+    // the operation that runs right after the stack is up.
+    healthcheck: {
+      test: '["CMD", "python", "-c", "import socket,sys;s=socket.socket();s.settimeout(2);sys.exit(0 if s.connect_ex((\'127.0.0.1\',9000))==0 else 1)"]',
+      interval: '5s',
+      timeout: '3s',
+      retries: 30,
+      startPeriod: '5s',
+    },
     appEnv: ({ host, port }) => ({ S3_ENDPOINT: 'http://' + host + ':' + port, S3_ACCESS_KEY: 'minio', S3_SECRET_KEY: 'minio123' }),
   },
   // Dev transport: Mailpit accepts SMTP on 1025 and shows what arrived on
