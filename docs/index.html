@@ -316,48 +316,49 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-11-28.</h2>
+      <h2>Three things shipped on 2026-11-29.</h2>
       <p class="sub">Each is covered by tests in the repository.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-11-28 · BUILD TARGET</span>
-          <h3>The same contract, compiled to Python</h3>
-          <p><code>language: python</code> emits <code>main.py</code>: a stdlib
-          <code>ThreadingHTTPServer</code> whose routes, path captures, query and
-          body merge, input coercion and success codes are read from the same
-          contract IR as the Node and Go services. With
-          <code>uses store: kv</code> the build also writes
-          <code>arcodio.py</code>, so <code>io.get</code>, <code>set</code>,
-          <code>delete</code> and <code>has</code> speak RESP to redis and store
-          the same <code>{ b, h }</code> envelope a Node service reads.
-          <code>arcod test</code> starts <code>main.py</code> with
-          <code>python3</code> and runs the declared examples over HTTP.</p>
+          <span class="num">2026-11-29 · PYTHON + SQL</span>
+          <h3>A Python service with a real database</h3>
+          <p><code>language: python</code> with <code>uses store: sql</code> now
+          builds <code>arcodsql.py</code>: the dialect layer for MySQL and Postgres,
+          the same checksummed changelog, and the record facade —
+          <code>insert</code>, <code>fetch</code>, <code>update</code>,
+          <code>updateWhere</code>, <code>find</code> with <code>where</code>,
+          <code>order</code> and a keyset <code>cursor</code>, <code>count</code>,
+          <code>aggregate</code> and <code>takeIf</code> — read from the same
+          contract IR the Node store uses. A build speaks one dialect: a
+          <code>DATABASE_URL</code> of the other scheme stops startup with a named
+          error instead of failing later.</p>
         </div>
         <div class="card">
-          <span class="num">2026-11-28 · MAIL</span>
-          <h3>Letters that retry, then dead-letter</h3>
-          <p><code>examples/mail</code> is a mailbox in one spec:
-          <code>enqueue</code> validates the address and stores the letter as
-          <code>queued</code>; the <code>deliver</code> job reads the row, calls
-          <code>io.mailSend</code> and records <code>sent</code> or
-          <code>retrying</code> with the attempt count. <code>retry: 2</code> is
-          three attempts, then the payload lands in the dead-letter list behind
-          <code>GET /v1/dead</code>. A Cyrillic subject travels as an RFC 2047
-          word and the body as base64, and the SMTP client is emitted into the
-          service, so the image installs no package.</p>
+          <span class="num">2026-11-29 · EXAMPLE</span>
+          <h3>The tasks demo, mirrored in Python</h3>
+          <p><code>examples/tasks-sql-py</code> keeps the contract and the five
+          examples of <code>examples/tasks-sql</code> and swaps only the bodies for
+          <code>impl/*.py</code>. The <code>live-db</code> job starts
+          <code>mysql:8</code> and <code>postgres:16</code>, applies the emitted
+          migrations, launches <code>main.py</code> and runs
+          <code>arcod test --url</code> against it on both. The first live run found
+          two bugs a fake driver cannot: MySQL rejected the ISO <code>T</code> and
+          <code>Z</code> in a DATETIME column, and psycopg handed back a
+          <code>uuid</code> that <code>json.dumps</code> refused. Both are fixed and
+          pinned by tests.</p>
         </div>
         <div class="card">
-          <span class="num">2026-11-28 · CI</span>
-          <h3>Five examples, two live databases</h3>
-          <p>The <code>live-db</code> job starts <code>mysql:8</code> and
-          <code>postgres:16</code>, builds <code>examples/tasks-sql</code> once
-          per dialect (<code>--env dev</code> speaks MySQL,
-          <code>--env ci_pg</code> Postgres), applies the emitted migrations with
-          the server's own client and runs the same five examples through
-          <code>arcod test --url</code> on each. It caught a real bug on the
-          first run: Postgres refused a migration the in-memory path had
-          tolerated, because a <code>CREATE TABLE</code> was missing its
-          semicolon. The host still needs no docker and no database.</p>
+          <span class="num">2026-11-29 · ONE IO</span>
+          <h3>SQL, a queue and a foreign service in one io</h3>
+          <p><code>store: sql</code> next to a <code>queue</code> and an
+          <code>external service</code> now composes instead of refusing: the
+          generated <code>Io</code> takes the sql client first, so
+          <code>insert</code> and <code>takeIf</code> keep their spelling while
+          <code>publish</code> and the remote call come from <code>arcodio.py</code>.
+          The image copies both modules and installs only <code>pymysql</code> — the
+          queue speaks a raw socket. <code>uses uuid: ids</code> adds
+          <code>io.new()</code>, and a body can call <code>now()</code> for a
+          <code>datetime</code> column.</p>
         </div>
       </div>
     </div>
@@ -568,8 +569,11 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>language: python</code> builds <code>main.py</code>; both read
           routes, path captures, input kinds and success statuses from the same
           contract IR the Node service uses, so one spec cannot describe two
-          different services. A parity test builds one spec as Go and as Python
-          and compares every operation. A capability the kit does not carry is
+          different services. In Python, <code>uses store: sql</code> emits
+          <code>arcodsql.py</code> with migrations and a record facade, and
+          <code>kv</code>, a queue and an external service compose into one
+          <code>io</code>. A parity test builds one spec as Go and as Python and
+          compares every operation. A capability the kit does not carry is
           refused by name at build time, not answered at runtime.</p>
         </div>
         <div class="card">
@@ -729,8 +733,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
   <section id="examples">
     <div class="wrap">
       <div class="kicker">examples that run</div>
-      <h2>Nineteen services, all in the repository.</h2>
-      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all nineteen.</p>
+      <h2>Twenty services, all in the repository.</h2>
+      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty.</p>
       <div class="examples">
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage">
           <span class="path">examples/onetimemessage</span>
@@ -828,6 +832,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <p><code>insert</code>, <code>find</code> and a 409 unique claim, without touching a line of the bodies.</p>
           <div class="tags"><span class="tag">sql</span><span class="tag">providers</span><span class="tag">index</span></div>
         </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/tasks-sql-py">
+          <span class="path">examples/tasks-sql-py</span>
+          <h3>The same board, bodies in Python</h3>
+          <p>The <code>tasks-sql</code> contract and examples with <code>impl/*.py</code>, run against live MySQL 8 and Postgres 16 in CI.</p>
+          <div class="tags"><span class="tag">python</span><span class="tag">sql</span><span class="tag">ci</span></div>
+        </a>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/orders">
           <span class="path">examples/orders</span>
           <h3>An order and its event, atomically</h3>
@@ -860,7 +870,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>What does not work yet</h3>
           <ul>
             <li><b>Scaffold without bodies</b> answers <code>501 NotImplemented</code> for every operation; a build is contracts, routes and adapters until bodies come from <code>--impl</code> or your own code.</li>
-            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the nineteen demos are single-service, so a multi-service module has tests but no example to copy.</li>
+            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty demos are single-service, so a multi-service module has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
             <li><b>The ClickHouse store is append-and-read.</b> <code>io.olapAppend</code> is at-least-once — a retried job writes the row twice, so a metric that must not inflate asks for <code>distinct</code> — and there is no update or delete: a correction is another row. No demo binds <code>olap</code> yet; the store is covered by tests, not by an example to copy.</li>
@@ -874,7 +884,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>Streams and queues are in-process</b> until you bind them to Redis; only then do replicas share events. OpenAPI publishes a <code>bearerAuth</code> scheme for a service that uses <code>auth: identity</code>, and the token requirement is listed only on operations that need it; a <code>public</code> operation opts out with <code>security: []</code>.</li>
             <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not.</li>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
-            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR, but Go refuses a non-<code>kv</code> store, <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>files</code>, <code>graphql</code>, a ui page, roles and a saga, while Python carries <code>kv</code> only and refuses every other capability, a ui page, roles, a saga, a job and <code>auth</code> — by name at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
+            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR, but Go refuses a non-<code>kv</code> store, <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>files</code>, <code>graphql</code>, a ui page, roles and a saga, while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>files</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; <code>store: sql</code> beside a separate <code>kv</code> alias in one service is refused too, because <code>store:</code> already answers <code>get</code>/<code>set</code> — by name at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
           </ul>
         </div>
