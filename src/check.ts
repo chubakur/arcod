@@ -74,6 +74,41 @@ function mentionsWord(text: string, word: string): boolean {
   return new RegExp('(?<![A-Za-z0-9_])' + escaped + '(?![A-Za-z0-9_])', 'i').test(text);
 }
 
+// A003 reads the service block for provider words. A comment is prose, not a
+// binding: before B146 the raw slice made `// redis` or `/* postgres */` an
+// error. The mask blanks comments and keeps string literals verbatim — a URL
+// in a route or a use parameter is code, and a provider host there is still a
+// mention.
+export function maskComments(text: string): string {
+  let out = '';
+  let index = 0;
+  while (index < text.length) {
+    const ch = text[index]!;
+    if (ch === '"') {
+      let end = index + 1;
+      while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      end = Math.min(end + 1, text.length);
+      out += text.slice(index, end);
+      index = end;
+      continue;
+    }
+    if (ch === '/' && text[index + 1] === '/') {
+      while (index < text.length && text[index] !== '\n') index += 1;
+      continue;
+    }
+    if (ch === '/' && text[index + 1] === '*') {
+      index += 2;
+      while (index < text.length && !(text[index] === '*' && text[index + 1] === '/')) index += 1;
+      index += 2;
+      out += ' ';
+      continue;
+    }
+    out += ch;
+    index += 1;
+  }
+  return out;
+}
+
 
 export interface CheckOptions {
   environment?: string;
@@ -958,7 +993,8 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
 
   for (const svc of mod.services) {
     if (svc.external) continue;
-    const sourceSlice = mod.source.slice(svc.loc.offset, svc.loc.end);
+    // The slice is raw source; mask the comments first (B146).
+    const sourceSlice = maskComments(mod.source.slice(svc.loc.offset, svc.loc.end));
     const aliases = new Set(svc.uses.map((u) => u.alias));
 
     // A003 — provider, host or secret mentioned in the model. Match whole

@@ -66,10 +66,16 @@ test('reports an unbound capability', () => {
   assert.ok(codes.includes('A002'));
 });
 
-test('reports a provider mentioned in the model', () => {
-  const broken = parse(source.replace('uses store: kv(ttl: 999s)', 'uses store: kv(ttl: 999s) // redis'), 'main.arc');
-  const codes = check(broken).map((d) => d.code);
-  assert.ok(codes.includes('A003'));
+test('a provider word in a comment is not a mention (B146)', () => {
+  const commented = parse(source.replace('uses store: kv(ttl: 999s)', 'uses store: kv(ttl: 999s) // redis'), 'main.arc');
+  const codes = check(commented).map((d) => d.code);
+  assert.equal(codes.includes('A003'), false, 'a comment is prose, not a binding');
+});
+
+test('a provider word inside a block comment is not a mention (B146)', () => {
+  const commented = parse(source.replace('uses store: kv(ttl: 999s)', 'uses store: kv(ttl: 999s) /* postgres, mysql */'), 'main.arc');
+  const codes = check(commented).map((d) => d.code);
+  assert.equal(codes.includes('A003'), false, 'a block comment is prose too');
 });
 
 test('a name that merely contains a provider word is not a mention', () => {
@@ -78,10 +84,16 @@ test('a name that merely contains a provider word is not a mention', () => {
   assert.equal(codes.includes('A003'), false, 'identifiers are not provider mentions');
 });
 
-test('a provider mention next to punctuation still counts', () => {
-  const withUrl = parse(source.replace('uses store: kv(ttl: 999s)', 'uses store: kv(ttl: 999s) // see redis://cache:6379'), 'main.arc');
+test('a provider mentioned in code still trips the guard', () => {
+  const withUrl = parse(source.replace('uses store: kv(ttl: 999s)', 'uses store: kv(ttl: 999s, url: "redis://cache:6379")'), 'main.arc');
   const codes = check(withUrl).map((d) => d.code);
-  assert.ok(codes.includes('A003'), 'a real host still trips the guard');
+  assert.ok(codes.includes('A003'), 'a provider in a use parameter is code, not a comment');
+});
+
+test('a provider word in a string that a comment hides is still code', () => {
+  const commented = parse(source.replace('uses store: kv(ttl: 999s)', 'uses store: kv(ttl: 999s, url: "redis://cache") // redis'), 'main.arc');
+  const codes = check(commented).map((d) => d.code);
+  assert.ok(codes.includes('A003'));
 });
 
 test('build defaults to scaffold, reference is opt-in', async () => {
