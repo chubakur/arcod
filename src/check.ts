@@ -2377,6 +2377,20 @@ export function checkDuplicateImplBodies(mod: ModuleNode, diags: Diagnostic[], d
 // bodies inside it.
 export function checkIgnoredImplDirs(mod: ModuleNode, diags: Diagnostic[], dirs: Array<{ name: string; bodies: number }> | undefined, imported: Set<string> = new Set()): void {
   if (!dirs) return;
+  // The hint must name the extension this module actually builds: a go or
+  // python service cannot load a .mjs body, so "move it up as <op>.mjs" would
+  // send the author to a file the very next warning (W052) calls missing.
+  const languages = new Set(
+    mod.services.filter((svc) => !svc.external).map((svc) => svc.language ?? 'node'),
+  );
+  const sole = languages.size === 1 ? [...languages][0] : null;
+  const hint = sole === 'go'
+    ? 'this module builds go bodies: the go kit reads impl/<service>/<operation>.go, not a .mjs file'
+    : sole === 'python'
+      ? 'this module builds python bodies: the build reads impl/<operation>.py, not a .mjs file'
+      : languages.size > 1
+        ? 'move each body under impl/<service>/ and keep the extension its service reads (.mjs for node, .go for go, .py for python)'
+        : 'move each body up to impl/ and name it after its operation: impl/<operation>.mjs (shared code goes in impl/lib.mjs)';
   for (const dir of dirs) {
     // A body may import a module from this folder (B97): then its files are
     // bundled, and saying they are never read would be false.
@@ -2384,7 +2398,7 @@ export function checkIgnoredImplDirs(mod: ModuleNode, diags: Diagnostic[], dirs:
     diags.push(
       diag('W051', 'warning', 'impl/' + dir.name + '/', { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.' + dir.name,
         'impl/' + dir.name + '/ holds ' + dir.bodies + (dir.bodies === 1 ? ' .mjs body' : ' .mjs bodies') + ' the build never reads',
-        'move each body up to impl/ and name it after its operation: impl/<operation>.mjs (shared code goes in impl/lib.mjs)'),
+        hint),
     );
   }
 }

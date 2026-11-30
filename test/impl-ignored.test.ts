@@ -203,3 +203,45 @@ test('W051: a flat .js in a Go-only module is renamed to .go', () => {
   assert.equal(found.length, 1);
   assert.match(String(found[0].hint), /impl\/<operation>\.go/);
 });
+
+// B157: the directory hint named impl/<operation>.mjs even when the module
+// builds go or python bodies, so following it produced a file its own W052
+// (or A105) calls wrong. The hint now speaks the language of the module.
+test('W051: a body directory in a go-only module names .go, not .mjs', () => {
+  const found = check(parse(GO_SPEC, 'main.arc'), { implIgnoredDirs: [{ name: 'ops', bodies: 1 }] })
+    .filter((item) => item.code === 'W051');
+  assert.equal(found.length, 1);
+  assert.match(String(found[0].hint), /impl\/<service>\/<operation>\.go/);
+  assert.doesNotMatch(String(found[0].hint), /<operation>\.mjs/);
+});
+
+test('W051: a body directory in a mixed-language module names the service folder', () => {
+  const MIXED = [
+    'module mixed @0.1.0 {}',
+    '',
+    'service Api {',
+    '  contract {',
+    '    public op ping() -> string {',
+    '      route: "GET /v1/ping"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'service Ledger {',
+    '  language: go',
+    '',
+    '  contract {',
+    '    public op ledger(period: string) -> { total: int } {',
+    '      route: "GET /v1/ledger"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const found = check(parse(MIXED, 'main.arc'), { implIgnoredDirs: [{ name: 'ops', bodies: 1 }] })
+    .filter((item) => item.code === 'W051');
+  assert.equal(found.length, 1);
+  assert.match(String(found[0].hint), /impl\/<service>\//);
+  assert.match(String(found[0].hint), /\.mjs for node/);
+  assert.match(String(found[0].hint), /\.go for go/);
+});
