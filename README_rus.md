@@ -819,7 +819,8 @@ ElastiCache redis на каждую привязку `redis`, приватный
 никуда, и `check` сообщает о нём как W046. AWS-план ещё пишет
 `backend.tf`: состояние в S3 с блокировкой через DynamoDB, имя бакета
 передаётся через `-backend-config`, чтобы план не коммитил несуществующее
-имя; разовый bootstrap — в [docs/terraform-state.md](docs/terraform-state.md). План читает тот же реестр
+имя; разовый bootstrap — в [docs/terraform-state.md](docs/terraform-state.md),
+а разбор AWS-плана по привязкам — в [docs/terraform-aws.md](docs/terraform-aws.md). План читает тот же реестр
 провайдеров, что и `check`: провайдер из плагина попадает в план как внешняя
 зависимость — с именем пакета и каждым секретом как `sensitive`-переменной, а
 не тихо выпадает. Неизвестный провайдер отмечается комментарием. Backend
