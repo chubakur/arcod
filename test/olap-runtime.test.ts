@@ -182,3 +182,20 @@ test('a ping is SELECT 1 and a ClickHouse error is Unavailable, not a 500 body',
     await broken.stop();
   }
 });
+
+// B139 (issue #72): a DateTime filter must spell the value the way the row
+// writer does. ClickHouse answers 457 for an ISO instant with T and Z, so the
+// one normalizer is used for both directions and the filter finds the row the
+// same service appended.
+test('a DateTime where-parameter is normalized like an appended row', async () => {
+  const clickhouse = await mockHttp(() => ({ status: 200, body: { data: [] } }));
+  const adapter = await loadAdapter(tables().tables, clickhouse.base);
+  try {
+    await adapter.olapSelect('DeliveryEvent', { where: { at: { gte: '2026-11-01T00:00:00.000Z' } } });
+    const url = new URL(clickhouse.requests[0].url, 'http://localhost');
+    assert.equal(url.searchParams.get('param_p1'), '2026-11-01 00:00:00.000');
+    assert.match(url.searchParams.get('query') ?? '', /WHERE "at" >= \{p1:DateTime64\(3\)\}/);
+  } finally {
+    await clickhouse.stop();
+  }
+});
