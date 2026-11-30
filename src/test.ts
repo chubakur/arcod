@@ -446,7 +446,7 @@ async function invoke(op: OpNode, args: Value[], ctx: Context): Promise<Value> {
     const raw = await response.text();
     if (raw === '') return null;
     const type = response.headers.get('content-type') || '';
-    if (type.includes('application/json')) {
+    if (isJsonType(type)) {
       try {
         return JSON.parse(raw);
       } catch {
@@ -473,6 +473,15 @@ async function invoke(op: OpNode, args: Value[], ctx: Context): Promise<Value> {
 
   const name = ctx.statusToError.get(response.status) ?? 'HTTP_' + response.status;
   return { __error: name };
+}
+
+// A media type is case-insensitive (RFC 9110) and a structured +json suffix
+// still names JSON (RFC 6839). An already running service may spell either, and
+// comparing the raw header read its record answer as one string: the example
+// then failed with \"got false\" instead of passing.
+function isJsonType(type: string): boolean {
+  const media = type.split(';')[0].trim().toLowerCase();
+  return media === 'application/json' || media.endsWith('+json');
 }
 
 function isErrorValue(value: Value, name: string): boolean {
