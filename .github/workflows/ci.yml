@@ -52,8 +52,8 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     # Two clouds, one topology: orders' prod environment (deploy yandex) and
-    # the aws fixture. Validate proves the HCL schema, not the cloud: no
-    # backend, no credentials, no apply.
+    # prod_aws (deploy aws) come from the same file. Validate proves the HCL
+    # schema, not the cloud: no backend, no credentials, no apply.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +73,7 @@ jobs:
           terraform init -backend=false -input=false -no-color
           terraform validate -no-color
       - name: emit the aws topology
-        run: node bin/arcod.mjs terraform test/fixtures/terraform-aws --env prod --out .arcod/tf-aws
+        run: node bin/arcod.mjs terraform examples/orders --env prod_aws --out .arcod/tf-aws
       - name: init without a backend and validate the aws plan
         working-directory: .arcod/tf-aws
         run: |

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { terraformFiles } from '../src/emit/terraform.ts';
@@ -195,4 +196,27 @@ test('one topology renders both clouds; yandex keeps its managed resources', () 
   // The image contract does not depend on the cloud.
   assert.match(yandex.main, /output "image" /);
   assert.match(aws.main, /output "image" /);
+});
+
+// The plan CI validates is an example, not a fixture: examples/orders carries
+// the topology twice, so a change that breaks the aws half (a bind the plan
+// drops, a missing backend) is red in the test suite before the CI job runs
+// terraform validate.
+test('examples/orders renders both clouds from one file', async () => {
+  const source = await readFile(new URL('../examples/orders/main.arc', import.meta.url), 'utf8');
+  const mod = parse(source, 'examples/orders/main.arc');
+  assert.deepEqual(mod.environments.map((env) => env.name), ['dev', 'prod', 'prod_aws']);
+  const aws = terraformFiles(mod, { environment: 'prod_aws' });
+  assert.deepEqual(aws.map((file) => file.path), ['main.tf', 'variables.tf', 'backend.tf', 'terraform.tfvars.example']);
+  const main = aws.find((file) => file.path === 'main.tf')!.content;
+  assert.match(main, /resource "aws_db_instance" "db"/);
+  assert.match(main, /engine_version\s*= "16"/);
+  assert.match(main, /resource "aws_elasticache_cluster" "kv"/);
+  assert.match(main, /output "db_host" \{\n  value = aws_db_instance\.db\.address/);
+  assert.match(main, /output "kv_host" \{\n  value = aws_elasticache_cluster\.kv\.cache_nodes\[0\]\.address/);
+  const tfvars = aws.find((file) => file.path === 'terraform.tfvars.example')!.content;
+  assert.match(tfvars, /region = "eu-west-1"/);
+  const yandex = terraformFiles(mod, { environment: 'prod' });
+  assert.doesNotMatch(yandex.find((file) => file.path === 'main.tf')!.content, /aws_db_instance/);
+  assert.equal(yandex.filter((file) => file.path === 'backend.tf').length, 0);
 });

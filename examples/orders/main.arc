@@ -72,3 +72,13 @@ environment prod {
   bind events -> redis
   deploy yandex(region: "ru-central1", folder: "arcod-prod", service: "orders", image: "cr.yandex/arcod/orders:0.1.0")
 }
+
+// The same topology on AWS, where the plan lives: postgres becomes RDS, redis
+// becomes ElastiCache, and the state is an S3 bucket with a DynamoDB lock. No
+// host/port is bound here — the cloud assigns them and the plan exports them.
+environment prod_aws {
+  bind store -> postgres(version: "16")
+  bind uuid -> local
+  bind events -> redis
+  deploy aws(region: "eu-west-1", service: "orders")
+}

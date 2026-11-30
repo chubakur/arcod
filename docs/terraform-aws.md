@@ -51,7 +51,23 @@ one-time bootstrap.
 
 ## Trying it without credentials
 
-`test/fixtures/terraform-aws` is the module the CI job validates: one sql, one
-kv and one object bind, `deploy aws(region: "eu-west-1")`. The job runs
+`examples/orders` carries the same topology twice: `prod` deploys to Yandex
+Cloud, `prod_aws` to AWS. The AWS half is the module the CI job emits
+(`--env prod_aws`) and validates, so the example and the checked plan cannot
+drift apart:
+
+```arc
+environment prod_aws {
+  bind store -> postgres(version: "16")
+  bind uuid -> local
+  bind events -> redis
+  deploy aws(region: "eu-west-1", service: "orders")
+}
+```
+
+The emitted directory is four files: `main.tf`, `variables.tf`, `backend.tf`
+and `terraform.tfvars.example`. Copy the last one to `terraform.tfvars`, fill
+`db_password`, and run the one-time bootstrap from
+[terraform-state.md](terraform-state.md). The job runs
 `terraform init -backend=false` and `terraform validate`, so the HCL schema is
-proven without an account.
+proven without an account: no credentials, no state, no apply.
