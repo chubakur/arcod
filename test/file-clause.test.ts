@@ -221,6 +221,25 @@ test('B164: a non-ASCII download name survives as filename*', async () => {
   }
 });
 
+// B164: the header is built from a name the spec controls, so a quote or a
+// newline in it must not split content-disposition. The fallback replaces the
+// characters, and filename* carries them percent-encoded on one line.
+test('B164: a quote or newline in the name cannot split the header', async () => {
+  const bs = String.fromCharCode(92);
+  const hostile = spec.replace('file: "text/plain", "note.txt"', 'file: "text/plain", "a' + bs + '"b' + bs + 'nc.csv"');
+  const svc = await startService(hostile, { impl: bodies });
+  try {
+    const note = await fetch(svc.base + '/v1/note/n');
+    const disposition = note.headers.get('content-disposition') || '';
+    assert.equal(note.status, 200);
+    assert.ok(!disposition.includes('\n') && !disposition.includes('\r'), 'one header line');
+    assert.ok(disposition.includes('filename="a_b_c.csv"'), disposition);
+    assert.ok(disposition.includes("filename*=UTF-8''a%22b%0Ac.csv"), disposition);
+  } finally {
+    await svc.stop();
+  }
+});
+
 test('fmt prints the file clause back and stays idempotent', () => {
   const once = formatSource(spec, 'main.arc');
   assert.match(once, /file: "text\/csv", "report\.csv"/);
