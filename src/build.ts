@@ -295,6 +295,16 @@ export async function pythonBodiesFor(exampleDir: string, serviceNames: string[]
 // only receives *.mjs bodies, so without this evidence a Go service whose body
 // is impl/Progress/stats.go looked body-less and W050 blamed the author for a
 // file that exists.
+// `arcod test` and `arcod run` choose impl over the demo handlers when impl/
+// has bodies. Bodies may live under impl/<service>/<op>.mjs, or be *.go/*.py,
+// so the flat impl/*.mjs listing that used to decide missed the documented
+// multi-service layout and every Go/Python module.
+export async function hasImplBodies(exampleDir: string, serviceNames: string[] = []): Promise<boolean> {
+  if ((await implBodiesFor(exampleDir, serviceNames)) !== undefined) return true;
+  if ((await goBodyKeysFor(exampleDir, serviceNames)).size > 0) return true;
+  return (await pythonBodiesFor(exampleDir, serviceNames)) !== undefined;
+}
+
 export async function goBodyKeysFor(exampleDir: string, serviceNames: string[] = []): Promise<Set<string>> {
   const dir = await implDirFor(exampleDir);
   const keys = new Set<string>();

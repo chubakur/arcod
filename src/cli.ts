@@ -6,7 +6,7 @@ import { probeDocker } from './docker.ts';
 import { parse, ParseError } from './parser.ts';
 import { check } from './check.ts';
 import { buildPlan, formatPlan, kebab } from './plan.ts';
-import { BuildError, buildExample, goBodyKeysFor, implBodiesFor, implDuplicatesFor, implFlatFor, implIgnoredDirs, implIgnoredFiles, implLibFor, implModulesFor, pythonBodiesFor, resolveDialect } from './build.ts';
+import { BuildError, buildExample, goBodyKeysFor, hasImplBodies, implBodiesFor, implDuplicatesFor, implFlatFor, implIgnoredDirs, implIgnoredFiles, implLibFor, implModulesFor, pythonBodiesFor, resolveDialect } from './build.ts';
 import { reachable, runExamples, type TestReport } from './test.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { ModuleNode } from './ast.ts';
@@ -1490,7 +1490,7 @@ async function runTest(flags: Flags): Promise<void> {
     return;
   }
 
-  const hasBodies = (await readdir(join(loaded.dir, 'impl')).catch(() => [] as string[])).some((name) => name.endsWith('.mjs'));
+  const hasBodies = await hasImplBodies(loaded.dir, own.map((svc) => svc.name));
   const useImpl = flags.impl || (!flags.reference && hasBodies);
   let result: Awaited<ReturnType<typeof buildExample>>;
   try {
