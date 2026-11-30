@@ -41,6 +41,10 @@ test('the build writes a ClickHouse schema from the declared records', async () 
   const dir = await mkdtemp(join(tmpdir(), 'arcod-olap-build-'));
   await buildExample(parse(SPEC, 'main.arc'), dir);
   const sql = await readFile(join(dir, '.arcod', 'build', 'clickhouse', 'schema.sql'), 'utf8');
+  // B135: the DDL sits beside the compose file and rides the image's init
+  // hook, so an empty volume gets the tables on the first start.
+  const compose = await readFile(join(dir, '.arcod', 'build', 'docker-compose.yml'), 'utf8');
+  assert.ok(compose.includes('- ./clickhouse:/docker-entrypoint-initdb.d:ro'));
   assert.match(sql, /CREATE TABLE IF NOT EXISTS "DeliveryEvent" \(/);
   assert.match(sql, /"bytes" Int64/);
   assert.match(sql, /"at" DateTime64\(3\)/);

@@ -1719,7 +1719,11 @@ clause). `arcod migrate --olap-url http://host:8123` (or `CLICKHOUSE_URL`)
 creates the tables, one statement per request; `CLICKHOUSE_USER` and
 `CLICKHOUSE_PASSWORD` travel as `x-clickhouse-user`/`x-clickhouse-key`.
 Compose runs clickhouse with a `/ping` healthcheck and hands the service the
-same user; `/healthz` answers `olap: up|down` (503 when down). The column
+same user; `/healthz` answers `olap: up|down` (503 when down). The build
+directory also rides the image's init hook: a fresh volume mounts
+`.arcod/build/clickhouse` at `/docker-entrypoint-initdb.d`, so the first
+`up` creates the tables without a manual step. The hook runs once per volume —
+a changed schema on an existing volume is `arcod migrate --olap-url`'s job. The column
 types: int → `Int64`, number/float → `Float64`, decimal → `Decimal(30,6)`,
 datetime → `DateTime64(3)`, bool → `UInt8`, string/uuid/json → `String`,
 list → `Array(T)`, optional → `Nullable(T)`; a named type expands to its base,

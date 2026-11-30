@@ -1491,7 +1491,11 @@ record-типы получают DDL и место в карте адаптер�
 таблицы, по одному стейтменту на запрос; `CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD`
 едут заголовками `x-clickhouse-user`/`x-clickhouse-key`. Compose поднимает
 clickhouse с healthcheck `/ping` и отдаёт сервису того же пользователя;
-`/healthz` отвечает `olap: up|down` (503, когда down). Типы колонок: int →
+`/healthz` отвечает `olap: up|down` (503, когда down). Каталог сборки едет и в
+init-хук образа: свежий том монтирует `.arcod/build/clickhouse` в
+`/docker-entrypoint-initdb.d`, поэтому первый `up` создаёт таблицы без ручного
+шага. Хук срабатывает один раз на том — изменённая схема на существующем томе
+это работа `arcod migrate --olap-url`. Типы колонок: int →
 `Int64`, number/float → `Float64`, decimal → `Decimal(30,6)`, datetime →
 `DateTime64(3)`, bool → `UInt8`, string/uuid/json → `String`, list → `Array(T)`,
 optional → `Nullable(T)`; именованный тип раскрывается до базы, а тип вне
