@@ -21,8 +21,8 @@ service Shop : http {
 }
 
 environment prod {
-  bind db -> postgres(host: "pg", port: 5432)
-  bind store -> redis(host: "kv", port: 6379)
+  bind db -> postgres(version: "16")
+  bind store -> redis()
   bind files -> s3()
   deploy aws(region: "eu-west-1", service: "shop")
 }

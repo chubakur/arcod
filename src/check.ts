@@ -5,7 +5,7 @@ import { BIND_ARGS, providerImplements } from './providers.ts';
 import { builtinRegistry, type ProviderRegistry } from './registry.ts';
 import { CAPABILITIES, capabilityFor, storageKind, storageUse } from './capabilities.ts';
 import { deployNames, deployProvider } from './deploy.ts';
-import { CLOUD_PROVIDERS, MANAGED_ENDPOINTS, MANAGED_PROVIDERS, managedResource } from './emit/terraform.ts';
+import { CLOUD_PROVIDERS, MANAGED_PROVIDERS, managedEndpoint, managedResource } from './emit/terraform.ts';
 import { baseType, defaultValue } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
@@ -567,13 +567,16 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
             'deploy ' + cloud + ' provisions no ' + bind.provider + ' resource: ' + bind.alias + ' would be wired to nothing',
             hint));
         }
-        const endpoint = Object.hasOwn(MANAGED_ENDPOINTS, bind.provider) ? MANAGED_ENDPOINTS[bind.provider] : undefined;
+        const endpoint = managedEndpoint(cloud, bind.provider);
         if (endpoint) {
           const dropped = ['host', 'port', 'expose'].filter((key) => bind.args[key]?.kind === 'literal');
           if (dropped.length > 0) {
+            const where = cloud === 'yandex'
+              ? "a cloud environment's k8s manifest reads them from the endpoints Secret"
+              : 'the cloud environment reads the exported outputs';
             diags.push(diag('W044', 'warning', mod.file, bind.loc, subject,
               `managed ${bind.provider} assigns its own endpoint: ${dropped.join(', ')} ignored by \`arcod terraform\``,
-              `the plan exports ${endpoint.output}_host and ${endpoint.output}_port; a cloud environment's k8s manifest reads them from the endpoints Secret, so keep host/port for docker or drop them`));
+              `the plan exports ${endpoint.output}_host and ${endpoint.output}_port; ${where}, so keep host/port for docker or drop them`));
           }
         }
       }

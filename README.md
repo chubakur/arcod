@@ -894,9 +894,11 @@ and subnet, a managed cluster per `postgres`/`redis` bind, a bucket per `s3`,
 and every credential as a `variable` marked `sensitive`, so the plan never
 holds a password. It targets Yandex Cloud or AWS, whichever the `deploy` names,
 and refuses any other target instead of half-rendering it. The AWS plan renders
-the VPC, two zoned subnets, a security group and their outputs; its managed
-services (RDS, ElastiCache, S3) are the next slices, and until then a bind they
-would serve is named in a comment instead of being wired to nothing. The plan reads the
+the VPC, two zoned subnets, a security group, an RDS instance per
+`postgres`/`mysql` bind (password from a variable, address/port in the
+outputs) and the network outputs; ElastiCache and S3 are the next slice, and
+until then a bind they would serve is named in a comment instead of being wired
+to nothing. The plan reads the
 same provider registry `check` uses, so a provider declared by a plugin appears
 as an external dependency: the plan states who declared it and turns each of
 its secrets into a `sensitive` input, rather than dropping the bind silently.

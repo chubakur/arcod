@@ -154,6 +154,72 @@ function awsNetwork(name: string, region: string): string {
   ].join('\n');
 }
 
+// RDS: one instance per engine, in the VPC's two subnets, reachable only from
+// the service security group. The password is an input, never a literal; the
+// endpoint reaches the plan as db address/port outputs (B6.4).
+function awsDbBlock(bind: BindNode, name: string, kind: 'postgres' | 'mysql'): string {
+  const suffix = kind === 'postgres' ? '' : '_' + kind;
+  const label = 'db' + suffix;
+  const dashed = label.replace(/_/g, '-');
+  const engineVersion = literal(bind, 'version') ?? (kind === 'postgres' ? '16' : '8.0');
+  const port = kind === 'postgres' ? 5432 : 3306;
+  return [
+    'resource "aws_db_subnet_group" "' + label + '" {',
+    '  name       = ' + hclString(name + '-' + dashed),
+    '  subnet_ids = [aws_subnet.a.id, aws_subnet.b.id]',
+    '',
+    '  tags = {',
+    '    Name = ' + hclString(name + '-' + label),
+    '  }',
+    '}',
+    '',
+    'resource "aws_security_group" "' + label + '" {',
+    '  name        = ' + hclString(name + '-' + dashed + '-db'),
+    '  description = "arcod: managed ' + kind + '"',
+    '  vpc_id      = aws_vpc.main.id',
+    '',
+    '  ingress {',
+    '    description     = ' + hclString(kind + ' from the service security group'),
+    '    from_port       = ' + port,
+    '    to_port         = ' + port,
+    '    protocol        = "tcp"',
+    '    security_groups = [aws_security_group.main.id]',
+    '  }',
+    '',
+    '  egress {',
+    '    from_port   = 0',
+    '    to_port     = 0',
+    '    protocol    = "-1"',
+    '    cidr_blocks = ["0.0.0.0/0"]',
+    '  }',
+    '',
+    '  tags = {',
+    '    Name = ' + hclString(name + '-' + label),
+    '  }',
+    '}',
+    '',
+    'resource "aws_db_instance" "' + label + '" {',
+    '  identifier             = ' + hclString(name + '-' + dashed),
+    '  engine                 = ' + hclString(kind),
+    '  engine_version         = ' + hclString(engineVersion),
+    '  instance_class         = "db.t3.micro"',
+    '  allocated_storage      = 20',
+    '  storage_type           = "gp3"',
+    '  db_subnet_group_name   = aws_db_subnet_group.' + label + '.name',
+    '  vpc_security_group_ids = [aws_security_group.' + label + '.id]',
+    '  username               = "arcod"',
+    '  password               = var.db_password',
+    '  db_name                = "arcod"',
+    '  skip_final_snapshot    = true',
+    '',
+    '  tags = {',
+    '    Name = ' + hclString(name + '-' + label),
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
 function postgresBlock(bind: BindNode, name: string): string {
   const version = literal(bind, 'version') ?? '16';
   return [
@@ -253,12 +319,28 @@ export interface ManagedEndpoint {
   resource: string;
   // Prefix of the `_host` / `_port` outputs.
   output: string;
+  // A cloud may expose the address and port as attributes instead of a
+  // `host` block and a fixed port; both are expressions in that case.
+  hostExpr?: string;
+  portExpr?: string;
 }
 
 export const MANAGED_ENDPOINTS: Record<string, ManagedEndpoint> = {
   postgres: { port: 6432, resource: 'yandex_mdb_postgresql_cluster.db', output: 'db' },
   redis: { port: 6379, resource: 'yandex_mdb_redis_cluster.kv', output: 'kv' },
 };
+
+export const MANAGED_ENDPOINTS_AWS: Record<string, ManagedEndpoint> = {
+  postgres: { port: 5432, resource: 'aws_db_instance.db', output: 'db', hostExpr: 'aws_db_instance.db.address', portExpr: 'aws_db_instance.db.port' },
+  mysql: { port: 3306, resource: 'aws_db_instance.db_mysql', output: 'db_mysql', hostExpr: 'aws_db_instance.db_mysql.address', portExpr: 'aws_db_instance.db_mysql.port' },
+};
+
+// The endpoint a bind gets in one plan. Yandex uses host[0].fqdn, AWS the
+// address/port attributes of the instance; the caller does not need to know.
+export function managedEndpoint(cloud: string, provider: string): ManagedEndpoint | undefined {
+  const table = cloud === 'aws' ? MANAGED_ENDPOINTS_AWS : MANAGED_ENDPOINTS;
+  return Object.hasOwn(table, provider) ? table[provider] : undefined;
+}
 
 function endpointOutputs(items: ManagedEndpoint[]): string {
   const seen = new Set<string>();
@@ -268,11 +350,11 @@ function endpointOutputs(items: ManagedEndpoint[]): string {
     seen.add(item.output);
     lines.push(
       'output "' + item.output + '_host" {',
-      '  value = ' + item.resource + '.host[0].fqdn',
+      '  value = ' + (item.hostExpr ?? item.resource + '.host[0].fqdn'),
       '}',
       '',
       'output "' + item.output + '_port" {',
-      '  value = ' + item.port,
+      '  value = ' + (item.portExpr ?? String(item.port)),
       '}',
       '',
     );
@@ -287,7 +369,13 @@ function endpointOutputs(items: ManagedEndpoint[]): string {
 // RDS, ElastiCache and S3 arrive with B6.4/B6.5, and until then their binds
 // are named in the plan instead of being provisioned silently.
 export function managedResource(provider: string, cloud: string = 'yandex'): string | null {
-  if (cloud === 'aws') return null;
+  if (cloud === 'aws') {
+    // RDS is one engine per instance: postgres and mysql get their own db
+    // instance, mariadb is not rendered yet and is named by check() as W046.
+    if (provider === 'postgres') return 'postgres';
+    if (provider === 'mysql') return 'mysql';
+    return null;
+  }
   if (provider === 'postgres') return 'postgres';
   if (provider === 'redis') return 'redis';
   if (provider === 's3' || provider === 'minio') return 'bucket';
@@ -456,6 +544,11 @@ function cloudVariables(cloud: CloudProvider, args: Record<string, string>, exte
       '  default     = ' + hclString(awsRegionOf(args.region ?? 'eu-west-1')),
       '}',
       '',
+      'variable "db_password" {',
+      '  type      = string',
+      '  sensitive = true',
+      '}',
+      '',
       ...externalVariables(external).flatMap((entry) => [
         'variable "' + entry.name + '" {',
         '  type        = string',
@@ -515,6 +608,7 @@ function cloudTfvars(cloud: CloudProvider, args: Record<string, string>, externa
     return [
       '# Copy to terraform.tfvars and fill in. Never commit the filled copy.',
       'region = ' + hclString(awsRegionOf(args.region ?? 'eu-west-1')),
+      '# db_password = "..."',
       ...externalVariables(external).map((entry) => '# ' + entry.name + ' = "..."'),
       '',
     ].join('\n');
@@ -591,11 +685,12 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
       shared.push(bind.alias + ' (' + bind.provider + ')');
     } else if (kind) {
       rendered.add(kind);
-      if (kind === 'postgres') resources.push(postgresBlock(bind, name));
+      if (target === 'aws') resources.push(awsDbBlock(bind, name, kind as 'postgres' | 'mysql'));
+      else if (kind === 'postgres') resources.push(postgresBlock(bind, name));
       else if (kind === 'redis') resources.push(redisBlock(bind, name));
       else resources.push(bucketBlock(bind, name));
     }
-    const endpoint = target === 'yandex' && Object.hasOwn(MANAGED_ENDPOINTS, bind.provider) ? MANAGED_ENDPOINTS[bind.provider] : undefined;
+    const endpoint = managedEndpoint(target, bind.provider);
     if (endpoint) {
       endpoints.push(endpoint);
       const dropped = ['host', 'port', 'expose'].filter((key) => key in bind.args);

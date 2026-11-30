@@ -22,8 +22,8 @@ function spec(deploy: string): string {
     '  contract { public op get(id: uuid) -> Item { route: "GET /v1/i/:id" } }',
     '}',
     'environment prod {',
-    '  bind db -> postgres(host: "pg", port: 5432)',
-    '  bind store -> redis(host: "kv", port: 6379)',
+    '  bind db -> postgres(version: "16")',
+    '  bind store -> redis()',
     '  bind files -> s3()',
     '  ' + deploy,
     '}',
@@ -94,16 +94,48 @@ test('a zone written as the region is not suffixed twice', () => {
   assert.doesNotMatch(main, /eu-west-1aa/);
 });
 
-test('aws does not provision a managed service it cannot render yet, and says so', () => {
+test('aws renders RDS for a sql bind and names what it still cannot provision', () => {
   const { main } = plan(AWS);
-  assert.match(main, /# No managed equivalent rendered for: postgres, redis, s3/);
-  assert.doesNotMatch(main, /aws_db_instance|aws_elasticache|aws_s3_bucket/);
+  assert.match(main, /resource "aws_db_instance" "db" \{[\s\S]*?engine                 = "postgres"/);
+  assert.doesNotMatch(main, /# No managed equivalent rendered for: postgres/);
+  assert.match(main, /# No managed equivalent rendered for: redis, s3/);
+  assert.doesNotMatch(main, /aws_elasticache|aws_s3_bucket/);
   const diags = check(parse(spec(AWS), 'main.arc'));
   const w046 = diags.filter((item) => item.code === 'W046');
-  assert.equal(w046.length, 3, JSON.stringify(diags.map((item) => item.code + ' ' + item.message)));
-  assert.match(w046[0].message, /deploy aws provisions no (postgres|redis|s3) resource/);
+  assert.equal(w046.length, 2, JSON.stringify(diags.map((item) => item.code + ' ' + item.message)));
+  assert.match(w046[0].message, /deploy aws provisions no (redis|s3) resource/);
   assert.match(w046[0].hint ?? '', /does not render this provider yet/);
   assert.deepEqual(diags.filter((item) => item.severity === 'error'), []);
+});
+
+test('RDS sits in both subnets, takes a variable password and exports its endpoint', () => {
+  const { main, variables, tfvars } = plan(AWS);
+  assert.match(main, /resource "aws_db_subnet_group" "db" \{[\s\S]*?subnet_ids = \[aws_subnet\.a\.id, aws_subnet\.b\.id\]/);
+  assert.match(main, /resource "aws_security_group" "db" \{[\s\S]*?security_groups = \[aws_security_group\.main\.id\]/);
+  assert.match(main, /password               = var\.db_password/);
+  assert.doesNotMatch(main, /password\s*=\s*"/, 'no literal password lands in the plan');
+  assert.match(main, /output "db_host" \{\n  value = aws_db_instance\.db\.address\n\}/);
+  assert.match(main, /output "db_port" \{\n  value = aws_db_instance\.db\.port\n\}/);
+  assert.match(variables, /variable "db_password" \{\n  type      = string\n  sensitive = true/);
+  assert.match(tfvars, /# db_password = "\.\.\."/);
+});
+
+test('a mysql dialect renders its own RDS instance and endpoint', () => {
+  const mysql = spec(AWS).replace('bind db -> postgres(version: "16")', 'bind db -> mysql(version: "8.0")');
+  const files = terraformFiles(parse(mysql, 'main.arc'), { environment: 'prod' });
+  const main = files.find((file) => file.path === 'main.tf')!.content;
+  assert.match(main, /resource "aws_db_instance" "db_mysql" \{[\s\S]*?engine                 = "mysql"/);
+  assert.match(main, /output "db_mysql_host" \{\n  value = aws_db_instance\.db_mysql\.address\n\}/);
+  assert.doesNotMatch(main, /aws_db_instance.db\.address/);
+});
+
+test('W044 names the exported outputs on aws instead of the yandex Secret', () => {
+  const withHost = spec(AWS).replace('bind db -> postgres(version: "16")', 'bind db -> postgres(host: "pg", port: 5432)');
+  const diags = check(parse(withHost, 'main.arc'));
+  const w044 = diags.filter((item) => item.code === 'W044');
+  assert.equal(w044.length, 1, JSON.stringify(diags.map((item) => item.code)));
+  assert.match(w044[0].hint ?? '', /cloud environment reads the exported outputs/);
+  assert.doesNotMatch(w044[0].hint ?? '', /endpoints Secret/);
 });
 
 test('one topology renders both clouds; yandex keeps its managed resources', () => {
