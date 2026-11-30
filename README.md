@@ -899,7 +899,10 @@ the VPC, two zoned subnets, a security group, an RDS instance per
 outputs), one ElastiCache redis cluster per `redis` bind, a private versioned
 and encrypted S3 bucket per `s3`, and the network/service outputs. A provider
 the plan cannot provision (`mariadb`) is named in a comment instead of being
-wired to nothing, and `check` reports it as W046. The plan reads the
+wired to nothing, and `check` reports it as W046. The aws plan also writes
+`backend.tf`: state in S3 with a DynamoDB lock, the bucket passed as
+`-backend-config` so no plan commits a name that does not exist —
+[docs/terraform-state.md](docs/terraform-state.md) is the one-time bootstrap. The plan reads the
 same provider registry `check` uses, so a provider declared by a plugin appears
 as an external dependency: the plan states who declared it and turns each of
 its secrets into a `sensitive` input, rather than dropping the bind silently.

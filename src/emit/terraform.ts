@@ -554,6 +554,32 @@ function externalComment(items: ExternalProvider[]): string {
 
 export type CloudProvider = 'yandex' | 'aws';
 
+// The state file is not a cloud resource and is not provisioned by the plan:
+// it has to exist before the first init, and it is shared by every workspace.
+// The aws plan carries the backend; the bucket name is per installation and
+// arrives as -backend-config, so no plan checks in a name that does not exist.
+// See docs/terraform-state.md for the one-time bootstrap.
+function backendFile(mod: ModuleNode, env: EnvironmentNode, args: Record<string, string>): TerraformFile {
+  const key = networkName(mod) + '/' + env.name + '/terraform.tfstate';
+  return {
+    path: 'backend.tf',
+    content: [
+      '# State lives in S3, locked through DynamoDB; both are created once, before',
+      '# the first init (docs/terraform-state.md). The bucket is per installation:',
+      '#   terraform init -backend-config="bucket=<your-state-bucket>"',
+      'terraform {',
+      '  backend "s3" {',
+      '    key            = ' + hclString(key),
+      '    region         = ' + hclString(awsRegionOf(args.region ?? 'eu-west-1')),
+      '    dynamodb_table = "arcod-tfstate-lock"',
+      '    encrypt        = true',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+  };
+}
+
 // Deployment targets terraform renders today. Any other deploy provider is
 // refused instead of half-rendered: a plan that names the wrong cloud is only
 // discovered at apply time.
@@ -837,6 +863,7 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
   return [
     { path: 'main.tf', content: main },
     { path: 'variables.tf', content: variables },
+    ...(target === 'aws' ? [backendFile(mod, env, args)] : []),
     { path: 'terraform.tfvars.example', content: tfvars },
   ];
 }

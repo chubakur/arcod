@@ -51,7 +51,7 @@ function bracesBalanced(text: string): boolean {
 
 test('aws is a deploy target, not an error: provider and region only', () => {
   const { files, main, variables, tfvars } = plan(AWS);
-  assert.deepEqual(files.map((file) => file.path), ['main.tf', 'variables.tf', 'terraform.tfvars.example']);
+  assert.deepEqual(files.map((file) => file.path), ['main.tf', 'variables.tf', 'backend.tf', 'terraform.tfvars.example']);
   assert.ok(bracesBalanced(main), 'every brace is closed');
   assert.match(main, /required_providers \{[\s\S]*?aws = \{\n      source  = "hashicorp\/aws"/);
   assert.match(main, /provider "aws" \{\n  region = var\.region\n\}/);
@@ -163,6 +163,24 @@ test('W044 names the exported outputs on aws instead of the yandex Secret', () =
   assert.equal(w044.length, 1, JSON.stringify(diags.map((item) => item.code)));
   assert.match(w044[0].hint ?? '', /cloud environment reads the exported outputs/);
   assert.doesNotMatch(w044[0].hint ?? '', /endpoints Secret/);
+});
+
+test('aws writes an S3 backend with a DynamoDB lock and no bucket literal', () => {
+  const { files, main } = plan(AWS);
+  const backend = files.find((file) => file.path === 'backend.tf')!.content;
+  assert.match(backend, /backend "s3" \{/);
+  assert.match(backend, /key            = "shop\/prod\/terraform\.tfstate"/);
+  assert.match(backend, /region         = "eu-west-1"/);
+  assert.match(backend, /dynamodb_table = "arcod-tfstate-lock"/);
+  assert.match(backend, /encrypt        = true/);
+  assert.doesNotMatch(backend, /^\s*bucket\s*=/m, 'the bucket is supplied by -backend-config');
+  assert.doesNotMatch(backend, /access_key|secret_key/, 'no credential in the backend');
+  assert.doesNotMatch(main, /backend "s3"/, 'the backend is its own file');
+});
+
+test('a yandex plan keeps local state: no backend file is invented', () => {
+  const { files } = plan(YANDEX);
+  assert.deepEqual(files.map((file) => file.path), ['main.tf', 'variables.tf', 'terraform.tfvars.example']);
 });
 
 test('one topology renders both clouds; yandex keeps its managed resources', () => {
