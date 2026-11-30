@@ -236,6 +236,11 @@ test('arcod new scaffolds a spec that parses and checks clean', async () => {
     const src = await readFile(join(dir, 'todo-list', 'main.arc'), 'utf8');
     assert.match(src, /module todo_list @0.1.0/);
     assert.match(src, /service TodoList : http/);
+    // The scaffold README must not contradict B97: relative imports inside impl/
+    // are allowed, package imports are not.
+    const readme = await readFile(join(dir, 'todo-list', 'impl', 'README.md'), 'utf8');
+    assert.match(readme, /relative modules inside/);
+    assert.match(readme, /impl\/<Service>\/<op>\.mjs/);
     const mod = parse(src, 'main.arc');
     assert.equal(mod.name, 'todo_list');
     // A generated file must already be canonical: `arcod fmt --check` on a
