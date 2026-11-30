@@ -829,9 +829,14 @@ class PgStore {
     return '(' + terms.join(' OR ') + ')';
   }
 
-  async claim(key) {
+  // B130: the claim expires with the record it guards. An expired claim row
+  // is cleared first (ON CONFLICT DO NOTHING would otherwise keep it forever),
+  // then the insert decides the winner; no ttl keeps the claim for good.
+  async claim(key, ttlMs) {
+    const expiresAt = Number(ttlMs) > 0 ? Date.now() + Number(ttlMs) : 9007199254740991;
+    await this.query('DELETE FROM arcod_kv WHERE k = ' + pgLiteral('string', key) + ' AND expires_at <= ' + Date.now());
     const result = await this.query(
-      'INSERT INTO arcod_kv (k, v, expires_at) VALUES (' + pgLiteral('string', key) + ', ' + pgBytes('1') + ', 9007199254740991) ON CONFLICT (k) DO NOTHING'
+      'INSERT INTO arcod_kv (k, v, expires_at) VALUES (' + pgLiteral('string', key) + ', ' + pgBytes('1') + ', ' + expiresAt + ') ON CONFLICT (k) DO NOTHING'
     );
     return result.affected === 1;
   }

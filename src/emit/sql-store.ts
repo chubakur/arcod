@@ -727,9 +727,14 @@ class SqlStore {
 
   // Claiming a unique value must not race: INSERT IGNORE reports zero affected
   // rows when the key already exists, and the primary key decides the winner.
-  async claim(key) {
+  // B130: the claim expires with the record it guards. An expired claim row
+  // is cleared first (INSERT IGNORE would otherwise keep it forever), then the
+  // insert decides the winner; no ttl keeps the claim for good.
+  async claim(key, ttlMs) {
+    const expiresAt = Number(ttlMs) > 0 ? Date.now() + Number(ttlMs) : 9007199254740991;
+    await this.query("DELETE FROM arcod_kv WHERE k = " + literal(hexOf(key)) + " AND expires_at <= " + Date.now());
     const result = await this.query(
-      "INSERT IGNORE INTO arcod_kv (k, v, expires_at) VALUES (" + literal(hexOf(key)) + ", " + literal(hexOf('1')) + ", 9007199254740991)"
+      "INSERT IGNORE INTO arcod_kv (k, v, expires_at) VALUES (" + literal(hexOf(key)) + ", " + literal(hexOf('1')) + ", " + expiresAt + ")"
     );
     return result.affected === 1;
   }

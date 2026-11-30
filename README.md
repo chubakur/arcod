@@ -1546,7 +1546,7 @@ cannot add arbitrary properties, and an error without fields keeps the classic
 two-key body.
 
 `io.insert`, `io.fetch`, `io.update` and `io.remove` keep the unique claim in
-step with the record (claiming the new value before releasing the old one). A unique group with an absent value is never claimed: two rows may leave a nullable unique field out, exactly as a unique index compares no `NULL`s, and clearing such a field releases the claim it held (the old value used to stay taken forever while no row carried it).
+step with the record (claiming the new value before releasing the old one). A unique group with an absent value is never claimed: two rows may leave a nullable unique field out, exactly as a unique index compares no `NULL`s, and clearing such a field releases the claim it held (the old value used to stay taken forever while no row carried it). The claim also carries the record's `ttl`: when the row expires, its value is free again, so a name nobody holds is not a permanent `Conflict`; a store without `ttl` keeps the claim as long as the row.
 `io.find` filters (`eq`, `ne`, `in`, `gt`/`gte`/`lt`/`lte`, `contains`), sorts,
 and pages by a keyset cursor — the last row's sort values and id, base64url
 encoded — so a page does not shift when rows are inserted above it. A nullable

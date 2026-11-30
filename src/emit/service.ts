@@ -611,8 +611,12 @@ class RedisStore {
     return Number(n) === 1;
   }
 
-  async claim(key) {
-    const value = await this.command('SET', key, '1', 'NX');
+  // B130: a claim lives no longer than the record it guards, so a unique
+  // value becomes free again when its row expires. No ttl keeps both.
+  async claim(key, ttlMs) {
+    const args = ['SET', key, '1', 'NX'];
+    if (Number(ttlMs) > 0) args.push('PX', String(ttlMs));
+    const value = await this.command(...args);
     return value != null;
   }
 
@@ -686,10 +690,12 @@ class MemoryStore {
     return this.map.delete(key) ? 1 : 0;
   }
 
-  async claim(key) {
+  // B130: the claim carries the record's ttl; 0 (no expiry) keeps it too.
+  async claim(key, ttlMs) {
     const entry = this.map.get(key);
     if (entry && entry.expires > Date.now()) return false;
-    this.map.set(key, { value: '1', expires: Infinity });
+    const expires = Number(ttlMs) > 0 ? Date.now() + Number(ttlMs) : Infinity;
+    this.map.set(key, { value: '1', expires });
     return true;
   }
 
@@ -2759,7 +2765,7 @@ function kvEntityIoLines(): string[] {
     '        const values = group.map((field) => value[field]);',
     '        if (values.some((item) => item == null)) continue;',
     "        const claim = uniqueKey(entity, group.join(','), values);",
-    '        if (!(await store.claim(claim))) {',
+    '        if (!(await store.claim(claim, CONFIG.ttlMs))) {',
     '          for (const item of claimed) await store.del(item);',
     "          throw new ArcodError('Conflict');",
     '        }',
@@ -2799,7 +2805,7 @@ function kvEntityIoLines(): string[] {
     '          if (before.every((item) => item != null)) released.push(uniqueKey(entity, group.join(','), before));',
     '          if (after.some((item) => item == null)) continue;',
     "          const claim = uniqueKey(entity, group.join(','), after);",
-    '          if (!(await store.claim(claim))) {',
+    '          if (!(await store.claim(claim, CONFIG.ttlMs))) {',
     '            for (const item of claimed) await store.del(item);',
     "            throw new ArcodError('Conflict');",
     '          }',
@@ -2861,7 +2867,7 @@ function kvEntityIoLines(): string[] {
     '            if (before.every((item) => item != null)) released.push(uniqueKey(entity, group.join(","), before));',
     '            if (after.some((item) => item == null)) continue;',
     '            const claim = uniqueKey(entity, group.join(","), after);',
-    '            if (!(await store.claim(claim))) {',
+    '            if (!(await store.claim(claim, CONFIG.ttlMs))) {',
     '              for (const item of claimed) await store.del(item);',
     "              throw new ArcodError('Conflict');",
     '            }',
