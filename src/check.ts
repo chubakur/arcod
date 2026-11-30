@@ -2210,6 +2210,12 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
   // see it; the caller passes the keys it found (B147).
   const hasGoBody = (svc: ServiceNode, op: OpNode): boolean =>
     implGo?.has(svc.name + '/' + op.name) === true || implGo?.has(op.name) === true;
+  // A108/A106: a module with services in more than one language may not keep
+  // a flat impl/<op>.<ext> body (A106), so every missing-body hint below must
+  // name the service folder instead of teaching a layout check then refuses.
+  const mixedLanguages = new Set(
+    mod.services.filter((svc) => !svc.external).map((svc) => svc.language ?? 'node'),
+  ).size > 1;
   if (!impl) {
     // No body at all is a different silence from a half-filled impl/: one
     // warning per service says the project has not started, instead of one
@@ -2245,7 +2251,9 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
       diags.push(
         diag('W052', 'warning', mod.file, svc.loc, 'services.' + svc.name,
           'service ' + svc.name + ' has no body in impl/',
-          'add impl/<operation>.mjs for each operation, or its routes answer 501 NotImplemented'),
+          (mixedLanguages
+            ? 'add impl/' + svc.name + '/<operation>.mjs for each operation, or its routes answer 501 NotImplemented'
+            : 'add impl/<operation>.mjs for each operation, or its routes answer 501 NotImplemented')),
       );
     }
     return;
@@ -2262,10 +2270,18 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
       if (implBodyKeyFor(impl, svc.name, op.name) !== null) continue;
       if (svc.language === 'go' && hasGoBody(svc, op)) continue;
       if (op.clauses.some((clause) => clause.kind === 'saga')) continue;
+      // The hint names a file the build will read: a Go service reads
+      // impl/<service>/<op>.go (a flat .mjs would be A105), and a mixed-language
+      // module refuses a flat body outright (A106).
+      const hintBody = svc.language === 'go'
+        ? 'add impl/' + svc.name + '/' + op.name + '.go'
+        : mixedLanguages
+          ? 'add impl/' + svc.name + '/' + op.name + '.mjs'
+          : 'add impl/' + op.name + '.mjs';
       diags.push(
         diag('W050', 'warning', mod.file, op.loc, 'services.' + svc.name + '.ops.' + op.name,
           'operation ' + op.name + ' has no body in impl/',
-          'add impl/' + op.name + '.mjs, or the route answers 501 NotImplemented'),
+          hintBody + ', or the route answers 501 NotImplemented'),
       );
     }
   }

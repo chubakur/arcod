@@ -108,3 +108,56 @@ test('check: a go-only module with its bodies is clean', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// A mixed-language module refuses a flat impl/<op>.mjs (A106), so a missing-body
+// hint must not teach that layout: the author would follow it into an error.
+const MIXED_SOURCE = `module mixed @0.1.0 {}
+
+service Ledger {
+  language: go
+
+  contract {
+    public op ledger(period: string) -> { total: int } {
+      route: "GET /v1/ledger"
+    }
+  }
+}
+
+service Side {
+  contract {
+    public op ping() -> string {
+      route: "GET /v1/ping"
+    }
+  }
+}
+`;
+
+test('W050: a go body missing beside a node body names impl/<service>/<op>.go', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-mixed-hint-'));
+  try {
+    await writeFile(join(dir, 'main.arc'), MIXED_SOURCE, 'utf8');
+    await mkdir(join(dir, 'impl', 'Side'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'Side', 'ping.mjs'), 'export function ping() { return "pong"; }\n', 'utf8');
+    const result = await run(['check', join(dir, 'main.arc')]);
+    assert.match(result.out, /W050/);
+    assert.match(result.out, /add impl\/Ledger\/ledger\.go/);
+    assert.doesNotMatch(result.out, /add impl\/ledger\.mjs/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('W052: a node service beside go bodies names impl/<service>/<operation>.mjs', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-mixed-hint-'));
+  try {
+    await writeFile(join(dir, 'main.arc'), MIXED_SOURCE, 'utf8');
+    await mkdir(join(dir, 'impl', 'Ledger'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'Ledger', 'ledger.go'), 'func ledger(io *arcodio.IO, in map[string]any) (any, error) { return nil, nil }\n', 'utf8');
+    const result = await run(['check', join(dir, 'main.arc')]);
+    assert.match(result.out, /W052/);
+    assert.match(result.out, /add impl\/Side\/<operation>\.mjs/);
+    assert.doesNotMatch(result.out, /add impl\/<operation>\.mjs/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
