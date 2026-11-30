@@ -398,6 +398,30 @@ function specLabel(specPath: string): string {
   return rel !== '' && !rel.startsWith('..') ? rel : specPath;
 }
 
+// Every command that runs the checks must hand them the bodies too: a check
+// without the impl/ scanners is a quieter check, and a gate that prints [] on a
+// spec `check` refuses is worse than no gate (arcod ast --check answered clean
+// while check named A096/A105 on the same module).
+async function checkOptions(dir: string, mod: ModuleNode, flags: Flags): Promise<Parameters<typeof check>[1]> {
+  const bodyServices = mod.services.filter((svc) => !svc.external).map((svc) => svc.name);
+  const pythonServices = mod.services.filter((svc) => !svc.external && svc.language === 'python').map((svc) => svc.name);
+  return {
+    environment: flags.env,
+    strict: flags.strict,
+    registry: loadRegistry(dir),
+    impl: await implBodiesFor(dir, bodyServices),
+    implPython: await pythonBodiesFor(dir, pythonServices),
+    implGo: await goBodyKeysFor(dir, bodyServices),
+    implScanned: true,
+    implIgnored: await implIgnoredFiles(dir, bodyServices),
+    implIgnoredDirs: await implIgnoredDirs(dir, bodyServices),
+    implDuplicates: await implDuplicatesFor(dir, bodyServices),
+    implFlat: await implFlatFor(dir, bodyServices),
+    implLib: await implLibFor(dir),
+    implModules: await implModulesFor(dir),
+  };
+}
+
 async function runCheckPattern(flags: Flags, pattern: string): Promise<void> {
   const specs = await expandSpecs(pattern);
   if (specs.length === 0) {
@@ -439,9 +463,7 @@ async function runCheckPattern(flags: Flags, pattern: string): Promise<void> {
       }
       continue;
     }
-    const bodyServices = mod.services.filter((svc) => !svc.external).map((svc) => svc.name);
-    const pythonServices = mod.services.filter((svc) => !svc.external && svc.language === 'python').map((svc) => svc.name);
-    const diags = check(mod, { environment: flags.env, strict: flags.strict, registry: loadRegistry(dir), impl: await implBodiesFor(dir, bodyServices), implPython: await pythonBodiesFor(dir, pythonServices), implGo: await goBodyKeysFor(dir, bodyServices), implScanned: true, implIgnored: await implIgnoredFiles(dir, bodyServices), implIgnoredDirs: await implIgnoredDirs(dir, bodyServices), implDuplicates: await implDuplicatesFor(dir, bodyServices), implFlat: await implFlatFor(dir, bodyServices), implLib: await implLibFor(dir), implModules: await implModulesFor(dir) });
+    const diags = check(mod, await checkOptions(dir, mod, flags));
     if (diags.some((item) => item.severity === 'error')) failed++;
     if (flags.json) {
       // Same label as the human line: a pattern run mixes projects that all
@@ -467,9 +489,7 @@ async function runCheck(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
   // The bodies are where an entity is named, so a typo there is checkable only
   // when check reads them; a project without impl simply has no such warning.
-  const bodyServices = loaded.mod.services.filter((svc) => !svc.external).map((svc) => svc.name);
-  const pythonServices = loaded.mod.services.filter((svc) => !svc.external && svc.language === 'python').map((svc) => svc.name);
-  const diags = check(loaded.mod, { environment: flags.env, strict: flags.strict, registry: loadRegistry(loaded.dir), impl: await implBodiesFor(loaded.dir, bodyServices), implPython: await pythonBodiesFor(loaded.dir, pythonServices), implGo: await goBodyKeysFor(loaded.dir, bodyServices), implScanned: true, implIgnored: await implIgnoredFiles(loaded.dir, bodyServices), implIgnoredDirs: await implIgnoredDirs(loaded.dir, bodyServices), implDuplicates: await implDuplicatesFor(loaded.dir, bodyServices), implFlat: await implFlatFor(loaded.dir, bodyServices), implLib: await implLibFor(loaded.dir), implModules: await implModulesFor(loaded.dir) });
+  const diags = check(loaded.mod, await checkOptions(loaded.dir, loaded.mod, flags));
   if (flags.json) {
     console.log(JSON.stringify(diags, null, 2));
   } else {
@@ -481,7 +501,7 @@ async function runCheck(flags: Flags): Promise<void> {
 
 async function runAst(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const diags = flags.check ? check(loaded.mod, { registry: loadRegistry(loaded.dir) }) : null;
+  const diags = flags.check ? check(loaded.mod, await checkOptions(loaded.dir, loaded.mod, flags)) : null;
   const errors = diags ? diags.filter((d) => d.severity === 'error') : [];
   // --json is a machine surface, not a gate bypass: the report keeps the AST
   // and adds the diagnostics, and the status still says whether the spec is
@@ -1979,13 +1999,15 @@ export const COMMAND_USAGE: Record<string, string> = {
   check: `usage: arcod check [dir|spec.arc|pattern] [--json] [--env name] [--strict]
 
 Parse the spec and print diagnostics. --json prints a JSON report,
---strict treats warnings as errors, --env checks one environment. A quoted
+--strict also reports opt-in warnings such as W013 (missing budget), --env
+checks one environment. A quoted
 pattern is expanded here: 'examples/*/main.arc' checks every project.`,
   ast: `usage: arcod ast [dir|spec.arc] [--check] [--json]
 
-Print the parsed module (canonical AST). --check also runs the checks: the
-human form prints an error and exits 1, --json adds a diagnostics list and
-keeps the AST while the status still reports the gate.`,
+Print the parsed module (canonical AST). --check also runs the checks on
+impl/ bodies, exactly as arcod check does: the human form prints an error
+and exits 1, --json adds a diagnostics list and keeps the AST while the status
+still reports the gate.`,
   plan: `usage: arcod plan [dir|spec.arc] [--json]
 
 Print the build plan: services, routes, capabilities, emitted files.`,
