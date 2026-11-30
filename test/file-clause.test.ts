@@ -205,6 +205,22 @@ test('B163: a tab is still OWS around a parameter', () => {
   assert.equal(clause.contentType, 'text/csv;\theader=present');
 });
 
+// B164: the ASCII fallback replaced every letter of another alphabet, so a
+// CSV named in Russian arrived as `_____.csv`. RFC 6266 `filename*` carries
+// the exact name; a client that understands it prefers it over the fallback.
+test('B164: a non-ASCII download name survives as filename*', async () => {
+  const russian = spec.replace('file: "text/plain", "note.txt"', 'file: "text/plain", "отчёт.txt"');
+  const svc = await startService(russian, { impl: bodies });
+  try {
+    const report = await fetch(svc.base + '/v1/note/n');
+    const disposition = report.headers.get('content-disposition') || '';
+    assert.match(disposition, /^attachment; filename="[^"]*\.txt"/);
+    assert.ok(disposition.includes("filename*=UTF-8''" + encodeURIComponent('отчёт.txt')), disposition);
+  } finally {
+    await svc.stop();
+  }
+});
+
 test('fmt prints the file clause back and stays idempotent', () => {
   const once = formatSource(spec, 'main.arc');
   assert.match(once, /file: "text\/csv", "report\.csv"/);

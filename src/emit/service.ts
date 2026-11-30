@@ -1807,15 +1807,38 @@ function send(res, status, body, type, filename) {
 // B92.2: a file clause on an operation promises the
 // response body is the file. Bytes (a Buffer or a Uint8Array) go out as they
 // are; a string body goes out as UTF-8; the content type and the download name
-// are the contract's, never the body's. A name carries the header, so a
-// character the header cannot hold is replaced instead of splitting it.
+// are the contract's, never the body's.
+//
+// A name carries the header, so a character the header cannot hold is replaced
+// in the ASCII fallback instead of splitting it. Replacing alone lost a name
+// spelled in another alphabet (отчёт.csv arrived as _____.csv, B164):
+// RFC 6266 filename* carries the exact UTF-8 name percent-encoded, and a
+// client that understands it prefers it over the fallback.
+function fileDisposition(name) {
+  const text = String(name);
+  let ascii = '';
+  let extended = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 32 || code > 126) {
+      extended = true;
+      ascii += '_';
+    } else if (code === 34 || code === 92) {
+      ascii += '_';
+    } else {
+      ascii += text[i];
+    }
+  }
+  if (!extended) return 'attachment; filename="' + ascii + '"';
+  const encoded = encodeURIComponent(text).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  return 'attachment; filename="' + ascii + '"; filename*=UTF-8' + String.fromCharCode(39) + String.fromCharCode(39) + encoded;
+}
 function sendFile(res, status, body, type, name) {
   const bytes = body instanceof Uint8Array ? Buffer.from(body) : Buffer.from(body === undefined || body === null ? '' : String(body), 'utf8');
-  const safe = String(name).replace(/[^\x20-\x7e]/g, '_').replace(/["]/g, '');
   res.writeHead(status, {
     'content-type': type,
     'content-length': bytes.length,
-    'content-disposition': 'attachment; filename="' + safe + '"',
+    'content-disposition': fileDisposition(name),
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
   });
