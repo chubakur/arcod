@@ -2279,7 +2279,9 @@ Errors:
   type admits no value, so every caller gets a 400 and every default is A060
   while the schema promises the type as usable. A size unit is part of the
   bound — `bytes(min: 2kb, max: 1kb)` is 2048 against 1024 — and the message
-  quotes the bound as it was written.
+  quotes the bound as it was written. A use site counts too: with `type Slug =
+  string(max: 40)`, `Slug(min: 50)` narrows to min 50 against max 40 and is
+  the same A090.
 - `A091` a `unique` rule names a field with no index: `bytes`, `list`, `map` or
   `json` (MySQL cannot index a JSON column or an unprefixed BLOB, Postgres has
   no `json` equality), so the migration failed only when it reached the server.
