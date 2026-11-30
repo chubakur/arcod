@@ -172,3 +172,34 @@ test('arcod check reports W051 for a nested body directory', async () => {
   const text = out.join('\n');
   assert.match(text, /impl\/ops\/:1:1 {2}warning {2}W051 {2}impl\/ops\/ holds 1 \.mjs body/);
 });
+
+// B155: the hint named <operation>.mjs even when the owning service is Go, so
+// following it produced a file the Go build never reads (and A105 rejects).
+const GO_SPEC = `module ignoredgo @0.1.0 {}
+
+service Ledger {
+  language: go
+
+  contract {
+    public op ledger(period: string) -> { total: int } {
+      route: "GET /v1/ledger"
+    }
+  }
+}
+`;
+
+test('W051: a Go body saved as .js is renamed to .go, not .mjs', () => {
+  const found = check(parse(GO_SPEC, 'main.arc'), { implIgnored: ['Ledger/ledger.js'] })
+    .filter((item) => item.code === 'W051');
+  assert.equal(found.length, 1);
+  assert.match(found[0].message, /is not a \.go body/);
+  assert.match(String(found[0].hint), /impl\/Ledger\/<operation>\.go/);
+  assert.doesNotMatch(String(found[0].hint), /\.mjs/);
+});
+
+test('W051: a flat .js in a Go-only module is renamed to .go', () => {
+  const found = check(parse(GO_SPEC, 'main.arc'), { implIgnored: ['ledger.js'] })
+    .filter((item) => item.code === 'W051');
+  assert.equal(found.length, 1);
+  assert.match(String(found[0].hint), /impl\/<operation>\.go/);
+});

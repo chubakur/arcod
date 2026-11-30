@@ -2334,11 +2334,21 @@ export function checkIgnoredImplBodies(mod: ModuleNode, diags: Diagnostic[], ign
     // is renamed in place, not moved up (which would make it the body of every
     // service).
     const folder = file.includes('/') ? file.slice(0, file.indexOf('/')) : null;
-    const target = folder ? 'impl/' + folder + '/<operation>.mjs' : 'impl/<operation>.mjs';
+    // B155: the hint names the extension the owning language reads. Renaming a
+    // Go body ledger.js to <operation>.mjs named a file the Go build never
+    // reads; a flat .js in a one-language module has the same problem.
+    const owner = folder ? mod.services.find((item) => !item.external && item.name === folder) : undefined;
+    const languages = new Set(mod.services.filter((item) => !item.external).map((item) => item.language ?? 'node'));
+    const onlyLanguage = languages.size === 1 ? [...languages][0] : null;
+    const language = owner ? (owner.language ?? 'node') : folder ? 'node' : (onlyLanguage ?? 'node');
+    const ext = LANG_EXT[language] ?? '.mjs';
+    const target = folder
+      ? 'impl/' + folder + '/<operation>' + ext
+      : 'impl/<operation>' + ext;
     diags.push(
       diag('W051', 'warning', 'impl/' + file, { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.' + file,
-        'impl/' + file + ' is not a .mjs body and is not bundled',
-        'rename it to ' + target + ': the build reads only .mjs bodies'),
+        'impl/' + file + ' is not a ' + ext + ' body and is not bundled',
+        'rename it to ' + target + ': the build reads only ' + ext + ' bodies'),
     );
   }
 }
