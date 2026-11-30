@@ -155,3 +155,47 @@ test('build: a scaffold build does not splice an impl body, and --impl reports i
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// B160: python services were excluded from the missing-body warnings because
+// the hint used to name a .mjs file; now the hint knows .py, so a python
+// service with no body must warn like node and go do.
+test('W052: a python service with no body names the .py layout', () => {
+  const found = check(parse(SPEC, 'main.arc'), { implScanned: true })
+    .filter((item) => item.code === 'W050' || item.code === 'W052');
+  assert.deepEqual(found.map((item) => item.code), ['W052', 'W052']);
+  assert.match(String(found[0].hint), /impl\/Report\/<operation>\.py/);
+  assert.match(String(found[1].hint), /impl\/Summary\/<operation>\.py/);
+});
+
+test('W052: python bodies in the service folders count as present', () => {
+  const found = check(parse(SPEC, 'main.arc'), {
+    implScanned: true,
+    implPython: { 'Report/total': REPORT, 'Summary/total': SUMMARY },
+  }).filter((item) => item.code === 'W050' || item.code === 'W052');
+  assert.deepEqual(found, []);
+});
+
+test('W050: a missing python body next to a present one names .py', () => {
+  const TWO = [
+    'module pytest @0.1.0 {}',
+    '',
+    'service Tasks {',
+    '  language: python',
+    '',
+    '  contract {',
+    '    public op ping() -> string { route: "GET /v1/ping" }',
+    '    public op echo(text: string) -> string { route: "POST /v1/echo" }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const found = check(parse(TWO, 'main.arc'), {
+    implScanned: true,
+    implPython: { 'Tasks/ping': 'def ping(input, io):\n    return "pong"\n' },
+  }).filter((item) => item.code === 'W050' || item.code === 'W052');
+  assert.equal(found.length, 1);
+  assert.equal(found[0].code, 'W050');
+  assert.equal(found[0].path, 'services.Tasks.ops.echo');
+  assert.match(String(found[0].hint), /impl\/Tasks\/echo\.py/);
+});
+

@@ -2055,7 +2055,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkOrphanImplBodies(mod, diags, options.impl);
   checkIgnoredImplBodies(mod, diags, options.implIgnored);
   checkIgnoredImplDirs(mod, diags, options.implIgnoredDirs, importedDirs);
-  checkMissingImplBodies(mod, diags, options.impl, options.implScanned, options.implGo);
+  checkMissingImplBodies(mod, diags, options.impl, options.implScanned, options.implGo, options.implPython);
   checkServiceLanguage(mod, diags);
   checkPythonUnsupported(mod, diags);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
@@ -2203,7 +2203,7 @@ export function checkImplLanguage(mod: ModuleNode, diags: Diagnostic[], impl: Re
 // server bug from the client's side. An external service describes someone
 // else's API and a saga job is orchestrated by its steps, so neither owns a
 // body here.
-export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined, implScanned?: boolean, implGo?: Set<string>): void {
+export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined, implScanned?: boolean, implGo?: Set<string>, implPython?: Record<string, string>): void {
   const needsBody = (svc: ServiceNode): number =>
     svc.contract.filter((op) => !op.clauses.some((clause) => clause.kind === 'saga')).length;
   // A Go body is spliced from impl/<service>/<op>.go, so the *.mjs map cannot
@@ -2222,9 +2222,30 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
     // warning per operation for a directory that does not exist yet.
     if (!implScanned) return;
     for (const svc of mod.services) {
-      // A Python service reads impl/<op>.py, not .mjs (B108): the missing-body
-      // warning would name a file the kit never reads.
-      if (svc.external || svc.language === 'python' || needsBody(svc) === 0) continue;
+      if (svc.external || needsBody(svc) === 0) continue;
+      // A python service reads impl/<service>/<op>.py; the same per-service
+      // split as go, with the extension the python kit actually loads.
+      if (svc.language === 'python') {
+        const bodyless = svc.contract.filter((op) => !op.clauses.some((clause) => clause.kind === 'saga')
+          && implBodyKeyFor(implPython, svc.name, op.name) === null);
+        if (bodyless.length === 0) continue;
+        if (bodyless.length === needsBody(svc)) {
+          diags.push(
+            diag('W052', 'warning', mod.file, svc.loc, 'services.' + svc.name,
+              'service ' + svc.name + ' has no body in impl/',
+              'add impl/' + svc.name + '/<operation>.py for each operation, or its routes answer 501 NotImplemented'),
+          );
+        } else {
+          for (const op of bodyless) {
+            diags.push(
+              diag('W050', 'warning', mod.file, op.loc, 'services.' + svc.name + '.ops.' + op.name,
+                'operation ' + op.name + ' has no body in impl/',
+                'add impl/' + svc.name + '/' + op.name + '.py, or the route answers 501 NotImplemented'),
+            );
+          }
+        }
+        continue;
+      }
       // "No *.mjs body" is not "no body" for a Go service: issue #69 had a Go
       // service with every body in impl/<service>/<op>.go called body-less.
       // Count its own files; a partly filled one gets the per-operation W050.
@@ -2259,8 +2280,18 @@ export function checkMissingImplBodies(mod: ModuleNode, diags: Diagnostic[], imp
     return;
   }
   for (const svc of mod.services) {
-    if (svc.external || svc.language === 'python') continue;
+    if (svc.external) continue;
     for (const op of svc.contract) {
+      if (svc.language === 'python') {
+        if (implBodyKeyFor(implPython, svc.name, op.name) !== null) continue;
+        if (op.clauses.some((clause) => clause.kind === 'saga')) continue;
+        diags.push(
+          diag('W050', 'warning', mod.file, op.loc, 'services.' + svc.name + '.ops.' + op.name,
+            'operation ' + op.name + ' has no body in impl/',
+            'add impl/' + svc.name + '/' + op.name + '.py, or the route answers 501 NotImplemented'),
+        );
+        continue;
+      }
       // A file that exists but holds nothing is reported by A096 ("declares no
       // function"), which already names that file. Saying "add impl/x.mjs"
       // next to it sends the author to a file they are looking at.
