@@ -196,7 +196,7 @@ UTC, миллисекунды, `T`, `Z` — поэтому смещение в �
 | `arcod ast [dir]` | печатает канонический AST |
 | `arcod plan [dir]` | детерминированный DAG задач: файлы, зависимости, критерии приёмки |
 | `arcod openapi [dir]` | документ OpenAPI 3.1 в stdout: пути из `route`, схемы из `types`, ошибки как в рантайме, примеры из блока `examples`; `--service <имя>` выбирает сервис, без него пути дают все внутренние сервисы (два сервиса на одном маршруте — ошибка); `--out <файл>` пишет документ в файл вместо stdout |
-| `arcod migrate [dir]` | печатает миграции модели данных и пишет их в `.arcod/build/migrations/` (changelog + up/down `.sql`; `arcod build` пишет тот же артефакт); `--json` (когда спек не проходит check, `--json` отвечает `{error: "check failed", diagnostics}`); `--dialect mysql\|postgres` выбирает диалект DDL; `--service имя` выбирает сервис в мультисервисном модуле (план ложится в `migrations-service-<имя>/`); сервис применяет их при старте; файлы, которых нет в текущем плане, удаляются; сервису с bind `olap` пишется ещё `.arcod/build/clickhouse/schema.sql`, а `--olap-url url` (или `CLICKHOUSE_URL`) создаёт эти таблицы ClickHouse по HTTP 8123, по одному `CREATE TABLE` на запрос, с `CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` в заголовках |
+| `arcod migrate [dir]` | печатает миграции модели данных и пишет их в `.arcod/build/migrations/` (changelog + up/down `.sql`; `arcod build` пишет тот же артефакт); `--json` (когда спек не проходит check, `--json` отвечает `{error: "check failed", diagnostics}`); `--dialect mysql\|postgres` выбирает диалект DDL; `--service имя` выбирает сервис в мультисервисном модуле (план ложится в `migrations-service-<имя>/`); сервис применяет их при старте; файлы, которых нет в текущем плане, удаляются; сервису с bind `olap` пишется ещё `.arcod/build/clickhouse/schema.sql`, а `--olap-url url` (или `CLICKHOUSE_URL`) создаёт эти таблицы ClickHouse по HTTP 8123 (порт виден с хоста только при `expose: true` в биндинге), по одному `CREATE TABLE` на запрос, с `CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` в заголовках |
 | `arcod build [dir]` | scaffold: маршруты, адаптеры, тесты, инфраструктура в `.arcod/build`; тела — TODO; `--json` отдаёт mode, dir, dialect, files, images и bodies одним объектом (reference-прогон без тела отвечает `{error, missing, advice}`, а спек, не проходящий check, — `{error: "check failed", diagnostics}`, а ошибка проекта (два тела объявляют одно имя) — `{error}` с кодом 2) |
 | `arcod build --dialect postgres` | та же сборка с postgres-клиентом, `PgStore` (entity/kv/outbox/транзакции) и postgres-миграциями; mysql по умолчанию |
 | `arcod build --env prod` | та же сборка для названного окружения: диалект берётся из его `bind .. -> postgres`, поэтому dev может остаться на MySQL; неизвестное имя отвергается со списком объявленных окружений |
@@ -1515,7 +1515,13 @@ clickhouse с healthcheck `/ping` и отдаёт сервису того же �
 init-хук образа: свежий том монтирует `.arcod/build/clickhouse/initdb` в
 `/docker-entrypoint-initdb.d`, и один файл несёт DDL всех olap-служб, поэтому
 первый `up` создаёт все таблицы без ручного шага. Хук срабатывает один раз на том — изменённая схема на существующем томе
-это работа `arcod migrate --olap-url`. Типы колонок: int →
+это работа `arcod migrate --olap-url`. Команда идёт в контейнер по HTTP, а
+compose публикует порт только по просьбе биндинга: `bind events ->
+clickhouse(expose: true)` выставляет `8123:8123` (и `9000:9000`) на хост, а
+биндинг по умолчанию держит их закрытыми — сервис и так достаёт clickhouse
+по имени в compose. Без опубликованного порта тот же DDL выполняется внутри
+контейнера: `docker compose exec -T clickhouse clickhouse-client --multiquery < .arcod/build/clickhouse/schema.sql`.
+Типы колонок: int →
 `Int64`, number/float → `Float64`, decimal → `Decimal(30,6)`, datetime →
 `DateTime64(3)`, bool → `UInt8`, string/uuid/json → `String`, list → `Array(T)`,
 optional → `Nullable(T)`; именованный тип раскрывается до базы, а тип вне

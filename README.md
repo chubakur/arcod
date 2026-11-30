@@ -210,7 +210,7 @@ drivers. Full example: `examples/signup`.
 | `arcod ast [dir]` | print the canonical AST; `--check` also runs the checks (exit 1 on an error), and `--json` adds a `diagnostics` list while keeping the AST, so a CI gate reads the status instead of the flag |
 | `arcod plan [dir]` | deterministic task DAG: files, dependencies, acceptance criteria |
 | `arcod openapi [dir]` | OpenAPI 3.1 on stdout: paths from `route`, schemas from `types`, errors mapped as in the runtime, examples from the `examples` block; `--service <name>` picks one service, without it every internal service contributes its paths (two services on one route is an error); `--out <file>` writes it instead of printing |
-| `arcod migrate [dir]` | print the migrations of the data model and write them into `.arcod/build/migrations/` (changelog + up/down `.sql`; `arcod build` writes the same artifact); `--json`; `--dialect mysql\|postgres` picks the DDL spelling; `--service name` picks whose plan in a multi-service module (into `migrations-service-<name>/`); the service applies them on boot; files the current plan no longer owns are removed; a service bound to `olap` also gets `.arcod/build/clickhouse/schema.sql`, and `--olap-url url` (or `CLICKHOUSE_URL`) creates those ClickHouse tables over HTTP 8123, one `CREATE TABLE` per request, with `CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` as headers |
+| `arcod migrate [dir]` | print the migrations of the data model and write them into `.arcod/build/migrations/` (changelog + up/down `.sql`; `arcod build` writes the same artifact); `--json`; `--dialect mysql\|postgres` picks the DDL spelling; `--service name` picks whose plan in a multi-service module (into `migrations-service-<name>/`); the service applies them on boot; files the current plan no longer owns are removed; a service bound to `olap` also gets `.arcod/build/clickhouse/schema.sql`, and `--olap-url url` (or `CLICKHOUSE_URL`) creates those ClickHouse tables over HTTP 8123 (the port is on the host only with `expose: true` in the bind), one `CREATE TABLE` per request, with `CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` as headers |
 | `arcod build --dialect postgres` | same build, Postgres client/store/migrations; MySQL is the default |
 | `arcod build --env prod` | same build for a named environment: the dialect follows that environment's `bind .. -> postgres`, so dev can stay MySQL; an unknown name is refused with the declared environments |
 | `arcod build [dir]` | scaffold: routes, adapters, tests, infrastructure in `.arcod/build`; bodies are TODO; `--json` reports mode, dir, dialect, files, images and bodies as one object (a reference run that stops for a missing body answers `{error, missing, advice}`; a spec that does not check answers `{error: "check failed", diagnostics}`, and a project mistake such as two bodies declaring one name answers `{error}` with exit 2) |
@@ -1744,7 +1744,14 @@ directory also rides the image's init hook: a fresh volume mounts
 `.arcod/build/clickhouse/initdb` at `/docker-entrypoint-initdb.d`, and that
 one file carries every olap service's DDL, so the first `up` creates all the
 tables without a manual step. The hook runs once per volume —
-a changed schema on an existing volume is `arcod migrate --olap-url`'s job. The column
+a changed schema on an existing volume is `arcod migrate --olap-url`'s job.
+That command reaches the container over HTTP, and compose publishes the port
+only when the bind says so: `bind events -> clickhouse(expose: true)` puts
+`8123:8123` (and `9000:9000`) on the host, while the default binding keeps
+them private and the service still reaches clickhouse by its compose name.
+Without the published port the same DDL runs inside the container:
+`docker compose exec -T clickhouse clickhouse-client --multiquery < .arcod/build/clickhouse/schema.sql`.
+The column
 types: int → `Int64`, number/float → `Float64`, decimal → `Decimal(30,6)`,
 datetime → `DateTime64(3)`, bool → `UInt8`, string/uuid/json → `String`,
 list → `Array(T)`, optional → `Nullable(T)`; a named type expands to its base,

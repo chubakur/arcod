@@ -112,3 +112,22 @@ test('two olap services share one init file', async () => {
   assert.equal(initdb.split('CREATE TABLE').length - 1, 2);
   await readFile(join(dir, '.arcod', 'build', 'clickhouse-service-second', 'schema.sql'), 'utf8');
 });
+
+// B142: a host that runs `arcod migrate --olap-url http://host:8123` needs the
+// port on the host, and compose publishes a provider port only when the bind
+// says `expose: true`. The default stays closed: the service reaches the
+// container by its compose name, not through the host.
+test('expose: true publishes the ClickHouse HTTP port', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-olap-expose-'));
+  await buildExample(parse(SPEC.replace('bind events -> clickhouse', 'bind events -> clickhouse(expose: true)'), 'main.arc'), dir);
+  const compose = await readFile(join(dir, '.arcod', 'build', 'docker-compose.yml'), 'utf8');
+  assert.match(compose, /clickhouse:\n    image: clickhouse\/clickhouse-server:24\.8-alpine[\s\S]*?    ports:\n      - "8123:8123"\n      - "9000:9000"/);
+});
+
+test('without expose the ClickHouse port stays private', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-olap-private-'));
+  await buildExample(parse(SPEC, 'main.arc'), dir);
+  const compose = await readFile(join(dir, '.arcod', 'build', 'docker-compose.yml'), 'utf8');
+  const block = compose.slice(compose.indexOf('  clickhouse:'), compose.indexOf('  service:'));
+  assert.ok(!block.includes('ports:'), 'a private ClickHouse must not publish a host port');
+});
