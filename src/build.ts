@@ -12,7 +12,7 @@ import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
-import { entitiesFromBodies, migrationPlans } from './migrate.ts';
+import { entitiesFromBodies, migrationPlans, storesSql } from './migrate.ts';
 import { dialectNamed } from './dialects.ts';
 import { kebab } from './plan.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
@@ -747,6 +747,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   const declaredRecords = mod.types.filter((decl) => decl.type.kind === 'record').map((decl) => decl.name);
   const entities = entitiesFromBodies(impl, declaredRecords);
   for (const [index, svcNode] of mod.services.filter((svc) => !svc.external).entries()) {
+    // B141 (issue #75): only a service whose store is SQL has a changelog. A
+    // kv service reads and writes its blob in redis, so the plan written for
+    // it was dead files: the image never copied them and the service never got
+    // a DATABASE_URL to apply them.
+    if (!storesSql(svcNode)) continue;
     const migrationDir = join(dir, index === 0 ? 'migrations' : 'migrations-service-' + kebab(svcNode.name));
     // B100.2c: a service with two sql aliases gets a plan per base under
     // migrations/<alias>/; a single-store service keeps the flat directory.

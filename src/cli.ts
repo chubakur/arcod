@@ -22,7 +22,7 @@ import { pickService } from './emit/service.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
 import { applyClickhouseSchema, olapTarget } from './olap-apply.ts';
 import { serviceEndpoints } from './emit/compose.ts';
-import { entitiesFromBodies, migrationPlans, formatMigrations, type MigrationPlan } from './migrate.ts';
+import { entitiesFromBodies, migrationPlans, storesSql, formatMigrations, type MigrationPlan } from './migrate.ts';
 import { dialectNamed } from './dialects.ts';
 import { formatSource } from './fmt.ts';
 import { diffSpecs } from './diff.ts';
@@ -1006,7 +1006,12 @@ async function runMigrate(flags: Flags): Promise<void> {
   // Tables come from the bodies, so a DTO (an ack, a receipt) never becomes one
   // even when a store effect sits on the operation returning it.
   const entities = entitiesFromBodies(implBodies, declaredRecords);
-  const plans = migrationPlans(loaded.mod, svc, { dialect: dialectNamed(resolveDialect(loaded.mod, dialectFlag(flags))), entities });
+  // B141: a service whose store is kv has no SQL to migrate. An empty plan (not
+  // no plan) keeps the prune below, so yesterday's files do not survive a store
+  // that stopped being sql.
+  const plans = storesSql(svc)
+    ? migrationPlans(loaded.mod, svc, { dialect: dialectNamed(resolveDialect(loaded.mod, dialectFlag(flags))), entities })
+    : [{ alias: null, plan: { service: svc.name, migrations: [] } }];
   // B100.2c: a two-store service publishes one plan per base under
   // migrations/<alias>/; a single-store service keeps one flat directory.
   const artifacts: Array<{ plan: MigrationPlan; dir: string; label: string | null }> = [];

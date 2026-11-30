@@ -249,6 +249,12 @@ export function entitiesFromBodies(bodies: Record<string, string> | undefined, d
   return names.size > 0 ? [...names].sort() : null;
 }
 
+// The stores that speak SQL. A kv store lives in redis, so a changelog
+// written for it is SQL nothing ever applies (B141, issue #75).
+export function storesSql(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => use.capability === 'sql' || use.capability.endsWith('.sql'));
+}
+
 export function migrationPlan(
   mod: ModuleNode,
   svc: ServiceNode,
