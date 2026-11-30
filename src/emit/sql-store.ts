@@ -514,6 +514,23 @@ class SqlStore {
     return next;
   }
 
+  // B126: the step is one statement, so a writer that read the row earlier
+  // cannot overwrite it. The row must exist and the column must be numeric.
+  async entityIncr(table, columns, id, field, by) {
+    const column = columns.find((c) => c.name === field);
+    if (!column) throw new ArcodError('Invalid', { message: 'incr: unknown field ' + JSON.stringify(field) });
+    if (!['int', 'float', 'number', 'decimal'].includes(column.base)) throw new ArcodError('Invalid', { message: 'incr: field ' + JSON.stringify(field) + ' is not numeric' });
+    const step = Number(by);
+    if (!Number.isFinite(step)) throw new ArcodError('Invalid', { message: 'incr: step must be a number' });
+    const current = await this.entityFetch(table, columns, id);
+    if (current == null) throw new ArcodError('NotFound');
+    const before = current[field];
+    if (before != null && !Number.isFinite(Number(before))) throw new ArcodError('Invalid', { message: 'incr: field ' + JSON.stringify(field) + ' is not numeric' });
+    await this.query('UPDATE ' + q(table) + ' SET ' + q(field) + ' = COALESCE(' + q(field) + ', 0) + ' + String(step) + ' WHERE ' + q('id') + ' = ' + literal(hexOf(String(id))));
+    const after = await this.entityFetch(table, columns, id);
+    return after == null ? null : Number(after[field]);
+  }
+
   // The affected-row count is the answer: io.remove reports whether a row was
   // actually deleted, so a missing id is false here instead of a silent
   // success the kv driver never gave.

@@ -29,6 +29,7 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       find: 'find(entity: string, query: { where?: any, order?: string, limit?: int, cursor?: string }) -> { items: list<any>, next: string | null }',
       count: 'count(entity: string, query: { where?: any }) -> int',
       aggregate: 'aggregate(entity: string, query: { field: string, op: string, where?: any }) -> number | null',
+      incr: 'incr(entity: string, id: string, field: string, by: number) -> number',
     },
     short: {
       get: 'load(id) -> {b,h}|null',
@@ -46,8 +47,9 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       find: 'find(entity, {where,order,limit,cursor})',
       count: 'count(entity, {where}) -> int',
       aggregate: 'aggregate(entity, {field,op,where}) -> num|null',
+      incr: 'incr(entity, id, field, by) -> num',
     },
-    notes: 'has tells whether the message still exists; seen tells whether it was already consumed. takeIf deletes only when the stored value equals expected. update(entity, id, patch, { if: { version: 3 } }) writes only while the stored record still holds the named values and answers Conflict (409) otherwise; without the fourth argument it is the unconditional read-modify-write. updateWhere is the same guard with arithmetic steps and a count instead of a 409.',
+    notes: 'has tells whether the message still exists; seen tells whether it was already consumed. takeIf deletes only when the stored value equals expected. update(entity, id, patch, { if: { version: 3 } }) writes only while the stored record still holds the named values and answers Conflict (409) otherwise; without the fourth argument it is the unconditional read-modify-write. updateWhere is the same guard with arithmetic steps and a count instead of a 409. incr(entity, id, field, by) adds to one numeric field in a single store step, so two racing writers never lose a step; a missing record is NotFound and a non-numeric field or step is Invalid.',
   },
   identity: {
     effects: {
@@ -126,6 +128,7 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       find: 'find(entity: string, query: { where?: any, order?: string, limit?: int, cursor?: string }) -> { items: list<any>, next: string | null }',
       count: 'count(entity: string, query: { where?: any }) -> int',
       aggregate: 'aggregate(entity: string, query: { field: string, op: string, where?: any }) -> number | null',
+      incr: 'incr(entity: string, id: string, field: string, by: number) -> number',
     },
     short: {
       get: 'load(id) -> {b,h}|null',
@@ -143,8 +146,9 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       find: 'find(entity, {where,order,limit,cursor})',
       count: 'count(entity, {where}) -> int',
       aggregate: 'aggregate(entity, {field,op,where}) -> num|null',
+      incr: 'incr(entity, id, field, by) -> num',
     },
-    notes: 'Rows, not keys. The adapter owns the table and TTL. update(entity, id, patch, { if: { version: 3 } }) re-reads the row under a lease and writes it only while it still holds the named values; a stale precondition is Conflict (409) and the row is untouched. updateWhere is the same guard with arithmetic steps and a count instead of a 409.',
+    notes: 'Rows, not keys. The adapter owns the table and TTL. update(entity, id, patch, { if: { version: 3 } }) re-reads the row under a lease and writes it only while it still holds the named values; a stale precondition is Conflict (409) and the row is untouched. updateWhere is the same guard with arithmetic steps and a count instead of a 409. incr(entity, id, field, by) is one UPDATE with field = field + ?, so two racing writers never lose a step; a missing row is NotFound and a non-numeric field is Invalid.',
   },
   // Server-to-client events. The body publishes, the page subscribes; the
   // provider is the transport, so a body never names a protocol or a broker.

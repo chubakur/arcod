@@ -429,8 +429,8 @@ SQL), а `bool` — 1/0 у mysql и TRUE/FALSE у postgres. `connect()` чита
 нужное состояние, а отредактированная миграция не даёт сервису стартовать.
 `/healthz` пингует базу и отвечает `503 {"sql":"down"}`, когда её нет. Обёртка
 несёт `fetch(entity, id)`, `insert(entity, record)`, `update(entity, id,
-patch)`, `updateWhere(entity, where, patch)`, `remove(entity, id)`,
-`count(entity, {where})`, `find(entity, {where, order, limit, cursor})` и
+patch)`, `updateWhere(entity, where, patch)`, `incr(entity, id, field, by)`,
+`remove(entity, id)`, `count(entity, {where})`, `find(entity, {where, order, limit, cursor})` и
 `aggregate(entity, {field, op, where})`. `where` принимает те же
 операторы, что и Node-набор (`eq`, `ne`, `in`, `contains`, `gt`, `gte`, `lt`,
 `lte`), и `count` с `find` шлют их параметрами; `find` сортирует по
@@ -1395,6 +1395,14 @@ const { updated, record } = await io.updateWhere('Counter', { name: 'jobs' }, { 
 `store.updateWhere` в `effects`. На `sql` вызов тот же: строки берутся тем же
 `where`, что у `find`, каждая перечитывается под арендой, а запись идёт через
 типизированную таблицу (`UPDATE`), поэтому unique-ключи остаются делом таблицы.
+
+Счётчику не нужен `where`: `io.incr(entity, id, field, by)` прибавляет к
+числовому полю и отвечает новым итогом. Шаг — одна операция стора: скрипт Lua
+на `redis`, один тик по той же записи в памяти, `UPDATE … SET field =
+COALESCE(field, 0) + n` на `sql`, — поэтому десять гоняющихся вызовов
+приходят к 10 и ни один шаг не теряется. Отсутствующая запись — `NotFound`,
+неизвестное поле, нечисловое поле и не-число в шаге — `Invalid`. Для чтения
+нужен `store.incr` в `effects`.
 
 Итог — отдельный вызов, а не страница, которую складываешь сам:
 

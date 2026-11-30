@@ -472,7 +472,7 @@ base ends in the expected state and an edited migration refuses to start.
 `/healthz` pings the base and answers `503 {"sql":"down"}` when it is gone.
 The facade carries `fetch(entity, id)`, `insert(entity, record)`,
 `update(entity, id, patch)`, `updateWhere(entity, where, patch)`,
-`remove(entity, id)`, `count(entity, {where})`,
+`incr(entity, id, field, by)`, `remove(entity, id)`, `count(entity, {where})`,
 `find(entity, {where, order, limit, cursor})` and
 `aggregate(entity, {field, op, where})`. A `where` takes the same
 operators the Node kit answers (`eq`, `ne`, `in`, `contains`, `gt`, `gte`,
@@ -1579,6 +1579,13 @@ A `sql` service takes the same call: the rows come from the same `where` as a
 `find`, each one is re-read under its lease, and the write goes through the
 typed table (`UPDATE`), so the unique keys stay the table's business. Reading it
 needs `store.updateWhere` in `effects` on either store.
+
+A counter needs no `where`: `io.incr(entity, id, field, by)` adds to one numeric
+field and answers the new total. The step is one store operation — a Lua script
+on `redis`, one tick on the same map entry in memory, `UPDATE … SET field =
+COALESCE(field, 0) + n` on `sql` — so ten racing callers end at 10 and no step
+is lost. A missing record is `NotFound`; an unknown field, a non-numeric field
+and a non-finite step are `Invalid`. Reading it needs `store.incr` in `effects`.
 
 `io.update` takes the same guard as a fourth argument when the body already
 holds the row it wants to change:

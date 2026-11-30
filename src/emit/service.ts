@@ -381,6 +381,27 @@ function prometheusMetrics() {
   return out.join('\\n') + '\\n';
 }
 
+// B126: the counter step is decoded, added and rewritten inside redis, so
+// two writers on different nodes cannot read the same value and lose a step.
+const LUA_COUNTER = [
+  "local raw = redis.call('GET', KEYS[1])",
+  "if not raw then return {'missing'} end",
+  "local rec = cjson.decode(raw)",
+  "if type(rec) ~= 'table' or type(rec['b']) ~= 'table' then return {'bad'} end",
+  "local body = rec['b']",
+  "local cur = body[ARGV[1]]",
+  "if cur ~= nil and type(cur) ~= 'number' then return {'bad'} end",
+  "local step = tonumber(ARGV[2])",
+  "if step == nil then return {'bad'} end",
+  "local nextv = (cur or 0) + step",
+  "body[ARGV[1]] = nextv",
+  "rec['b'] = body",
+  "local ttl = redis.call('PTTL', KEYS[1])",
+  "local encoded = cjson.encode(rec)",
+  "if ttl > 0 then redis.call('SET', KEYS[1], encoded, 'PX', ttl) else redis.call('SET', KEYS[1], encoded) end",
+  "return {'ok', tostring(nextv)}",
+].join(String.fromCharCode(10));
+
 const ATOMIC_READ = __ATOMIC__;
 
 const LUA_TAKE_IF = [
@@ -620,6 +641,15 @@ class RedisStore {
     return value != null;
   }
 
+  // B126: INCRBY cannot see a JSON record, so the step runs as one script:
+  // the value is read, added and written with no other command in between.
+  async counter(key, field, by) {
+    const reply = await this.command('EVAL', LUA_COUNTER, '1', key, String(field), String(by));
+    const state = Array.isArray(reply) ? String(reply[0]) : String(reply);
+    if (state === 'ok') return { state: 'ok', value: Number(reply[1]) };
+    return { state };
+  }
+
   // A lease, not a claim: updateWhere takes it per record, and the TTL keeps
   // a crashed writer from blocking the row forever.
   async lock(key, token, ttlMs) {
@@ -688,6 +718,25 @@ class MemoryStore {
 
   async del(key) {
     return this.map.delete(key) ? 1 : 0;
+  }
+
+  // B126: the read and the write touch the same map entry in one tick, so
+  // another caller cannot read the value this one is about to replace.
+  counter(key, field, by) {
+    const entry = this.map.get(key);
+    if (!entry || entry.expires <= Date.now()) {
+      this.map.delete(key);
+      return { state: 'missing' };
+    }
+    let rec;
+    try { rec = JSON.parse(entry.value); } catch { return { state: 'bad' }; }
+    if (rec == null || typeof rec !== 'object' || rec.b == null || typeof rec.b !== 'object') return { state: 'bad' };
+    const current = rec.b[field];
+    if (current != null && typeof current !== 'number') return { state: 'bad' };
+    const next = Number(current || 0) + Number(by);
+    rec.b[field] = next;
+    entry.value = JSON.stringify(rec);
+    return { state: 'ok', value: next };
   }
 
   // B130: the claim carries the record's ttl; 0 (no expiry) keeps it too.
@@ -855,6 +904,29 @@ class MemoryStore {
     }
     await this.set(key, JSON.stringify({ b: value, h: null }), Infinity);
     return value;
+  }
+
+  // B126: sql-in-memory answers the same step in one tick on the same entry,
+  // so a test run and a live mysql agree about concurrency.
+  async entityIncr(table, columns, id, field, by) {
+    const column = columns.find((c) => c.name === field);
+    if (!column) throw new ArcodError('Invalid', { message: 'incr: unknown field ' + JSON.stringify(field) });
+    if (!['int', 'float', 'number', 'decimal'].includes(column.base)) throw new ArcodError('Invalid', { message: 'incr: field ' + JSON.stringify(field) + ' is not numeric' });
+    const step = Number(by);
+    if (!Number.isFinite(step)) throw new ArcodError('Invalid', { message: 'incr: step must be a number' });
+    const key = this.entityKey(table, id);
+    const entry = this.map.get(key);
+    if (!entry || entry.expires <= Date.now()) {
+      this.map.delete(key);
+      throw new ArcodError('NotFound');
+    }
+    const rec = recordOf(entry.value) || {};
+    const current = rec[field];
+    if (current != null && typeof current !== 'number') throw new ArcodError('Invalid', { message: 'incr: field ' + JSON.stringify(field) + ' is not numeric' });
+    const next = Number(current || 0) + step;
+    rec[field] = next;
+    entry.value = JSON.stringify({ b: rec, h: null });
+    return next;
   }
 
   async entityRemove(table, columns, id, groups) {
@@ -2234,7 +2306,7 @@ export function hasQueue(svc: ServiceNode | null): boolean {
 // An operation writes a fact and publishes an event in the same breath. On the
 // sql driver the runtime wraps the body in a transaction and routes the publish
 // through the outbox table, so the two commit or roll back together.
-const STORE_WRITE_EFFECTS = new Set(['insert', 'set', 'update', 'updateWhere', 'remove', 'del', 'takeIf']);
+const STORE_WRITE_EFFECTS = new Set(['insert', 'set', 'update', 'updateWhere', 'incr', 'remove', 'del', 'takeIf']);
 
 function outboxActive(svc: ServiceNode): boolean {
   return storageKind(svc) === 'sql' && hasQueue(svc);
@@ -2251,7 +2323,7 @@ function outboxOps(svc: ServiceNode): Set<string> {
     const effects = op.clauses.find((clause) => clause.kind === 'effects');
     if (!effects || effects.kind !== 'effects') continue;
     const names = effects.names;
-    const writes = names.some((name) => name === store + '.insert' || name === store + '.update' || name === store + '.updateWhere' || name === store + '.remove' || name === store + '.set' || name === store + '.del' || name === store + '.takeIf');
+    const writes = names.some((name) => name === store + '.insert' || name === store + '.update' || name === store + '.updateWhere' || name === store + '.incr' || name === store + '.remove' || name === store + '.set' || name === store + '.del' || name === store + '.takeIf');
     const publishes = names.some((name) => name === queue + '.publish');
     if (writes && publishes) out.add(op.name);
   }
@@ -2701,6 +2773,19 @@ function guardedHandlers(svc: ServiceNode): string {
 // that field and count in a sum, exactly as fetch and find present it.
 function kvEntityIoLines(): string[] {
   return [
+    '    async incr(entity, id, field, by) {',
+    "      metricCapability('store.incr');",
+    '      const meta = requestEntity(entity);',
+    '      const column = meta.columns.find((item) => item.name === field);',
+    "      if (!column) throw new ArcodError('Invalid', { message: 'incr ' + entity + ': unknown field ' + JSON.stringify(field) });",
+    "      if (!['int', 'float', 'number', 'decimal'].includes(column.base)) throw new ArcodError('Invalid', { message: 'incr ' + entity + ': ' + field + ' is not numeric' });",
+    '      const step = by == null ? 1 : Number(by);',
+    "      if (!Number.isFinite(step)) throw new ArcodError('Invalid', { message: 'incr ' + entity + ': step must be a number' });",
+    "      const answer = await store.counter(meta.prefix + String(id), field, step);",
+    "      if (answer.state === 'missing') throw new ArcodError('NotFound');",
+    "      if (answer.state === 'bad') throw new ArcodError('Invalid', { message: 'incr ' + entity + ': ' + field + ' is not a number' });",
+    '      return answer.value;',
+    '    },',
     '    async count(entity, query) {',
     '      metricCapability("store.count");',
     '      const meta = requestEntity(entity);',
@@ -2957,6 +3042,16 @@ function kvEntityIoLines(): string[] {
 }
 function sqlEntityIoLines(): string[] {
   return [
+    '    async incr(entity, id, field, by) {',
+    "      metricCapability('store.incr');",
+    '      const meta = requestEntity(entity);',
+    '      const column = meta.columns.find((item) => item.name === field);',
+    "      if (!column) throw new ArcodError('Invalid', { message: 'incr ' + entity + ': unknown field ' + JSON.stringify(field) });",
+    "      if (!['int', 'float', 'number', 'decimal'].includes(column.base)) throw new ArcodError('Invalid', { message: 'incr ' + entity + ': ' + field + ' is not numeric' });",
+    '      const step = by == null ? 1 : Number(by);',
+    "      if (!Number.isFinite(step)) throw new ArcodError('Invalid', { message: 'incr ' + entity + ': step must be a number' });",
+    '      return await store.entityIncr(meta.table, meta.columns, id, field, step);',
+    '    },',
     '    async fetch(entity, id) {',
     '      metricCapability("store.fetch");',
     '      const meta = requestEntity(entity);',

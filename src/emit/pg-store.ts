@@ -621,6 +621,23 @@ class PgStore {
     return next;
   }
 
+  // B126: the step is one statement, so a writer that read the row earlier
+  // cannot overwrite it. The row must exist and the column must be numeric.
+  async entityIncr(table, columns, id, field, by) {
+    const column = columns.find((c) => c.name === field);
+    if (!column) throw new ArcodError('Invalid', { message: 'incr: unknown field ' + JSON.stringify(field) });
+    if (!['int', 'float', 'number', 'decimal'].includes(column.base)) throw new ArcodError('Invalid', { message: 'incr: field ' + JSON.stringify(field) + ' is not numeric' });
+    const step = Number(by);
+    if (!Number.isFinite(step)) throw new ArcodError('Invalid', { message: 'incr: step must be a number' });
+    const current = await this.entityFetch(table, columns, id);
+    if (current == null) throw new ArcodError('NotFound');
+    const before = current[field];
+    if (before != null && !Number.isFinite(Number(before))) throw new ArcodError('Invalid', { message: 'incr: field ' + JSON.stringify(field) + ' is not numeric' });
+    await this.query('UPDATE ' + pq(table) + ' SET ' + pq(field) + ' = COALESCE(' + q(field) + ', 0) + ' + String(step) + ' WHERE ' + pq('id') + ' = ' + pgLiteral('string', String(id)));
+    const after = await this.entityFetch(table, columns, id);
+    return after == null ? null : Number(after[field]);
+  }
+
   // Same answer as the mysql store: the affected count tells io.remove whether
   // the row existed, so a missing id is not a silent success.
   async entityRemove(table, columns, id) {
