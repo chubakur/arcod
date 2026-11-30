@@ -2274,6 +2274,93 @@ export function checkIgnoredImplDirs(mod: ModuleNode, diags: Diagnostic[], dirs:
 // so a miss is an error here with the literal, its line and the declared names.
 const STATUS_OUTCOME = /\bstatus\s*:\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\1/g;
 
+// B138 (issue #70): the scan used to read the whole body, so a record field
+// named status — any { status: 'registered' } the body stores — was read as an
+// outcome and A097 fired on a body that answers correctly. An outcome is the
+// status of the envelope the body returns, and only at its top level.
+type Span = { text: string; start: number };
+
+// Skips a quoted string starting at index; returns the index just past it.
+function skipString(source: string, index: number): number {
+  const quote = source[index];
+  let cursor = index + 1;
+  while (cursor < source.length) {
+    if (source[cursor] === '\\') {
+      cursor += 2;
+      continue;
+    }
+    if (source[cursor] === quote) return cursor + 1;
+    cursor += 1;
+  }
+  return cursor;
+}
+
+function objectLiteralAt(source: string, open: number): Span | null {
+  let depth = 0;
+  for (let index = open; index < source.length; index += 1) {
+    const char = source[index];
+    if (char === '"' || char === "'" || char === String.fromCharCode(96)) {
+      index = skipString(source, index) - 1;
+      continue;
+    }
+    if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return { text: source.slice(open, index + 1), start: open };
+    }
+  }
+  return null;
+}
+
+// The object literals a body actually returns: the one after return, and one
+// assigned to a name that a return statement hands back (the envelope variable).
+function returnedEnvelopes(source: string): Span[] {
+  const out: Span[] = [];
+  const returned = new Set<string>();
+  for (const match of source.matchAll(/\breturn\s+([A-Za-z_$][\w$]*)\s*;/g)) returned.add(match[1]);
+  for (const match of source.matchAll(/\breturn\s*\{/g)) {
+    const literal = objectLiteralAt(source, match.index + match[0].length - 1);
+    if (literal) out.push(literal);
+  }
+  for (const match of source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*\{/g)) {
+    if (!returned.has(match[1])) continue;
+    const literal = objectLiteralAt(source, match.index + match[0].length - 1);
+    if (literal) out.push(literal);
+  }
+  return out;
+}
+
+// Top-level status entries of an envelope, as offsets into the body source.
+function envelopeStatuses(source: string, envelope: Span): Array<{ name: string; at: number }> {
+  const out: Array<{ name: string; at: number }> = [];
+  const text = envelope.text;
+  const entries: Array<{ start: number; end: number }> = [];
+  let depth = 0;
+  let start = 1;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === '"' || char === "'" || char === String.fromCharCode(96)) {
+      index = skipString(text, index) - 1;
+      continue;
+    }
+    if (char === '{' || char === '[' || char === '(') depth += 1;
+    else if (char === '}' || char === ']' || char === ')') depth -= 1;
+    else if (char === ',' && depth === 1) {
+      entries.push({ start, end: index });
+      start = index + 1;
+    }
+  }
+  entries.push({ start, end: text.length - 1 });
+  for (const entry of entries) {
+    const segment = text.slice(entry.start, entry.end);
+    const match = segment.match(/^\s*status\s*:\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\1/);
+    if (!match) continue;
+    const name = match[2];
+    out.push({ name, at: envelope.start + entry.start + match[0].length - name.length - 1 });
+  }
+  return out;
+}
+
 export function checkStatusOutcomeLiterals(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
   if (!impl) return;
   for (const svc of mod.services) {
@@ -2285,13 +2372,18 @@ export function checkStatusOutcomeLiterals(mod: ModuleNode, diags: Diagnostic[],
       if (named.length === 0) continue;
       const source = impl[op.name];
       if (typeof source !== 'string') continue;
-      for (const match of source.matchAll(STATUS_OUTCOME)) {
-        const name = match[2];
-        if (named.includes(name)) continue;
-        const line = source.slice(0, match.index).split('\n').length;
-        diags.push(diag('A097', 'error', 'impl/' + op.name + '.mjs', { ...mod.loc, line, endLine: line }, 'services.' + svc.name + '.contract.' + op.name + '.' + name,
-          'operation ' + op.name + ' answers outcome "' + name + '", which its status clause does not declare',
-          'declare it in the clause or use one of: ' + named.join(', ')));
+      // Only the envelope the body returns names an outcome: a record field
+      // called status (issue #70) is data, not an answer, and a status nested
+      // in result is the record's own.
+      for (const envelope of returnedEnvelopes(source)) {
+        for (const found of envelopeStatuses(source, envelope)) {
+          const name = found.name;
+          if (named.includes(name)) continue;
+          const line = source.slice(0, found.at).split(String.fromCharCode(10)).length;
+          diags.push(diag('A097', 'error', 'impl/' + op.name + '.mjs', { ...mod.loc, line, endLine: line }, 'services.' + svc.name + '.contract.' + op.name + '.' + name,
+            'operation ' + op.name + ' answers outcome "' + name + '", which its status clause does not declare',
+            'declare it in the clause or use one of: ' + named.join(', ')));
+        }
       }
     }
   }

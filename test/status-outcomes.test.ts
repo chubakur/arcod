@@ -191,3 +191,37 @@ test('the old single-code status still answers that code', async () => {
     await svc.stop();
   }
 });
+
+// B138 (issue #70): a record field named status is data. The scan read every
+// status: 'literal' in the body, so storing a domain status (or returning a
+// record whose own field is called status) was reported as a wrong answer.
+test('a record field named status is not an outcome (A097)', () => {
+  const body = [
+    'export async function create(input) {',
+    '  const record = { id: input.clientEventId, status: "registered" };',
+    '  await io.set(record.id, record);',
+    '  return { result: { ok: true, status: "registered" }, status: "created" };',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(source, 'main.arc'), { impl: { create: body } });
+  assert.deepEqual(diags.filter((item) => item.code === 'A097'), []);
+});
+
+// The envelope may be built first and returned by name: the outcome is still
+// the status of that object, so a typo in it stays an error.
+test('the outcome is read from a returned envelope variable', () => {
+  const ok = [
+    'export async function create(input) {',
+    '  const reply = { result: { ok: true }, status: "existed" };',
+    '  return reply;',
+    '}',
+  ].join(String.fromCharCode(10));
+  assert.deepEqual(
+    check(parse(source, 'main.arc'), { impl: { create: ok } }).filter((item) => item.code === 'A097'),
+    [],
+  );
+  const typo = ok.split('existed').join('exsited');
+  const hit = check(parse(source, 'main.arc'), { impl: { create: typo } }).filter((item) => item.code === 'A097');
+  assert.equal(hit.length, 1);
+  assert.match(hit[0].message, /exsited/);
+});
