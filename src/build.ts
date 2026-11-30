@@ -766,6 +766,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   // record type of the module is a candidate table (the adapter's map is the
   // same list), so the schema written here is exactly what olapAppend can
   // reach. A service bound to ClickHouse with no record type gets no file.
+  const olapInitSql: string[] = [];
   for (const [index, svcNode] of mod.services.filter((svc) => !svc.external).entries()) {
     const olapUse = svcNode.uses.find((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
     if (!olapUse) continue;
@@ -773,7 +774,15 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     if (tables.length === 0) continue;
     const olapDir = join(dir, (index === 0 ? 'clickhouse' : 'clickhouse-service-' + kebab(svcNode.name)));
     await mkdir(olapDir, { recursive: true });
-    files.push([join(olapDir, 'schema.sql'), clickhouseSchemaSql(tables)]);
+    const ddl = clickhouseSchemaSql(tables);
+    files.push([join(olapDir, 'schema.sql'), ddl]);
+    olapInitSql.push(ddl);
+  }
+  // B137: one container reads one init directory, so every service's DDL is
+  // collected into a single file the image can execute on first start. Per-
+  // service directories stay for `arcod migrate` and for reading by hand.
+  if (olapInitSql.length > 0) {
+    files.push([join(dir, 'clickhouse', 'initdb', 'schema.sql'), [...new Set(olapInitSql)].join('\n\n')]);
   }
 
   // Body provenance: which ops have impl bodies, their hashes, and the emit

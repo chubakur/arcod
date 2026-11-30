@@ -338,13 +338,14 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
     extraPorts: [9000],
     env: { CLICKHOUSE_DB: 'arcod', CLICKHOUSE_USER: 'arcod', CLICKHOUSE_PASSWORD: 'arcod', CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1' },
     healthcheck: { test: '["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]', interval: '2s', timeout: '2s', retries: 30 },
-    // B135: a fresh volume has no tables. The official image executes every
-    // *.sql in /docker-entrypoint-initdb.d on first start, and the build writes
-    // the same DDL to .arcod/build/clickhouse beside this compose file, so the
-    // first `up` on an empty volume creates the tables without a manual step.
-    // An existing volume is already initialized: a changed schema is applied by
-    // `arcod migrate --olap-url` (the initdb hook runs only once).
-    volumes: ['clickhousedata:/var/lib/clickhouse', './clickhouse:/docker-entrypoint-initdb.d:ro'],
+    // B135/B137: a fresh volume has no tables. The official image executes
+    // every *.sql in /docker-entrypoint-initdb.d on first start, and the build
+    // writes one combined DDL file to .arcod/build/clickhouse/initdb beside
+    // this compose file, so the first `up` on an empty volume creates every
+    // service's tables without a manual step. An existing volume is already
+    // initialized: a changed schema is applied by `arcod migrate --olap-url`
+    // (the initdb hook runs only once).
+    volumes: ['clickhousedata:/var/lib/clickhouse', './clickhouse/initdb:/docker-entrypoint-initdb.d:ro'],
     // The container creates its user from the same fixed local credentials the
     // other stores use, so the service must name them too: the adapter sends
     // x-clickhouse-user/key, and ClickHouse refuses an anonymous request from

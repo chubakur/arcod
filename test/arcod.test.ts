@@ -2288,7 +2288,7 @@ test('compose waits for clickhouse and hands the service its user', () => {
   // B135: a fresh volume has no tables. The DDL written beside the compose
   // file is mounted into the image's init hook, so the first start creates
   // them without a manual `arcod migrate --olap-url`.
-  assert.ok(yaml.includes('- ./clickhouse:/docker-entrypoint-initdb.d:ro'));
+  assert.ok(yaml.includes('- ./clickhouse/initdb:/docker-entrypoint-initdb.d:ro'));
   assert.match(yaml, /ch:\n    image: clickhouse\/clickhouse-server:24\.8-alpine/);
   assert.match(yaml, /healthcheck:\n      test: \["CMD-SHELL", "wget -qO- http:\/\/127\.0\.0\.1:8123\/ping/);
   assert.match(yaml, /depends_on:\n      ch:\n        condition: service_healthy/);

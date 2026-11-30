@@ -1721,8 +1721,9 @@ creates the tables, one statement per request; `CLICKHOUSE_USER` and
 Compose runs clickhouse with a `/ping` healthcheck and hands the service the
 same user; `/healthz` answers `olap: up|down` (503 when down). The build
 directory also rides the image's init hook: a fresh volume mounts
-`.arcod/build/clickhouse` at `/docker-entrypoint-initdb.d`, so the first
-`up` creates the tables without a manual step. The hook runs once per volume —
+`.arcod/build/clickhouse/initdb` at `/docker-entrypoint-initdb.d`, and that
+one file carries every olap service's DDL, so the first `up` creates all the
+tables without a manual step. The hook runs once per volume —
 a changed schema on an existing volume is `arcod migrate --olap-url`'s job. The column
 types: int → `Int64`, number/float → `Float64`, decimal → `Decimal(30,6)`,
 datetime → `DateTime64(3)`, bool → `UInt8`, string/uuid/json → `String`,
