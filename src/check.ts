@@ -2181,11 +2181,15 @@ export function checkImplLanguage(mod: ModuleNode, diags: Diagnostic[], impl: Re
     const language = svc.language ?? 'node';
     if (language === 'node') continue;
     for (const op of svc.contract) {
-      if (!Object.hasOwn(impl, op.name)) continue;
+      // The body may be flat or filed under this service's folder; either way
+      // an .mjs body for a Go/Python service is Node code under another label
+      // (B147: the folder must not hide it either).
+      const key = implBodyKeyFor(impl, svc.name, op.name);
+      if (key === null) continue;
       diags.push(
-        diag('A105', 'error', 'impl/' + op.name + '.mjs', op.loc, 'services.' + svc.name + '.ops.' + op.name,
-          'service ' + svc.name + ' is language ' + language + ', but impl/' + op.name + '.mjs is a node body',
-          'name the body impl/' + op.name + (LANG_EXT[language] ?? '.mjs') + ' for the ' + language + ' emitter'),
+        diag('A105', 'error', implBodyPath(key), op.loc, 'services.' + svc.name + '.ops.' + op.name,
+          'service ' + svc.name + ' is language ' + language + ', but ' + implBodyPath(key) + ' is a node body',
+          'name the body impl/' + svc.name + '/' + op.name + (LANG_EXT[language] ?? '.mjs') + ' for the ' + language + ' emitter'),
       );
     }
   }

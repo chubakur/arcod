@@ -60,7 +60,9 @@ test('A105: an .mjs body for a Go service names the service and the file', () =>
   assert.equal(diags.length, 1, JSON.stringify(diags));
   assert.equal(diags[0].code, 'A105');
   assert.match(diags[0].message, /service Front is language go, but impl\/ping\.mjs is a node body/);
-  assert.match(diags[0].hint ?? '', /impl\/ping\.go/);
+  // The hint names the folder-qualified path, which is valid in a module with
+  // more than one service too (B147).
+  assert.match(diags[0].hint ?? '', /impl\/Front\/ping\.go/);
 });
 
 test('A105: a node service keeps accepting impl/*.mjs', () => {

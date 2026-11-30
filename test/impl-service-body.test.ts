@@ -77,6 +77,27 @@ test('B147: two services may own the same operation name, each its own body', as
   }
 });
 
+test('B147: a node body inside a Go service folder is still A105', async () => {
+  // The folder names the owner, not the language: impl/Progress/stats.mjs is
+  // still Node code for a Go service, and the diagnostic names the real file.
+  const dir = await project({ 'Api/stats.mjs': nodeBody, 'Progress/stats.mjs': nodeBody });
+  try {
+    const mod = parse(spec, 'main.arc');
+    const diags = check(mod, {
+      impl: await implBodiesFor(dir, ['Api', 'Progress']),
+      implGo: await goBodyKeysFor(dir, ['Api', 'Progress']),
+      implFlat: await implFlatFor(dir, ['Api', 'Progress']),
+      implScanned: true,
+    });
+    const a105 = diags.filter((item) => item.code === 'A105');
+    assert.equal(a105.length, 1);
+    assert.equal(a105[0]!.file, 'impl/Progress/stats.mjs');
+    assert.match(a105[0]!.message, /service Progress is language go, but impl\/Progress\/stats\.mjs is a node body/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('B147: a flat body in a mixed module is still A106', async () => {
   const dir = await project({ 'stats.mjs': nodeBody, 'Progress/stats.go': goBody });
   try {
