@@ -8,17 +8,18 @@
   },
   "files": [
     "bin",
-    "src",
+    "dist",
     "README.md",
     "README_rus.md",
     "LICENSE"
   ],
   "exports": {
-    ".": "./src/cli.ts",
-    "./parser": "./src/parser.ts",
-    "./check": "./src/check.ts",
-    "./fmt": "./src/fmt.ts",
-    "./versions": "./src/versions.ts"
+    ".": "./dist/cli.js",
+    "./parser": "./dist/parser.js",
+    "./check": "./dist/check.js",
+    "./fmt": "./dist/fmt.js",
+    "./versions": "./dist/versions.js",
+    "./package.json": "./package.json"
   },
   "repository": {
     "type": "git",
@@ -40,7 +41,9 @@
     "coverage": "node --experimental-test-coverage --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "arcod": "node ./bin/arcod.mjs",
-    "prepublishOnly": "npm test"
+    "prepublishOnly": "npm test",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
   },
   "keywords": [
     "specification",
