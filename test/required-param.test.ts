@@ -41,6 +41,10 @@ function spec(language: string): string {
     '    public op set(q: string) -> string {',
     '      route: "POST /v1/set"',
     '    }',
+    '',
+    '    public op remove(q: string) -> string {',
+    '      route: "DELETE /v1/remove"',
+    '    }',
     '  }',
     '}',
     '',
@@ -52,16 +56,19 @@ const bodies = {
     'echo.py': 'def echo(input, io):\n    return input.get("q")\n',
     'maybe.py': 'def maybe(input, io):\n    return "null" if input.get("q") is None else str(input.get("q"))\n',
     'set.py': 'def set(input, io):\n    return input.get("q")\n',
+    'remove.py': 'def remove(input, io):\n    return input.get("q")\n',
   },
   go: {
     'echo.go': 'func opEcho(io *arcodio.IO, in map[string]any) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
     'maybe.go': 'func opMaybe(io *arcodio.IO, in map[string]any) (any, error) {\n\tif in["q"] == nil {\n\t\treturn "null", nil\n\t}\n\treturn in["q"], nil\n}\n',
     'set.go': 'func opSet(io *arcodio.IO, in map[string]any) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
+    'remove.go': 'func opRemove(io *arcodio.IO, in map[string]any) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
   },
   node: {
     'echo.mjs': 'export async function echo(input, io) {\n  return { result: input.q };\n}\n',
     'maybe.mjs': 'export async function maybe(input, io) {\n  return { result: input.q === null ? "null" : String(input.q) };\n}\n',
     'set.mjs': 'export async function set(input, io) {\n  return { result: input.q };\n}\n',
+    'remove.mjs': 'export async function remove(input, io) {\n  return { result: input.q };\n}\n',
   },
 };
 
@@ -184,6 +191,18 @@ for (const language of ['node', 'python', 'go'] as const) {
       });
       assert.equal(body.status, 201);
       assert.equal(value(body.body), 'hi');
+
+      // DELETE is a URL method too: a body does not stand in for the query.
+      const deleteBody = await answer(service.base, '/v1/remove', {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ q: 'hi' }),
+      });
+      assert.equal(deleteBody.status, 400, 'a DELETE body is not a query parameter');
+      assert.match(deleteBody.body, /missing parameter q/);
+      const deleted = await answer(service.base, '/v1/remove?q=hi', { method: 'DELETE' });
+      assert.equal(deleted.status, 201, 'a DELETE defaults to 201, the contract rule');
+      assert.equal(value(deleted.body), 'hi');
     } finally {
       await service.stop();
     }
