@@ -340,7 +340,6 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     for (const [name, kind] of table) lines.push('        ' + pythonString(name) + ': ' + pythonString(kind) + ',');
     lines.push('    },');
   }
-  lines.push('}');
   for (const job of jobs) {
     const table = Object.entries(job.inputKinds);
     if (table.length === 0) continue;
@@ -348,6 +347,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     for (const [name, kind] of table) lines.push('        ' + pythonString(name) + ': ' + pythonString(kind) + ',');
     lines.push('    },');
   }
+  lines.push('}');
   lines.push('');
   lines.push('');
   lines.push('def coerce(kind, value):');

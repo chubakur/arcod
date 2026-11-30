@@ -32,6 +32,11 @@ const SPEC = [
   '      on: events.failures',
   '      retry: 1',
   '    }',
+  '',
+  '    job tally(count: int) -> { n: int } {',
+  '      on: events.tally',
+  '      retry: 0',
+  '    }',
   '  }',
   '}',
   '',
@@ -53,6 +58,13 @@ const BODIES: Record<string, string> = {
   fail: [
     'def fail(input, io):',
     '    raise ArcError("Unavailable")',
+    '',
+  ].join('\n'),
+  tally: [
+    'def tally(input, io):',
+    '    # A string that arrived for an int parameter is coerced before the body.',
+    '    io.publish("counted", {"n": input["count"] + 1})',
+    '    return {"n": input["count"] + 1}',
     '',
   ].join('\n'),
 };
@@ -208,7 +220,7 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
   assert.doesNotMatch(main, /def fulfil\(input, io\):\n {4}raise ArcError\("NotImplemented"\)/);
   assert.match(main, /io\.publish\("done", \{"id": input\["id"\]\}\)/);
   const dockerfile = await readFile(join(built.dir, 'service', 'Dockerfile'), 'utf8');
-  assert.match(dockerfile, /COPY main\.py arcodio\.py \.\//, 'a job consumes a queue without declaring it');
+  assert.match(dockerfile, /COPY main\.py arcodio\.py \.\//, 'the queue facade ships with the service');
   const facade = await readFile(join(built.dir, 'service', 'arcodio.py'), 'utf8');
   assert.match(facade, /def receive\(self, topic\):/);
   assert.match(facade, /def requeue\(self, topic, text\):/);
@@ -240,6 +252,12 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
     redis.zsets.set('arcod:q:orders:later', [{ score: Date.now() - 1000, member: 'nonce-1\n' + JSON.stringify({ payload: { id: 'a2' }, attempts: 0 }) }]);
     await waitFor('the delayed message to be promoted', () => (redis.lists.get('arcod:q:done')?.length ?? 0) === 2);
     assert.deepEqual(JSON.parse(redis.lists.get('arcod:q:done')![1]!), { payload: { id: 'a2' }, attempts: 0 });
+
+    // Declared parameter kinds still coerce: a publisher that sends "5" for
+    // an int reaches the body as 5, as on the http path.
+    redis.lists.set('arcod:q:tally', [JSON.stringify({ payload: { count: '5' }, attempts: 0 })]);
+    await waitFor('the int parameter to be coerced', () => (redis.lists.get('arcod:q:counted')?.length ?? 0) === 1);
+    assert.deepEqual(JSON.parse(redis.lists.get('arcod:q:counted')![0]!).payload, { n: 6 });
 
     // A body that fails: attempt 1 requeued with the Node backoff, then dead.
     redis.lists.set('arcod:q:failures', [JSON.stringify({ payload: { id: 'x' }, attempts: 0 })]);
