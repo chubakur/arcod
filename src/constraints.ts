@@ -42,6 +42,31 @@ function formatArgOf(args: { name?: string; value: { kind: string; name?: string
   return null;
 }
 
+// B128: the builtin a declared type finally names, so a use-site refinement
+// (`type Slug = string` plus `Slug(max: 12)`) knows what it is refining.
+function finalBuiltinName(mod: ModuleNode, name: string): string | null {
+  const seen = new Set<string>();
+  let current = name;
+  for (;;) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    if (current === 'string' || current === 'bytes' || current === 'int'
+      || current === 'number' || current === 'float' || current === 'decimal'
+      || isFormatBuiltin(current)) return current;
+    const decl = mod.types.find((item) => item.name === current);
+    if (!decl || decl.type.kind !== 'named') return null;
+    current = decl.type.name;
+  }
+}
+
+// A use site narrows, it never widens: two maxima keep the smaller one, two
+// minima the larger, and a missing bound leaves the other side alone.
+function narrower(a: number | null, b: number | null, pick: 'min' | 'max'): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return pick === 'min' ? Math.max(a, b) : Math.min(a, b);
+}
+
 // Resolve aliases, optionals and unions down to the constraint they carry.
 // A union of constrained alternatives is not itself constrained: the caller
 // has to pick a variant, and v0.1 does not guess.
@@ -67,6 +92,13 @@ export function constraintOf(mod: ModuleNode, type: TypeExpr, depth = 0): Constr
       }
       const decl = mod.types.find((item) => item.name === type.name);
       if (decl) {
+        // A use site may name a format the declaration left open: `type Text =
+        // string` plus `Text(format: email)` (B128).
+        const target = finalBuiltinName(mod, type.name);
+        if ((target === 'string' || isFormatBuiltin(target ?? '')) && type.args.length > 0) {
+          const useSite = formatArgOf(type.args as { name?: string; value: { kind: string; name?: string } }[]);
+          if (useSite && isFormatBuiltin(useSite)) return { format: FORMAT_BUILTINS[useSite], enumValues: null };
+        }
         const inner = constraintOf(mod, decl.type, depth + 1);
         if (!isEmpty(inner)) return inner;
         return EMPTY_CONSTRAINT;
@@ -141,7 +173,22 @@ export function boundsOf(mod: ModuleNode, type: TypeExpr, depth = 0): Bounds {
     return { min, max, integer: type.name === 'int' };
   }
   const decl = mod.types.find((item) => item.name === type.name);
-  return decl ? boundsOf(mod, decl.type, depth + 1) : none;
+  if (!decl) return none;
+  const inner = boundsOf(mod, decl.type, depth + 1);
+  const target = finalBuiltinName(mod, type.name);
+  if (target !== 'int' && target !== 'number' && target !== 'float' && target !== 'decimal') return inner;
+  let min: number | null = null;
+  let max: number | null = null;
+  for (const arg of type.args) {
+    if (arg.value.kind !== 'literal' || typeof arg.value.value !== 'number') continue;
+    if (arg.name === 'min') min = arg.value.value;
+    if (arg.name === 'max') max = arg.value.value;
+  }
+  return {
+    min: narrower(inner.min, min, 'min'),
+    max: narrower(inner.max, max, 'max'),
+    integer: inner.integer,
+  };
 }
 
 // A string bound is a length, not a numeric limit: `string(min: 3)` is
@@ -182,7 +229,22 @@ export function lengthBoundsOf(
     return { min, max };
   }
   const decl = mod.types.find((item) => item.name === type.name);
-  return decl ? lengthBoundsOf(mod, decl.type, depth + 1) : NONE_LENGTHS;
+  if (!decl) return NONE_LENGTHS;
+  const inner = lengthBoundsOf(mod, decl.type, depth + 1);
+  const target = finalBuiltinName(mod, type.name);
+  if (target !== 'string' && target !== 'bytes') return inner;
+  let min: number | null = null;
+  let max: number | null = null;
+  for (const arg of type.args) {
+    const size = lengthArg(arg.value);
+    if (size === null) continue;
+    if (arg.name === 'min') min = size;
+    if (arg.name === 'max') max = size;
+  }
+  return {
+    min: narrower(inner.min, min, 'min'),
+    max: narrower(inner.max, max, 'max'),
+  };
 }
 
 // A length bound names a unit as well as a number: `string(max: 3)` counts

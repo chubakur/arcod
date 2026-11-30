@@ -5,7 +5,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
+import { check } from '../src/check.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
+import { startService } from './harness.ts';
 
 function doc(body: string): any {
   const spec = 'module m @0.1.0 {\n}\n\n' + body + '\n';
@@ -60,4 +62,43 @@ test('a format refinement reaches the use site too', () => {
     'Contact',
   )).components.schemas;
   assert.deepEqual(schemas.Contact.properties.mail, { $ref: '#/components/schemas/Text', format: 'email' });
+});
+
+// The same refinement is a runtime fact, not only a schema one: the boundary
+// reads lengthBoundsOf/boundsOf, so a use-site bound narrows what the service
+// accepts and never widens what the declaration already refused.
+const runtimeSource = [
+  'module m @0.1.0 {',
+  '}',
+  '',
+  'type Slug = string(max: 40)',
+  'type Count = int(max: 100)',
+  'type Account = { slug: Slug, page: Count }',
+  '',
+  'service Api : http {',
+  '  contract {',
+  '    public op read(name: Slug(max: 12), page: Count(max: 5)) -> Account {',
+  '      route: "GET /v1/read"',
+  '    }',
+  '  }',
+  '}',
+].join('\n');
+
+test('the runtime narrows a use-site bound and keeps the declaration bound', async () => {
+  assert.deepEqual(check(parse(runtimeSource, 'main.arc')).filter((item) => item.severity === 'error'), []);
+  const svc = await startService(runtimeSource, { impl: { read: 'export async function read(input) { return { result: { slug: input.name, page: input.page } }; }' } });
+  try {
+    const ok = await fetch(svc.base + '/v1/read?name=abcdefghijkl&page=3');
+    assert.equal(ok.status, 200, 'twelve characters and three are inside both bounds');
+    const long = await fetch(svc.base + '/v1/read?name=abcdefghijklm&page=3');
+    assert.equal(long.status, 400, 'thirteen characters exceed the use-site maximum');
+    assert.match(await long.text(), /12/);
+    const big = await fetch(svc.base + '/v1/read?name=abc&page=9');
+    assert.equal(big.status, 400, 'nine exceeds the use-site maximum of five');
+    assert.match(await big.text(), /5/);
+    const huge = await fetch(svc.base + '/v1/read?name=abc&page=900');
+    assert.equal(huge.status, 400, 'the declaration still refuses past 100');
+  } finally {
+    await svc.stop();
+  }
 });

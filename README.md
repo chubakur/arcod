@@ -167,7 +167,10 @@ builtin may be refined where it is used — `type Slug = string` plus
 `Slug(max: 40)` — and the bound is published beside the reference
 (`{"$ref": "#/components/schemas/Slug", "maxLength": 40}`, JSON Schema
 2020-12), while arguments on a record, an enum or a union still refine
-nothing and `check` answers `A086`. `string`, `bytes`, `int`, `number`, `float` and `decimal` read
+nothing and `check` answers `A086`. The boundary reads the same narrowing:
+with `type Slug = string(max: 40)`, `Slug(max: 12)` rejects a 13-character
+value with `400 Invalid`, and a use-site bound never widens the declaration's.
+`string`, `bytes`, `int`, `number`, `float` and `decimal` read
 `min`/`max` (`string` also `format`), `list` and `map` take type arguments; an
 argument no emitter reads is `A087`. A bound bounds the values of its type:
 `int(min: 1)` rejects `1.5`, while `number(min: 0.5)` keeps fractions and

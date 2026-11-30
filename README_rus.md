@@ -153,7 +153,9 @@ type Account = { id: uuid, email: email, website: url?, plan: Plan = "free" }
 граница публикуется рядом со ссылкой
 (`{"$ref": "#/components/schemas/Slug", "maxLength": 40}`, JSON Schema
 2020-12); у записи, enum или union уточнять нечего, и `check` отвечает
-`A086`.
+`A086`. Границу рантайм сужает так же: при `type Slug = string(max: 40)`
+значение из 13 символов на `Slug(max: 12)` — это `400 Invalid`, и
+уточнение на месте использования никогда не расширяет объявленное.
 `string`, `bytes`, `int`, `number`, `float` и `decimal` читают `min`/`max`
 (`string` ещё и `format`), `list` и `map` принимают аргументы-типы; аргумент, который не читает
 ни один эмиттер, — `A087`. Граница ограничивает значения своего типа:
