@@ -83,6 +83,10 @@ export interface CheckOptions {
   // --check, the examples test) leaves it undefined, and a project that never
   // created impl/ must not look like one that was never inspected.
   implScanned?: boolean;
+  // Operations whose body file is impl/<op>.<ext> rather than
+  // impl/<service>/<op>.<ext>. A106 needs the layout; names alone cannot say
+  // whether a body is ambiguous in a mixed-language module (B134).
+  implFlat?: string[];
 }
 
 // An ssr page is rendered from a parameterless GET: that is the only shape a
@@ -1912,7 +1916,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkIgnoredImplDirs(mod, diags, options.implIgnoredDirs, importedDirs);
   checkMissingImplBodies(mod, diags, options.impl, options.implScanned);
   checkServiceLanguage(mod, diags);
-  checkImplLanguage(mod, diags, options.impl);
+  checkImplLanguage(mod, diags, options.impl, options.implFlat);
   checkStatusOutcomeLiterals(mod, diags, options.impl);
   checkDuplicateImplBodies(mod, diags, options.implDuplicates);
 
@@ -1992,11 +1996,15 @@ export function checkServiceLanguage(mod: ModuleNode, diags: Diagnostic[]): void
 // a body belongs to.
 const LANG_EXT: Record<string, string> = { node: '.mjs', go: '.go', python: '.py' };
 
-export function checkImplLanguage(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
+export function checkImplLanguage(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined, implFlat?: string[]): void {
   if (!impl) return;
   const internal = mod.services.filter((svc) => !svc.external);
   const languages = new Set(internal.map((svc) => svc.language ?? 'node'));
-  const flat = Object.keys(impl).sort();
+  // Only a body that sits directly in impl/ is ambiguous in a mixed module:
+  // impl/Api/createSample.mjs names its service, impl/createSample.mjs does
+  // not. Without the layout this list held every body and reported a flat
+  // file that was never there (B134, issue #69).
+  const flat = (implFlat ?? []).sort();
   if (flat.length > 0 && languages.size > 1) {
     for (const op of flat) {
       diags.push(

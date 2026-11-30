@@ -95,6 +95,11 @@ export interface ImplDuplicate {
 export interface ImplScan {
   bodies: Record<string, string> | undefined;
   duplicates: ImplDuplicate[];
+  // Operations whose body sits directly in impl/, not under impl/<service>/.
+  // A106 needs the layout, not just the names: a nested body answers to the
+  // same operation name as a flat one, and reading only the record made a
+  // multi-language module with a perfectly nested impl/ look flat (B134).
+  flat: string[];
 }
 
 // Body layout (B109): one language in a module keeps the flat `impl/<op>.mjs`;
@@ -225,10 +230,22 @@ function duplicatesIn(files: ImplFile[]): ImplDuplicate[] {
 export async function implScanFor(exampleDir: string, serviceNames: string[] = []): Promise<ImplScan> {
   const files = await scanImplFiles(await implDirFor(exampleDir), serviceNames);
   const bodies: Record<string, string> = {};
+  const flat = new Set<string>();
   for (const item of files) {
+    if (!item.file.includes('/')) flat.add(item.op);
     if (!(item.op in bodies)) bodies[item.op] = item.content;
   }
-  return { bodies: Object.keys(bodies).length > 0 ? bodies : undefined, duplicates: duplicatesIn(files) };
+  return {
+    bodies: Object.keys(bodies).length > 0 ? bodies : undefined,
+    duplicates: duplicatesIn(files),
+    flat: [...flat].sort(),
+  };
+}
+
+// The A106 half of the layout: which operation names came from impl/<op>.<ext>
+// rather than impl/<service>/<op>.<ext>.
+export async function implFlatFor(exampleDir: string, serviceNames: string[] = []): Promise<string[]> {
+  return (await implScanFor(exampleDir, serviceNames)).flat;
 }
 
 // The bodies the build reads are also the evidence `arcod migrate` uses to

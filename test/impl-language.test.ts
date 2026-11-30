@@ -30,8 +30,12 @@ ${worker}
 environment dev {}
 `;
 
-function errors(source: string, impl: Record<string, string> | undefined) {
-  return check(parse(source, 'main.arc'), { impl }).filter((item) => item.severity === 'error');
+// The fixtures below place every body at impl/<op>.mjs, so the layout the
+// caller would have found is the body list itself. A test that wants the
+// nested layout passes it explicitly.
+function errors(source: string, impl: Record<string, string> | undefined, flat?: string[]) {
+  return check(parse(source, 'main.arc'), { impl, implFlat: flat ?? (impl ? Object.keys(impl) : []) })
+    .filter((item) => item.severity === 'error');
 }
 
 const BODY = 'export async function ping() { return { result: "pong" }; }';
@@ -70,6 +74,15 @@ test('A106: a flat impl/ in a mixed-language module is refused once per body', (
   assert.match(diags[0].message, /flat impl\/ping\.mjs in a module with services in go and node/);
   assert.match(diags[0].hint ?? '', /impl\/<service>\/<op>/);
   assert.equal(diags[0].file, 'impl/ping.mjs');
+});
+
+test('A106: nested bodies in a mixed-language module say which service they belong to', () => {
+  // Issue #69: impl/Front/ping.mjs and impl/Worker/tick.mjs are exactly the
+  // layout the hint asks for, yet the operation names came back as "flat" and
+  // every body was refused.
+  // The Go body is not in this record: impl wiring bundles *.mjs only, and a
+  // nested impl/Worker/tick.go never reaches the node body map.
+  assert.deepEqual(errors(mixed('  language: node', '  language: go'), { ping: BODY }, []), []);
 });
 
 test('A106: a module without bodies has nothing to place', () => {
