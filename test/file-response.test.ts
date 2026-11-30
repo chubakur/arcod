@@ -42,6 +42,27 @@ const bodies = {
   download: 'export async function download(input, io) {\n  const bytes = await io.blobGetBytes(String(input.id));\n  if (bytes === null) return { error: "NotFound" };\n  return { result: bytes };\n}',
 };
 
+test('cyrillic bytes travel unchanged, not re-encoded through JSON', async () => {
+  const svc = await startService(spec, { impl: bodies });
+  try {
+    const payload = Buffer.from('Привет, мир — 42 байта', 'utf8');
+    const saved = await fetch(svc.base + '/v1/files', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'ru', data: payload.toString('base64') }),
+    });
+    assert.equal(saved.status, 201, await saved.text());
+    const response = await fetch(svc.base + '/v1/files/ru');
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') || '', /application\/octet-stream/);
+    const back = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual([...back], [...payload], 'multi-byte UTF-8 is not mangled');
+    assert.equal(back.toString('utf8'), 'Привет, мир — 42 байта');
+  } finally {
+    await svc.stop();
+  }
+});
+
 test('a bytes result is answered as the file, not as JSON of a Buffer', async () => {
   const svc = await startService(spec, { impl: bodies });
   try {
