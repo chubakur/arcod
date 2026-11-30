@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 
 // `ttl` is the one `uses` parameter an adapter executes, and it behaves
 // differently per driver: on kv it is the lifetime of every record, entity rows
-// included, with a silent 999 s default; on sql it bounds the adapter's own
-// rows ('msg:', 'outbox:') and never entity tables. That difference was only
-// in the emitter, so the READMEs said 'it sets the record expiry' for both
-// drivers and a kv domain store quietly lost rows after 16 minutes. These
-// tests pin the contract the docs now state.
+// included; on sql it bounds the adapter's own rows ('msg:', 'outbox:') and
+// never entity tables. B124: no declared ttl means no expiry on either driver
+// (the old silent 999 s expired a kv domain store after 16 minutes), while the
+// message key (`CONFIG.instant`) keeps the same value so a one-time link still
+// expires when ttl is explicit. These tests pin the contract the docs state.
 
 const spec = (store: string, ttl: string | null) => [
   'module ledger @0.1.0 {}',
@@ -70,15 +70,21 @@ function ioInsertBody(source: string): string {
   return source.slice(start, end < 0 ? start + 2000 : end);
 }
 
-test('kv without ttl keeps the 999 s default, and entity inserts use it', async () => {
+test('kv without ttl keeps its records: 0 and no-expiry writes', async () => {
   const source = await emit('kv', null);
-  assert.equal(configValue(source, 'ttlMs'), 999000, 'the silent default is 999 s');
+  assert.equal(configValue(source, 'ttlMs'), 0, 'no ttl is no expiry, not 999 s');
+  assert.equal(configValue(source, 'instant'), 0, 'messages inherit the same explicit ttl');
   assert.match(ioInsertBody(source), /CONFIG\.ttlMs/, 'a kv entity row is written with the storage TTL');
+  // The adapters must treat 0 as 'keep': PX 0 is a redis error and a memory
+  // row stamped with now is gone before the next read.
+  assert.match(source, /if \(!\(Number\(ttlMs\) > 0\)\) return this\.command\('SET', key, value\);/);
+  assert.match(source, /const expires = Number\(ttlMs\) > 0 \? Date\.now\(\) \+ Number\(ttlMs\) : Infinity/);
 });
 
-test('kv takes the ttl from the uses clause', async () => {
+test('kv takes the ttl from the uses clause, messages included', async () => {
   const source = await emit('kv', '7d');
   assert.equal(configValue(source, 'ttlMs'), 7 * 24 * 60 * 60 * 1000);
+  assert.equal(configValue(source, 'instant'), 7 * 24 * 60 * 60 * 1000);
 });
 
 test('sql never puts the ttl on an entity row', async () => {

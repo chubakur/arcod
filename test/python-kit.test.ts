@@ -365,7 +365,8 @@ test('language: python + uses store: kv gives bodies an arcodio facade over redi
   assert.match(facade, /def delete\(self, key\)/);
   assert.match(facade, /"msg:" \+ key/);
   assert.match(facade, /\{"b": value, "h": None\}/);
-  assert.match(facade, /TTL_MS = 999000/);
+  // B124: no declared ttl is no expiry, not a silent 999 s.
+  assert.match(facade, /TTL_MS = 0/);
   const dockerfile = await readFile(join(built.dir, 'service', 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /COPY main\.py arcodio\.py \.\//);
 
@@ -396,7 +397,7 @@ test('language: python + uses store: kv gives bodies an arcodio facade over redi
     assert.equal(redis.data.get('msg:answer'), JSON.stringify({ b: '42', h: null }));
     const set = redis.commands.find((args) => args[0] === 'SET');
     assert.deepEqual(set?.slice(0, 3), ['SET', 'msg:answer', JSON.stringify({ b: '42', h: null })]);
-    assert.deepEqual(set?.slice(3), ['PX', '999000'], 'the storage TTL travels with the write');
+    assert.equal(set?.length, 3, 'no ttl means the write carries no PX, not PX 0');
 
     const read = await fetch(base + '/v1/kv/answer');
     assert.equal(read.status, 200);

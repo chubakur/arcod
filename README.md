@@ -1726,11 +1726,14 @@ uses store: sql(ttl: 999s)    // mysql, postgres
 ```
 
 `ttl` is the only `uses` parameter an adapter executes, and what it expires
-depends on the driver. On `kv` it is the lifetime of every record, entity rows
-included: the store writes `SET … PX`, so a task created with the default TTL is
-gone 999 s later. Set `ttl` on a store that keeps domain data. On `sql` the TTL
+depends on the driver. With no `ttl` nothing expires: the default is no expiry,
+so a task written today is still there tomorrow. With an explicit `ttl`, `kv`
+applies it to every record — entity rows included (`SET … PX`) — and `sql`
 bounds the adapter's own rows (`msg:`, `outbox:`); entity tables have no expiry
-column and rows live until removed. Any other name (`consistency: strong`, for
+column and live until removed. One-time messages have their own key: the
+generated `CONFIG.instant` carries the same explicit `ttl` and is `0` (no
+expiry) when the spec names none, so a link with no `ttl` does not silently die
+after 16 minutes. Any other name (`consistency: strong`, for
 instance) is kept in the spec and printed by `fmt`, but nothing reads it —
 `W033` says so. Provider
 options belong to `bind alias -> provider(args)`, where they configure the

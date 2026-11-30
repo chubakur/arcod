@@ -18,19 +18,20 @@ export const PYTHON_SQL_EFFECTS = new Set([
   'get', 'set', 'del', 'has', 'seen', 'scan', 'takeIf',
 ]);
 
-// The kv ttl a sql service gets when its `uses store` line names none: the same
-// 999000 ms the Node and Python runtimes default to, so a stored message is not
-// already expired the moment a body writes it.
+// The kv ttl a sql service gets when its `uses store` line names none: 0 —
+// no expiry (B124). A stored message used to inherit a silent 999 s and was
+// gone in ~16 minutes; now only an explicit `ttl` sets an expiry, and the
+// runtime writes the no-expiry stamp for the rest.
 function sqlTtlMs(svc: ServiceNode): number {
   const use = svc.uses.find((item) => item.capability === 'sql' || item.capability.endsWith('.sql'));
   const ttl = use?.params.ttl;
-  if (!ttl) return 999000;
+  if (!ttl) return 0;
   if (ttl.kind === 'duration') {
     const units: Record<string, number> = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 };
     return ttl.value * (units[ttl.unit] ?? 1000);
   }
   if (ttl.kind === 'literal' && typeof ttl.value === 'number') return ttl.value * 1000;
-  return 999000;
+  return 0;
 }
 
 // The same column resolution the DDL uses (recordColumns), so a required
@@ -739,12 +740,18 @@ def _decode_cursor(cursor):
     # already knows, over the same arcod_kv table the kv runtime writes. The
     # value is the body's payload, not the Node {b,h} envelope: set wraps it
     # and get unwraps it, so a Python body reads what it wrote. A set without a
-    # ttl uses the store ttl the compiler wrote (TTL_MS), never zero.
+    # ttl uses the store ttl the compiler wrote (TTL_MS); 0 means no expiry,
+    # and the row gets the same no-expiry stamp a claim writes.
     def _now(self):
         return int(datetime.datetime.now().timestamp() * 1000)
 
     def _kv_key(self, key):
         return _hex(key) if DIALECT == "mysql" else str(key)
+
+    def _expiry(self, ttl):
+        # B124: a ttl of 0 is no expiry, not the write time — the no-expiry stamp is
+        # the one a unique claim writes, so expires_at > now still sees it.
+        return self._now() + ttl if ttl > 0 else 9007199254740991
 
     def _kv_write(self, key, text, expires):
         sql = "INSERT INTO arcod_kv (k, v, expires_at) VALUES (" + _K + ", " + _V + ", %s)" + _KV_CONFLICT
@@ -752,7 +759,7 @@ def _decode_cursor(cursor):
 
     def set(self, key, value, ttlMs=None):
         text = json.dumps({"b": value, "h": None}, separators=(",", ":"), ensure_ascii=False)
-        self._kv_write("msg:" + str(key), text, self._now() + (TTL_MS if ttlMs is None else int(ttlMs)))
+        self._kv_write("msg:" + str(key), text, self._expiry(TTL_MS if ttlMs is None else int(ttlMs)))
         return "OK"
 
     def get(self, key):
@@ -830,7 +837,7 @@ def _decode_cursor(cursor):
                 self.execute("ROLLBACK")
                 return False
             self.execute("DELETE FROM arcod_kv WHERE k = " + _K, (message,))
-            self._kv_write(gone, "1", self._now() + ttl)
+            self._kv_write(gone, "1", self._expiry(ttl))
             self.execute("COMMIT")
             return True
         except Exception:

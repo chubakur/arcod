@@ -561,7 +561,10 @@ class PgStore {
   }
 
   async set(key, value, ttlMs) {
-    const expiresAt = Date.now() + Number(ttlMs || 0);
+    // B124: no declared ttl keeps the row. MAX_SAFE_INTEGER is the same
+    // no-expiry stamp a unique claim writes, so every expires_at > now
+    // filter keeps reading it as alive.
+    const expiresAt = Number(ttlMs) > 0 ? Date.now() + Number(ttlMs) : 9007199254740991;
     await this.query(
       'INSERT INTO arcod_kv (k, v, expires_at) VALUES (' + pgLiteral('string', key) + ', ' + pgBytes(value) + ', ' + expiresAt + ') ' +
       'ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, expires_at = EXCLUDED.expires_at'

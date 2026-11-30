@@ -590,6 +590,9 @@ class RedisStore {
   }
 
   async set(key, value, ttlMs) {
+    // B124: no declared ttl means the record stays. A PX 0 is an error to
+    // redis, so the plain SET is the no-expiry write.
+    if (!(Number(ttlMs) > 0)) return this.command('SET', key, value);
     return this.command('SET', key, value, 'PX', String(ttlMs));
   }
 
@@ -662,7 +665,10 @@ class MemoryStore {
   }
 
   async set(key, value, ttlMs) {
-    this.map.set(key, { value: String(value), expires: Date.now() + ttlMs });
+    // B124: 0/absent ttl is a record with no expiry, not a record that is
+    // already expired the moment it is written.
+    const expires = Number(ttlMs) > 0 ? Date.now() + Number(ttlMs) : Infinity;
+    this.map.set(key, { value: String(value), expires });
     return 'OK';
   }
 
@@ -1869,15 +1875,15 @@ async function handleCreate(req, res) {
   if (size < CONFIG.minBody || size > CONFIG.maxBody) return sendError(res, 'Invalid');
 
   const id = randomUUID();
-  await store.set('msg:' + id, body, CONFIG.ttlMs);
-  send(res, 201, JSON.stringify({ id, expiresIn: Math.round(CONFIG.ttlMs / 1000) }));
+  await store.set('msg:' + id, body, CONFIG.instant);
+  send(res, 201, JSON.stringify({ id, expiresIn: Math.round(CONFIG.instant / 1000) }));
 }
 
 async function handleRead(req, res, id) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
     return sendError(res, 'NotFound');
   }
-  const result = await store.take('msg:' + id, 'gone:' + id, CONFIG.goneTtlMs, ATOMIC_READ);
+  const result = await store.take('msg:' + id, 'gone:' + id, CONFIG.instant, ATOMIC_READ);
   if (result.state === 'ok') return send(res, 200, result.value, 'text/plain; charset=utf-8');
   if (result.state === 'gone') return sendError(res, CONFIG.consumedError);
   return sendError(res, 'NotFound');
@@ -2464,7 +2470,7 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
     module: mod.name + '@' + mod.version,
     port: options.port ?? 3000,
     ttlMs,
-    goneTtlMs: ttlMs,
+    instant: ttlMs,
     minBody: limits.min,
     maxBody: limits.max,
     concurrency: budgetConcurrency(svc),
@@ -2638,7 +2644,7 @@ function guardedHandlers(svc: ServiceNode): string {
       '',
       '  const record = JSON.stringify({ b: body, h: password ? hashPassword(password) : null });',
       '  const id = randomUUID();',
-      "  await store.set('msg:' + id, record, CONFIG.ttlMs);",
+      "  await store.set('msg:' + id, record, CONFIG.instant);",
       "  send(res, 201, JSON.stringify({ id }), 'application/json');",
       '}',
       '',
@@ -2669,7 +2675,7 @@ function guardedHandlers(svc: ServiceNode): string {
       "    if (!verifyPassword(provided, record.h)) return sendError(res, 'WrongPassword');",
       '  }',
       '',
-      "  const taken = await store.takeIf(key, 'gone:' + id, CONFIG.goneTtlMs, stored);",
+      "  const taken = await store.takeIf(key, 'gone:' + id, CONFIG.instant, stored);",
       "  if (!taken) return sendError(res, CONFIG.consumedError);",
       "  send(res, 200, record.b, 'text/plain; charset=utf-8');",
       '}',
@@ -3590,7 +3596,7 @@ function implHandlers(
     "    return send(res, status, Buffer.from(result), 'application/octet-stream');",
     '  }',
     "  if (typeof result === 'string') {",
-    "    if (STRING_ENVELOPE_OPS.has(opName) && status === 201) return send(res, status, JSON.stringify({ id: result, expiresIn: Math.round(CONFIG.ttlMs / 1000) }), 'application/json');",
+    "    if (STRING_ENVELOPE_OPS.has(opName) && status === 201) return send(res, status, JSON.stringify({ id: result, expiresIn: Math.round(CONFIG.instant / 1000) }), 'application/json');",
     "    return send(res, status, result, 'text/plain; charset=utf-8');",
     '  }',
     "  return send(res, status, JSON.stringify(result === undefined ? null : result), 'application/json');",
@@ -3971,12 +3977,17 @@ function redisKvAlias(mod: ModuleNode, svc: ServiceNode): CapUse | null {
   return null;
 }
 
+// B124: a store without a declared `ttl` keeps its records (0 = no expiry).
+// The 999 s that used to be the silent default expired every entity row after
+// ~16 minutes, which is data loss, not a cache policy. Messages carry their
+// own key (`CONFIG.instant`) so a one-time link still expires when `ttl` is
+// declared, and not at all when it is not.
 function useTtlMs(use: CapUse | null): number {
   const ttl = use?.params.ttl;
-  if (!ttl) return 999000;
+  if (!ttl) return 0;
   if (ttl.kind === 'duration') return durationMs(ttl.value, ttl.unit);
   if (ttl.kind === 'literal' && typeof ttl.value === 'number') return ttl.value * 1000;
-  return 999000;
+  return 0;
 }
 
 export function storageTtlMs(svc: ServiceNode): number {
