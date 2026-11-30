@@ -633,7 +633,7 @@ class PgStore {
     if (current == null) throw new ArcodError('NotFound');
     const before = current[field];
     if (before != null && !Number.isFinite(Number(before))) throw new ArcodError('Invalid', { message: 'incr: field ' + JSON.stringify(field) + ' is not numeric' });
-    await this.query('UPDATE ' + pq(table) + ' SET ' + pq(field) + ' = COALESCE(' + q(field) + ', 0) + ' + String(step) + ' WHERE ' + pq('id') + ' = ' + pgLiteral('string', String(id)));
+    await this.query('UPDATE ' + pq(table) + ' SET ' + pq(field) + ' = COALESCE(' + pq(field) + ', 0) + ' + String(step) + ' WHERE ' + pq('id') + ' = ' + pgLiteral('string', String(id)));
     const after = await this.entityFetch(table, columns, id);
     return after == null ? null : Number(after[field]);
   }

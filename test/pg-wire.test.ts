@@ -741,3 +741,11 @@ test('postgres query times out on a silent server and drops the connection', asy
     assert.equal(db.alive(), false, 'a reply that may still arrive cannot be trusted: the connection is dropped');
   } finally { server.close(); }
 });
+
+// B145: entityIncr rendered the column with q(field), a function the emitted
+// module does not define, so io.incr on postgres answered 500 "q is not
+// defined". The column is quoted with pq like its neighbours.
+test('postgres incr builds the update from pq, not an undefined q (B145)', () => {
+  assert.match(PG_SQL_STORE_SOURCE, /COALESCE\(' \+ pq\(field\) \+ ', 0\)/);
+  assert.equal(/\bq\(field\)/.test(PG_SQL_STORE_SOURCE), false);
+});
