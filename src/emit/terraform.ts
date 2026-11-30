@@ -58,8 +58,11 @@ function pickEnv(mod: ModuleNode, name?: string): EnvironmentNode {
   return env;
 }
 
-function networkFiles(mod: ModuleNode, env: EnvironmentNode): string {
-  const name = mod.name.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+function networkName(mod: ModuleNode): string {
+  return mod.name.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+}
+
+function yandexNetwork(name: string): string {
   return [
     '# Network first: every managed service below lives in it.',
     'resource "yandex_vpc_network" "main" {',
@@ -71,6 +74,81 @@ function networkFiles(mod: ModuleNode, env: EnvironmentNode): string {
     '  zone           = var.zone',
     '  network_id     = yandex_vpc_network.main.id',
     '  v4_cidr_blocks = ["10.10.0.0/24"]',
+    '}',
+    '',
+  ].join('\n');
+}
+
+// AWS names a zone by appending a letter to its region: eu-west-1 -> eu-west-1a.
+// A value that already ends in a letter is read as a zone and reduced to its
+// region, so the subnet group does not end up in eu-west-1aa (the same slip the
+// yandex zoneOf guards against).
+const AWS_ZONE = /^([a-z]{2}-[a-z]+-\d+)[a-z]$/;
+function awsRegionOf(region: string): string {
+  const match = AWS_ZONE.exec(region);
+  return match ? match[1] : region;
+}
+
+function awsZone(region: string, letter: string): string {
+  return awsRegionOf(region) + letter;
+}
+
+// A VPC is placed in a region; two subnets in two zones are the smallest shape
+// a managed database subnet group (B6.4) accepts. The security group is the one
+// object every service and every managed endpoint shares.
+function awsNetwork(name: string, region: string): string {
+  const tags = (suffix: string) => [
+    '  tags = {',
+    '    Name = ' + hclString(name + suffix),
+    '  }',
+  ];
+  return [
+    '# Network first: every managed service below lives in it.',
+    'resource "aws_vpc" "main" {',
+    '  cidr_block           = "10.10.0.0/16"',
+    '  enable_dns_support   = true',
+    '  enable_dns_hostnames = true',
+    '',
+    ...tags('-vpc'),
+    '}',
+    '',
+    'resource "aws_subnet" "a" {',
+    '  vpc_id            = aws_vpc.main.id',
+    '  cidr_block        = "10.10.1.0/24"',
+    '  availability_zone = ' + hclString(awsZone(region, 'a')),
+    '',
+    ...tags('-a'),
+    '}',
+    '',
+    'resource "aws_subnet" "b" {',
+    '  vpc_id            = aws_vpc.main.id',
+    '  cidr_block        = "10.10.2.0/24"',
+    '  availability_zone = ' + hclString(awsZone(region, 'b')),
+    '',
+    ...tags('-b'),
+    '}',
+    '',
+    'resource "aws_security_group" "main" {',
+    '  name        = ' + hclString(name + '-sg'),
+    '  description = "arcod: application ingress and egress"',
+    '  vpc_id      = aws_vpc.main.id',
+    '',
+    '  ingress {',
+    '    description = "HTTP to the service"',
+    '    from_port   = 80',
+    '    to_port     = 80',
+    '    protocol    = "tcp"',
+    '    cidr_blocks = ["0.0.0.0/0"]',
+    '  }',
+    '',
+    '  egress {',
+    '    from_port   = 0',
+    '    to_port     = 0',
+    '    protocol    = "-1"',
+    '    cidr_blocks = ["0.0.0.0/0"]',
+    '  }',
+    '',
+    ...tags('-sg'),
     '}',
     '',
   ].join('\n');
@@ -202,10 +280,14 @@ function endpointOutputs(items: ManagedEndpoint[]): string {
   return lines.join('\n');
 }
 
-// Which managed resource a provider renders, or null when terraform does not
-// own it. Two providers may render the same block (s3 and minio are one
-// bucket), and one provider may appear twice — both are one HCL resource.
-export function managedResource(provider: string): string | null {
+// Which managed resource a capability provider becomes in a plan, or null when
+// this cloud target does not provision it. Two providers may render the same
+// block (s3 and minio are one bucket), and one provider may appear twice —
+// both are one HCL resource. The aws target renders the network only so far;
+// RDS, ElastiCache and S3 arrive with B6.4/B6.5, and until then their binds
+// are named in the plan instead of being provisioned silently.
+export function managedResource(provider: string, cloud: string = 'yandex'): string | null {
+  if (cloud === 'aws') return null;
   if (provider === 'postgres') return 'postgres';
   if (provider === 'redis') return 'redis';
   if (provider === 's3' || provider === 'minio') return 'bucket';
@@ -279,82 +361,33 @@ function externalComment(items: ExternalProvider[]): string {
   return lines.join('\n') + '\n';
 }
 
-export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}): TerraformFile[] {
-  const env = pickEnv(mod, options.environment);
-  const deploy = env.deploy;
-  if (!deploy) throw new Error('environment ' + env.name + ' declares no deploy target');
-  if (deploy.provider !== 'yandex') {
-    throw new Error('terraform target is implemented for yandex; ' + env.name + ' deploys to ' + deploy.provider);
-  }
-  const args: Record<string, string> = {};
-  for (const [key, expr] of Object.entries(deploy.args)) {
-    if (expr.kind === 'literal' && expr.value != null) args[key] = String(expr.value);
-  }
-  const name = mod.name.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-  // Every internal service is a separate image: outputting only the first one
-  // would tell a deploy pipeline to build one of two containers (B75).
-  const services = mod.services.filter((item) => !item.external);
-  const images = services.map((svc) => ({ name: svc.name, image: imageContract(mod, env, svc.name).image }));
-  const image = images.length > 0 ? images[0].image : null;
-  const imageOutputs = images.map((entry, index) => {
-    const output = index === 0 ? 'image' : 'image_' + entry.name.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-    return 'output "' + output + '" {\n  value = ' + hclString(entry.image) + '\n}\n';
-  });
+export type CloudProvider = 'yandex' | 'aws';
 
-  const registry = options.registry ?? builtinRegistry();
-  const resources: string[] = [];
-  const endpoints: ManagedEndpoint[] = [];
-  const ignored: string[] = [];
-  // One managed resource per provider: the cloud assigns a single endpoint, so
-  // two binds to redis cannot be told apart in terraform, and two identical
-  // blocks are a hard plan error ("Duplicate resource configuration"). The
-  // second bind is named in a comment instead of rendering a block terraform
-  // would refuse; check() reports the same collision as W045.
-  const rendered = new Set<string>();
-  const shared: string[] = [];
-  const unmapped: string[] = [];
-  const unknown: string[] = [];
-  const external: ExternalProvider[] = [];
-  for (const bind of env.binds) {
-    const spec = registry.get(bind.provider);
-    if (!spec) {
-      unknown.push(bind.provider);
-      continue;
-    }
-    if (spec.external) {
-      // Two binds may name the same external provider; terraform rejects a
-      // duplicate variable, so the plan lists each provider once.
-      if (!external.some((item) => item.name === spec.name)) {
-        external.push({ name: spec.name, origin: registry.origin[spec.name], secrets: spec.secrets ?? [] });
-      }
-      continue;
-    }
-    const kind = managedResource(bind.provider);
-    if (kind && rendered.has(kind)) {
-      // The block is already in the plan: the cloud assigns one endpoint, so a
-      // second bind cannot get its own cluster. Named in a comment instead.
-      shared.push(bind.alias + ' (' + bind.provider + ')');
-    } else if (kind) {
-      rendered.add(kind);
-      if (kind === 'postgres') resources.push(postgresBlock(bind, name));
-      else if (kind === 'redis') resources.push(redisBlock(bind, name));
-      else resources.push(bucketBlock(bind, name));
-    }
-    const endpoint = Object.hasOwn(MANAGED_ENDPOINTS, bind.provider) ? MANAGED_ENDPOINTS[bind.provider] : undefined;
-    if (endpoint) {
-      endpoints.push(endpoint);
-      const dropped = ['host', 'port', 'expose'].filter((key) => key in bind.args);
-      if (dropped.length > 0) ignored.push(bind.alias + ' (' + bind.provider + '): ' + dropped.join(', '));
-    }
-    // A provider in MANAGED with no resource (mysql, mariadb) is the same
-    // silence: the plan looks complete and provisions nothing for it.
-    else if (!MANAGED_PROVIDERS.has(bind.provider) || managedResource(bind.provider) === null) unmapped.push(bind.provider);
-  }
+// Deployment targets terraform renders today. Any other deploy provider is
+// refused instead of half-rendered: a plan that names the wrong cloud is only
+// discovered at apply time.
+export const CLOUD_PROVIDERS: ReadonlySet<string> = new Set<CloudProvider>(['yandex', 'aws']);
 
-  const main = [
-    '# Generated by arcod from ' + mod.name + '@' + mod.version + ' (' + env.name + '). Do not edit.',
-    '# The deployment target, not a hand-written plan: bindings decide resources.',
-    '',
+function cloudHeader(cloud: CloudProvider): string[] {
+  if (cloud === 'aws') {
+    return [
+      'terraform {',
+      '  required_version = ">= 1.6"',
+      '  required_providers {',
+      '    aws = {',
+      '      source  = "hashicorp/aws"',
+      '      version = ">= 5.0"',
+      '    }',
+      '  }',
+      '}',
+      '',
+      'provider "aws" {',
+      '  region = var.region',
+      '}',
+      '',
+    ];
+  }
+  return [
     'terraform {',
     '  required_version = ">= 1.6"',
     '  required_providers {',
@@ -370,12 +403,37 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
     '  zone      = var.zone',
     '}',
     '',
-    networkFiles(mod, env),
-    externalComment(external),
-    ignoredComment(ignored),
-    sharedComment(shared),
-    unimplementedComment(unmapped, unknown),
-    resources.join('\n'),
+  ];
+}
+
+function cloudNetwork(cloud: CloudProvider, name: string, args: Record<string, string>): string {
+  return cloud === 'aws' ? awsNetwork(name, args.region ?? 'eu-west-1') : yandexNetwork(name);
+}
+
+// Outputs that describe the network: a deploy pipeline cannot find the VPC it
+// has to attach services to without them.
+function cloudNetworkOutputs(cloud: CloudProvider): string[] {
+  if (cloud === 'aws') {
+    return [
+      'output "vpc_id" {',
+      '  value = aws_vpc.main.id',
+      '}',
+      '',
+      'output "subnet_a_id" {',
+      '  value = aws_subnet.a.id',
+      '}',
+      '',
+      'output "subnet_b_id" {',
+      '  value = aws_subnet.b.id',
+      '}',
+      '',
+      'output "security_group_id" {',
+      '  value = aws_security_group.main.id',
+      '}',
+      '',
+    ];
+  }
+  return [
     'output "network_id" {',
     '  value = yandex_vpc_network.main.id',
     '}',
@@ -384,11 +442,31 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
     '  value = yandex_vpc_subnet.main.id',
     '}',
     '',
-    ...imageOutputs,
-    endpointOutputs(endpoints),
-  ].filter((part) => part.length > 0).join('\n');
+  ];
+}
 
-  const variables = [
+function cloudVariables(cloud: CloudProvider, args: Record<string, string>, external: ExternalProvider[]): string {
+  if (cloud === 'aws') {
+    return [
+      '# Inputs, not constants: a region is per-installation and every password',
+      '# is a secret. Nothing here is committed with a value.',
+      'variable "region" {',
+      '  type        = string',
+      '  description = "AWS region"',
+      '  default     = ' + hclString(awsRegionOf(args.region ?? 'eu-west-1')),
+      '}',
+      '',
+      ...externalVariables(external).flatMap((entry) => [
+        'variable "' + entry.name + '" {',
+        '  type        = string',
+        '  description = ' + hclString(entry.provider + ' credential'),
+        '  sensitive   = true',
+        '}',
+        '',
+      ]),
+    ].join('\n');
+  }
+  return [
     '# Inputs, not constants: a folder is per-installation and every password',
     '# is a secret. Nothing here is committed with a value.',
     'variable "folder_id" {',
@@ -430,8 +508,18 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
       '',
     ]),
   ].join('\n');
+}
 
-  const tfvars = [
+function cloudTfvars(cloud: CloudProvider, args: Record<string, string>, external: ExternalProvider[]): string {
+  if (cloud === 'aws') {
+    return [
+      '# Copy to terraform.tfvars and fill in. Never commit the filled copy.',
+      'region = ' + hclString(awsRegionOf(args.region ?? 'eu-west-1')),
+      ...externalVariables(external).map((entry) => '# ' + entry.name + ' = "..."'),
+      '',
+    ].join('\n');
+  }
+  return [
     '# Copy to terraform.tfvars and fill in. Never commit the filled copy.',
     'folder_id = "b1g..."',
     'zone      = ' + hclString(zoneOf(args.region ?? 'ru-central1')),
@@ -442,6 +530,100 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
     ...externalVariables(external).map((entry) => '# ' + entry.name + ' = "..."'),
     '',
   ].join('\n');
+}
+
+export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}): TerraformFile[] {
+  const env = pickEnv(mod, options.environment);
+  const deploy = env.deploy;
+  if (!deploy) throw new Error('environment ' + env.name + ' declares no deploy target');
+  const cloud = deploy.provider;
+  if (!CLOUD_PROVIDERS.has(cloud)) {
+    throw new Error('terraform target is implemented for yandex and aws; ' + env.name + ' deploys to ' + deploy.provider);
+  }
+  const target = cloud as CloudProvider;
+  const args: Record<string, string> = {};
+  for (const [key, expr] of Object.entries(deploy.args)) {
+    if (expr.kind === 'literal' && expr.value != null) args[key] = String(expr.value);
+  }
+  const name = networkName(mod);
+  // Every internal service is a separate image: outputting only the first one
+  // would tell a deploy pipeline to build one of two containers (B75).
+  const services = mod.services.filter((item) => !item.external);
+  const images = services.map((svc) => ({ name: svc.name, image: imageContract(mod, env, svc.name).image }));
+  const image = images.length > 0 ? images[0].image : null;
+  const imageOutputs = images.map((entry, index) => {
+    const output = index === 0 ? 'image' : 'image_' + entry.name.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    return 'output "' + output + '" {\n  value = ' + hclString(entry.image) + '\n}\n';
+  });
+
+  const registry = options.registry ?? builtinRegistry();
+  const resources: string[] = [];
+  const endpoints: ManagedEndpoint[] = [];
+  const ignored: string[] = [];
+  // One managed resource per provider: the cloud assigns a single endpoint, so
+  // two binds to redis cannot be told apart in terraform, and two identical
+  // blocks are a hard plan error ("Duplicate resource configuration"). The
+  // second bind is named in a comment instead of rendering a block terraform
+  // would refuse; check() reports the same collision as W045.
+  const rendered = new Set<string>();
+  const shared: string[] = [];
+  const unmapped: string[] = [];
+  const unknown: string[] = [];
+  const external: ExternalProvider[] = [];
+  for (const bind of env.binds) {
+    const spec = registry.get(bind.provider);
+    if (!spec) {
+      unknown.push(bind.provider);
+      continue;
+    }
+    if (spec.external) {
+      // Two binds may name the same external provider; terraform rejects a
+      // duplicate variable, so the plan lists each provider once.
+      if (!external.some((item) => item.name === spec.name)) {
+        external.push({ name: spec.name, origin: registry.origin[spec.name], secrets: spec.secrets ?? [] });
+      }
+      continue;
+    }
+    const kind = managedResource(bind.provider, target);
+    if (kind && rendered.has(kind)) {
+      // The block is already in the plan: the cloud assigns one endpoint, so a
+      // second bind cannot get its own cluster. Named in a comment instead.
+      shared.push(bind.alias + ' (' + bind.provider + ')');
+    } else if (kind) {
+      rendered.add(kind);
+      if (kind === 'postgres') resources.push(postgresBlock(bind, name));
+      else if (kind === 'redis') resources.push(redisBlock(bind, name));
+      else resources.push(bucketBlock(bind, name));
+    }
+    const endpoint = target === 'yandex' && Object.hasOwn(MANAGED_ENDPOINTS, bind.provider) ? MANAGED_ENDPOINTS[bind.provider] : undefined;
+    if (endpoint) {
+      endpoints.push(endpoint);
+      const dropped = ['host', 'port', 'expose'].filter((key) => key in bind.args);
+      if (dropped.length > 0) ignored.push(bind.alias + ' (' + bind.provider + '): ' + dropped.join(', '));
+    }
+    // A provider in MANAGED with no resource (mysql, mariadb) is the same
+    // silence: the plan looks complete and provisions nothing for it.
+    else if (!MANAGED_PROVIDERS.has(bind.provider) || kind === null) unmapped.push(bind.provider);
+  }
+
+  const main = [
+    '# Generated by arcod from ' + mod.name + '@' + mod.version + ' (' + env.name + '). Do not edit.',
+    '# The deployment target, not a hand-written plan: bindings decide resources.',
+    '',
+    ...cloudHeader(target),
+    cloudNetwork(target, name, args),
+    externalComment(external),
+    ignoredComment(ignored),
+    sharedComment(shared),
+    unimplementedComment(unmapped, unknown),
+    resources.join('\n'),
+    ...cloudNetworkOutputs(target),
+    ...imageOutputs,
+    endpointOutputs(endpoints),
+  ].filter((part) => part.length > 0).join('\n');
+
+  const variables = cloudVariables(target, args, external);
+  const tfvars = cloudTfvars(target, args, external);
 
   return [
     { path: 'main.tf', content: main },

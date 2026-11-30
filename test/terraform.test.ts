@@ -261,7 +261,7 @@ test('formatTerraform writes every file under its own path header', async () => 
   assert.match(blocks[2], /^# terraform\.tfvars\.example\n/);
 });
 
-test('a non-yandex target is refused instead of half-rendered', () => {
+test('a target terraform cannot render is refused instead of half-rendered', () => {
   const source = [
     'module m @0.1.0 {}',
     'type T = { id: uuid }',
@@ -270,7 +270,7 @@ test('a non-yandex target is refused instead of half-rendered', () => {
   ].join('\n');
   assert.throws(
     () => terraformFiles(parse(source, 'main.arc'), { environment: 'prod' }),
-    /terraform target is implemented for yandex/,
+    /terraform target is implemented for yandex and aws/,
   );
 });
 

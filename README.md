@@ -221,7 +221,7 @@ drivers. Full example: `examples/signup`.
 | `arcod providers` | capability and provider table with ports and the declaring package (`origin`, `-` for built-ins); `--json` also carries each provider's declared bind `options`; `--plugins` lists manifests found on `ARC_PLUGIN_PATH`, `./.arcod/plugins`, `~/.arcod/plugins` |
 | `arcod deploy [dir]` | deployment target and `deploy.<env>.json` manifest; `--env`, `--json` (a refusal — no environment, no target, unknown provider — answers `{error}`, not a stderr line) |
 | `arcod k8s [dir]` | Kubernetes objects for the compose topology (namespace, configmap, provider deployments, a Deployment and a Service per internal service, an ingress with a path per route set); `--helm` for a chart, `--out dir` to write files; `--env name` renders that environment and an undeclared one is refused (exit 1) like `terraform` |
-| `arcod terraform [dir]` | Terraform for the cloud view: network, managed services for the binds, secrets as variables; `--env`, `--out dir`; Yandex Cloud |
+| `arcod terraform [dir]` | Terraform for the cloud view: network, managed services for the binds, secrets as variables; `--env`, `--out dir`; Yandex Cloud or AWS |
 | `arcod prompts [dir]` | prompts only: compact by default, `--full` for the detailed task prompt (header, contract, io list, storage shape); `--max-tokens`, `--json` |
 | `arcod impl [dir]` | generate operation bodies with a local model: `--model`, `--endpoint`, `--dry-run`, `--no-cache`, `--allow-remote`, `--json` |
 | `arcod fmt [dir|pattern]` | canonical AST formatter on stdout; `--check` fails if not formatted; `--write` rewrites the spec; a quoted pattern such as `'examples/*/main.arc'` checks or rewrites every match, reports each file by path and needs `--check` or `--write`; with `--check`/`--write`, `--json` prints one object instead of the lines — `{mode, ok, files: [{file, status, error?, line?, col?}], changed, failed}` with status `ok`/`not formatted`/`formatted`/`failed` and the same exit code, the same shape for one file and a pattern; one file and a pattern name it the same way — a path relative to the caller when it is inside the working directory; `--to <version>` migrates first. Comments are re-attached to the node they belong to: a leading one to the declaration or field it precedes (a commented field makes the record multi-line), a trailing one stays on the line it trailed — including the braces of `meta`, `rules`, `when`/`then` and the module itself. `test/fmt-comment-survival.test.ts` appends a marker to every code line of every example — and of whole-module snippets for constructs no example declares, such as a `workflow`'s clauses, steps and both closing braces — and fails if one goes missing |
@@ -892,8 +892,11 @@ release action, not something a generator does.
 `arcod terraform` renders the cloud view of the same environment: a network
 and subnet, a managed cluster per `postgres`/`redis` bind, a bucket per `s3`,
 and every credential as a `variable` marked `sensitive`, so the plan never
-holds a password. It targets Yandex Cloud (the provider the `deploy` names)
-and refuses any other target instead of half-rendering it. The plan reads the
+holds a password. It targets Yandex Cloud or AWS, whichever the `deploy` names,
+and refuses any other target instead of half-rendering it. The AWS plan renders
+the VPC, two zoned subnets, a security group and their outputs; its managed
+services (RDS, ElastiCache, S3) are the next slices, and until then a bind they
+would serve is named in a comment instead of being wired to nothing. The plan reads the
 same provider registry `check` uses, so a provider declared by a plugin appears
 as an external dependency: the plan states who declared it and turns each of
 its secrets into a `sensitive` input, rather than dropping the bind silently.

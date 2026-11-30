@@ -5,7 +5,7 @@ import { BIND_ARGS, providerImplements } from './providers.ts';
 import { builtinRegistry, type ProviderRegistry } from './registry.ts';
 import { CAPABILITIES, capabilityFor, storageKind, storageUse } from './capabilities.ts';
 import { deployNames, deployProvider } from './deploy.ts';
-import { MANAGED_ENDPOINTS, MANAGED_PROVIDERS, managedResource } from './emit/terraform.ts';
+import { CLOUD_PROVIDERS, MANAGED_ENDPOINTS, MANAGED_PROVIDERS, managedResource } from './emit/terraform.ts';
 import { baseType, defaultValue } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
@@ -542,8 +542,9 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       // bind's host, port and expose are container instructions that cannot
       // be honored: a spec that looks configured deploys a service pointed at
       // the compose host name. The plan and this warning name the same gap.
-      if (environment.deploy?.provider === 'yandex') {
-        const kind = managedResource(bind.provider);
+      const cloud = environment.deploy?.provider;
+      if (cloud && CLOUD_PROVIDERS.has(cloud)) {
+        const kind = managedResource(bind.provider, cloud);
         if (kind) {
           const previous = managedSeen.get(kind);
           if (previous) {
@@ -558,10 +559,13 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         // mariadb are in the managed set but have no yandex resource, so the
         // plan used to look complete while creating nothing for the bind: the
         // app would point at a host that does not exist.
-        if (MANAGED_PROVIDERS.has(bind.provider) && managedResource(bind.provider) === null) {
+        if (MANAGED_PROVIDERS.has(bind.provider) && kind === null) {
+          const hint = cloud === 'aws'
+            ? 'the aws plan does not render this provider yet; keep ' + bind.provider + ' for docker or give the cloud environment an external host'
+            : 'bind postgres for a managed database, or keep ' + bind.provider + ' for docker and give the cloud environment an external host';
           diags.push(diag('W046', 'warning', mod.file, bind.loc, subject,
-            'deploy yandex provisions no ' + bind.provider + ' resource: ' + bind.alias + ' would be wired to nothing',
-            'bind postgres for a managed database, or keep ' + bind.provider + ' for docker and give the cloud environment an external host'));
+            'deploy ' + cloud + ' provisions no ' + bind.provider + ' resource: ' + bind.alias + ' would be wired to nothing',
+            hint));
         }
         const endpoint = Object.hasOwn(MANAGED_ENDPOINTS, bind.provider) ? MANAGED_ENDPOINTS[bind.provider] : undefined;
         if (endpoint) {

@@ -2035,7 +2035,8 @@ external package declares.`,
 Print the deploy manifest (services, images, env) for one environment.`,
   terraform: `usage: arcod terraform [dir|spec.arc] [--env name] [--out dir]
 
-Print (or write) Terraform HCL for the topology.`,
+Print (or write) Terraform HCL for the topology: Yandex Cloud or AWS,
+whichever the environment's deploy block names.`,
   k8s: `usage: arcod k8s [dir|spec.arc] [--helm] [--image ref] [--host host]
                  [--namespace ns] [--replicas n] [--ingress-class c] [--out dir]
                  [--env name]
