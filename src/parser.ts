@@ -487,8 +487,12 @@ class Parser {
         const typeTok = this.next();
         if (typeTok.kind !== 'string') this.error('file expects a quoted media type, e.g. file: "text/csv", "report.csv"');
         const contentType = String(typeTok.value);
-        if (!/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i.test(contentType)) {
-          this.error('file: media type must look like text/csv or application/octet-stream');
+        // RFC 9110 media type: type/subtype plus optional ;name=value
+        // parameters. A charset is part of the answer (`text/plain;
+        // charset=utf-8`), not a typo, and the emitter writes the whole string
+        // into Content-Type (B148).
+        if (!/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:\s*;\s*[a-z0-9!#$&^_.+-]+=(?:"[^"\r\n]*"|[a-z0-9!#$&^_.+-]+))*$/i.test(contentType)) {
+          this.error('file: media type must look like text/csv, application/octet-stream or text/plain; charset=utf-8');
         }
         if (!this.accept(',')) this.error('file also names the download file, e.g. file: "text/csv", "report.csv"');
         const nameTok = this.next();

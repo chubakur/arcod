@@ -159,6 +159,31 @@ test('the file clause needs a media type and a name', () => {
   assert.throws(() => parse(withoutName, 'main.arc'), (error: unknown) => error instanceof ParseError && /names the download file/.test(error.message));
   const badType = base.map((line) => (line.trim() === 'file: "text/csv", "report.csv"' ? '      file: "csv", "report.csv"' : line)).join('\n');
   assert.throws(() => parse(badType, 'main.arc'), (error: unknown) => error instanceof ParseError && /media type must look like/.test(error.message));
+  const badParameter = base.map((line) => (line.trim() === 'file: "text/csv", "report.csv"' ? '      file: "text/csv; charset", "report.csv"' : line)).join('\n');
+  assert.throws(() => parse(badParameter, 'main.arc'), (error: unknown) => error instanceof ParseError && /media type must look like/.test(error.message));
+});
+
+// B148: a media type may carry parameters (RFC 9110), and the whole string is
+// the Content-Type the client sees -- truncating at ';' would answer
+// 'text/plain' for a document that promised its charset.
+test('a media type with parameters is the whole Content-Type', async () => {
+  const withCharset = spec.replace('file: "text/plain", "note.txt"', 'file: "text/plain; charset=utf-8", "note.txt"');
+  const svc = await startService(withCharset, { impl: bodies });
+  try {
+    const note = await fetch(svc.base + '/v1/note/n');
+    assert.equal(note.status, 200);
+    assert.equal(note.headers.get('content-type'), 'text/plain; charset=utf-8');
+  } finally {
+    await svc.stop();
+  }
+});
+
+test('a token parameter value is kept verbatim', () => {
+  const withParameter = spec.replace('file: "text/csv", "report.csv"', 'file: "text/csv; header=present", "report.csv"');
+  const mod = parse(withParameter, 'main.arc');
+  const op = mod.services[0]!.contract.find((item) => item.name === 'report')!;
+  const clause = op.clauses.find((item) => item.kind === 'file') as { contentType: string };
+  assert.equal(clause.contentType, 'text/csv; header=present');
 });
 
 test('fmt prints the file clause back and stays idempotent', () => {
