@@ -90,16 +90,19 @@ function quoteName(name: string): string {
 // without one falls back to tuple() — legal, but a full scan on every query.
 export function createTableSql(table: OlapTable): string {
   const columns = table.columns.map((column) => quoteName(column.name) + ' ' + column.type);
-  if (table.ttl) {
-    // ClickHouse spells a TTL as the column plus the lifetime: a bare
-    // toDateTime(at) would expire every row older than "now", including the
-    // rows appended a second ago.
-    columns.push('TTL toDateTime(' + quoteName(table.ttl.column) + ') + INTERVAL ' + table.ttl.interval);
-  }
+  // ClickHouse spells a table TTL after ORDER BY. Inside the column list the
+  // same text parses as a column TTL and the server refuses the statement:
+  // "Syntax error: failed at position 166 ('+')" (samples run 46373488739).
+  // The lifetime still hangs off the record's own datetime: a bare
+  // toDateTime(at) would expire every row older than "now", including the row
+  // appended a second ago.
+  const ttl = table.ttl
+    ? ' TTL toDateTime(' + quoteName(table.ttl.column) + ') + INTERVAL ' + table.ttl.interval
+    : '';
   const order = table.orderBy.length > 0 ? table.orderBy.map(quoteName).join(', ') : 'tuple()';
   return 'CREATE TABLE IF NOT EXISTS ' + quoteName(table.name) + ' (' + columns.join(', ') + ')\n'
     + 'ENGINE = MergeTree\n'
-    + 'ORDER BY (' + order + ')';
+    + 'ORDER BY (' + order + ')' + ttl;
 }
 
 // The whole schema as one script: the build writes it beside the service and

@@ -58,9 +58,9 @@ test('CREATE TABLE carries the sorting key the capability declared', () => {
     ttl: { column: 'at', interval: '30 DAY' },
   });
   assert.equal(sql, [
-    'CREATE TABLE IF NOT EXISTS "DeliveryEvent" ("id" String, "at" DateTime64(3), TTL toDateTime("at") + INTERVAL 30 DAY)',
+    'CREATE TABLE IF NOT EXISTS "DeliveryEvent" ("id" String, "at" DateTime64(3))',
     'ENGINE = MergeTree',
-    'ORDER BY ("at", "id")',
+    'ORDER BY ("at", "id") TTL toDateTime("at") + INTERVAL 30 DAY',
   ].join('\n'));
 });
 
