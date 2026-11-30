@@ -2406,10 +2406,13 @@ Errors:
 - `A106` a flat `impl/*.mjs` sits in a module whose services mix languages: a
   flat file cannot say which service it belongs to, so one code per body asks
   for `impl/<service>/<op>.<ext>`.
-- `A107` one operation has two bodies (`impl/totals.mjs` and
-  `impl/api/totals.mjs`): bodies are keyed by operation name, so one of the two
-  would never run. The error names the operation and both files, and the build
-  refuses the pair before emitting anything.
+- `A107` one operation has a flat body and a per-service body
+  (`impl/totals.mjs` and `impl/api/totals.mjs`): the flat file cannot say
+  which service it serves, so one of the two would never run. Two services may
+  each own `stats` through `impl/api/stats.mjs` and `impl/worker/stats.mjs`
+  — those are different bodies and not a duplicate. The error names the
+  operation and both files, and the build refuses the pair before emitting
+  anything.
 - `A108` a `file:` clause sits on a job or on an operation that returns a
   record: a job answers no HTTP call, and the runtime would stringify a record
   into the download, so the client reads `[object Object]` where the contract

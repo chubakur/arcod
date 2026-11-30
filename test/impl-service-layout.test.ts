@@ -103,13 +103,15 @@ test('build: the same operation in two bodies is refused, not ordered', async ()
   }
 });
 
-test('implScanFor: a service folder body counts as the operation body', async () => {
+test('implScanFor: a service folder body is keyed by its service (B147)', async () => {
   const dir = await project();
   try {
     await mkdir(join(dir, 'impl', 'Store'), { recursive: true });
     await writeFile(join(dir, 'impl', 'Store', 'create.mjs'), BODY);
     const scan = await implScanFor(dir, ['Store']);
-    assert.deepEqual(Object.keys(scan.bodies ?? {}), ['create']);
+    // The service folder is part of the key, so another service may own an
+    // operation with the same name without the two bodies colliding.
+    assert.deepEqual(Object.keys(scan.bodies ?? {}), ['Store/create']);
     assert.deepEqual(scan.duplicates, []);
   } finally {
     await rm(dir, { recursive: true, force: true });

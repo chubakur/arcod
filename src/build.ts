@@ -222,22 +222,23 @@ async function readPythonBodies(
   return { bodies, files };
 }
 
-// Two bodies for one key (B147): the key is the service folder plus the
-// operation, so impl/Api/stats.mjs and impl/Progress/stats.mjs are two bodies,
-// not one duplicate.
+// Bodies are keyed by the service folder plus the operation (B147), so
+// impl/Api/stats.mjs and impl/Progress/stats.mjs answer different services and
+// are not a duplicate. A flat impl/stats.mjs beside a nested body of the same
+// operation is still ambiguous -- the flat file cannot say which service it
+// serves -- and stays the A107 duplicate the build refuses.
 function implFileKey(item: ImplFile): string {
   return item.service ? item.service + '/' + item.op : item.op;
 }
 
 function duplicatesIn(files: ImplFile[]): ImplDuplicate[] {
-  const placed = new Map<string, string[]>();
+  const placed = new Map<string, ImplFile[]>();
   for (const item of files) {
-    const key = implFileKey(item);
-    placed.set(key, [...(placed.get(key) ?? []), 'impl/' + item.file]);
+    placed.set(item.op, [...(placed.get(item.op) ?? []), item]);
   }
   return [...placed]
-    .filter(([, found]) => found.length > 1)
-    .map(([op, found]) => ({ op, files: found.sort() }));
+    .filter(([, found]) => found.length > 1 && found.some((item) => !item.service))
+    .map(([op, found]) => ({ op, files: found.map((item) => 'impl/' + item.file).sort() }));
 }
 
 export async function implScanFor(exampleDir: string, serviceNames: string[] = []): Promise<ImplScan> {
@@ -966,7 +967,9 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     port,
     reference,
     dialect,
-    impl: impl ? Object.keys(impl).sort() : [],
+    // The report names operations, not body paths: the folder is layout, and
+    // the CLI prints this list beside the built routes (B147).
+    impl: impl ? [...new Set(Object.keys(impl).map(implBodyName))].sort() : [],
     files: files.map(([path]) => path),
     plugins: pluginEntries.map((entry) => entry.provider),
     images: [
