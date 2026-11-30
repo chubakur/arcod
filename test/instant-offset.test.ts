@@ -1,0 +1,54 @@
+// An ISO instant's zone offset may move it to another UTC day: 00:30+03:00 is
+// the 30th where it was written and the 29th in UTC. isIsoInstant compared the
+// written day with the UTC day, so every early-morning positive offset and every
+// late-night negative one was refused as "impossible" (A059 on a valid default).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parse } from '../src/parser.ts';
+import { check } from '../src/check.ts';
+import { emitOpenapi } from '../src/emit/openapi.ts';
+import { canonicalInstant, isIsoInstant, utcDateTime } from '../src/instant.ts';
+
+test('an instant whose offset crosses midnight is valid and keeps its moment', () => {
+  assert.equal(isIsoInstant('2026-11-30T00:30:00+03:00'), true);
+  assert.equal(canonicalInstant('2026-11-30T00:30:00+03:00'), '2026-11-29T21:30:00Z');
+  assert.equal(isIsoInstant('2026-11-30T23:30:00-05:00'), true);
+  assert.equal(canonicalInstant('2026-11-30T23:30:00-05:00'), '2026-12-01T04:30:00Z');
+  // MySQL spelling converts the offset too, never strips it.
+  assert.equal(utcDateTime('2026-11-30T00:30:00+03:00'), '2026-11-29 21:30:00');
+});
+
+test('an impossible calendar day stays refused, offset or not', () => {
+  assert.equal(isIsoInstant('2026-02-30T12:00:00+03:00'), false);
+  assert.equal(isIsoInstant('2026-02-29T12:00:00Z'), false, '2026 is not a leap year');
+  assert.equal(isIsoInstant('2026-13-01T12:00:00Z'), false);
+  assert.equal(canonicalInstant('2026-02-30T12:00:00+03:00'), null);
+});
+
+test('a default with a crossing offset passes check and is published in UTC', () => {
+  const source = [
+    'module m @0.1.0 {',
+    '}',
+    '',
+    'type Event = {',
+    '  id: uuid,',
+    '  at: datetime = "2026-11-30T00:30:00+03:00"',
+    '}',
+    '',
+    'service Events : http {',
+    '  contract {',
+    '    public op one(id: uuid) -> Event {',
+    '      route: "GET /v1/events/:id"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const mod = parse(source, 'offset.arc');
+  const errors = check(mod).filter((item) => item.severity === 'error');
+  assert.deepEqual(errors, []);
+  const doc = emitOpenapi(mod) as {
+    components: { schemas: Record<string, { properties: Record<string, { default?: unknown }> }> };
+  };
+  assert.equal(doc.components.schemas.Event.properties.at.default, '2026-11-29T21:30:00Z');
+});

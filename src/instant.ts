@@ -11,13 +11,18 @@ function withColonOffset(text: string): string {
 }
 
 export function isIsoInstant(text: string): boolean {
-  if (!ISO.test(text)) return false;
+  const parts = ISO.exec(text);
+  if (!parts) return false;
   const at = Date.parse(withColonOffset(text));
   if (Number.isNaN(at)) return false;
   // Date.parse rolls an impossible day over into the next month; compare the
-  // calendar day the spec wrote with the day the instant actually lands on.
-  const day = text.slice(0, 10);
-  return new Date(at).toISOString().slice(0, 10) === day;
+  // calendar day the spec wrote with the day that date names in its own zone.
+  // Comparing the UTC day would refuse a valid offset that crosses midnight:
+  // 2026-11-30T00:30:00+03:00 is the 30th where it was written and the 29th in
+  // UTC, and dropping it as "impossible" is a wrong verdict on a valid value.
+  const [year, month, day] = parts[1].split('-').map(Number);
+  const written = new Date(Date.UTC(year, month - 1, day));
+  return written.getUTCFullYear() === year && written.getUTCMonth() === month - 1 && written.getUTCDate() === day;
 }
 
 // The one spelling a stored instant has (a default, an insert, a `where`
