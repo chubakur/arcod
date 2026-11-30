@@ -162,6 +162,14 @@ for (const language of ['node', 'python', 'go'] as const) {
       assert.equal(optional.status, 200, 'a ? param may be absent');
       assert.equal(value(optional.body), 'null');
 
+      if (language === 'node') {
+        // HEAD is a GET without a response body: it must not read an empty body
+        // as the one missing parameter and answer 200 '' (the python kit has no
+        // HEAD handler yet; go's mux already matches GET for HEAD).
+        const head = await answer(service.base, '/v1/echo', { method: 'HEAD' });
+        assert.equal(head.status, 400, 'HEAD follows GET, not a body read');
+      }
+
       const emptyBody = await answer(service.base, '/v1/set', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },

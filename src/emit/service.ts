@@ -3632,6 +3632,8 @@ function implHandlers(
   parts.push(TX_GATE_SOURCE);
 
   parts.push(
+    "const BODYLESS_METHODS = new Set(['GET', 'HEAD', 'DELETE']);",
+    '',
     'async function readInput(req, params, names, required) {',
     "  const url = new URL(req.url || '/', 'http://localhost');",
     '  const input = {};',
@@ -3643,7 +3645,11 @@ function implHandlers(
     '    if (fromQuery !== null) { input[name] = fromQuery; fromUrl.add(name); }',
     '  }',
     '  const missing = names.filter((name) => !Object.hasOwn(input, name));',
-    "  if (missing.length > 0 && (req.method || 'GET') !== 'GET') {",
+    '  // GET, HEAD and DELETE carry their parameters in the URL (the client and',
+    '  // the other two runtimes do the same); only a write reads a body. HEAD was',
+    '  // missing here, so it read an empty body as the one missing parameter and',
+    '  // answered 200 with the empty string where GET answered 400 (B167).',
+    "  if (missing.length > 0 && !BODYLESS_METHODS.has((req.method || 'GET').toUpperCase())) {",
     '    let raw;',
     "    try { raw = await readBody(req, CONFIG.maxBody + 4096); } catch { return { error: 'Invalid' }; }",
     "    if (isJsonBody(req)) {",
