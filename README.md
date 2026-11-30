@@ -1114,8 +1114,10 @@ string is the `content-type` the client sees. A newline or another control
 character is refused at `check`: a header cannot carry it, and the service
 would otherwise answer 500 when it writes the response. The runtime answers the
 body's bytes (or its string as UTF-8) with that `content-type`, a
-`content-disposition: attachment; filename=...` and the exact byte length, and
-OpenAPI publishes the type with `format: binary`. An operation without the
+`content-disposition: attachment; filename=...` and the exact byte length. A
+name in another alphabet travels as `filename*=UTF-8''...` (RFC 6266) with an
+ASCII fallback, so `отчёт.csv` keeps its letters. OpenAPI publishes the type
+with `format: binary`. An operation without the
 clause keeps its JSON/text answer.
 The provider is still chosen in the
 environment: neither Keycloak nor the S3 endpoint is named in the model.
