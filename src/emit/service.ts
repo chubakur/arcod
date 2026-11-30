@@ -21,7 +21,7 @@ import { localEnvironment } from './compose.ts';
 import { endpointEnv } from '../providers.ts';
 import { baseType, entitiesFromBodies, fieldDefault, migrationPlan, recordColumns, type Column, type DefaultValue } from '../migrate.ts';
 import { boundsOf, constraintTable, lengthBoundsOf } from '../constraints.ts';
-import { inputKinds as contractInputKinds, parseRoute, successOutcomes } from './contract.ts';
+import { inputKinds as contractInputKinds, parseRoute, requiredParams, successOutcomes } from './contract.ts';
 import type { ProviderRegistry } from '../registry.ts';
 
 export interface EmitOptions {
@@ -3222,15 +3222,23 @@ function implHandlers(
   // URL form back to the declared scalar, so one contract has one shape
   // regardless of where the parameter travelled.
   const inputKinds: Record<string, Record<string, string>> = {};
+  // A required parameter is judged by presence, not by value: '?q=' sent an
+  // empty string and the contract promised a string, so only an absent name is
+  // Invalid. A '?param' is not in this table and stays a legitimate null.
+  const requiredInputs: Record<string, string[]> = {};
   for (const op of svc.contract) {
     if (op.kind !== 'op') continue;
     const table = contractInputKinds(mod, op);
     if (Object.keys(table).length > 0) inputKinds[op.name] = table;
+    const required = requiredParams(op);
+    if (required.length > 0) requiredInputs[op.name] = required;
   }
   parts.push(
     'const CONSTRAINTS = ' + JSON.stringify(constraints, null, 2) + ';',
     '',
     'const INPUT_KINDS = ' + JSON.stringify(inputKinds, null, 2) + ';',
+    '',
+    'const REQUIRED = ' + JSON.stringify(requiredInputs, null, 2) + ';',
     '',
     'function coerceUrl(op, input, fromUrl) {',
     '  const spec = INPUT_KINDS[op];',
@@ -3624,7 +3632,7 @@ function implHandlers(
   parts.push(TX_GATE_SOURCE);
 
   parts.push(
-    'async function readInput(req, params, names) {',
+    'async function readInput(req, params, names, required) {',
     "  const url = new URL(req.url || '/', 'http://localhost');",
     '  const input = {};',
     '  const fromUrl = new Set();',
@@ -3646,7 +3654,9 @@ function implHandlers(
     '      // parameter at all and answered 201 with nulls, so one contract had',
     '      // two answers. Null is not an object either.',
     "      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { error: 'Invalid' };",
-    '      for (const name of missing) { fromBody.add(name); input[name] = Object.hasOwn(parsed, name) ? parsed[name] : null; }',
+    '      // Only a present key is a value: an absent required parameter must',
+    '      // stay absent so the required check below can name it (B167).',
+    '      for (const name of missing) if (Object.hasOwn(parsed, name)) { fromBody.add(name); input[name] = parsed[name]; }',
     '    } else if (missing.length === 1) {',
     '      fromBody.add(missing[0]);',
     '      input[missing[0]] = raw;',
@@ -3654,6 +3664,9 @@ function implHandlers(
     "      return { error: 'Invalid' };",
     '    }',
     '  }',
+    '  // A required parameter absent from the path, the query and the body is the',
+    '  // caller mistake the contract names, not a null the body has to guess at.',
+    "    for (const name of required) if (!Object.hasOwn(input, name)) return { error: 'Invalid', message: 'missing parameter ' + name };",
     '  for (const name of names) if (!Object.hasOwn(input, name)) input[name] = null;',
     '  return { input, fromUrl, fromBody };',
     '}',
@@ -3676,8 +3689,8 @@ function implHandlers(
       .map((item) => '[' + JSON.stringify(item.op.name) + ', { type: ' + JSON.stringify((item.file as { contentType: string }).contentType) + ', name: ' + JSON.stringify((item.file as { filename: string }).filename) + ' }]')
       .join(', ') + ']);',
     'async function callImpl(req, res, params, implFn, names, statuses, opName) {',
-    '  const read = await readInput(req, params, names);',
-    '  if (read.error) return sendError(res, read.error);',
+    '  const read = await readInput(req, params, names, REQUIRED[opName] || []);',
+    '  if (read.error) return sendError(res, read.error, read);',
     '  const input = read.input;',
     '  const coerced = coerceUrl(opName, input, read.fromUrl);',
     '  if (coerced) return send(res, 400, JSON.stringify({ error: \'Invalid\', message: coerced }));',

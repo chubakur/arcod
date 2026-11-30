@@ -85,7 +85,13 @@ for (const store of stores) {
       assert.equal(missing.status, 400, 'a null record is Invalid, not a 500');
       assert.match(String((await missing.json()).message), /insert Row: the record must be an object/);
 
-      const text = await post(svc.base, '/v1/named');
+      // The required id now has to arrive before the body runs (B167); the
+      // record check the test is about still sees the non-object argument.
+      const text = await fetch(svc.base + '/v1/named', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f' }),
+      });
       assert.equal(text.status, 400, 'a string is not a record');
       assert.match(String((await text.json()).message), /insert Row: the record must be an object/);
 

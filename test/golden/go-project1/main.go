@@ -56,7 +56,7 @@ func health(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCreate(w http.ResponseWriter, r *http.Request) {
-	in, err := input(r, nil, []string{"author", "body"})
+	in, err := input(r, nil, []string{"author", "body"}, []string{"author", "body"})
 	if err != nil {
 		fail(w, err)
 		return
@@ -70,7 +70,7 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRead(w http.ResponseWriter, r *http.Request) {
-	in, err := input(r, nil, []string{"id"})
+	in, err := input(r, nil, []string{"id"}, []string{"id"})
 	if err != nil {
 		fail(w, err)
 		return
@@ -85,9 +85,9 @@ func handleRead(w http.ResponseWriter, r *http.Request) {
 
 // input reads the path captures, the query string and the JSON body into
 // one map, then coerces the scalars a URL carries as text.
-func input(r *http.Request, kinds map[string]string, required []string) (map[string]any, error) {
+func input(r *http.Request, kinds map[string]string, names, required []string) (map[string]any, error) {
 	in := map[string]any{}
-	for _, name := range required {
+	for _, name := range names {
 		if value := r.PathValue(name); value != "" {
 			in[name] = value
 		}

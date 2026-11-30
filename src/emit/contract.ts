@@ -42,6 +42,15 @@ export function inputKinds(mod: ModuleNode, op: OpNode): Record<string, string> 
   return table;
 }
 
+// A parameter without '?' is required: a request that carries it neither in the
+// path, the query nor the body is a caller mistake, and every runtime names the
+// parameter in a 400 Invalid. Before B167 Node answered 200 with null from a
+// GET that never sent it, while Go answered 400 — one contract, two answers.
+// '?' (and only '?') makes an absent parameter a legitimate null.
+export function requiredParams(op: OpNode): string[] {
+  return op.params.filter((param) => param.type.kind !== 'optional').map((param) => param.name);
+}
+
 // Every successful answer the operation declares, in declaration order. The
 // first one is the default: a body that names no outcome gets it, which keeps
 // the single-code `status: 200` form and the derived 200/201 rule intact.
@@ -71,6 +80,7 @@ export interface ContractOp {
   name: string;
   route: RouteParts | null;
   inputKinds: Record<string, string>;
+  required: string[];
 }
 
 // One operation as every emitter sees it. A service's contract keeps the
@@ -79,5 +89,5 @@ export interface ContractOp {
 export function contractOps(mod: ModuleNode, ops: OpNode[]): ContractOp[] {
   return ops
     .filter((op) => op.kind === 'op')
-    .map((op) => ({ name: op.name, route: parseRoute(op), inputKinds: inputKinds(mod, op) }));
+    .map((op) => ({ name: op.name, route: parseRoute(op), inputKinds: inputKinds(mod, op), required: requiredParams(op) }));
 }

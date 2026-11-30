@@ -169,9 +169,15 @@ function kindsLiteral(op: ContractOp): string {
   return 'map[string]string{' + entries.map(([name, kind]) => goString(name) + ': ' + goString(kind)).join(', ') + '}';
 }
 
-function requiredLiteral(op: ContractOp, svc: ServiceNode): string {
-  const params = opOf(svc, op).params.map((param) => goString(param.name)).join(', ');
-  return '[]string{' + params + '}';
+function namesLiteral(op: ContractOp, svc: ServiceNode): string {
+  return '[]string{' + opOf(svc, op).params.map((param) => goString(param.name)).join(', ') + '}';
+}
+
+function requiredLiteral(op: ContractOp): string {
+  // Only a non-'?' parameter is required. Including every param made a '?q'
+  // a 400 in Go while Node and Python answered null (B167's other half). The
+  // names list still carries every param: an optional one is read, not demanded.
+  return '[]string{' + op.required.map((name) => goString(name)).join(', ') + '}';
 }
 
 function errorsIn(svc: ServiceNode): string[] {
@@ -441,7 +447,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   for (const op of ops) {
     lines.push('');
     lines.push('func ' + handlerName(op.name) + '(w http.ResponseWriter, r *http.Request) {');
-    lines.push('\tin, err := input(r, ' + kindsLiteral(op) + ', ' + requiredLiteral(op, svc) + ')');
+    lines.push('\tin, err := input(r, ' + kindsLiteral(op) + ', ' + namesLiteral(op, svc) + ', ' + requiredLiteral(op) + ')');
     lines.push('\tif err != nil {');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
@@ -467,9 +473,9 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('');
   lines.push('// input reads the path captures, the query string and the JSON body into');
   lines.push('// one map, then coerces the scalars a URL carries as text.');
-  lines.push('func input(r *http.Request, kinds map[string]string, required []string) (map[string]any, error) {');
+  lines.push('func input(r *http.Request, kinds map[string]string, names, required []string) (map[string]any, error) {');
   lines.push('\tin := map[string]any{}');
-  lines.push('\tfor _, name := range required {');
+  lines.push('\tfor _, name := range names {');
   lines.push('\t\tif value := r.PathValue(name); value != "" {');
   lines.push('\t\t\tin[name] = value');
   lines.push('\t\t}');

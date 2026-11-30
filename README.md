@@ -888,6 +888,13 @@ An operation with named parameters takes a JSON object: an array, a scalar or
 `null` as the whole body is a 400 `Invalid`, not a call with every parameter
 missing (python and go always refused it; node used to answer 201 with nulls).
 
+Every parameter without `?` is required: a request that carries it neither in
+the path, the query string nor the JSON body is a 400 `Invalid` naming it
+(`missing parameter q`), and node, python and go answer the same. `?q=` is the
+empty string, not a missing parameter; a `?`-suffixed parameter may be absent
+and reads as `null` (Go used to demand it too, while node and python answered
+null — the three runtimes now share one rule).
+
 Checks: `A037` no `route`; `A038` `uses` or effects declared for a foreign
 service; `A039` bound to something other than `endpoint`; `W026` called but no
 address configured.

@@ -66,8 +66,10 @@ test('a go service gets main.go with the contract routes and input kinds', async
     assert.match(main, /mux\.HandleFunc\("GET \/v1\/items\/\{id\}", handleRead\)/);
     assert.match(main, /mux\.HandleFunc\("POST \/v1\/items\/\{id\}\/name", handleRename\)/);
     // Only the int is coerced: a uuid or a bytes value already arrives as text.
-    assert.match(main, /input\(r, map\[string\]string\{"limit": "int"\}, \[\]string\{"limit"\}\)/);
-    assert.match(main, /input\(r, nil, \[\]string\{"id"\}\)/);
+    // The third list is every parameter (read from path/query), the fourth the
+    // required subset: a '?param' is read but not demanded (B167).
+    assert.match(main, /input\(r, map\[string\]string\{"limit": "int"\}, \[\]string\{"limit"\}, \[\]string\{"limit"\}\)/);
+    assert.match(main, /input\(r, nil, \[\]string\{"id"\}, \[\]string\{"id"\}\)/);
     // A declared status wins; the default follows the method.
     assert.match(main, /writeJSON\(w, 200, out\)/);
     assert.match(main, /writeJSON\(w, 201, out\)/);

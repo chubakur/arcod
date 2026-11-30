@@ -358,6 +358,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('}');
   lines.push('');
+  lines.push('REQUIRED = {');
+  for (const op of ops) {
+    if (op.required.length === 0) continue;
+    lines.push('    ' + pythonString(op.name) + ': [' + op.required.map((name) => pythonString(name)).join(', ') + '],');
+  }
+  lines.push('}');
+  lines.push('');
   lines.push('');
   lines.push('def coerce(kind, value):');
   lines.push('    if value is None:');
@@ -470,7 +477,9 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            if not match:');
   lines.push('                continue');
   lines.push('            values = match.groupdict()');
-  lines.push('            for key, found in parse_qs(parsed.query).items():');
+  // parse_qs drops a blank value by default: '?q=' then looked like an absent
+  // parameter and a required one answered 400. Presence and emptiness differ.
+  lines.push('            for key, found in parse_qs(parsed.query, keep_blank_values=True).items():');
   lines.push('                values[key] = found[-1]');
   lines.push('            length = int(self.headers.get("content-length") or 0)');
   lines.push('            if length:');
@@ -482,6 +491,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                if not isinstance(body, dict):');
   lines.push('                    return self.reply(400, {"error": "Invalid", "message": "body must be a JSON object"})');
   lines.push('                values.update(body)');
+  lines.push('            # A required parameter is a promise of presence, not of value:');
+  lines.push('            # ?q= is an empty string, an absent q is Invalid (B167).');
+  lines.push('            missing = [field for field in REQUIRED.get(name, []) if field not in values]');
+  lines.push('            if missing:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "missing parameter " + missing[0]})');
   lines.push('            try:');
   lines.push('                result = dispatch(name, values)');
   lines.push('            except ArcError as error:');
