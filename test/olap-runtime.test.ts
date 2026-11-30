@@ -83,6 +83,9 @@ test('append writes one JSONEachRow row and refuses a column the record lacks', 
     const row = JSON.parse(insert.body.trim());
     assert.equal(row.bytes, 10);
     assert.equal(row.note, null);
+    // The adapter hands ClickHouse its own spelling of a timestamp: an ISO
+    // string with a "T" and a "Z" is refused by JSONEachRow parsing.
+    assert.equal(row.at, '2026-11-27 10:00:00');
     await assert.rejects(
       () => adapter.olapAppend('DeliveryEvent', { id: 'e2', day: 'd', bytes: 1, at: 'x', extra: 1 }),
       /column "extra" does not exist on DeliveryEvent/,
