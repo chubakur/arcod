@@ -36,11 +36,11 @@ service Api : http {
 }
 `;
 
-async function post(base: string, type: string): Promise<{ status: number; body: string }> {
+async function post(base: string, type: string, payload = JSON.stringify({ name: 'a', qty: 2 })): Promise<{ status: number; body: string }> {
   const res = await fetch(base + '/items', {
     method: 'POST',
     headers: { 'content-type': type },
-    body: JSON.stringify({ name: 'a', qty: 2 }),
+    body: payload,
   });
   return { status: res.status, body: await res.text() };
 }
@@ -52,6 +52,22 @@ test('a JSON body is read whatever the case or the +json suffix', async () => {
       const answer = await post(svc.base, type);
       assert.equal(answer.status, 201, type + ': ' + answer.body);
       assert.equal(JSON.parse(answer.body).name, 'a', type);
+    }
+  } finally {
+    await svc.stop();
+  }
+});
+
+test('a JSON body that is not an object is refused, not read as no parameter', async () => {
+  const svc = await startService(source, { reference: true });
+  try {
+    // The op has named parameters, so its body is a JSON object: python and go
+    // already answer 400 for an array or a scalar, and node used to answer 201
+    // with every parameter null.
+    for (const payload of ['[1,2]', '"plain"', '3', 'null']) {
+      const answer = await post(svc.base, 'application/json', payload);
+      assert.equal(answer.status, 400, payload + ': ' + answer.body);
+      assert.equal(JSON.parse(answer.body).error, 'Invalid', payload);
     }
   } finally {
     await svc.stop();

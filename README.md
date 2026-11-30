@@ -884,6 +884,10 @@ case and a structured `+json` suffix counts (`Application/JSON`,
 `application/vnd.api+json`), because a media type carries no case and the suffix
 still names JSON (RFC 9110, RFC 6839); any other type is a 400.
 
+An operation with named parameters takes a JSON object: an array, a scalar or
+`null` as the whole body is a 400 `Invalid`, not a call with every parameter
+missing (python and go always refused it; node used to answer 201 with nulls).
+
 Checks: `A037` no `route`; `A038` `uses` or effects declared for a foreign
 service; `A039` bound to something other than `endpoint`; `W026` called but no
 address configured.
