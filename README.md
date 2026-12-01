@@ -579,7 +579,10 @@ GET, DEL and the `gone:<id>` marker share a step, so two concurrent
 two round trips and loses that promise on a slow store. `Incr(key, by)` is the
 exception: one `INCRBY` at the raw key with no prefix, because a counter is one
 integer, not a record, and it is the namespace `io.counter(key, by)` moves in
-Node and Python — two languages, one counter. `Incr` is not `store.incr`: that
+Node and Python — two languages, one counter. The wire is proven live, not only
+in the generated text: `test/kv-wire-live.test.ts` runs Node beside Go and
+`test/kv-wire-python-live.test.ts` runs Node beside Python, both against one
+broker. `Incr` is not `store.incr`: that
 one counts a field inside a record.
 A service that binds a queue also gets
 `arcodio/queue.go`: `io.QueuePublish(topic, message)` appends to
