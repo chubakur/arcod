@@ -668,6 +668,47 @@ test('KV_DRIVER=memory runs a python kv body without redis (B194)', async () => 
   assert.equal(probe.stdout.trim(), 'ok');
 });
 
+test('a memory store ages a PX deadline like the go driver (B195)', async () => {
+  const dir = await project(ENTITY_BODY, ENTITY_SPEC, 'put');
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const script = [
+    'import sys',
+    'sys.path.insert(0, ".arcod/build/service")',
+    'import time',
+    'import arcodio',
+    'store = arcodio.MemoryStore()',
+    'store.call("SET", "row:a", "v", "PX", "50")',
+    'assert store.call("GET", "row:a") == "v"',
+    'time.sleep(0.09)',
+    'assert store.call("GET", "row:a") is None, "an expired row must not be served"',
+    'assert store.call("EXISTS", "row:a") == 0',
+    'store.call("SET", "row:b", "1", "PX", "50")',
+    'time.sleep(0.09)',
+    'assert store.call("KEYS", "row:*") == [], store.call("KEYS", "row:*")',
+    'assert store.call("SET", "row:a", "again", "NX", "PX", "50") == "OK", "an expired row no longer blocks NX"',
+    'assert store.call("GET", "row:a") == "again"',
+    'store.call("SET", "keep", "forever")',
+    'time.sleep(0.06)',
+    'assert store.call("GET", "keep") == "forever", "a write without PX has no deadline"',
+    'store.call("SET", "count", "5", "PX", "50")',
+    'time.sleep(0.09)',
+    'assert store.call("INCRBY", "count", "2") == 2, "an expired counter starts at zero"',
+    'assert store.call("GET", "count") == "2"',
+    'store.call("SET", "msg:lease", "t", "PX", "50")',
+    'time.sleep(0.09)',
+    'assert store.call("EVAL", arcodio.LUA_TAKE_IF, "2", "msg:lease", "msg:gone", "t", "50") == "missing", "an expired row cannot be taken"',
+    'assert store.call("GET", "msg:lease") is None',
+    'print("ok")',
+    '',
+  ].join(String.fromCharCode(10));
+  await writeFile(join(dir, 'probe-ttl.py'), script, 'utf8');
+  const probe = spawnSync('python3', ['probe-ttl.py'], { cwd: dir, encoding: 'utf8' });
+  if (probe.error !== undefined) return;
+  assert.equal(probe.status, 0, probe.stderr + probe.stdout);
+  assert.equal(probe.stdout.trim(), 'ok');
+});
+
 test('a carried method and a comment stay clean', async () => {
   const dir = await project(PLAIN);
   const result = await run(['check', dir]);
