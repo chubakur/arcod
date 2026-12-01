@@ -83,7 +83,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'incr', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'incr', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
@@ -91,7 +91,7 @@ export function pythonKvIoSurface(): string {
   return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
 }
 export const PYTHON_KV_MISSING_METHODS = new Set([
-  'updateWhere', 'count', 'aggregate',
+  'updateWhere', 'aggregate',
 ]);
 
 // The io calls in one body, comment lines excluded: a Python comment that
@@ -1195,13 +1195,49 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     '            items.sort(key=lambda item: sort_key(item["value"].get(name)), reverse=direction < 0)',
     '        return {"items": items[:limit], "next": None}',
   ]) lines.push(line);
+  // B191: count answers the same filters find takes, without building a page:
+  // a body that asks "how many" must not read 500 rows and hope. aggregate is
+  // still named by A120 — it needs the query shapes a SQL store executes.
+  for (const line of [
+    '    def count(self, entity, query=None):',
+    '        meta = TABLES.get(entity)',
+    '        if meta is None:',
+    '            raise ArcodioError("Invalid", "count " + str(entity) + ": unknown entity")',
+    '        opts = query or {}',
+    '        if not isinstance(opts, dict):',
+    '            raise ArcodioError("Invalid", "count " + str(entity) + ": the query must be an object")',
+    '        where = opts.get("where") or {}',
+    '        if not isinstance(where, dict):',
+    '            raise ArcodioError("Invalid", "count " + str(entity) + ": where must be an object")',
+    '        for field, want in where.items():',
+    '            if field not in meta["columns"]:',
+    '                raise ArcodioError("Invalid", "count " + str(entity) + ": unknown field " + json.dumps(field))',
+    '            if isinstance(want, (dict, list)):',
+    '                raise ArcodioError("Invalid", "count " + str(entity) + ": a filter on " + json.dumps(field) + " needs one value; operator filters are not carried by the Python kv kit")',
+    '        prefix = meta["prefix"]',
+    '        total = 0',
+    '        for stored in self._call("KEYS", "msg:" + prefix + "*") or []:',
+    '            ident = str(stored)[len("msg:" + prefix):]',
+    '            raw = self.get(prefix + ident)',
+    '            if raw is None:',
+    '                continue',
+    '            value = dict(raw) if isinstance(raw, dict) else {}',
+    '            matched = True',
+    '            for field, want in where.items():',
+    '                if value.get(field) != want:',
+    '                    matched = False',
+    '                    break',
+    '            if matched:',
+    '                total += 1',
+    '        return total',
+  ]) lines.push(line);
   // B185: the entity pair a kv body reads and writes by name (B182 named the
   // gap). fetch answers null for a missing id and fills the declared columns
   // with their defaults and nulls, exactly as the Node adapter does; insert
   // refuses an unknown entity, a non-object or a missing id as Invalid, and a
   // taken id or unique tuple as Conflict — the same answers, not a 500.
-  // B187 carried update, B186 remove, B188 incr, B190 find; count and
-  // aggregate still belong to the next slice, and A120 keeps naming them.
+  // B187 carried update, B186 remove, B188 incr, B190 find, B191 count;
+  // aggregate still belongs to the next slice, and A120 keeps naming it.
   lines.push('    def fetch(self, entity, id):');
   lines.push('        meta = TABLES.get(entity)');
   lines.push('        if meta is None:');

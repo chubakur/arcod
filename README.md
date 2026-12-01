@@ -462,9 +462,9 @@ same lease and answers the new value (a missing id is `NotFound`, a
 non-numeric field `Invalid`). `find(entity, { where, order, limit })` reads a
 page the same shape the Node adapter answers (`{ items: [{ id, value }],
 next }`): filters compare by equality, `order` takes field names (`"qty"`,
-`"-qty"`), and `limit` defaults to 50 and caps at 500. `count`/`aggregate`
-are not carried yet; `check` names them (A120) instead of answering 500 at
-runtime. Operator filters and opaque cursors are refused rather than ignored:
+`"-qty"`), and `limit` defaults to 50 and caps at 500. `count(entity, { where })` answers the
+same filters as an integer without building the page. `aggregate` is not
+carried yet; `check` names it (A120) instead of answering 500 at runtime. Operator filters and opaque cursors are refused rather than ignored:
 they need the query a SQL store executes, so a body that needs them stays in
 node.
 The key stays `msg:<key>` and the stored record stays
@@ -2408,10 +2408,10 @@ Errors:
   comparison — check used to stay quiet and `arcod test` answered `got false`,
   which reads as a wrong value instead of a wrong spec; use `==`;
 - `A120` a `language: python` kv body calls an io method the Python kit does
-  not carry (`updateWhere/count/aggregate`): the kv
+  not carry (`updateWhere/aggregate`): the kv
   facade carries `get/set/load/save/delete/has/counter/seen/scan/takeIf/fetch/
-  insert/update/remove/find/incr`, so check names the gap instead of letting
-  the first request answer 500;
+  insert/update/remove/find/count/incr`, so check names the gap instead of
+  letting the first request answer 500;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
