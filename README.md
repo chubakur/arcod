@@ -2374,6 +2374,10 @@ Errors:
 - `A118` a parameter default is not a literal of the parameter type (or a
   `null` on a non-`?` parameter): the value is compiled into every runtime, so a
   computed one cannot mean one thing in three of them;
+- `A119` an example's `is` names something that is not a declared error (
+  `x is true`): `is` takes an error name, so a value there was never a
+  comparison — check used to stay quiet and `arcod test` answered `got false`,
+  which reads as a wrong value instead of a wrong spec; use `==`;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

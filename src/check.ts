@@ -1471,6 +1471,22 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       }
     }
 
+    // A119 — `is` names an error (B179). `reply.ok is true` parsed `true` as an
+    // error name, so check stayed quiet and the runtime answered "did not get
+    // that error": the reader saw a false value instead of a wrong spec.
+    for (const example of svc.examples) {
+      for (const section of [example.given, example.when, example.then]) {
+        for (const stmt of section) {
+          walkExpr(stmt.expr, (expr) => {
+            if (expr.kind !== 'is' || declaredErrorNames.has(expr.error)) return;
+            const value = expr.error === 'true' || expr.error === 'false';
+            diags.push(diag('A119', 'error', mod.file, expr.loc, `services.${svc.name}.examples.${example.name}`,
+              '`is` names an error; ' + expr.error + (value ? ' is a value' : ' is not a declared error') + ' — use =='));
+          });
+        }
+      }
+    }
+
     // W039 — a handler for an error the contract does not list. Only `errors:`
     // reaches OpenAPI and the generated status map, so the fields filled by
     // `on error` would never be seen by a client.
