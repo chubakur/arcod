@@ -553,7 +553,11 @@ store, `stream`, `graphql`, `olap`, `mail`,
 a ui page, roles, a saga, a job that drives a saga, or `auth` is refused by
 name at build time. A Go body at `impl/<op>.go` (or
 `impl/<service>/<op>.go` beside other services) is spliced into `ops.go`
-verbatim; an operation without one keeps a 501 stub. Every body has the shape
+verbatim; an operation without one keeps a 501 stub. The body belongs to the
+operation its function declares, not to its file name: one file may carry two
+bodies (`validate.go` with `opValidate` and `opArchive`), and a file named
+otherwise than its function is still found by the symbol — it is spliced once,
+never stubbed and never redeclared. Every body has the shape
 `func op<Name>(io *arcodio.IO, in map[string]any) (any, error)`: `in` holds the
 path captures, the query string and the JSON body after coercion, `io.KV` is
 the declared kv store. `arcodio` (`arcodio/arcodio.go` in the build context,
