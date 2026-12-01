@@ -15,6 +15,7 @@ and a renamed operation cannot leave the row behind.
 | `onetimemessage-pwd` | create, read | kv (ttl 999s) | The same, with a `passwords` capability: scrypt hashing, a password checked before the payload is revealed. |
 | `project1` | create, read | kv | A message API with a declared body type and an `examples` block; the reference for `arcod run`. |
 | `project1-mysql` | create, read | sql (MySQL) | The same contract over the SQL adapter: migrations, typed tables, `arcod migrate`. |
+| `counter-go` | set, read, bump | kv | The Go twin of a kv service: `language: go`, bodies in `impl/*.go` over the generated `arcodio` facade. `arcod test` compiles it and starts the binary, so the kit is proven live, not as text. |
 | `tasks` | create, list, move | kv | `list` as a query: filter, order and limit travel to the adapter, not into the body. |
 | `tasks-sql` | create, list, move | sql | The same queries on SQL, plus a deliberately honest W046: the cloud has no managed mysql. |
 | `tasks-sql-py` | create, list, move | sql | The Python twin of `tasks-sql`: same contract, same examples, bodies in Python over the generated `arcodsql` facade. `live-db` runs it on mysql and postgres. |

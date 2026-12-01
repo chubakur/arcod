@@ -1520,6 +1520,10 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       .filter((op) => op.kind === 'op' && templateFor(op.name))
       // A Python body is keyed <service>/<op> when it sits in its service
       // folder, flat <op> otherwise, the same rule the node bodies use (B147).
+      // A Go body is impl/<service>/<op>.go, carried as implGo — the same
+      // evidence checkMissingImplBodies reads (B180): without it W018 called a
+      // body that exists unspecified.
+      .filter((op) => !(svc.language === 'go' && options.implGo?.has(svc.name + '/' + op.name) === true))
       .filter((op) => implBodyKeyFor(bodies, svc.name, op.name) === null)
       .map((op) => op.name);
     if (templated.length > 0) {

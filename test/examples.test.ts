@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { loadRegistry } from '../src/registry.ts';
-import { buildExample, implBodiesFor, pythonBodiesFor } from '../src/build.ts';
+import { buildExample, goBodyKeysFor, implBodiesFor, pythonBodiesFor } from '../src/build.ts';
 import { runExamples } from '../src/test.ts';
 import { main } from '../src/cli.ts';
 
@@ -51,10 +51,14 @@ test('every example parses and checks with no errors and only documented warning
     // Implementation bodies are read: without them W018 would fire on every
     // demo that ships impl/ and the ratchet would mean nothing.
     const pythonServices = mod.services.filter((svc) => !svc.external && svc.language === 'python').map((svc) => svc.name);
+    // A go body lives in impl/<service>/<op>.go, so W018 needs that key set as
+    // well (B180); checkMissingImplBodies already reads it.
+    const goServices = mod.services.filter((svc) => !svc.external && svc.language === 'go').map((svc) => svc.name);
     const diags = check(mod, {
       registry: loadRegistry(dir),
       impl: await implBodiesFor(dir),
       implPython: await pythonBodiesFor(dir, pythonServices),
+      implGo: await goBodyKeysFor(dir, goServices),
     });
     const allowed = DOCUMENTED_WARNINGS[example.name] ?? {};
     for (const item of diags) {
@@ -93,9 +97,10 @@ test('every example builds in place, with its own inputs', async () => {
       const mod = parse(example.source, example.name + '/main.arc');
       const built = await buildExample(mod, dir, {});
       const files = await readdir(join(built.dir, 'service'));
-      // A node service writes index.mjs, a python service writes main.py; both
-      // are the entry point the deployment runs.
-      const entry = files.includes('index.mjs') || files.includes('main.py');
+      // A node service writes index.mjs, a python service main.py, a go
+      // service main.go with go.mod beside it (B180); each is the entry point
+      // the deployment runs.
+      const entry = files.includes('index.mjs') || files.includes('main.py') || files.includes('main.go');
       assert.ok(entry, example.name + ' produced a service entry point');
     } catch (error) {
       failed.push(example.name + ': ' + (error instanceof Error ? error.message : String(error)));
