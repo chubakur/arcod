@@ -2592,6 +2592,7 @@ examples/
   tasks/               хранилище записей: unique, фильтр, страницы (kv)
   tasks-sql/           те же тела на sql
   tasks-sql-py/        тот же контракт, тела на Python (language: python)
+  shelf/               тела на Python поверх kv-сущностей: find, count, updateWhere
   mail/                mail + queue: три письма, retry, dead letter
   orders/              sql + queue: атомарный publish+fact через outbox
   saga/                saga: multi-step с компенсацией, исполняет рантайм
