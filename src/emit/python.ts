@@ -902,6 +902,72 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('            sock.close()');
   lines.push('');
   lines.push('');
+  // B194: `arcod test` hands a service KV_DRIVER=memory. Node and Go read
+  // that env; the Python kit only knew KV_URL/KV_HOST, so a python kv body
+  // could not run under the example harness at all. This is the same store in
+  // process, answering the command names the generated Io already sends, so
+  // the facade does not know which one it holds. TTL is not aged here — an
+  // example runs for seconds, and the wire test still uses a real store.
+  for (const line of [
+    'class MemoryStore:',
+    '    """KV_DRIVER=memory: the in-process store arcod test hands a service."""',
+    '',
+    '    def __init__(self):',
+    '        self.data = {}',
+    '',
+    '    def call(self, *args):',
+    '        cmd = str(args[0]).upper()',
+    '        if cmd == "GET":',
+    '            return self.data.get(str(args[1]))',
+    '        if cmd == "SET":',
+    '            key = str(args[1])',
+    '            value = args[2]',
+    '            flags = [str(item).upper() for item in args[3:]]',
+    '            if "NX" in flags and key in self.data:',
+    '                return None',
+    '            self.data[key] = str(value)',
+    '            return "OK"',
+    '        if cmd == "DEL":',
+    '            return 1 if self.data.pop(str(args[1]), None) is not None else 0',
+    '        if cmd == "EXISTS":',
+    '            return 1 if str(args[1]) in self.data else 0',
+    '        if cmd == "INCRBY":',
+    '            key = str(args[1])',
+    '            value = int(self.data.get(key) or 0) + int(args[2])',
+    '            self.data[key] = str(value)',
+    '            return value',
+    '        if cmd == "PING":',
+    '            return "PONG"',
+    '        if cmd == "KEYS":',
+    '            pattern = str(args[1])',
+    '            if pattern.endswith("*"):',
+    '                prefix = pattern[:-1]',
+    '                return [key for key in self.data if key.startswith(prefix)]',
+    '            return [key for key in self.data if key == pattern]',
+    '        if cmd == "EVAL":',
+    '            script = str(args[1])',
+    '            count = int(args[2])',
+    '            keys = [str(args[3 + index]) for index in range(count)]',
+    '            argv = [str(item) for item in args[3 + count:]]',
+    '            if script == LUA_TAKE_IF:',
+    '                current = self.data.get(keys[0])',
+    '                if current is None:',
+    '                    return "gone" if keys[1] in self.data else "missing"',
+    '                if current != argv[0]:',
+    '                    return "conflict"',
+    '                del self.data[keys[0]]',
+    '                self.data[keys[1]] = "1"',
+    '                return "ok"',
+    '            if script == LUA_UNLOCK:',
+    '                if self.data.get(keys[0]) == argv[0]:',
+    '                    del self.data[keys[0]]',
+    '                    return 1',
+    '                return 0',
+    '            raise RedisError("arcodio: memory store does not carry this script")',
+    '        raise RedisError("arcodio: memory store does not carry " + cmd)',
+    '',
+    '',
+  ]) lines.push(line);
   lines.push('class Io:');
   lines.push('    def __init__(self, redis, queue):');
   lines.push('        self.redis = redis');
@@ -1673,6 +1739,10 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('        port = os.environ.get("KV_PORT")');
   lines.push('        if host and port:');
   lines.push('            redis = Redis(host, int(port))');
+  lines.push('    # B194: the example harness binds KV_DRIVER=memory, the env Node and');
+  lines.push('    # Go already read, so a python kv service runs without redis.');
+  lines.push('    if redis is None and os.environ.get("KV_DRIVER") == "memory":');
+  lines.push('        redis = MemoryStore()');
   lines.push('    # One redis may carry both stores: the queue falls back to the kv');
   lines.push('    # address, the Node and Go precedence.');
   lines.push('    queue = redis');

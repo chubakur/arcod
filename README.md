@@ -473,7 +473,9 @@ numeric field, and the answer is `{ updated, record }`; the kv family is complet
 and `check` (A120) still names any word a later slice adds before the kit grows
 it. Operator filters and opaque cursors are refused rather than ignored:
 they need the query a SQL store executes, so a body that needs them stays in
-node.
+node. A `KV_DRIVER=memory` bind (the env `arcod test` gives a
+service) runs the same facade against an in-process store, so a kv example
+runs without redis; the TTL is not aged there.
 The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
 two languages share one redis. With `uses bus: queue` (any alias) the same

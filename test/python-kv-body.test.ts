@@ -625,6 +625,49 @@ test('the generated kit keeps the guard, the unique claim and the step (B187/B18
   assert.equal(probe.stdout.trim(), 'ok');
 });
 
+
+test('KV_DRIVER=memory runs a python kv body without redis (B194)', async () => {
+  const dir = await project(ENTITY_BODY, ENTITY_SPEC, 'put');
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const file = join(dir, '.arcod', 'build', 'service', 'arcodio.py');
+  const source = await readFile(file, 'utf8');
+  assert.match(source, /class MemoryStore:/, 'the kit carries the in-process store');
+  assert.match(source, /os\.environ\.get\(\"KV_DRIVER\"\) == \"memory\"/, 'connect reads the harness env');
+  const script = [
+    'import sys',
+    'sys.path.insert(0, ".arcod/build/service")',
+    'import arcodio',
+    'io = arcodio.connect()',
+    'io.insert("Order", {"id": "a", "sku": "s1", "qty": 2})',
+    'assert io.fetch("Order", "a")["qty"] == 2',
+    'assert io.count("Order") == 1',
+    'patched = io.updateWhere("Order", {"sku": "s1"}, {"qty": {"inc": 3}})',
+    'assert patched["updated"] == 1 and patched["record"]["qty"] == 5, patched',
+    'page = io.find("Order", {"where": {"sku": "s1"}})',
+    'assert [item["id"] for item in page["items"]] == ["a"], page',
+    'assert io.counter("usage:x", 2) == 2',
+    'assert io.counter("usage:x", 1) == 3',
+    'io.set("limit:x", "100000")',
+    'assert io.get("limit:x") == "100000"',
+    'assert io.has("limit:x") is True',
+    'io.delete("limit:x")',
+    'assert io.has("limit:x") is False',
+    'try:',
+    '    io.insert("Order", {"id": "a", "sku": "s2", "qty": 1})',
+    '    raise AssertionError("a taken id must be Conflict")',
+    'except arcodio.ArcodioError as error:',
+    '    assert error.name == "Conflict", error.name',
+    'print("ok")',
+    '',
+  ].join(String.fromCharCode(10));
+  await writeFile(join(dir, 'probe-memory.py'), script, 'utf8');
+  const probe = spawnSync('python3', ['probe-memory.py'], { cwd: dir, encoding: 'utf8', env: { ...process.env, KV_DRIVER: 'memory', KV_URL: '', KV_HOST: '', KV_PORT: '' } });
+  if (probe.error !== undefined) return;
+  assert.equal(probe.status, 0, probe.stderr + probe.stdout);
+  assert.equal(probe.stdout.trim(), 'ok');
+});
+
 test('a carried method and a comment stay clean', async () => {
   const dir = await project(PLAIN);
   const result = await run(['check', dir]);
