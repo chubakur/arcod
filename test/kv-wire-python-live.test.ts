@@ -26,6 +26,13 @@ const SPEC = [
   'error NotFound',
   'error Gone',
   '',
+  'type Order = {',
+  '  id: Key,',
+  '  sku: string,',
+  '  qty: number,',
+  "  status: string = \"new\"",
+  '}',
+  '',
   'service Api : http {',
   '  uses store: kv',
   '',
@@ -61,6 +68,18 @@ const SPEC = [
   '      route: "POST /take/:key"',
   '      status: 200',
   '      errors: NotFound, Gone',
+  '    }',
+  '',
+  '    public op keep(id: Key, sku: string, qty: number) -> Order {',
+  '      route: "POST /orders/:id"',
+  '      status: 201',
+  '      effects: store.insert',
+  '    }',
+  '',
+  '    public op see(id: Key) -> Order {',
+  '      route: "GET /orders/:id"',
+  '      errors: NotFound',
+  '      effects: store.fetch',
   '    }',
   '  }',
   '}',
@@ -114,6 +133,22 @@ const takeBody = [
   '    if not io.takeIf(key, rec):',
   '        raise ArcError("Gone")',
   '    return rec["b"]',
+  '',
+].join('\n');
+
+// B185: the entity pair, so the live proof covers the table layout too.
+const keepBody = [
+  'def keep(input, io):',
+  "    return io.insert(\"Order\", {\"id\": input[\"id\"], \"sku\": input[\"sku\"], \"qty\": int(input[\"qty\"])})",
+  '',
+].join('\n');
+
+const seeBody = [
+  'def see(input, io):',
+  "    record = io.fetch(\"Order\", input[\"id\"])",
+  '    if record is None:',
+  '        raise ArcError("NotFound")',
+  '    return record',
   '',
 ].join('\n');
 
@@ -259,6 +294,8 @@ test(
       await writeFile(join(dir, 'impl', 'Ledger', 'read.py'), readBody, 'utf8');
       await writeFile(join(dir, 'impl', 'Ledger', 'meter.py'), meterBody, 'utf8');
       await writeFile(join(dir, 'impl', 'Ledger', 'take.py'), takeBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'Ledger', 'keep.py'), keepBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'Ledger', 'see.py'), seeBody, 'utf8');
       const built = await buildExample(parse(SPEC, 'main.arc'), dir, {});
 
       // The python service directory is named after the service; find it by
@@ -339,6 +376,23 @@ test(
       // A missing record stays a declared error on the python side, not a 500.
       const absent = await fetch(ledgerBase + '/limits/absent');
       assert.equal(absent.status, 404, 'the python miss answered ' + absent.status + ': ' + ledgerLog.join(''));
+
+      // B185: the entity pair reads and writes the tables the Node adapter
+      // owns. A record seeded under the node layout is fetched with its
+      // declared default and every column filled, and a python insert lands in
+      // the same envelope a node fetch would answer.
+      store.data.set('msg:order:o1', '{"b":{"id":"o1","sku":"s1","qty":2},"h":null}');
+      const seen = await fetch(ledgerBase + '/orders/o1');
+      assert.equal(seen.status, 200, 'the python fetch answered ' + seen.status + ': ' + ledgerLog.join(''));
+      assert.deepEqual(await seen.json(), { id: 'o1', sku: 's1', qty: 2, status: 'new' });
+
+      const kept = await post(ledgerBase + '/orders/o2', { id: 'o2', sku: 's2', qty: 5 });
+      assert.equal(kept.status, 201, 'the python insert answered ' + kept.status + ': ' + ledgerLog.join(''));
+      assert.equal(store.data.get('msg:order:o2'),
+        '{"b":{"id":"o2","sku":"s2","qty":5,"status":"new"},"h":null}');
+
+      const absentOrder = await fetch(ledgerBase + '/orders/none');
+      assert.equal(absentOrder.status, 404, 'the python entity miss answered ' + absentOrder.status + ': ' + ledgerLog.join(''));
     } finally {
       api?.kill('SIGKILL');
       ledger?.kill('SIGKILL');
