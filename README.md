@@ -437,9 +437,11 @@ operation. A body at `impl/<op>.py` (or
 `impl/<service>/<op>.py`) is a plain `def <op>(input, io)`; it returns the
 result value and raises `ArcError(name)` for a declared error. With
 `uses store: kv` the build also writes `arcodio.py`, and `io` is that facade:
-`get(key)`, `set(key, value)`, `delete(key)` and `has(key)` over redis, spoken
-as RESP from the stdlib so the image needs no pip install (`del` is a Python
-keyword, hence `delete`). The key stays `msg:<key>` and the stored record stays
+`get(key)`, `set(key, value)`, `load(key)`, `save(key, record)`, `delete(key)`,
+`has(key)`, `seen(key)`, `scan()` and the atomic `takeIf(key, record)` over
+redis (B183; `del` is a Python keyword, hence `delete`), spoken as RESP from
+the stdlib so the image needs no pip install. The entity methods over kv are
+not carried; `check` names them (A120) instead of answering 500 at runtime. The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
 two languages share one redis. With `uses bus: queue` (any alias) the same
 facade also carries `publish(topic, message)`, `publishLater(topic, message,
@@ -643,10 +645,11 @@ assertion is the Go body's kv write — the two emitters have to agree on the
 envelope, or the test fails. A rule such as `atomic read { get; del }` is not
 carried by the emitter for Go — no generated body exists to obey it — so the
 author's body keeps that promise and `arcod test` is what checks it.
-`language: python` passes
-`check` and is reported by `build --json`, but `build` and `impl` refuse it
-until B108. Silently generating the wrong runtime is worse
-than stopping. `language:` on an `external` service is an error.
+`language: python` is a carried build target (B108 onward): `build --json`
+reports it and `build --impl` writes `main.py`. A feature the kit does not
+carry is refused by name — by `check` as A115 and by `build` with the same
+words — instead of emitting a runtime that answers half the contract.
+`language:` on an `external` service is an error.
 
 ### The model as a capability
 
