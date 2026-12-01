@@ -81,6 +81,13 @@ const SPEC = [
   '      errors: NotFound',
   '      effects: store.fetch',
   '    }',
+  '',
+  '    public op patch(id: Key, by: number) -> Order {',
+  '      route: "POST /patch/:id"',
+  '      status: 200',
+  '      errors: NotFound',
+  '      effects: store.update',
+  '    }',
   '  }',
   '}',
   '',
@@ -152,6 +159,17 @@ const seeBody = [
   '',
 ].join('\n');
 
+// B193: the last word of the entity family, proven on one store: a python
+// patch reads the envelope a node fetch would answer and writes it back.
+const patchBody = [
+  'def patch(input, io):',
+  "    answer = io.updateWhere(\"Order\", {\"id\": input[\"id\"]}, {\"qty\": {\"inc\": int(input[\"by\"])}})",
+  '    if answer["updated"] == 0:',
+  '        raise ArcError("NotFound")',
+  '    return answer["record"]',
+  '',
+].join('\n');
+
 type Store = { port: number; data: Map<string, string>; close: () => Promise<void> };
 
 // GET/SET/DEL/EXISTS/INCRBY/PING: the same slice of RESP the go test uses, so
@@ -203,6 +221,12 @@ function fakeStore(): Promise<Store> {
           socket.write(':' + (data.delete(args[0]!) ? 1 : 0) + crlf);
         } else if (name === 'EXISTS') {
           socket.write(':' + (data.has(args[0]!) ? 1 : 0) + crlf);
+        } else if (name === 'KEYS') {
+          const pattern = args[0] ?? '';
+          const star = pattern.endsWith('*');
+          const prefix = star ? pattern.slice(0, -1) : pattern;
+          const found = [...data.keys()].filter((key) => (star ? key.startsWith(prefix) : key === pattern));
+          socket.write('*' + found.length + crlf + found.map(bulk).join(''));
         } else if (name === 'INCRBY') {
           const current = data.get(args[0]!);
           if (current !== undefined && !/^-?[0-9]+$/.test(current)) {
@@ -220,6 +244,17 @@ function fakeStore(): Promise<Store> {
           const keys = args.slice(2, 2 + numKeys);
           const argv = args.slice(2 + numKeys);
           const value = data.get(keys[0]!);
+          // B193: the unlock script carries one key and the holder's token, so
+          // a patch's lease is released instead of being read as a take.
+          if (numKeys === 1) {
+            if (value !== undefined && value === argv[0]) {
+              data.delete(keys[0]!);
+              socket.write(':1' + crlf);
+            } else {
+              socket.write(':0' + crlf);
+            }
+            continue;
+          }
           if (value === undefined) {
             socket.write('+' + (data.has(keys[1]!) ? 'gone' : 'missing') + crlf);
           } else if (value !== argv[0]) {
@@ -296,6 +331,7 @@ test(
       await writeFile(join(dir, 'impl', 'Ledger', 'take.py'), takeBody, 'utf8');
       await writeFile(join(dir, 'impl', 'Ledger', 'keep.py'), keepBody, 'utf8');
       await writeFile(join(dir, 'impl', 'Ledger', 'see.py'), seeBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'Ledger', 'patch.py'), patchBody, 'utf8');
       const built = await buildExample(parse(SPEC, 'main.arc'), dir, {});
 
       // The python service directory is named after the service; find it by
@@ -390,6 +426,22 @@ test(
       assert.equal(kept.status, 201, 'the python insert answered ' + kept.status + ': ' + ledgerLog.join(''));
       assert.equal(store.data.get('msg:order:o2'),
         '{"b":{"id":"o2","sku":"s2","qty":5,"status":"new"},"h":null}');
+
+      // B193: updateWhere moves the step under its lease and writes the same
+      // envelope back, node layout kept. A node-seeded row takes the patch too.
+      const patched = await post(ledgerBase + '/patch/o2', { id: 'o2', by: 3 });
+      const patchedText = await patched.text();
+      assert.equal(patched.status, 200, 'the python patch answered ' + patched.status + ' ' + patchedText + ': ' + ledgerLog.join(''));
+      assert.deepEqual(JSON.parse(patchedText), { id: 'o2', sku: 's2', qty: 8, status: 'new' });
+      assert.equal(store.data.get('msg:order:o2'),
+        '{"b":{"id":"o2","sku":"s2","qty":8,"status":"new"},"h":null}');
+      const seededPatch = await post(ledgerBase + '/patch/o1', { id: 'o1', by: 4 });
+      assert.equal(seededPatch.status, 200, 'the seeded patch answered ' + seededPatch.status + ': ' + ledgerLog.join(''));
+      assert.deepEqual(await seededPatch.json(), { id: 'o1', sku: 's1', qty: 6, status: 'new' });
+      const missingPatch = await post(ledgerBase + '/patch/none', { id: 'none', by: 1 });
+      assert.equal(missingPatch.status, 404, 'a patch on an absent row answered ' + missingPatch.status + ': ' + ledgerLog.join(''));
+      const leftovers = [...store.data.keys()].filter((key) => key.includes('lock'));
+      assert.deepEqual(leftovers, [], 'the patch released its lease');
 
       const absentOrder = await fetch(ledgerBase + '/orders/none');
       assert.equal(absentOrder.status, 404, 'the python entity miss answered ' + absentOrder.status + ': ' + ledgerLog.join(''));
