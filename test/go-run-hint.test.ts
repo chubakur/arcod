@@ -12,6 +12,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { main } from '../src/cli.ts';
+import { buildExample } from '../src/build.ts';
+import { parse } from '../src/parser.ts';
+import { runExamples } from '../src/test.ts';
 
 const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
 
@@ -111,3 +114,30 @@ test(
     assert.doesNotMatch(text, /did not start|not start a go service/);
   },
 );
+
+// A checkout without Go still tests its node and python services, so the go
+// service is reported as skipped instead of failing the run. The probe reads
+// PATH, so emptying it is enough to stand in for that host.
+test('without a go toolchain the go examples are skipped, not failed', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-gotest-skip-'));
+  await mkdir(join(dir, 'impl', 'Api'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
+  await writeFile(join(dir, 'impl', 'Api', 'put.go'), putBody, 'utf8');
+  await writeFile(join(dir, 'impl', 'Api', 'read.go'), readBody, 'utf8');
+  const mod = parse(SPEC, 'main.arc');
+  const built = await buildExample(mod, dir, {});
+
+  const saved = process.env.PATH;
+  let report: Awaited<ReturnType<typeof runExamples>>;
+  try {
+    process.env.PATH = '';
+    report = await runExamples(mod, built.dir);
+  } finally {
+    process.env.PATH = saved;
+  }
+
+  assert.equal(report.examples.length, 1);
+  assert.equal(report.examples[0].skipped, true, 'the example is skipped');
+  assert.equal(report.examples[0].ok, true, 'a skipped example is not a failure');
+  assert.match(report.examples[0].detail ?? '', /go toolchain is not on PATH/);
+});
