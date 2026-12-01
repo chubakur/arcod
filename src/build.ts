@@ -6,7 +6,7 @@ import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
 import { goBlobBound, goDockerfile, goMain, goMod, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
-import { pythonArcodio, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
+import { PYTHON_KV_MISSING_METHODS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { arcodioBlobSource } from './emit/arcodio-blob.ts';
@@ -742,6 +742,21 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         : await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
       for (const op of Object.keys(bodies)) otherBodies.add(op);
       const hasKv = storageKind(svc) === 'kv';
+      // B182: a kv body that names io.load/save/takeIf/seen/scan or an entity
+      // method would reach an attribute arcodio.py never defines and answer
+      // 500 at request time; check names it (A120) and build refuses here.
+      if (hasKv) {
+        for (const [name, source] of Object.entries(bodies)) {
+          const missing = [...new Set(pythonBodyIoMethods(source).map((call) => call.method)
+            .filter((method) => PYTHON_KV_MISSING_METHODS.has(method)))];
+          if (missing.length > 0) {
+            throw new BuildError(
+              'operation ' + name + ' calls io.' + missing.join('/io.') +
+              ', which the Python kv kit does not carry; a kv body may call io.get, io.set, io.delete, io.has and io.counter',
+            );
+          }
+        }
+      }
       // sql (B108.8): the dialect layer is its own module, so the facade of a
       // kv service and the client of a sql service never share a file.
       const hasSql = storageKind(svc) === 'sql';

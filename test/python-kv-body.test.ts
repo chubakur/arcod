@@ -1,0 +1,143 @@
+// B182: a language: python kv body could call io.load/io.save/io.takeIf/
+// io.seen/io.scan and the entity family, all of which arcodio.py never
+// defines. check said "clean", build wrote the service, and the first request
+// that reached the line answered 500 AttributeError. check now names the
+// method (A120) and build refuses with the same words before an image exists.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { main } from '../src/cli.ts';
+import { pythonBodyIoMethods } from '../src/emit/python.ts';
+
+const SPEC = [
+  'module pytake @0.1.0 {}',
+  '',
+  'use capability arcod.std.kv @1',
+  '',
+  'type KeyId = string',
+  '',
+  'error NotFound',
+  '',
+  'service Shelf : http {',
+  '  language: python',
+  '  uses store: kv(ttl: 600s)',
+  '',
+  '  effects {',
+  '    allow store.get, store.set, store.del, store.has',
+  '    deny net, fs, exec',
+  '  }',
+  '',
+  '  examples {',
+  '    example missing {',
+  '      when {',
+  '        let r = take("absent")',
+  '      }',
+  '      then {',
+  '        r is NotFound',
+  '      }',
+  '    }',
+  '  }',
+  '',
+  '  contract {',
+  '    public op take(id: KeyId) -> string {',
+  '      route: "POST /v1/take"',
+  '      errors: NotFound',
+  '      post: !store.has(id)',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind store -> redis(host: "kv", port: 6379)',
+  '  deploy docker',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+const TAKEN = [
+  'def take(input, io):',
+  '    key = input["id"]',
+  '    rec = io.load(key)',
+  '    if rec is None:',
+  '        return {"error": "NotFound"}',
+  '    if not io.takeIf(key, rec):',
+  '        return {"error": "NotFound"}',
+  '    return {"result": rec["b"]}',
+  '',
+].join(String.fromCharCode(10));
+
+const PLAIN = [
+  'def take(input, io):',
+  '    key = input["id"]',
+  '    value = io.get(key)',
+  '    # io.takeIf would be the atomic read; this body only peeks.',
+  '    if value is None:',
+  '        return {"error": "NotFound"}',
+  '    return {"result": value}',
+  '',
+].join(String.fromCharCode(10));
+
+async function project(body: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pykv-'));
+  await mkdir(join(dir, 'impl', 'Shelf'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
+  await writeFile(join(dir, 'impl', 'Shelf', 'take.py'), body, 'utf8');
+  return dir;
+}
+
+interface Result {
+  out: string;
+  err: string;
+  code: number;
+}
+
+async function run(argv: string[]): Promise<Result> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const realLog = console.log;
+  const realError = console.error;
+  const before = process.exitCode;
+  process.exitCode = 0;
+  console.log = (...args: unknown[]) => { out.push(args.map(String).join(' ')); };
+  console.error = (...args: unknown[]) => { err.push(args.map(String).join(' ')); };
+  try {
+    await main(argv);
+    return { out: out.join(String.fromCharCode(10)), err: err.join(String.fromCharCode(10)), code: Number(process.exitCode ?? 0) };
+  } finally {
+    console.log = realLog;
+    console.error = realError;
+    process.exitCode = before;
+  }
+}
+
+test('check names a kv io method the Python kit does not carry (A120)', async () => {
+  const dir = await project(TAKEN);
+  const result = await run(['check', dir]);
+  const text = result.out + result.err;
+  assert.equal(result.code, 1, text);
+  assert.match(text, /A120/);
+  assert.match(text, /io\.load/);
+  assert.match(text, /io\.takeIf/);
+  assert.match(text, /impl\/Shelf\/take\.py/);
+  assert.match(text, /may call io\.get, io\.set, io\.delete, io\.has and io\.counter/);
+});
+
+test('build --impl refuses the same body before writing a service', async () => {
+  const dir = await project(TAKEN);
+  const result = await run(['build', '--impl', dir]);
+  assert.equal(result.code, 2, result.err + result.out);
+  assert.match(result.err, /operation take calls io\.load\/io\.takeIf/);
+  assert.match(result.err, /Python kv kit does not carry/);
+});
+
+test('a carried method and a comment stay clean', async () => {
+  const dir = await project(PLAIN);
+  const result = await run(['check', dir]);
+  const text = result.out + result.err;
+  assert.equal(result.code, 0, text);
+  assert.doesNotMatch(text, /A120/);
+  assert.deepEqual(pythonBodyIoMethods('# io.takeIf(key, rec)' + String.fromCharCode(10) + '    io.get(key)'),
+    [{ method: 'get', line: 2 }]);
+});

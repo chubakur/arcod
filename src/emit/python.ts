@@ -69,6 +69,37 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   return [...new Set(names)];
 }
 
+// B182: the io words a Python kv body can actually call. arcodio.py defines
+// exactly these over a kv store; the rest of the kv contract (load/save,
+// takeIf/seen/scan, and the entity family insert/fetch/update/remove/find/
+// count/aggregate/incr) belongs to the Node and Go kits. check and build name
+// the gap because the runtime answer was an AttributeError and a 500 on a
+// service that had started cleanly.
+export const PYTHON_KV_IO_METHODS = new Set(['get', 'set', 'delete', 'has', 'counter', 'ping']);
+export const PYTHON_KV_MISSING_METHODS = new Set([
+  'load', 'save', 'del', 'takeIf', 'seen', 'scan',
+  'insert', 'fetch', 'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate', 'incr',
+]);
+
+// The io calls in one body, comment lines excluded: a Python comment that
+// mentions io.takeIf is prose, not a call, and would otherwise blame a body
+// for a name it never runs.
+export function pythonBodyIoMethods(source: string): Array<{ method: string; line: number }> {
+  const found: Array<{ method: string; line: number }> = [];
+  const lines = source.split(String.fromCharCode(10));
+  const pattern = /\bio\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+  for (let index = 0; index < lines.length; index += 1) {
+    const code = lines[index]!;
+    const comment = code.indexOf('#');
+    const visible = comment < 0 ? code : code.slice(0, comment);
+    pattern.lastIndex = 0;
+    for (const match of visible.matchAll(pattern)) {
+      found.push({ method: match[1]!, line: index + 1 });
+    }
+  }
+  return found;
+}
+
 // queueBound: the service declares the queue capability, whatever alias it
 // bound it to. The facade is emitted from this, not from the presence of a
 // job, so a plain op can publish.

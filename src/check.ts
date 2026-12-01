@@ -11,7 +11,7 @@ import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, u
 import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
 import { runtimeTopLevelNames } from './emit/service.ts';
-import { pythonUnsupported } from './emit/python.ts';
+import { PYTHON_KV_MISSING_METHODS, pythonBodyIoMethods, pythonUnsupported } from './emit/python.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -2090,6 +2090,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkMissingImplBodies(mod, diags, options.impl, options.implScanned, options.implGo, options.implPython);
   checkServiceLanguage(mod, diags);
   checkPythonUnsupported(mod, diags);
+  checkPythonKvBodies(mod, diags, options.implPython);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
   checkStatusOutcomeLiterals(mod, diags, options.impl);
   checkDuplicateImplBodies(mod, diags, options.implDuplicates);
@@ -3669,6 +3670,42 @@ function findCycle(pairs: Array<[string, string]>): string[] | null {
     }
   }
   return null;
+}
+
+// B182: a Python kv body used to reach io names arcodio.py never defines —
+// io.load, io.save, io.takeIf, io.seen, io.scan and the entity family — and
+// the service answered 500 only when that line ran. check names the method
+// with the file and line before a build, the same way A115 names a missing
+// capability. The sql kit keeps its own effect table (PYTHON_SQL_EFFECTS), so
+// this gate is the kv door only.
+export function checkPythonKvBodies(
+  mod: ModuleNode,
+  diags: Diagnostic[],
+  implPython: Record<string, string> | undefined,
+): void {
+  if (!implPython) return;
+  for (const svc of mod.services) {
+    if (svc.external || svc.language !== 'python') continue;
+    if (storageKind(svc) !== 'kv') continue;
+    for (const op of svc.contract) {
+      if (op.kind !== 'op' && op.kind !== 'job') continue;
+      const key = implBodyKeyFor(implPython, svc.name, op.name);
+      if (key === null) continue;
+      const source = implPython[key];
+      if (typeof source !== 'string') continue;
+      const blamed = new Set<string>();
+      for (const call of pythonBodyIoMethods(source)) {
+        if (!PYTHON_KV_MISSING_METHODS.has(call.method) || blamed.has(call.method)) continue;
+        blamed.add(call.method);
+        diags.push(
+          diag('A120', 'error', implBodyPath(key, '.py'), { ...mod.loc, line: call.line, endLine: call.line },
+            'services.' + svc.name + '.contract.' + op.name + '.io.' + call.method,
+            'the Python kv kit does not carry io.' + call.method + '; a kv body may call io.get, io.set, io.delete, io.has and io.counter',
+            'keep this body in node, or wait for the next Python slice'),
+        );
+      }
+    }
+  }
 }
 
 // B143: the build refuses a Python feature the kit does not carry, but that
