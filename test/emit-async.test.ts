@@ -685,7 +685,9 @@ test('a saga parses, checks and emits the runner', async () => {
   assert.ok(code.includes('const OWN_OPS = {'), 'own ops are wired');
   assert.ok(code.includes('async function runSaga('), 'the runner is emitted');
   assert.ok(code.includes('async function sagaInvoke('), 'step invocation is emitted');
-  assert.ok(code.includes('(input, io) => runSaga(\"checkout\", input, io)'), 'the job drives the saga');
+  // B149: the job also names the failure hook, so the runner takes it as the
+  // fourth argument and a compensated saga reports to an operation.
+  assert.ok(code.includes('(input, io) => runSaga(\"checkout\", input, io, \"recordFailure\")'), 'the job drives the saga and names its hook');
 });
 
 test('saga steps and job references are checked', async () => {

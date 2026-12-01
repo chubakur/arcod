@@ -397,6 +397,16 @@ class Parser {
         }
         // `on: alias.topic` — a job consumes this queue topic. Not an
         // expression: the consumer is wired by the runtime, not the body.
+        // `on failure: <op>` -- the operation a failed saga calls after it
+        // compensated (B149). It is a name, not an expression: the runtime
+        // hands it { step, error }.
+        if (this.accept('failure')) {
+          this.expect(':');
+          const hook = this.expectIdent('failure hook operation');
+          if (this.accept('.')) this.error('on failure expects an own operation, not ' + hook.value + '.<op>');
+          clauses.push({ kind: 'failure', op: hook.value, loc: locOf(hook) });
+          continue;
+        }
         this.expect(':');
         const alias = this.expectIdent('queue alias').value;
         this.expect('.');

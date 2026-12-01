@@ -719,6 +719,7 @@ class Printer {
       case 'onerror': this.raw(indent, 'on error ' + c.error + ': ' + expr(c.expr)); break;
       case 'consume': this.raw(indent, 'on: ' + c.source); break;
       case 'saga': this.raw(indent, 'saga: ' + c.name); break;
+      case 'failure': this.raw(indent, 'on failure: ' + c.op); break;
       case 'retry': this.raw(indent, 'retry: ' + c.value); break;
       case 'status': this.raw(indent, 'status: ' + c.outcomes.map((outcome) => (outcome.name ? outcome.name + ' ' : '') + outcome.value).join(', ')); break;
       case 'file': this.raw(indent, 'file: ' + quoteStr(c.contentType) + ', ' + quoteStr(c.filename)); break;

@@ -12,6 +12,10 @@ use capability arcod.std.ids @1
 type MarkerId = uuid
 type Marker = { id: MarkerId, label: string }
 
+// What a failed saga leaves behind: the step that failed and its error, so a
+// run that was compensated is visible in the data, not only in logs.
+type Failure = { id: MarkerId, step: string, error: string }
+
 error Invalid
 
 service Checkout : http {
@@ -56,9 +60,25 @@ service Checkout : http {
       on error Invalid: label != null
     }
 
+    // The failure hook: after the completed steps are compensated the runtime
+    // calls recordFailure({ step, error }) exactly once. Without the clause a
+    // failed saga stays invisible outside the logs (B149).
+    public op recordFailure(step: string, error: string) -> Failure {
+      route: "POST /v1/failures"
+      effects: store.insert, uuid.new
+      errors: Invalid
+      on error Invalid: step != null
+    }
+
+    public op failures() -> int {
+      route: "GET /v1/failures"
+      effects: store.find
+    }
+
     job run_checkout(label: string) {
       on: events.checkout
       saga: checkout
+      on failure: recordFailure
     }
   }
 
@@ -91,6 +111,18 @@ service Checkout : http {
       }
       then {
         id != null
+      }
+    }
+
+    // The failure hook is an operation like any other, so it has a read side:
+    // a recorded failure keeps the step that failed and its error.
+    example record_failure {
+      when {
+        let f = recordFailure("boom", "Invalid")
+      }
+      then {
+        f.step == "boom"
+        failures() == 1
       }
     }
 

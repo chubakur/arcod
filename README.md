@@ -1410,6 +1410,30 @@ message is not retried. See `examples/saga`.
 Checked by the compiler: a step's `call`/`compensate` must name a real
 operation (`A057`), and a job's `saga:` must name a declared saga (`A058`).
 
+A compensated saga is a terminal state, so it needs one place a reader can
+find it besides the log. `on failure: <op>` names an own operation the runtime
+calls once, after the compensations, with `{ step, error }`:
+
+```arcod
+job run_checkout(label: string) {
+  on: events.checkout
+  saga: checkout
+  on failure: recordFailure
+}
+
+op recordFailure(step: string, error: string) -> Failure {
+  route: "POST /v1/failures"
+  effects: store.insert
+}
+```
+
+The hook runs exactly once per failed saga, never per retry, and its own
+failure is logged and swallowed — the saga is already terminal, so retrying it
+would re-run the compensation. Without the clause the behaviour is unchanged:
+the outcome stays in the metrics (`saga.<name>.compensated`) and the log. A
+hook with no `saga:` on its job is `A116`; a hook naming an operation the
+service does not declare is `A117`.
+
 ### The contract as OpenAPI
 
 `arcod openapi` renders the same model as an OpenAPI 3.1 document on stdout —
@@ -2308,6 +2332,10 @@ Errors:
 - `A062` `index` does not name a field of a record type;
 - `A057` a saga step's `call`/`compensate` names an unknown operation;
 - `A058` a job's `saga:` names an undeclared saga;
+- `A116` a job declares `on failure:` without running a saga: no failure can
+  ever call the hook, so the clause is dead text;
+- `A117` a job's `on failure:` names an operation the service does not declare
+  (the hook is a name, not a call — a missed rename would surface only at 3am);
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

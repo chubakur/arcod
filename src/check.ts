@@ -3047,6 +3047,20 @@ function checkSagas(mod: ModuleNode, diags: Diagnostic[]): void {
         diags.push(diag('A058', 'error', mod.file, sagaClause.loc, 'services.' + svc.name + '.contract.' + op.name,
           'job runs undeclared saga ' + sagaClause.name, 'declare saga ' + sagaClause.name + ' in this service'));
       }
+      // B149: the failure hook is the saga's only observable end, so a hook
+      // that names nothing (or a job with no saga to fail) is an error, not a
+      // silent no-op at 3am when the saga compensates.
+      const failureClause = op.clauses.find((c) => c.kind === 'failure');
+      if (failureClause && failureClause.kind === 'failure') {
+        if (!sagaClause) {
+          diags.push(diag('A116', 'error', mod.file, failureClause.loc, 'services.' + svc.name + '.contract.' + op.name,
+            'on failure is only for a job that runs a saga', 'add saga: <name> to this job, or drop the hook'));
+        } else if (!knownOps.has(svc.name + '.' + failureClause.op)) {
+          diags.push(diag('A117', 'error', mod.file, failureClause.loc, 'services.' + svc.name + '.contract.' + op.name,
+            'on failure names unknown operation ' + failureClause.op,
+            'the hook is an own operation of ' + svc.name + ' taking step and error'));
+        }
+      }
     }
   }
 }

@@ -2375,7 +2375,11 @@ function sagaSource(svc: ServiceNode, impl: Record<string, string>): string {
     // an operation with no impl/toString.mjs, and the old truthy check
     // bundled that function as source (arcod build threw "source.trim is not
     // a function").
-    .filter((op) => op.kind === 'op' && Object.hasOwn(impl, op.name))
+    // A body may sit under impl/<service>/ (B147), so the lookup asks the same
+    // helper the emitter uses for the body itself; a flat impl/<op> stays the
+    // fallback. Own keys only: an operation named toString has a body when a
+    // file exists, not because Object.prototype has one.
+    .filter((op) => op.kind === 'op' && implBodyKeyFor(impl, svc.name, op.name) !== null)
     .map((op) => {
       const fn = 'impl' + op.name.charAt(0).toUpperCase() + op.name.slice(1);
       return '    ' + JSON.stringify(op.name) + ': ' + fn + ',';
@@ -2416,7 +2420,10 @@ function sagaSource(svc: ServiceNode, impl: Record<string, string>): string {
     '  return await fn(input, io);',
     '}',
     '',
-    'async function runSaga(name, input, io) {',
+    // The failure hook (B149) is the saga's one observable end: it runs after
+    // the compensations and is handed { step, error }. Its own failure is a
+    // log, not a retry -- the saga is already terminal.
+    'async function runSaga(name, input, io, failureOp) {',
     '  const saga = SAGAS.find((s) => s.name === name);',
     "  if (!saga) throw new Error('saga: unknown saga ' + name);",
     '  const completed = [];',
@@ -2448,7 +2455,20 @@ function sagaSource(svc: ServiceNode, impl: Record<string, string>): string {
     '        }',
     '      }',
     "      metricCapability('saga.' + name + '.compensated');",
-    "      return { result: { status: 'compensated', step: step.name, error: String(lastError && lastError.message ? lastError.message : lastError) } };",
+    "      const outcome = { status: 'compensated', step: step.name, error: String(lastError && lastError.message ? lastError.message : lastError) };",
+    '      if (failureOp) {',
+    '        const hook = OWN_OPS[failureOp];',
+    '        if (!hook) {',
+    "          console.error('saga failure hook has no body: ' + failureOp);",
+    '        } else {',
+    '          try {',
+    '            await hook({ step: outcome.step, error: outcome.error }, io);',
+    '          } catch (error) {',
+    "            console.error('saga failure hook failed:', failureOp, error && error.message ? error.message : error);",
+    '          }',
+    '        }',
+    '      }',
+    '      return { result: outcome };',
     '    }',
     '    completed.push(step);',
     '  }',
@@ -2471,11 +2491,17 @@ function queueSourceFor(svc: ServiceNode, impl?: Record<string, string>): string
       const retry = op.clauses.find((clause) => clause.kind === 'retry');
       const sagaClause = op.clauses.find((clause) => clause.kind === 'saga');
       const isSaga = sagaClause && sagaClause.kind === 'saga';
-      if (!isSaga && !Object.hasOwn(impl, op.name)) return [];
+      const failure = op.clauses.find((clause) => clause.kind === 'failure');
+      if (!isSaga && implBodyKeyFor(impl, svc.name, op.name) === null) return [];
       return [{
         topic: consume.source.split('.').slice(1).join('.'),
+        // A saga job names its failure hook here: runSaga takes it as the
+        // fourth argument, so one saga driven by two jobs can report to two
+        // different hooks (B149).
         handler: isSaga
-          ? '(input, io) => runSaga(' + JSON.stringify(sagaClause.name) + ', input, io)'
+          ? '(input, io) => runSaga(' + JSON.stringify(sagaClause.name) + ', input, io'
+            + (failure && failure.kind === 'failure' ? ', ' + JSON.stringify(failure.op) : '')
+            + ')'
           : 'impl' + op.name.charAt(0).toUpperCase() + op.name.slice(1),
         params: op.params.map((param) => param.name),
         retry: retry && retry.kind === 'retry' ? retry.value : 3,

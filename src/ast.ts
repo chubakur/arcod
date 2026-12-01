@@ -264,6 +264,11 @@ export type Clause =
   // A job may run a saga instead of a body: each message drives the saga's
   // steps to completion (or compensation) through the saga runner.
   | { kind: 'saga'; name: string; loc: Loc }
+  // The observable end of a failed saga: `on failure: <op>` names an own
+  // operation the runtime calls with { step, error } once the completed steps
+  // have been compensated. A failing hook is logged and swallowed -- the saga
+  // is already terminal, so a retry would re-run the compensation. (B149)
+  | { kind: 'failure'; op: string; loc: Loc }
   | { kind: 'retry'; value: number; loc: Loc }
   // Access control, enforced by the generated runtime before the body runs:
   // `roles: admin, manager` requires one of the token roles (403 otherwise),
