@@ -83,7 +83,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'incr', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'incr', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
@@ -91,7 +91,7 @@ export function pythonKvIoSurface(): string {
   return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
 }
 export const PYTHON_KV_MISSING_METHODS = new Set([
-  'updateWhere', 'find', 'count', 'aggregate',
+  'updateWhere', 'count', 'aggregate',
 ]);
 
 // The io calls in one body, comment lines excluded: a Python comment that
@@ -1118,13 +1118,90 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('            return value[field]');
   lines.push('        finally:');
   lines.push('            self._call("EVAL", LUA_UNLOCK, "1", lock_key, token)');
+  // B190: find is the read half of the entity family. The kit answers the same
+  // shape the Node adapter does — { items: [{ id, value }], next } — with
+  // where filters by equality, order ("qty" or "-qty"), and a limit that
+  // defaults to 50 and caps at 500. Operator filters and opaque cursors are
+  // not carried: they need the query the Node store executes, so a body that
+  // needs them stays in node, and the Python kit refuses rather than silently
+  // ignoring half a query.
+  for (const line of [
+    '    def find(self, entity, query=None):',
+    '        meta = TABLES.get(entity)',
+    '        if meta is None:',
+    '            raise ArcodioError("Invalid", "find " + str(entity) + ": unknown entity")',
+    '        opts = query or {}',
+    '        if not isinstance(opts, dict):',
+    '            raise ArcodioError("Invalid", "find " + str(entity) + ": the query must be an object")',
+    '        where = opts.get("where") or {}',
+    '        if not isinstance(where, dict):',
+    '            raise ArcodioError("Invalid", "find " + str(entity) + ": where must be an object")',
+    '        for field, want in where.items():',
+    '            if field not in meta["columns"]:',
+    '                raise ArcodioError("Invalid", "find " + str(entity) + ": unknown field " + json.dumps(field))',
+    '            if isinstance(want, (dict, list)):',
+    '                raise ArcodioError("Invalid", "find " + str(entity) + ": a filter on " + json.dumps(field) + " needs one value; operator filters are not carried by the Python kv kit")',
+    '        order = opts.get("order") or []',
+    '        if isinstance(order, str):',
+    '            order = [order]',
+    '        rules = []',
+    '        for rule in order:',
+    '            if not isinstance(rule, str) or not rule:',
+    '                raise ArcodioError("Invalid", "find " + str(entity) + ": order entries are field names")',
+    '            name = rule[1:] if rule.startswith("-") else rule',
+    '            if name not in meta["columns"]:',
+    '                raise ArcodioError("Invalid", "find " + str(entity) + ": unknown order field " + json.dumps(name))',
+    '            rules.append((name, -1 if rule.startswith("-") else 1))',
+    '        requested = opts.get("limit")',
+    '        limit = 50',
+    '        if isinstance(requested, (int, float)) and not isinstance(requested, bool) and requested > 0:',
+    '            limit = min(500, int(requested))',
+    '        if opts.get("cursor") is not None:',
+    '            raise ArcodioError("Invalid", "find " + str(entity) + ": the Python kv kit pages by limit only; ask for the first page")',
+    '        prefix = meta["prefix"]',
+    '        items = []',
+    '        for stored in self._call("KEYS", "msg:" + prefix + "*") or []:',
+    '            ident = str(stored)[len("msg:" + prefix):]',
+    '            raw = self.get(prefix + ident)',
+    '            if raw is None:',
+    '                continue',
+    '            value = dict(raw) if isinstance(raw, dict) else {}',
+    '            for field, fallback in meta["defaults"].items():',
+    '                if field not in value:',
+    '                    value[field] = fallback',
+    '            if value.get("id") is None:',
+    '                value["id"] = ident',
+    '            matched = True',
+    '            for field, want in where.items():',
+    '                if value.get(field) != want:',
+    '                    matched = False',
+    '                    break',
+    '            if matched:',
+    '                items.append({"id": ident, "value": value})',
+    '',
+    '        def sort_key(value):',
+    '            # Numbers before strings, nulls last: the same order a Node body',
+    '            # sees, without raising on a field that mixes types.',
+    '            if value is None:',
+    '                return (2, 0, "")',
+    '            if isinstance(value, bool):',
+    '                return (0, int(value), "")',
+    '            if isinstance(value, (int, float)):',
+    '                return (0, value, "")',
+    '            return (1, 0, str(value))',
+    '',
+    '        items.sort(key=lambda item: item["id"])',
+    '        for name, direction in reversed(rules):',
+    '            items.sort(key=lambda item: sort_key(item["value"].get(name)), reverse=direction < 0)',
+    '        return {"items": items[:limit], "next": None}',
+  ]) lines.push(line);
   // B185: the entity pair a kv body reads and writes by name (B182 named the
   // gap). fetch answers null for a missing id and fills the declared columns
   // with their defaults and nulls, exactly as the Node adapter does; insert
   // refuses an unknown entity, a non-object or a missing id as Invalid, and a
   // taken id or unique tuple as Conflict — the same answers, not a 500.
-  // B187 carried update, B186 remove, B188 incr; find/count/aggregate still
-  // belong to the next slice, and A120 keeps naming them.
+  // B187 carried update, B186 remove, B188 incr, B190 find; count and
+  // aggregate still belong to the next slice, and A120 keeps naming them.
   lines.push('    def fetch(self, entity, id):');
   lines.push('        meta = TABLES.get(entity)');
   lines.push('        if meta is None:');

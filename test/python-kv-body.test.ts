@@ -60,7 +60,7 @@ const SPEC = [
 const TAKEN = [
   'def take(input, io):',
   '    key = input["id"]',
-  '    io.find("Shelf", {"qty": 1})',
+  '    io.count("Shelf", {"qty": 1})',
   '    return {"result": key}',
   '',
 ].join(String.fromCharCode(10));
@@ -115,7 +115,7 @@ test('check names a kv io method the Python kit does not carry (A120)', async ()
   const text = result.out + result.err;
   assert.equal(result.code, 1, text);
   assert.match(text, /A120/);
-  assert.match(text, /io\.find/);
+  assert.match(text, /io\.count/);
   assert.match(text, /io\.takeIf/);
   assert.match(text, /impl\/Shelf\/take\.py/);
   assert.match(text, /may call io\.get, io\.set, io\.load, io\.save, io\.delete/);
@@ -125,7 +125,7 @@ test('build --impl refuses the same body before writing a service', async () => 
   const dir = await project(TAKEN);
   const result = await run(['build', '--impl', dir]);
   assert.equal(result.code, 2, result.err + result.out);
-  assert.match(result.err, /operation take calls io\.find/);
+  assert.match(result.err, /operation take calls io\.count/);
   assert.match(result.err, /Python kv kit does not carry/);
 });
 
@@ -160,6 +160,28 @@ test('load/save/takeIf are carried now and stay clean (B183)', async () => {
   const text = result.out + result.err;
   assert.equal(result.code, 0, text);
   assert.doesNotMatch(text, /A120/);
+});
+
+test('find is carried: a body that pages an entity stays clean (B190)', async () => {
+  const body = [
+    'def take(input, io):',
+    '    page = io.find("Order", {"where": {"sku": input["id"]}, "order": "-qty", "limit": 10})',
+    '    items = page["items"]',
+    '    if not items:',
+    '        return {"error": "NotFound"}',
+    '    return {"result": items[0]["value"]}',
+    '',
+  ].join(String.fromCharCode(10));
+  const dir = await project(body, ENTITY_SPEC);
+  const result = await run(['check', dir]);
+  const text = result.out + result.err;
+  assert.equal(result.code, 0, text);
+  assert.doesNotMatch(text, /A120/);
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const source = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio.py'), 'utf8');
+  assert.match(source, /    def find\(self, entity, query=None\):/, 'arcodio.py defines find');
+  assert.match(source, /KEYS/, 'find scans the entity prefix, not every key');
 });
 
 test('the generated facade carries the B183 methods over one EVAL', async () => {
@@ -199,7 +221,7 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
   assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
     'arcodio.py defines exactly the io surface the message names');
   assert.equal(pythonKvIoSurface(),
-    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.incr and io.ping');
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.find, io.incr and io.ping');
   // A word the message offers can never be one check refuses.
   for (const method of PYTHON_KV_IO_METHODS) {
     assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);
@@ -208,8 +230,8 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
 
 // B185: a kv body reaches an entity by name — insert and fetch — over the
 // same table layout the Node and Go kits write (a lowercase prefix, the
-// {b, h} envelope, a unique claim per declared tuple). update/remove/find/
-// count/aggregate/incr stay named by A120 until the next slice.
+// {b, h} envelope, a unique claim per declared tuple). update/remove/incr/find
+// are carried now; count/aggregate stay named by A120 until the next slice.
 const ENTITY_SPEC = [
   'module pyent @0.1.0 {}',
   '',
@@ -421,6 +443,9 @@ test('the generated kit keeps the guard, the unique claim and the step (B187/B18
   "        return 1 if data.pop(args[1], None) is not None else 0",
   "    if cmd == 'EXISTS':",
   "        return 1 if args[1] in data else 0",
+  "    if cmd == 'KEYS':",
+  "        prefix = args[1][:-1] if args[1].endswith('*') else args[1]",
+  "        return [key for key in data if key.startswith(prefix)]",
   "    if cmd == 'EVAL':",
   "        key, token = args[3], args[4]",
   "        if data.get(key) == token:",
@@ -461,6 +486,28 @@ test('the generated kit keeps the guard, the unique claim and the step (B187/B18
   "    raise AssertionError('a missing id must be NotFound')",
   "except arcodio.ArcodioError as error:",
   "    assert error.name == 'NotFound', error.name",
+  "",
+  "page = io.find('Order', {'order': 'qty', 'limit': 1})",
+  "assert [item['id'] for item in page['items']] == ['b'], page",
+  "assert page['next'] is None, page",
+  "assert page['items'][0]['value']['qty'] == 1, page",
+  "filtered = io.find('Order', {'where': {'sku': 's3'}})",
+  "assert [item['id'] for item in filtered['items']] == ['a'], filtered",
+  "try:",
+  "    io.find('Order', {'where': {'nope': 1}})",
+  "    raise AssertionError('an unknown field must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
+  "try:",
+  "    io.find('Order', {'where': {'qty': {'gt': 1}}})",
+  "    raise AssertionError('an operator filter must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
+  "try:",
+  "    io.find('Order', {'cursor': 'abc'})",
+  "    raise AssertionError('a cursor must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
   "print('ok')",
   "",
   ].join(String.fromCharCode(10));
