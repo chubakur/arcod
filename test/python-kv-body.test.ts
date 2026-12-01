@@ -60,7 +60,7 @@ const SPEC = [
 const TAKEN = [
   'def take(input, io):',
   '    key = input["id"]',
-  '    io.update("Shelf", key, {"qty": 1})',
+  '    io.find("Shelf", {"qty": 1})',
   '    return {"result": key}',
   '',
 ].join(String.fromCharCode(10));
@@ -115,7 +115,7 @@ test('check names a kv io method the Python kit does not carry (A120)', async ()
   const text = result.out + result.err;
   assert.equal(result.code, 1, text);
   assert.match(text, /A120/);
-  assert.match(text, /io\.update/);
+  assert.match(text, /io\.find/);
   assert.match(text, /io\.takeIf/);
   assert.match(text, /impl\/Shelf\/take\.py/);
   assert.match(text, /may call io\.get, io\.set, io\.load, io\.save, io\.delete/);
@@ -125,7 +125,7 @@ test('build --impl refuses the same body before writing a service', async () => 
   const dir = await project(TAKEN);
   const result = await run(['build', '--impl', dir]);
   assert.equal(result.code, 2, result.err + result.out);
-  assert.match(result.err, /operation take calls io\.update/);
+  assert.match(result.err, /operation take calls io\.find/);
   assert.match(result.err, /Python kv kit does not carry/);
 });
 
@@ -199,7 +199,7 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
   assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
     'arcodio.py defines exactly the io surface the message names');
   assert.equal(pythonKvIoSurface(),
-    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.remove and io.ping');
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove and io.ping');
   // A word the message offers can never be one check refuses.
   for (const method of PYTHON_KV_IO_METHODS) {
     assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);
@@ -331,12 +331,40 @@ test('remove is carried too and keeps the unique claim honest (B186)', async () 
   if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
 });
 
-test('update is still named by A120 (B185 left it to the next slice)', async () => {
-  const dir = await project(ENTITY_UPDATE, ENTITY_SPEC, 'put');
-  const result = await run(['check', dir]);
-  assert.equal(result.code, 1, result.out + result.err);
-  assert.match(result.out + result.err, /A120/);
-  assert.match(result.out + result.err, /io\.update/);
+// B187: update joined the family — a patch, the id rule, the unique claim
+// moved from the old tuple to the new one, and the { if } precondition under
+// a lease. A120 no longer names it, and the generated kit answers it.
+const ENTITY_GUARD = [
+  'def put(input, io):',
+  '    return io.update("Order", input["id"], {"qty": input["qty"]}, {"if": {"status": "new"}})',
+  '',
+].join(String.fromCharCode(10));
+
+test('update is carried, with the unique claim moved and a lease for { if } (B187)', async () => {
+  for (const body of [ENTITY_UPDATE, ENTITY_GUARD]) {
+    const dir = await project(body, ENTITY_SPEC, 'put');
+    const result = await run(['check', dir]);
+    assert.equal(result.code, 0, result.out + result.err);
+    assert.doesNotMatch(result.out + result.err, /A120/);
+  }
+  const dir = await project(ENTITY_GUARD, ENTITY_SPEC, 'put');
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const file = join(dir, '.arcod', 'build', 'service', 'arcodio.py');
+  const source = await readFile(file, 'utf8');
+  assert.match(source, /    def update\(self, entity, id, patch, guard=None\):/);
+  // The claim of the old tuple is released only after the record is written.
+  assert.match(source, /released\.append\(_unique_key\(entity/);
+  assert.match(source, /for item in released:/);
+  // A guarded update is not a bare read-modify-write: it holds a lease and
+  // gives it back with compare-and-delete, so a racing writer waits or gets
+  // the declared Conflict.
+  assert.match(source, /def _lease\(io, key, token, what\):/);
+  assert.match(source, /LUA_UNLOCK/);
+  assert.match(source, /_lease\(self, lock_key, token/);
+  assert.match(source, /raise ArcodioError\("Conflict", "update "/);
+  const compiled = spawnSync('python3', ['-m', 'py_compile', file], { encoding: 'utf8' });
+  if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
 });
 
 test('a carried method and a comment stay clean', async () => {

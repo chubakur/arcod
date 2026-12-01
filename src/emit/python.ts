@@ -83,7 +83,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'remove', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
@@ -91,7 +91,7 @@ export function pythonKvIoSurface(): string {
   return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
 }
 export const PYTHON_KV_MISSING_METHODS = new Set([
-  'update', 'updateWhere', 'find', 'count', 'aggregate', 'incr',
+  'updateWhere', 'find', 'count', 'aggregate', 'incr',
 ]);
 
 // The io calls in one body, comment lines excluded: a Python comment that
@@ -750,6 +750,12 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('import json');
   lines.push('import os');
   lines.push('import socket');
+  if (hasKv) {
+    // B187: a guarded update holds a lease while it re-reads, and the token
+    // must be unique to the holder.
+    lines.push('import time');
+    lines.push('import uuid');
+  }
   if (hasQueue) {
     lines.push('import itertools');
     lines.push('import time');
@@ -782,6 +788,16 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
       "return 'ok'",
     ].join(String.fromCharCode(10));
     lines.push('LUA_TAKE_IF = ' + JSON.stringify(luaTake));
+    // B187: the lease of a guarded update is released only by its holder —
+    // the same compare-and-delete the Node kit runs, so an expired lease is
+    // never unlocked by the writer that lost it.
+    const luaUnlock = [
+      "if redis.call('GET', KEYS[1]) == ARGV[1] then",
+      "  return redis.call('DEL', KEYS[1])",
+      'end',
+      'return 0',
+    ].join(String.fromCharCode(10));
+    lines.push('LUA_UNLOCK = ' + JSON.stringify(luaUnlock));
     // B185: the tables the entity pair below reads by name, and the typed
     // failure main.py turns into the declared status. The claim a unique
     // tuple writes is the Node one, byte for byte.
@@ -798,6 +814,17 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('');
     lines.push('def _unique_key(entity, fields, values):');
     lines.push('    return \"unique:\" + entity + \":\" + fields + \":\" + json.dumps(values, separators=(\",\", \":\"), ensure_ascii=False)');
+  // B187: the lease a guarded update holds while it re-reads and writes —
+  // a value with a TTL, not a flag (the Node lease, same 5 s hold and 10 s
+  // wait), so a writer that dies does not lock the record forever.
+  lines.push('def _lease(io, key, token, what):');
+  lines.push('    deadline = time.time() + 10.0');
+  lines.push('    while io._call("SET", key, token, "PX", "5000", "NX") is None:');
+  lines.push('        if time.time() >= deadline:');
+  lines.push('            raise ArcodioError("Conflict", what + ": the record stayed locked")');
+  lines.push('        time.sleep(0.005)');
+  lines.push('');
+  lines.push('');
   }
   if (hasQueue) {
     lines.push('# The namespace the Node queue runtime writes under (B25).');
@@ -968,6 +995,92 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('            items.append({"id": ident, "b": self.get(ident)})');
   lines.push('        return items');
   lines.push('');
+  // B187: update is the fourth word of the entity family. A missing id is
+  // NotFound, a patch cannot move the id, and a unique tuple that changes
+  // releases the old claim before it takes the new one — the Node answers,
+  // including the { if } precondition. The guard holds a lease while it
+  // re-reads, so two racing patches see one winner and the loser gets the
+  // declared Conflict, not a silently last-write-wins record.
+  lines.push('    def update(self, entity, id, patch, guard=None):');
+  lines.push('        meta = TABLES.get(entity)');
+  lines.push('        if meta is None:');
+  lines.push('            raise ArcodioError("Invalid", "update " + str(entity) + ": unknown entity")');
+  lines.push('        if not isinstance(patch, dict):');
+  lines.push('            raise ArcodioError("Invalid", "update " + str(entity) + ": the patch must be an object")');
+  lines.push('        if patch.get("id") is not None and str(patch.get("id")) != str(id):');
+  lines.push('            raise ArcodioError("Invalid", "update " + str(entity) + ": id cannot be changed")');
+  lines.push('        expected = None');
+  lines.push('        if guard is not None:');
+  lines.push('            if not isinstance(guard, dict):');
+  lines.push('                raise ArcodioError("Invalid", "update " + str(entity) + ": the precondition must be an object like { if: { version: 3 } }")');
+  lines.push('            for name in guard:');
+  lines.push('                if name != "if":');
+  lines.push('                    raise ArcodioError("Invalid", "update " + str(entity) + ": unknown precondition " + json.dumps(name) + "; use if")');
+  lines.push('            expected = guard.get("if")');
+  lines.push('            if not isinstance(expected, dict) or len(expected) == 0:');
+  lines.push('                raise ArcodioError("Invalid", "update " + str(entity) + ": if must be a non-empty object of field values")');
+  lines.push('            for field, want in expected.items():');
+  lines.push('                if isinstance(want, (dict, list)):');
+  lines.push('                    raise ArcodioError("Invalid", "update " + str(entity) + ": a guard on " + str(field) + " needs one value; operator guards are not carried by the Python kv kit")');
+  lines.push('        key = meta["prefix"] + str(id)');
+  lines.push('');
+  lines.push('        def write():');
+  lines.push('            raw = self.get(key)');
+  lines.push('            if raw is None:');
+  lines.push('                raise ArcodioError("NotFound")');
+  lines.push('            base = raw if isinstance(raw, dict) else {}');
+  lines.push('            if expected is not None:');
+  lines.push('                for field, want in expected.items():');
+  lines.push('                    if base.get(field) != want:');
+  lines.push('                        raise ArcodioError("Conflict", "update " + str(entity) + ": the record changed")');
+  lines.push('            value = dict(base)');
+  lines.push('            value.update(patch)');
+  lines.push('            if value.get("id") is None:');
+  lines.push('                value["id"] = id');
+  lines.push('            claimed = []');
+  lines.push('            released = []');
+  lines.push('            for group in meta["unique"]:');
+  lines.push('                before = [base.get(field) for field in group]');
+  lines.push('                after = [value.get(field) for field in group]');
+  lines.push('                if before == after:');
+  lines.push('                    continue');
+  lines.push('                if all(item is not None for item in before):');
+  lines.push('                    released.append(_unique_key(entity, ",".join(group), before))');
+  lines.push('                if any(item is None for item in after):');
+  lines.push('                    continue');
+  lines.push('                claim = _unique_key(entity, ",".join(group), after)');
+  lines.push('                args = ["SET", claim, "1", "NX"]');
+  lines.push('                if TTL_MS > 0:');
+  lines.push('                    args.extend(["PX", str(TTL_MS)])');
+  lines.push('                if self._call(*args) is None:');
+  lines.push('                    for item in claimed:');
+  lines.push('                        self._call("DEL", item)');
+  lines.push('                    raise ArcodioError("Conflict")');
+  lines.push('                claimed.append(claim)');
+  lines.push('            text = json.dumps({"b": value, "h": None}, separators=(",", ":"), ensure_ascii=False)');
+  lines.push('            args = ["SET", "msg:" + key, text]');
+  lines.push('            if TTL_MS > 0:');
+  lines.push('                args.extend(["PX", str(TTL_MS)])');
+  lines.push('            self._call(*args)');
+  lines.push('            for item in released:');
+  lines.push('                self._call("DEL", item)');
+  lines.push('            for field, fallback in meta["defaults"].items():');
+  lines.push('                if field not in value:');
+  lines.push('                    value[field] = fallback');
+  lines.push('            for field in meta["columns"]:');
+  lines.push('                if field not in value:');
+  lines.push('                    value[field] = None');
+  lines.push('            return value');
+  lines.push('');
+  lines.push('        if expected is None:');
+  lines.push('            return write()');
+  lines.push('        lock_key = "lock:" + key');
+  lines.push('        token = str(uuid.uuid4())');
+  lines.push('        _lease(self, lock_key, token, "update " + str(entity))');
+  lines.push('        try:');
+  lines.push('            return write()');
+  lines.push('        finally:');
+  lines.push('            self._call("EVAL", LUA_UNLOCK, "1", lock_key, token)');
   // B185: the entity pair a kv body reads and writes by name (B182 named the
   // gap). fetch answers null for a missing id and fills the declared columns
   // with their defaults and nulls, exactly as the Node adapter does; insert
