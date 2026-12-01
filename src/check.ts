@@ -11,7 +11,7 @@ import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, u
 import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
 import { runtimeTopLevelNames } from './emit/service.ts';
-import { PYTHON_KV_MISSING_METHODS, pythonBodyIoMethods, pythonUnsupported } from './emit/python.ts';
+import { PYTHON_KV_MISSING_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonUnsupported } from './emit/python.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -3700,7 +3700,7 @@ export function checkPythonKvBodies(
         diags.push(
           diag('A120', 'error', implBodyPath(key, '.py'), { ...mod.loc, line: call.line, endLine: call.line },
             'services.' + svc.name + '.contract.' + op.name + '.io.' + call.method,
-            'the Python kv kit does not carry io.' + call.method + '; a kv body may call io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan and io.takeIf',
+            'the Python kv kit does not carry io.' + call.method + '; a kv body may call ' + pythonKvIoSurface(),
             'keep this body in node, or wait for the next Python slice'),
         );
       }

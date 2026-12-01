@@ -6,7 +6,7 @@ import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
 import { goBlobBound, goDockerfile, goMain, goMod, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
-import { PYTHON_KV_MISSING_METHODS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
+import { PYTHON_KV_MISSING_METHODS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { arcodioBlobSource } from './emit/arcodio-blob.ts';
@@ -752,7 +752,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
           if (missing.length > 0) {
             throw new BuildError(
               'operation ' + name + ' calls io.' + missing.join('/io.') +
-              ', which the Python kv kit does not carry; a kv body may call io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan and io.takeIf',
+              ', which the Python kv kit does not carry; a kv body may call ' + pythonKvIoSurface(),
             );
           }
         }

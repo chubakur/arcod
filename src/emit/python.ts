@@ -75,7 +75,20 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // count/aggregate/incr) belongs to the Node and Go kits. check and build name
 // the gap because the runtime answer was an AttributeError and a 500 on a
 // service that had started cleanly.
-export const PYTHON_KV_IO_METHODS = new Set(['get', 'set', 'delete', 'has', 'counter', 'ping']);
+// B184: the same list fed one message in two places (check A120 and build)
+// while the set beside it still said "get/set/delete/has/counter/ping" after
+// B183 taught the facade load/save/seen/scan/takeIf — dead text that would
+// mislead the next slice. The order below is the order the message names, and
+// test/python-kv-body.test.ts pins it to the def lines of the generated
+// arcodio.py, so the prose cannot drift from the facade again.
+export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'ping',
+]);
+
+export function pythonKvIoSurface(): string {
+  const named = PYTHON_KV_IO_METHODS.map((method) => 'io.' + method);
+  return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
+}
 export const PYTHON_KV_MISSING_METHODS = new Set([
   'insert', 'fetch', 'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate', 'incr',
 ]);

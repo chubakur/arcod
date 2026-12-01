@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli.ts';
-import { pythonBodyIoMethods } from '../src/emit/python.ts';
+import { PYTHON_KV_IO_METHODS, PYTHON_KV_MISSING_METHODS, pythonBodyIoMethods, pythonKvIoSurface } from '../src/emit/python.ts';
 
 const SPEC = [
   'module pytake @0.1.0 {}',
@@ -158,6 +158,37 @@ test('the generated facade carries the B183 methods over one EVAL', async () => 
   // takeIf is the one compare-and-delete step, not a GET+DEL pair.
   assert.match(source, /LUA_TAKE_IF/);
   assert.match(source, /\"EVAL\", LUA_TAKE_IF, \"2\"/);
+});
+
+// B184: A120's prose and the facade drifted once (B182 shipped a message that
+// named takeIf while the constant beside it still listed the first six words).
+// The message now comes from one list, and this pins that list to the def
+// lines of the generated module: a method the kit drops or forgets to name in
+// the text fails here instead of answering 500 for a body check called clean.
+test('the allowed-method words are the facade def lines (B184)', async () => {
+  const dir = await project(PLAIN);
+  const result = await run(['build', '--impl', dir]);
+  assert.equal(result.code, 0, result.out + result.err);
+  const source = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio.py'), 'utf8');
+  // Only the Io facade: Redis.call and the queue helpers are plumbing, not
+  // words a body may reach for.
+  const start = source.indexOf('class Io:');
+  assert.ok(start >= 0, 'arcodio.py has an Io class');
+  const rest = source.slice(start + 'class Io:'.length);
+  const nextClass = rest.search(/^class /m);
+  const facade = nextClass < 0 ? rest : rest.slice(0, nextClass);
+  const defined = new Set<string>();
+  for (const match of facade.matchAll(/^    def ([A-Za-z_][A-Za-z0-9_]*)\(/gm)) {
+    if (!match[1]!.startsWith('_')) defined.add(match[1]!);
+  }
+  assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
+    'arcodio.py defines exactly the io surface the message names');
+  assert.equal(pythonKvIoSurface(),
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf and io.ping');
+  // A word the message offers can never be one check refuses.
+  for (const method of PYTHON_KV_IO_METHODS) {
+    assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);
+  }
 });
 
 test('a carried method and a comment stay clean', async () => {
