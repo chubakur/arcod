@@ -334,7 +334,7 @@ is the call that means "this value"). The planner behind `arcod impl` writes
 hash (a password `verify`) or the whole record (`takeIf`). Alongside them: `io.del(key)`,
 `io.has(key)`, `io.seen(key)` (the at-most-once marker a consumed key leaves),
 `io.takeIf(key, record)` (compare-and-delete for `once`), `io.scan()` and
-`io.new()` for a uuid. A queue-bound service adds `io.queuePublish(topic, message)`,
+`io.new()` for a uuid. A counter is the one key that is not a record: io.counter(key, by) is one INCRBY at the raw key, the same key a Go body moves with io.KV.Incr, so two languages can number one resource. A queue-bound service adds `io.queuePublish(topic, message)`,
 and `io.queuePublishLater(topic, message, delaySeconds)` for a message that must
 not arrive before that many seconds have passed: the broker (or the outbox row)
 holds it and the consumer's poll moves it into the topic when it is due. Nothing
