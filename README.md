@@ -459,7 +459,8 @@ gives the facade `remote(service, op, input)`: the route comes from the
 contract, the base URL from `<ALIAS>_URL` (`endpointEnv`), path captures are
 substituted, a GET/DELETE/HEAD sends the rest as a query (booleans as
 `true`/`false`) and any other method as a JSON body; the answer is
-`{ status, body }` and a non-2xx response raises `RemoteError`. `uses uuid:
+`{ status, body }`; a 4xx/5xx answer with a JSON body is that value, and only a
+connection failure or an unreadable body raises `RemoteError`. `uses uuid:
 ids` adds `new()`, a v4 uuid from the stdlib, and every other name still goes
 to the store facade underneath. Without a store, a queue or an external
 service `io` is `None`;
@@ -830,9 +831,13 @@ if (out.body.accepted) { ... }
 ```
 
 `io.remote` returns `{ status, body }`, never the body alone: `body` is the
-parsed JSON (or the raw text when the answer is not JSON). A non-2xx answer
-throws instead of returning, and the error text carries the status and the
-first 200 characters of the response body. An optional fourth argument,
+parsed JSON (or the raw text when the answer is not JSON). A 4xx/5xx answer
+whose body is JSON is a value, not an exception: it comes back as
+`{ status: 409, body: { error: 'Duplicate' } }`, so a body maps the other
+side's rejection to its own declared error instead of parsing a message. A
+connection break, a timeout or an answer whose body is not JSON still throws,
+and the error text carries the status and the first 200 characters of the
+response. An optional fourth argument,
 `io.remote(service, op, input, { signal })`, carries an `AbortSignal`; the
 service ceiling still applies, and an aborted call throws an error with
 `kind: 'cancelled'` so a caller can tell it from a timeout.

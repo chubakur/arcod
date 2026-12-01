@@ -24,6 +24,16 @@ test('the emitted remote call returns { status, body }', async () => {
   // The signature stays: the caller needs the status, and a body-only return
   // would make the README example right for the wrong reason.
   const service = await readFile(new URL('../src/emit/service.ts', import.meta.url), 'utf8');
-  assert.ok(service.includes("if (!response.ok) throw new Error('remote: "), 'a non-2xx answer must throw');
+  // B173: a rejection that carries JSON is the answer; only a rejection with
+  // no readable body (network aside) still throws.
+  assert.ok(
+    service.includes("if (!response.ok && (data === null || typeof data !== 'object'))"),
+    'a non-2xx answer with a JSON body must be returned, not thrown',
+  );
   assert.match(service, /return \{ status: response\.status, body: data \};/);
+  const python = await readFile(new URL('../src/emit/python.ts', import.meta.url), 'utf8');
+  assert.ok(
+    python.includes('if isinstance(rejected, (dict, list)):'),
+    'the python kit must return a JSON rejection too',
+  );
 });

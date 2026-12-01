@@ -49,6 +49,8 @@ const IMPL = {
     '  const amount = Number(input.amount);',
     '  try {',
     '    const out = await io.remote("Ledger", "record", { order: input.order, amount });',
+    '    // B173: a JSON rejection is an answer, so the body decides from the status.\n',
+    "    if (out.status >= 400) return { error: 'Unavailable' };",
     '    return { result: out.body };',
     '  } catch (error) {',
     '    return { error: "Unavailable" };',

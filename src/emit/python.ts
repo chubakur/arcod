@@ -931,6 +931,14 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('            status = response.status');
     lines.push('    except urllib.error.HTTPError as error:');
     lines.push('        raw = error.read().decode("utf-8", "replace")');
+    lines.push('        try:');
+    lines.push('            rejected = json.loads(raw) if raw else None');
+    lines.push('        except ValueError:');
+    lines.push('            rejected = raw');
+    lines.push('        # B173: a JSON rejection is an answer the caller maps to a declared error;');
+    lines.push('        # only an unreadable body stays a transport failure.');
+    lines.push('        if isinstance(rejected, (dict, list)):');
+    lines.push('            return {"status": error.code, "body": rejected}');
     lines.push('        raise RemoteError("remote: " + service + "." + op + " failed: " + str(error.code) + " " + raw[:200])');
     lines.push('    try:');
     lines.push('        parsed = json.loads(raw) if raw else None');

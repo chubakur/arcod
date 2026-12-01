@@ -3923,7 +3923,13 @@ async function remoteCall(service, op, input, options) {
   const raw = await response.text();
   let data = null;
   try { data = raw ? JSON.parse(raw) : null; } catch (error) { data = raw; }
-  if (!response.ok) throw new Error('remote: ' + service + '.' + op + ' failed: ' + response.status + ' ' + raw.slice(0, 200));
+  // B173: a rejection with a JSON body is an answer, not a transport failure —
+  // 400/409 carry a domain error the caller declares and maps. Only a network
+  // error, a timeout, or an answer whose body is not JSON has no body to hand
+  // over, so only those throw.
+  if (!response.ok && (data === null || typeof data !== 'object')) {
+    throw new Error('remote: ' + service + '.' + op + ' failed: ' + response.status + ' ' + raw.slice(0, 200));
+  }
   return { status: response.status, body: data };
 }
 `;
