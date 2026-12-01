@@ -438,6 +438,12 @@ test(
       const seededPatch = await post(ledgerBase + '/patch/o1', { id: 'o1', by: 4 });
       assert.equal(seededPatch.status, 200, 'the seeded patch answered ' + seededPatch.status + ': ' + ledgerLog.join(''));
       assert.deepEqual(await seededPatch.json(), { id: 'o1', sku: 's1', qty: 6, status: 'new' });
+      // A duplicate id stays a Conflict with the node row untouched, not a
+      // silent last-write-wins overwrite of the shared table.
+      const duplicate = await post(ledgerBase + '/orders/o1', { id: 'o1', sku: 'other', qty: 1 });
+      assert.equal(duplicate.status, 409, 'a duplicate insert answered ' + duplicate.status + ': ' + ledgerLog.join(''));
+      assert.equal(store.data.get('msg:order:o1'),
+        '{"b":{"id":"o1","sku":"s1","qty":6,"status":"new"},"h":null}');
       const missingPatch = await post(ledgerBase + '/patch/none', { id: 'none', by: 1 });
       assert.equal(missingPatch.status, 404, 'a patch on an absent row answered ' + missingPatch.status + ': ' + ledgerLog.join(''));
       const leftovers = [...store.data.keys()].filter((key) => key.includes('lock'));
