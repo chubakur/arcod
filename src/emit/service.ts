@@ -3761,9 +3761,16 @@ function implHandlers(
     '  }',
     '  if (out && out.error) return sendError(res, out.error, out);',
     "  if (!out) return sendError(res, 'Internal');",
-    '  const result = out.result;',
+    // B170: the outcome marker belongs to the envelope -- the object that also
+    // carries the result. A body may instead return the record itself (Go
+    // writes it as is), and that record may have a domain field called status
+    // ('registered', 'rejected'); reading it as the answer turned a correct 201
+    // into 500 'answered outcome rejected'. A bare object is the result, and a
+    // record that carries both result and a spread status keeps the marker.
+    '  const envelope = Object.hasOwn(out, "result");',
+    '  const result = envelope ? out.result : out;',
     '  let status = statuses[0].code;',
-    '  const chosen = out.status;',
+    '  const chosen = envelope ? out.status : undefined;',
     '  if (chosen !== undefined && chosen !== null && chosen !== \"\") {',
     '    const hit = statuses.find((item) => item.name === chosen);',
     '    if (!hit) {',

@@ -158,6 +158,9 @@ test('the Go emitter selects the named outcome, drops the marker and compiles as
   assert.match(generated, /func successOutcome\(out any, fallback int, outcomes map\[string\]int\) \(int, any, string\)/);
   assert.match(generated, /delete\(fields, "status"\)/);
   assert.match(generated, /the contract declares created 201, existed 200/);
+  // B170: the marker belongs to the envelope, so a record with its own Status
+  // field keeps the record and the fallback code.
+  assert.match(generated, /if _, carried := fields\[\"result\"\]; !carried \{/);
   const gofmt = spawnSync('gofmt', ['-e'], { input: generated, encoding: 'utf8' });
   if (gofmt.error) return; // no Go toolchain on this host
   assert.equal(gofmt.status, 0, gofmt.stderr);
@@ -205,6 +208,37 @@ test('a record field named status is not an outcome (A097)', () => {
   ].join(String.fromCharCode(10));
   const diags = check(parse(source, 'main.arc'), { impl: { create: body } });
   assert.deepEqual(diags.filter((item) => item.code === 'A097'), []);
+});
+
+// B170 (issue #84): a body may return the record itself. Its own domain field
+// called status was read as the outcome, so a correct answer became 500
+// "answered outcome registered, but the contract declares created 201" -- while
+// check stayed clean after B138. Go writes the record as is, so node answered
+// differently for the same contract.
+test('a record with a domain status answers the declared code, node and go', async () => {
+  const body = [
+    'export async function create(input) {',
+    '  return { id: String(input.clientEventId), status: \"registered\" };',
+    '}',
+  ].join(String.fromCharCode(10));
+  const svc = await startService(source, { impl: { create: body } });
+  try {
+    const res = await fetch(svc.base + '/v1/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ clientEventId: 'e-9' }),
+    });
+    assert.equal(res.status, 201, 'the declared first outcome, not a 500');
+    const payload = await res.json();
+    assert.equal(payload.status, 'registered', 'the record is the answer, unchanged');
+    assert.equal(payload.id, 'e-9');
+  } finally {
+    await svc.stop();
+  }
+  // The Go kit reads the same contract, so the same rule is emitted there.
+  const mod = parse(source, 'main.arc');
+  const generated = goMain(mod, mod.services[0]);
+  assert.match(generated, /if _, carried := fields\[\"result\"\]; !carried \{/);
 });
 
 // The envelope may be built first and returned by name: the outcome is still

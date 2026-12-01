@@ -428,6 +428,12 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\tif !isMap {');
     lines.push('\t\treturn fallback, out, ""');
     lines.push('\t}');
+    // B170: the marker belongs to an envelope -- a map that also carries the
+    // result. A record with its own Status field is data, and reading it as an
+    // outcome answered 500 on a correct 201, exactly as the node runtime did.
+    lines.push('\tif _, carried := fields[\"result\"]; !carried {');
+    lines.push('\t\treturn fallback, out, \"\"');
+    lines.push('\t}');
     lines.push('\traw, present := fields["status"]');
     lines.push('\tif !present {');
     lines.push('\t\treturn fallback, out, ""');
