@@ -628,6 +628,13 @@ class RedisStore {
     return out;
   }
 
+  // B174: a bare counter lives at the key itself (INCRBY), the same
+  // primitive Go's io.KV.Incr and Python's io.counter speak, so a counter
+  // started in one language continues in another instead of reading null.
+  async incrby(key, by) {
+    return Number(await this.command('INCRBY', key, String(by)));
+  }
+
   async exists(key) {
     const n = await this.command('EXISTS', key);
     return Number(n) === 1;
@@ -773,6 +780,18 @@ class MemoryStore {
       out.push({ key, value: entry.value });
     }
     return out;
+  }
+
+  // B174: INCRBY over the raw key; a missing key starts at zero, as on
+  // redis, and a non-integer value is an error rather than a silent NaN.
+  incrby(key, by) {
+    const entry = this.map.get(key);
+    const live = entry && entry.expires > Date.now();
+    const current = live ? Number(entry.value) : 0;
+    if (!Number.isFinite(current)) throw new Error('arcodio: value at ' + key + ' is not a counter');
+    const next = current + Number(by);
+    this.map.set(key, { value: String(next), expires: live ? entry.expires : Infinity });
+    return next;
   }
 
   async exists(key) {
@@ -3452,6 +3471,12 @@ function implHandlers(
     '    async save(id, record) {',
     "      const rec = { b: record ? record.b : null, h: record && record.h ? String(record.h) : null };",
     "      await store.set('msg:' + id, JSON.stringify(rec), CONFIG.ttlMs);",
+    '    },',
+    // B174: a counter is not a record: it is one integer at the raw key,
+    // the same one io.KV.Incr (Go) and io.counter (Python) move, so a
+    // polyglot module numbers one resource instead of two namespaces.
+    '    async counter(id, by = 1) {',
+    "      return await store.incrby(String(id), Number(by) || 0);",
     '    },',
     '    async del(id) {',
     "      await store.del('msg:' + id);",

@@ -6,7 +6,7 @@
 // never issued, which is NotFound.
 func opRead(io *arcodio.IO, in map[string]any) (any, error) {
 	id, _ := in["id"].(string)
-	value, state, err := io.KV.Take("msg:"+id, "seen:"+id, 999*time.Second)
+	value, state, err := io.KV.Take(id, 999*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -16,11 +16,11 @@ func opRead(io *arcodio.IO, in map[string]any) (any, error) {
 	if state == "missing" {
 		return nil, ErrNotFound
 	}
-	var record struct {
-		B map[string]any `json:"b"`
-	}
-	if err := json.Unmarshal([]byte(value), &record); err != nil {
+	// Take hands back the value, not the envelope (B174): no body decodes
+	// the 'msg:' record by hand.
+	var body map[string]any
+	if err := json.Unmarshal([]byte(value), &body); err != nil {
 		return nil, err
 	}
-	return record.B, nil
+	return body, nil
 }

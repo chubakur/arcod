@@ -8,6 +8,7 @@ package arcodio
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -178,32 +179,108 @@ func readReply(r *bufio.Reader) (any, error) {
 	return nil, errors.New("arcodio: unsupported reply")
 }
 
-// Get reads a key; the bool says whether it existed.
-func (kv *KV) Get(key string) (string, bool, error) {
-	reply, err := kv.call("GET", key)
+// The record namespace is the one the Node and Python runtimes write (B91):
+// a body on any language addresses the same id, and the envelope { b, h }
+// stays inside the kit (B174). A counter is the exception — it is one integer
+// at the raw key, see Incr.
+const (
+	recordPrefix = "msg:"
+	gonePrefix   = "gone:"
+)
+
+// record is the stored shape: b is the value a body reads, h the hash|null
+// the low-level load/save pair carries. h is decoded but not exposed by Get,
+// because a Go body gets the value, not the envelope.
+type record struct {
+	B any     `json:"b"`
+	H *string `json:"h"`
+}
+
+// decodeRecord unwraps one stored record. The bool is false for a value that
+// is not an envelope (an older plain string), so Get hands back what is there
+// instead of losing it — the same fallback io.get makes in Node (B91).
+func decodeRecord(text string) (any, bool) {
+	var rec struct {
+		B json.RawMessage `json:"b"`
+	}
+	if err := json.Unmarshal([]byte(text), &rec); err != nil {
+		return nil, false
+	}
+	if rec.B == nil {
+		return nil, false
+	}
+	var value any
+	if err := json.Unmarshal(rec.B, &value); err != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+// recordText renders a value the way a Go string body sees it: a string as
+// itself, anything else as JSON, so a number written by Node reads as "5" and
+// the body does not have to unmarshal a scalar.
+func recordText(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+	text, err := json.Marshal(value)
 	if err != nil {
-		return "", false, err
+		return ""
+	}
+	return string(text)
+}
+
+// Get reads a record from the shared 'msg:' namespace and returns its value;
+// the bool says whether it existed. A non-string value comes back as JSON.
+func (kv *KV) Get(key string) (string, bool, error) {
+	value, ok, err := kv.GetValue(key)
+	if err != nil || !ok {
+		return "", ok, err
+	}
+	return recordText(value), true, nil
+}
+
+// GetValue is Get without the string narrowing: the value keeps its JSON type,
+// so a Go body and a Node body read the same number, object or bool.
+func (kv *KV) GetValue(key string) (any, bool, error) {
+	reply, err := kv.call("GET", recordPrefix+key)
+	if err != nil {
+		return nil, false, err
 	}
 	text, ok := reply.(string)
 	if !ok {
-		return "", false, nil
+		return nil, false, nil
 	}
-	return text, true, nil
+	value, envelope := decodeRecord(text)
+	if !envelope {
+		return text, true, nil
+	}
+	return value, true, nil
 }
 
-// Set writes a key, with a TTL when ttl > 0.
+// Set writes a record, with a TTL when ttl > 0. The envelope is the Node one
+// ({ b, h }), so a Node or Python body reads back what a Go body wrote.
 func (kv *KV) Set(key, value string, ttl time.Duration) error {
-	args := []string{"SET", key, value}
+	return kv.SetValue(key, value, ttl)
+}
+
+// SetValue writes any JSON value under the shared 'msg:' namespace.
+func (kv *KV) SetValue(key string, value any, ttl time.Duration) error {
+	text, err := json.Marshal(record{B: value, H: nil})
+	if err != nil {
+		return err
+	}
+	args := []string{"SET", recordPrefix + key, string(text)}
 	if ttl > 0 {
 		args = append(args, "PX", strconv.FormatInt(ttl.Milliseconds(), 10))
 	}
-	_, err := kv.call(args...)
+	_, err = kv.call(args...)
 	return err
 }
 
 // Del removes a key; the bool says whether it was there.
 func (kv *KV) Del(key string) (bool, error) {
-	reply, err := kv.call("DEL", key)
+	reply, err := kv.call("DEL", recordPrefix+key)
 	if err != nil {
 		return false, err
 	}
@@ -213,7 +290,7 @@ func (kv *KV) Del(key string) (bool, error) {
 
 // Has answers whether the key exists.
 func (kv *KV) Has(key string) (bool, error) {
-	reply, err := kv.call("EXISTS", key)
+	reply, err := kv.call("EXISTS", recordPrefix+key)
 	if err != nil {
 		return false, err
 	}
@@ -221,10 +298,11 @@ func (kv *KV) Has(key string) (bool, error) {
 	return ok && count > 0, nil
 }
 
-// Incr adds by to the counter stored at key in one step (INCRBY), so two
-// racing writers never lose a step. The Go kit carries keys, not records:
-// the counter is the key's whole value. A missing key starts at zero, as on
-// redis, and the ttl of an existing key is left alone (INCRBY keeps it).
+// Incr adds by to the counter stored at the raw key in one step (INCRBY), so
+// two racing writers never lose a step. A counter is not a record: it is the
+// key's whole value, at the raw key with no prefix — the namespace io.counter
+// uses in Node and Python (B174). A missing key starts at zero, as on redis,
+// and the ttl of an existing key is left alone (INCRBY keeps it).
 func (kv *KV) Incr(key string, by int64) (int64, error) {
 	reply, err := kv.call("INCRBY", key, strconv.FormatInt(by, 10))
 	if err != nil {
@@ -257,12 +335,12 @@ const luaRead = "local v = redis.call('GET', KEYS[1])" + "\n" +
 // returned only to the caller that won; a later caller sees "gone" while the
 // marker lives and "missing" once it expired. Without Take an author body
 // does Get then Del, two round trips, and a slow store lets two readers win.
-func (kv *KV) Take(key, goneKey string, ttl time.Duration) (string, string, error) {
+func (kv *KV) Take(id string, ttl time.Duration) (string, string, error) {
 	ttlMs := "0"
 	if ttl > 0 {
 		ttlMs = strconv.FormatInt(ttl.Milliseconds(), 10)
 	}
-	reply, err := kv.call("EVAL", luaRead, "2", key, goneKey, ttlMs)
+	reply, err := kv.call("EVAL", luaRead, "2", recordPrefix+id, gonePrefix+id, ttlMs)
 	if err != nil {
 		return "", "", err
 	}
@@ -275,5 +353,8 @@ func (kv *KV) Take(key, goneKey string, ttl time.Duration) (string, string, erro
 		return "", state, nil
 	}
 	value, _ := parts[1].(string)
+	if decoded, envelope := decodeRecord(value); envelope {
+		value = recordText(decoded)
+	}
 	return value, state, nil
 }

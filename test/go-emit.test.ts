@@ -247,11 +247,12 @@ test('a kv store comes with the arcodio facade, its env and its Dockerfile copy'
     const result = await buildExample(mod, dir, { reference: true, implDir: null });
     const io = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio', 'arcodio.go'), 'utf8');
     assert.match(io, /^package arcodio$/m);
-    // The four kv verbs of the contract, not a general redis client.
+    // The four kv verbs of the contract, not a general redis client. Every
+    // record verb carries the 'msg:' prefix the Node runtime writes (B174).
     for (const command of ['GET', 'DEL', 'EXISTS']) {
-      assert.match(io, new RegExp('kv\\.call\\("' + command + '", key\\)'));
+      assert.match(io, new RegExp('kv\\.call\\("' + command + '", recordPrefix\\+key\\)'));
     }
-    assert.match(io, /args := \[\]string\{"SET", key, value\}/);
+    assert.match(io, /args := \[\]string\{"SET", recordPrefix \+ key, string\(text\)\}/);
     assert.match(io, /args = append\(args, "PX", strconv\.FormatInt\(ttl\.Milliseconds\(\), 10\)\)/);
     // RESP framing: a bulk array, one bulk string per argument.
     assert.match(io, /strconv\.Itoa\(len\(args\)\)/);

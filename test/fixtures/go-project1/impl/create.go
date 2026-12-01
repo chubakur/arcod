@@ -14,15 +14,9 @@ func opCreate(io *arcodio.IO, in map[string]any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	record := map[string]any{
-		"b": map[string]any{"author": author, "body": body},
-		"h": nil,
-	}
-	raw, err := json.Marshal(record)
-	if err != nil {
-		return nil, err
-	}
-	if err := io.KV.Set("msg:"+id, string(raw), 0); err != nil {
+	// Set wraps the value in the shared envelope itself (B174): the body
+	// passes the id and the value, and the 'msg:' prefix stays inside the kit.
+	if err := io.KV.SetValue(id, map[string]any{"author": author, "body": body}, 0); err != nil {
 		return nil, err
 	}
 	return id, nil

@@ -13,8 +13,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 test('the go kv facade carries an atomic Take (EVAL), not a Get+Del pair', () => {
   const source = arcodioSource();
-  assert.match(source, /func \(kv \*KV\) Take\(key, goneKey string, ttl time\.Duration\) \(string, string, error\)/);
-  assert.match(source, /kv\.call\("EVAL", luaRead, "2", key, goneKey, ttlMs\)/);
+  assert.match(source, /func \(kv \*KV\) Take\(id string, ttl time\.Duration\) \(string, string, error\)/);
+  // B174: the body passes ids; the 'msg:' and 'gone:' prefixes stay inside.
+  assert.match(source, /kv\.call\("EVAL", luaRead, "2", recordPrefix\+id, gonePrefix\+id, ttlMs\)/);
   assert.match(source, /const luaRead = "local v = redis\.call\('GET', KEYS\[1\]\)"/);
   // The script deletes and marks gone before returning the value, all inside
   // the one EVAL: a store cannot interleave a second reader between the steps.
@@ -26,7 +27,7 @@ test('the go kv facade carries an atomic Take (EVAL), not a Get+Del pair', () =>
 
 test('the go fixture read takes the record in one call', async () => {
   const body = await readFile(join(here, 'fixtures', 'go-project1', 'impl', 'read.go'), 'utf8');
-  assert.match(body, /io\.KV\.Take\("msg:"\+id, "seen:"\+id, 999\*time\.Second\)/);
+  assert.match(body, /io\.KV\.Take\(id, 999\*time\.Second\)/);
   assert.doesNotMatch(body, /io\.KV\.Get\(/);
   assert.doesNotMatch(body, /io\.KV\.Del\(/);
 });

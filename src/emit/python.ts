@@ -795,6 +795,12 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('    def has(self, key):');
   lines.push('        return self._call("EXISTS", "msg:" + key) > 0');
   lines.push('');
+  lines.push('    def counter(self, key, by=1):');
+  lines.push('        # A counter is one integer at the raw key, not a record (B174): the');
+  lines.push('        # same namespace io.KV.Incr writes in Go, so a polyglot module');
+  lines.push('        # numbers one resource.');
+  lines.push('        return self._call("INCRBY", key, int(by))');
+  lines.push('');
   }
   if (hasQueue) {
     lines.push('');
