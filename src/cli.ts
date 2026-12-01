@@ -1580,7 +1580,9 @@ function printReport(report: TestReport, flags: Flags, meta: Record<string, stri
     if (report.examples.length > 0) {
       console.log('examples:');
       for (const example of report.examples) {
-        console.log('  ' + (example.ok ? 'ok    ' : 'fail  ') + example.example + (example.error ? '  — ' + example.error : ''));
+        const mark = example.skipped ? 'skip  ' : example.ok ? 'ok    ' : 'fail  ';
+        const detail = example.skipped ? example.detail : example.error;
+        console.log('  ' + mark + example.example + (detail ? '  — ' + detail : ''));
       }
     }
     if (report.rules.length > 0) {
@@ -1593,9 +1595,10 @@ function printReport(report: TestReport, flags: Flags, meta: Record<string, stri
 
     const items = [...report.examples, ...report.rules];
     const failed = items.filter((item) => !item.ok).length;
-    // A skipped rule is neither passed nor failed: count it apart so a green
-    // summary never hides the predicate v0.1 did not run.
-    const skipped = report.rules.filter((rule) => rule.skipped).length;
+    // A skipped item is neither passed nor failed: count it apart so a green
+    // summary never hides a predicate v0.1 did not run or a service the host
+    // could not start (a go service without a toolchain, B177).
+    const skipped = items.filter((item) => item.skipped).length;
     console.log('');
     console.log((items.length - failed - skipped) + ' passed, ' + failed + ' failed' + (skipped > 0 ? ', ' + skipped + ' skipped' : ''));
   }

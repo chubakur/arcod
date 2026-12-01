@@ -1,4 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
 import type { Expr, ModuleNode, OpNode, ServiceNode, TypeExpr } from './ast.ts';
@@ -10,6 +12,11 @@ export interface ExampleResult {
   ok: boolean;
   steps: number;
   error?: string;
+  // A skipped example did not run: the harness had no toolchain or no way to
+  // start the service. It is neither green nor red, so it is counted apart —
+  // the same rule RuleResult already follows.
+  skipped?: boolean;
+  detail?: string;
 }
 
 export interface RuleResult {
@@ -61,6 +68,40 @@ export interface ExternalTarget {
   service?: string;
 }
 
+// Every service the harness starts gets the same in-process stores: a node
+// service reads these variables in service.ts, and since B177 the go kit
+// answers KV_DRIVER=memory too, so a go service under test needs no redis.
+function testEnv(port: number, dim: number | null): Record<string, string | undefined> {
+  return {
+    ...process.env,
+    PORT: String(port),
+    KV_DRIVER: 'memory',
+    SQL_DRIVER: 'memory',
+    AUTH_DRIVER: 'memory',
+    BLOB_DRIVER: 'memory',
+    LLM_DRIVER: 'memory',
+    ...(dim === null ? {} : { LLM_EMBED_DIM: String(dim) }),
+  };
+}
+
+// A go service is a source tree, not a file to interpret: compile it and hand
+// the binary to the spawn loop. The binary lands in a fresh temp directory, so
+// a rerun replaces it and the module's build tree keeps no artifact.
+async function buildGoService(buildDir: string, dirName: string, serviceName: string): Promise<string> {
+  const out = await mkdtemp(join(tmpdir(), 'arcod-gotest-'));
+  const binary = join(out, 'service');
+  const built = spawnSync('go', ['build', '-o', binary, '.'], {
+    cwd: join(buildDir, dirName),
+    encoding: 'utf8',
+    env: { ...process.env, GOFLAGS: '-mod=mod' },
+  });
+  if (built.status !== 0) {
+    const detail = (built.stderr || built.stdout || '').trim();
+    throw new Error('service ' + serviceName + ' is language: go and it did not build' + (detail ? ': ' + detail : ''));
+  }
+  return binary;
+}
+
 export async function reachable(baseUrl: string): Promise<boolean> {
   try {
     const response = await fetch(baseUrl + '/healthz', { signal: AbortSignal.timeout(2000) });
@@ -78,18 +119,10 @@ export async function runExamples(mod: ModuleNode, buildDir: string, external?: 
     const service = context.svc;
     if (service.examples.length === 0 && service.rules.length === 0) continue;
     if (external?.service && service.name !== external.service) continue;
-    // A go service is built to main.go + arcodio/, not to index.mjs: spawn
-    // would look for a file the build never wrote and report "service did not
-    // start" without naming the language. The harness carries node and python
-    // only, and the go kit has no memory driver, so say so with the one working
-    // route instead of crashing on ENOENT.
-    if ((service.language ?? 'node') === 'go' && !external?.baseUrl) {
-      throw new Error(
-        'service ' + service.name + ' is language: go; arcod test does not start a go service yet ' +
-        '(its kit has no memory driver) — run it yourself and pass --url <base>, ' +
-        'or test another service of this module',
-      );
-    }
+    // A go service is built to main.go + arcodio/, not to index.mjs: spawning
+    // node on a file the build never wrote reported "service did not start"
+    // without naming the language. The harness now compiles the go service and
+    // starts the binary (B177), so all three languages run the same way.
     const report = await runServiceExamples(mod, buildDir, context, contexts.length > 1, external?.baseUrl);
     examples.push(...report.examples);
     rules.push(...report.rules);
@@ -113,6 +146,33 @@ async function runServiceExamples(
   // keeps the names it always printed.
   const label = (name: string): string => (named ? service.name + ' / ' + name : name);
   const dim = declaredEmbedDim(mod);
+  const go = service.language === 'go';
+  // A go service has no interpreter: the harness compiles it and starts the
+  // binary with the same memory-store environment a node service gets. A
+  // checkout without a Go toolchain still tests its node and python services,
+  // so the go service is reported as skipped instead of failing the run.
+  let binary: string | null = null;
+  if (go && !externalBaseUrl) {
+    if (spawnSync('go', ['version'], { stdio: 'ignore' }).status !== 0) {
+      const detail = 'go toolchain is not on PATH, so a go service is not started';
+      return {
+        examples: service.examples.map((example) => ({
+          example: label(example.name),
+          ok: true,
+          steps: 0,
+          skipped: true,
+          detail,
+        })),
+        rules: service.rules.map((rule) => ({
+          rule: label(rule.kind === 'invariant' ? rule.name : rule.kind === 'atomic' ? 'atomic ' + rule.name : 'ordering'),
+          ok: true,
+          skipped: true,
+          detail,
+        })),
+      };
+    }
+    binary = await buildGoService(buildDir, context.dirName, service.name);
+  }
   // Another test file's child can take the port between freePort() and the
   // listen, and the loser exits on EADDRINUSE before answering /healthz. Ask
   // the OS again and retry instead of failing an unrelated test.
@@ -125,19 +185,12 @@ async function runServiceExamples(
     // A python service is started with the interpreter, not node: the build
     // wrote main.py (B108). A node service keeps index.mjs.
     const python = service.language === 'python';
-    const candidate = spawn(python ? 'python3' : process.execPath, [join(buildDir, context.dirName, python ? 'main.py' : 'index.mjs')], {
-      env: {
-        ...process.env,
-        PORT: String(candidatePort),
-        KV_DRIVER: 'memory',
-        SQL_DRIVER: 'memory',
-        AUTH_DRIVER: 'memory',
-        BLOB_DRIVER: 'memory',
-        LLM_DRIVER: 'memory',
-        ...(dim === null ? {} : { LLM_EMBED_DIM: String(dim) }),
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const candidate = go && binary !== null
+      ? spawn(binary, [], { env: testEnv(candidatePort, dim), stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(python ? 'python3' : process.execPath, [join(buildDir, context.dirName, python ? 'main.py' : 'index.mjs')], {
+          env: testEnv(candidatePort, dim),
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
     candidate.stderr?.on('data', (chunk) => attemptErrors.push(String(chunk)));
     try {
       await waitForHealth('http://127.0.0.1:' + candidatePort, candidate, attemptErrors);
