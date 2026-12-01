@@ -101,12 +101,21 @@ test('a job body is spliced into ops.go under a job comment', async () => {
     await mkdir(join(dir, 'impl'), { recursive: true });
     const body = 'func opFulfil(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn nil, ErrInvalid\n}\n';
     await writeFile(join(dir, 'impl', 'fulfil.go'), body, 'utf8');
+    // B172: impl mode needs a body for every declared operation, so the http
+    // operation carries one too; the assertion below is that the two bodies
+    // stay separate (a job body must not swallow another op).
+    await writeFile(
+      join(dir, 'impl', 'place.go'),
+      'func opPlace(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn map[string]any{"ok": true}, nil\n}\n',
+      'utf8',
+    );
     await buildExample(parse(module(withJob), 'main.arc'), dir, { reference: true });
     const ops = await readFile(join(dir, '.arcod', 'build', 'service', 'ops.go'), 'utf8');
     assert.match(ops, /\/\/ opFulfil implements job fulfil off queue orders\./);
     assert.equal(ops.match(/func opFulfil\(/g)?.length, 1, 'the body replaced the stub');
-    // The http stub is still there: a job body must not swallow another op.
-    assert.match(ops, /func opPlace\(io \*arcodio\.IO, in map\[string\]any\) \(any, error\) \{/);
+    // The http body is its own function: a job body must not swallow another op.
+    assert.equal(ops.match(/func opPlace\(/g)?.length, 1, 'opPlace is declared once');
+    assert.doesNotMatch(ops, /NotImplemented/, 'no operation falls back to the 501 stub');
     const queue = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio', 'queue.go'), 'utf8');
     assert.match(queue, /func \(io \*IO\) QueueReceive\(topic string\) \(string, bool, error\) \{/);
     assert.match(queue, /func \(io \*IO\) QueueRequeue\(topic, text string\) error \{/);

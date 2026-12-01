@@ -58,20 +58,41 @@ function count(text: string, needle: string): number {
 }
 
 test('one file with two bodies answers both routes and is spliced once', async () => {
-  const { dir } = await build({ 'validate.go': body('Validate', 'name') + '\n' + body('Archive', 'name') });
+  const { dir } = await build({
+    'validate.go': body('Validate', 'name') + '\n' + body('Archive', 'name'),
+    'list.go': body('List', 'name'),
+  });
   try {
     const ops = await readFile(join(dir, '.arcod', 'build', 'service', 'ops.go'), 'utf8');
     assert.equal(count(ops, 'func opValidate('), 1, 'opValidate is declared once');
     assert.equal(count(ops, 'func opArchive('), 1, 'opArchive is declared once, not redeclared');
-    // The third operation has no body and keeps its named 501 stub.
-    assert.match(ops, /func opList\(io \*arcodio\.IO, in map\[string\]any\) \(any, error\) \{\n\treturn nil, &OpError\{Name: "NotImplemented"/);
+    assert.equal(count(ops, 'func opList('), 1, 'the third operation has its own body');
+    assert.doesNotMatch(ops, /NotImplemented/, 'no operation falls back to the 501 stub in impl mode');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
+test('an operation no file declares fails the build instead of answering 501', async () => {
+  await assert.rejects(
+    () => build({
+      'validate.go': body('Validate', 'name') + '\n' + body('Archive', 'name'),
+    }),
+    (error: Error) => {
+      assert.match(error.message, /no Go body for list/);
+      assert.match(error.message, /func op<Name>/);
+      assert.match(error.message, /impl/);
+      return true;
+    },
+  );
+});
+
 test('a body is found by the symbol it declares, not by its file name', async () => {
-  const { dir, implDir } = await build({ 'validateBatch.go': body('Validate', 'name') });
+  const { dir } = await build({
+    'validateBatch.go': body('Validate', 'name'),
+    'archive.go': body('Archive', 'name'),
+    'list.go': body('List', 'name'),
+  });
   try {
     const keys = await goBodyKeysFor(dir);
     assert.ok(keys.has('validate'), 'validateBatch.go carrying opValidate is a body for validate');

@@ -5,7 +5,7 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
-import { goBlobBound, goDockerfile, goMain, goMod, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goMain, goMod, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
 import { pythonArcodio, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
@@ -779,6 +779,24 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       const { bodies } = options.implDir === null
         ? { bodies: {} as Record<string, string> }
         : await readGoBodies(implDir, [svc.name], ownServices.length === 1);
+      // An operation with no body has no func op<Name> in any file, and the
+      // old build shipped a 501 stub with only W050 as a hint (B172): the
+      // route answered NotImplemented in production, and the author, who had
+      // written the body under another file name, saw a clean build. In impl
+      // mode every declared operation must be implemented; --reference and a
+      // plain scaffold build still emit stubs for the author to fill.
+      // A service with no body at all is the scaffold the plain build writes:
+      // it keeps its named 501 stubs. Once at least one body exists the author
+      // is implementing, and every route must be reachable.
+      if (options.implDir !== null && Object.keys(bodies).length > 0) {
+        const missingBodies = goOperationNames(mod, svc).filter((name) => bodies[name] === undefined);
+        if (missingBodies.length > 0) {
+          throw new BuildError(
+            'service ' + svc.name + ' has no Go body for ' + missingBodies.join(', ') + ' — a Go body is the func op<Name>(...) it declares, and impl/ (' +
+              implDir + ') declares none for that operation; add it or remove the route',
+          );
+        }
+      }
       for (const op of Object.keys(bodies)) otherBodies.add(op);
       files.push(
         [join(serviceDir, 'main.go'), goMain(mod, svc)],

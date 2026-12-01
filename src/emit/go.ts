@@ -638,16 +638,33 @@ function bodyImports(names: string[], bodies: Record<string, string>): string[] 
   );
 }
 
-export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}): string {
+// Every operation ops.go carries, in emission order: each http route and each
+// job. The build asks for the same list to refuse an operation without a body
+// in impl mode (B172) instead of shipping the 501 stub the author would take
+// for an implementation.
+interface GoOpEntry {
+  name: string;
+  comment: string;
+}
+
+function goOpEntries(mod: ModuleNode, svc: ServiceNode): GoOpEntry[] {
   // Job bodies live in the same file as the http ones: a body is a function of
   // one message either way, and splitting them would make impl/ layout depend
   // on the operation kind.
-  const entries = [
+  return [
     ...contractOps(mod, svc.contract)
       .filter((op) => op.route !== null)
       .map((op) => ({ name: op.name, comment: 'implements ' + op.route!.method + ' ' + op.route!.path })),
     ...goJobs(svc).map((job) => ({ name: job.name, comment: 'implements job ' + job.name + ' off queue ' + job.topic })),
   ];
+}
+
+export function goOperationNames(mod: ModuleNode, svc: ServiceNode): string[] {
+  return goOpEntries(mod, svc).map((entry) => entry.name);
+}
+
+export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}): string {
+  const entries = goOpEntries(mod, svc);
   const stdlib = bodyImports(entries.map((entry) => entry.name), bodies);
   const lines: string[] = [];
   lines.push('// Operation bodies for ' + svc.name + '. Bodies come from impl/*.go;');

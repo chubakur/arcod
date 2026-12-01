@@ -281,26 +281,47 @@ test('the go kit names an unsupported stream instead of generating half a servic
   }
 });
 
-test('a go body is spliced into ops.go, and the op without one stays a stub', async () => {
+test('every go body is spliced into ops.go once, and a missing one fails the build', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-go-'));
   try {
     const implDir = join(dir, 'impl');
     await mkdir(implDir, { recursive: true });
-    const body = 'func opRead(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn map[string]any{"name": "from body"}, nil\n}\n';
-    await writeFile(join(implDir, 'read.go'), body, 'utf8');
+    const body = (symbol: string, value: string): string =>
+      'func op' + symbol + '(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn map[string]any{"name": "' + value + '"}, nil\n}\n';
+    // One file may carry every body: the operation is the func, not the file.
+    await writeFile(
+      join(implDir, 'read.go'),
+      body('List', 'list') + '\n' + body('Read', 'from body') + '\n' + body('Create', 'create') + '\n' + body('Rename', 'rename'),
+      'utf8',
+    );
     const mod = parse(spec(), 'main.arc');
     await buildExample(mod, dir, { implDir });
     const ops = await readFile(join(dir, '.arcod', 'build', 'service', 'ops.go'), 'utf8');
     assert.match(ops, /from body/);
-    assert.match(ops, /func opCreate\(io \*arcodio\.IO, in map\[string\]any\) \(any, error\) \{\n\treturn nil, &OpError\{Name: "NotImplemented"/);
+    assert.doesNotMatch(ops, /NotImplemented/, 'an implemented service ships no 501 stub');
     // The body is not wrapped in a second package clause.
     assert.equal(ops.match(/^package main$/gm)?.length, 1);
     // A body shares the ops.go imports (arcodio) and cannot add its own.
     assert.match(ops, /import arcodio "arcod\/catalog\/arcodio"/);
+
+    // B172: an operation no file declares is a build error, not a silent 501.
+    const half = await mkdtemp(join(tmpdir(), 'arcod-go-'));
+    try {
+      const halfImpl = join(half, 'impl');
+      await mkdir(halfImpl, { recursive: true });
+      await writeFile(join(halfImpl, 'read.go'), body('Read', 'only'), 'utf8');
+      await assert.rejects(
+        buildExample(parse(spec(), 'main.arc'), half, { implDir: halfImpl }),
+        /has no Go body for list, create, rename/,
+      );
+    } finally {
+      await rm(half, { recursive: true, force: true });
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
 
 test('routes that differ only by capture name are refused, not left for ServeMux to panic on', async () => {
   const source = 'module clash @0.1.0 {}\n\ntype ItemId = uuid\n\nservice Catalog : http {\n  language: go\n\n  contract {\n    public op read(id: ItemId) -> string {\n      route: "GET /v1/items/:id"\n    }\n\n    public op show(key: ItemId) -> string {\n      route: "GET /v1/items/:key"\n    }\n  }\n}\n\nenvironment dev {}\n';
