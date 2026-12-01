@@ -316,49 +316,49 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-11-29.</h2>
+      <h2>Three things shipped on 2026-11-30.</h2>
       <p class="sub">Each is covered by tests in the repository.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-11-29 · PYTHON + SQL</span>
-          <h3>A Python service with a real database</h3>
-          <p><code>language: python</code> with <code>uses store: sql</code> now
-          builds <code>arcodsql.py</code>: the dialect layer for MySQL and Postgres,
-          the same checksummed changelog, and the record facade —
-          <code>insert</code>, <code>fetch</code>, <code>update</code>,
-          <code>updateWhere</code>, <code>find</code> with <code>where</code>,
-          <code>order</code> and a keyset <code>cursor</code>, <code>count</code>,
-          <code>aggregate</code> and <code>takeIf</code> — read from the same
-          contract IR the Node store uses. A build speaks one dialect: a
-          <code>DATABASE_URL</code> of the other scheme stops startup with a named
-          error instead of failing later.</p>
+          <span class="num">2026-11-30 · GO KIT</span>
+          <h3>A Go service on the same database</h3>
+          <p>A service with <code>language: go</code> and a postgres-bound
+          <code>store: sql</code> now carries <code>arcodio/pg.go</code>: the wire
+          protocol written by hand — startup,
+          trust/cleartext/MD5/SCRAM-SHA-256 auth, simple query — with no dependency
+          in <code>go.mod</code>, because a CI build has no network.
+          <code>StoreGet</code>, <code>StoreSet</code>, <code>StoreDel</code>,
+          <code>StoreHas</code> and <code>StoreScan</code> read and write the same
+          <code>arcod_kv</code> rows as the Node and Python runtimes, so one database
+          serves a writer of one language and a reader of another. A live test drives
+          the emitted binary against an in-process Postgres; mysql is still refused
+          by name.</p>
         </div>
         <div class="card">
-          <span class="num">2026-11-29 · EXAMPLE</span>
-          <h3>The tasks demo, mirrored in Python</h3>
-          <p><code>examples/tasks-sql-py</code> keeps the contract and the five
-          examples of <code>examples/tasks-sql</code> and swaps only the bodies for
-          <code>impl/*.py</code>. The <code>live-db</code> job starts
-          <code>mysql:8</code> and <code>postgres:16</code>, applies the emitted
-          migrations, launches <code>main.py</code> and runs
-          <code>arcod test --url</code> against it on both. The first live run found
-          two bugs a fake driver cannot: MySQL rejected the ISO <code>T</code> and
-          <code>Z</code> in a DATETIME column, and psycopg handed back a
-          <code>uuid</code> that <code>json.dumps</code> refused. Both are fixed and
-          pinned by tests.</p>
+          <span class="num">2026-11-30 · GO + FILES</span>
+          <h3>A Go job reads the file, not the queue message</h3>
+          <p><code>uses files: blob</code> now emits <code>arcodio/blob.go</code>
+          with <code>BlobGet</code>, <code>BlobPut</code> and
+          <code>BlobDelete</code>, over the same hand-written S3 SigV4 request as the
+          Node runtime and with the same <code>S3_*</code> settings. An import
+          worker reads its CSV from the bucket by key instead of carrying the whole
+          file inside one Redis message, and a Go job reads an object a Node service
+          wrote. The live test starts a fake S3 that verifies the signature, so a
+          request that drifted from the Node client fails as a 403 rather than
+          passing.</p>
         </div>
         <div class="card">
-          <span class="num">2026-11-29 · ONE IO</span>
-          <h3>SQL, a queue and a foreign service in one io</h3>
-          <p><code>store: sql</code> next to a <code>queue</code> and an
-          <code>external service</code> now composes instead of refusing: the
-          generated <code>Io</code> takes the sql client first, so
-          <code>insert</code> and <code>takeIf</code> keep their spelling while
-          <code>publish</code> and the remote call come from <code>arcodio.py</code>.
-          The image copies both modules and installs only <code>pymysql</code> — the
-          queue speaks a raw socket. <code>uses uuid: ids</code> adds
-          <code>io.new()</code>, and a body can call <code>now()</code> for a
-          <code>datetime</code> column.</p>
+          <span class="num">2026-11-30 · HTTP</span>
+          <h3>Same request, same answer in three runtimes</h3>
+          <p>A GET whose required <code>q</code> never arrived used to reach the
+          body as <code>null</code> and answer 200, while Go answered 400 and
+          rejected <code>?q</code>. The required set now comes from the contract
+          once, and <code>node</code>, <code>go</code> and <code>python</code>
+          agree: an absent required parameter is <code>400 Invalid</code> naming it,
+          <code>?q=</code> is the empty string, an optional <code>?</code> parameter
+          keeps its <code>null</code>. <code>HEAD</code> is answered by the
+          <code>GET</code> route in all three — headers, no body — and a JSON body
+          that is not an object is <code>Invalid</code>.</p>
         </div>
       </div>
     </div>
@@ -572,8 +572,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           different services. In Python, <code>uses store: sql</code> emits
           <code>arcodsql.py</code> with migrations and a record facade, and
           <code>kv</code>, a queue and an external service compose into one
-          <code>io</code>. A parity test builds one spec as Go and as Python and
-          compares every operation. A capability the kit does not carry is
+          <code>io</code>. In Go, a Postgres binding emits <code>arcodio/pg.go</code>
+          over the hand-written wire protocol and the same <code>arcod_kv</code> rows
+          as the other runtimes, <code>files: blob</code> an S3 client and a queue
+          both publish and consume — with no dependency in <code>go.mod</code>, so
+          the build stays offline. A parity test builds one spec as Go and as Python
+          and compares every operation. A capability the kit does not carry is
           refused by name at build time, not answered at runtime.</p>
         </div>
         <div class="card">
@@ -586,7 +590,9 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           and <code>grpc</code> write one file per service, <code>migrate --service</code>
           picks whose plan, and a multi-service <code>test</code> report prefixes each
           result with the service it ran. Two services claiming one route is an error,
-          not a race.</p>
+          not a race; two services may both own an operation named <code>list</code>,
+          because a body is keyed by its service folder and one does not shadow the
+          other.</p>
         </div>
         <div class="card">
           <h3>Observable without a stack</h3>
@@ -595,7 +601,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           Prometheus format — RPS, latency histogram, errors, in-flight and
           capability calls. Timeouts come from <code>ARCod_TIMEOUT_MS</code>, and a
           <code>HEAD</code> probe is answered by the <code>GET</code> route with the same
-          headers and no body.</p>
+          headers and no body in every runtime. A required parameter missing from the
+          path, the query and the body is <code>400 Invalid</code> naming it.</p>
         </div>
         <div class="card">
           <h3>Contracts that become behaviour</h3>
