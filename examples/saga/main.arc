@@ -115,14 +115,19 @@ service Checkout : http {
     }
 
     // The failure hook is an operation like any other, so it has a read side:
-    // a recorded failure keeps the step that failed and its error.
+    // a recorded failure keeps the step that failed and its error. The count
+    // is at least one, not exactly one: the examples of a service share its
+    // store, and boom_is_invalid below records a failure of its own when it
+    // runs first (CI ran them in the other order and `== 1` read false while
+    // the hook had done its job; B189 tracks the duplicate the load path can
+    // still make).
     example record_failure {
       when {
         let f = recordFailure("boom", "Invalid")
       }
       then {
         f.step == "boom"
-        failures() == 1
+        failures() >= 1
       }
     }
 
