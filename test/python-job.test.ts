@@ -200,8 +200,13 @@ function freePort(): Promise<number> {
   });
 }
 
+// A loaded batch run (five test files per process) gave this file's consumer
+// far less share of the CPU than a solo run, and a 10 s cap turned that into a
+// red test with no regression behind it (seen 2026-12-01). The consumer's own
+// backoff tops out at 30 s, so the harness waits longer than the slowest retry
+// it is watching instead of racing it.
 async function waitFor(what: string, check: () => boolean | Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
     if (await check()) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -315,7 +320,12 @@ test('a python consumer logs one receive failure per outage, as Node does (B143.
     stderr += chunk.toString('utf8');
   });
   try {
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // Wait for the line, not for a guessed 1.2 s: on a loaded host the loop
+    // may not have reached its first receive yet, and a fixed pause fails the
+    // assertion with "0 lines" that says nothing about the debounce.
+    await waitFor('the first receive failure', () => stderr.includes('queue orders: receive failed'));
+    // One more attempt interval, then the count must still be one.
+    await new Promise((resolve) => setTimeout(resolve, 400));
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
