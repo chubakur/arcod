@@ -450,7 +450,9 @@ non-object or a missing id as `Invalid`, and a taken id or unique tuple as
 `Conflict` -- `main.py` maps that to 409, not a 500. The layout is the Node and
 Go one (a lowercase `<entity>:<id>` key, the `{ b, h }` envelope, a
 `unique:<entity>:<fields>:<values>` claim), so a Python insert is readable by a
-Node fetch on one redis. `update`/`remove`/`find`/`count`/`aggregate`/`incr` are
+`remove(entity, id)` answers `false` for a missing id and drops the record's
+unique claim with it, so a value can be reused afterwards. Node fetch on one
+redis reads either kit's record. `update`/`find`/`count`/`aggregate`/`incr` are
 not carried yet; `check` names them (A120) instead of answering 500 at runtime.
 The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
@@ -2393,9 +2395,9 @@ Errors:
   comparison — check used to stay quiet and `arcod test` answered `got false`,
   which reads as a wrong value instead of a wrong spec; use `==`;
 - `A120` a `language: python` kv body calls an io method the Python kit does
-  not carry (`update/updateWhere/remove/find/count/aggregate/incr`): the kv
+  not carry (`update/updateWhere/find/count/aggregate/incr`): the kv
   facade carries `get/set/load/save/delete/has/counter/seen/scan/takeIf/fetch/
-  insert`, so check named the gap instead of letting the first request answer
+  insert/remove`, so check named the gap instead of letting the first request answer
   500;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or

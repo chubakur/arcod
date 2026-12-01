@@ -83,7 +83,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'remove', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
@@ -91,7 +91,7 @@ export function pythonKvIoSurface(): string {
   return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
 }
 export const PYTHON_KV_MISSING_METHODS = new Set([
-  'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate', 'incr',
+  'update', 'updateWhere', 'find', 'count', 'aggregate', 'incr',
 ]);
 
 // The io calls in one body, comment lines excluded: a Python comment that
@@ -1029,6 +1029,26 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('            args.extend([\"PX\", str(TTL_MS)])');
   lines.push('        self._call(*args)');
   lines.push('        return value');
+  lines.push('');
+  // B186: remove is the third word of the pair. A missing id answers false,
+  // as the Node adapter does, and the unique claims of the record go with it —
+  // else a sku could never be reused after its record was removed.
+  lines.push('    def remove(self, entity, id):');
+  lines.push('        meta = TABLES.get(entity)');
+  lines.push('        if meta is None:');
+  lines.push('            raise ArcodioError(\"Invalid\", \"remove \" + str(entity) + \": unknown entity\")');
+  lines.push('        key = meta[\"prefix\"] + str(id)');
+  lines.push('        raw = self.get(key)');
+  lines.push('        if raw is None:');
+  lines.push('            return False');
+  lines.push('        self._call(\"DEL\", \"msg:\" + key)');
+  lines.push('        if isinstance(raw, dict):');
+  lines.push('            for group in meta[\"unique\"]:');
+  lines.push('                values = [raw.get(field) for field in group]');
+  lines.push('                if any(item is None for item in values):');
+  lines.push('                    continue');
+  lines.push('                self._call(\"DEL\", _unique_key(entity, \",\".join(group), values))');
+  lines.push('        return True');
   lines.push('');
   lines.push('');
   }

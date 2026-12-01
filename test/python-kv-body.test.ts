@@ -199,7 +199,7 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
   assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
     'arcodio.py defines exactly the io surface the message names');
   assert.equal(pythonKvIoSurface(),
-    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert and io.ping');
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.remove and io.ping');
   // A word the message offers can never be one check refuses.
   for (const method of PYTHON_KV_IO_METHODS) {
     assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);
@@ -231,7 +231,7 @@ const ENTITY_SPEC = [
   '  uses store: kv(ttl: 600s)',
   '',
   '  effects {',
-  '    allow store.insert, store.fetch',
+  '    allow store.insert, store.fetch, store.remove',
   '    deny net, fs, exec',
   '  }',
   '',
@@ -281,6 +281,15 @@ const ENTITY_UPDATE = [
   '',
 ].join(String.fromCharCode(10));
 
+// B186: remove answers false for a missing id and releases the record's
+// unique claims, so the same sku can be used again afterwards.
+const ENTITY_REMOVE = [
+  'def put(input, io):',
+  '    removed = io.remove("Order", input["id"])',
+  '    return io.insert("Order", {"id": input["id"], "sku": input["sku"], "qty": input["qty"]})',
+  '',
+].join(String.fromCharCode(10));
+
 test('fetch and insert reach the same tables the Node kit writes (B185)', async () => {
   const dir = await project(ENTITY_BODY, ENTITY_SPEC, 'put');
   const checked = await run(['check', dir]);
@@ -302,6 +311,22 @@ test('fetch and insert reach the same tables the Node kit writes (B185)', async 
   const main = await readFile(join(dir, '.arcod', 'build', 'service', 'main.py'), 'utf8');
   assert.match(main, /except arcodio\.ArcodioError as error:/);
   // py_compile, not import: the facade opens a socket only at runtime.
+  const compiled = spawnSync('python3', ['-m', 'py_compile', file], { encoding: 'utf8' });
+  if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
+});
+
+test('remove is carried too and keeps the unique claim honest (B186)', async () => {
+  const dir = await project(ENTITY_REMOVE, ENTITY_SPEC, 'put');
+  const checked = await run(['check', dir]);
+  assert.equal(checked.code, 0, checked.out + checked.err);
+  assert.doesNotMatch(checked.out + checked.err, /A120/);
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const file = join(dir, '.arcod', 'build', 'service', 'arcodio.py');
+  const source = await readFile(file, 'utf8');
+  assert.match(source, /    def remove\(self, entity, id\):/);
+  // The claim must go with the record: a DEL of the unique key, not a leak.
+  assert.match(source, /self\._call\("DEL", _unique_key\(entity/);
   const compiled = spawnSync('python3', ['-m', 'py_compile', file], { encoding: 'utf8' });
   if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
 });

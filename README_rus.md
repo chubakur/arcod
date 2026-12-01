@@ -405,9 +405,11 @@ value)`, `load(key)`, `save(key, record)`, `delete(key)`, `has(key)`,
 всеми объявленными колонками (default заполняет пропущенное поле, остальное —
 `null`), а `insert(entity, record)` применяет defaults, отвечает `Invalid` на
 неизвестную сущность/не-объект/пустой id и `Conflict` (409) на занятый id или
-unique-кортеж. Раскладка — как у Node и Go (ключ `<entity>:<id>` в нижнем
+unique-кортеж, а `remove(entity, id)` отвечает `false` на отсутствующий id и
+снимает unique-заявку записи, чтобы значение можно было использовать снова.
+Раскладка — как у Node и Go (ключ `<entity>:<id>` в нижнем
 регистре, конверт `{ b, h }`, заявка `unique:<entity>:<fields>:<values>`).
-`update/remove/find/count/aggregate/incr` в ките нет; `check` называет их
+`update/find/count/aggregate/incr` в ките нет; `check` называет их
 (A120), а не отдаёт 500 на запросе. Клиент — RESP на stdlib, без
 pip install; `del` — ключевое слово Python, поэтому эффект `del` называется
 `delete`. Ключ остаётся `msg:<key>`, запись — `{ b, h }`, байт в байт как у
@@ -2161,8 +2163,9 @@ record-тип), потому что отличить сущность от DTO �
   было сравнением — check молчал, а `arcod test` отвечал `got false`, что
   читается как неверное значение вместо неверной спеки; пишите `==`;
 - `A120` тело kv-сервиса `language: python` зовёт метод io, которого нет в
-  Python-ките (`update/updateWhere/remove/find/count/aggregate/incr`): фасад
-  несёт `get/set/load/save/delete/has/counter/seen/scan/takeIf/fetch/insert`,
+  Python-ките (`update/updateWhere/find/count/aggregate/incr`): фасад
+  несёт `get/set/load/save/delete/has/counter/seen/scan/takeIf/fetch/insert/
+  remove`,
   поэтому check называет пропуск, а не отдаёт 500 на первом запросе;
 - `A059` значение по умолчанию у поля — не литерал его типа;
 - `A060` значение по умолчанию нарушает ограниченный тип (`email`, `url`, `enum`)
