@@ -17,6 +17,7 @@ import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { buildExample } from '../src/build.ts';
+import { emitOpenapi } from '../src/emit/openapi.ts';
 
 const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
 const hasPython = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -166,6 +167,40 @@ test('a parameter default is a literal: a computed one is A118', () => {
 
   const clean = check(parse(spec('node'), 'main.arc'));
   assert.equal(clean.filter((diag) => diag.severity === 'error').length, 0, 'a literal default is clean');
+});
+
+// The parser has no negative-number token, so `-1` arrives as a unary minus
+// over the literal 1. It is still one static number, and a parameter default
+// may carry it; a negated non-number is not a literal and stays A118.
+test('a negative number is a literal parameter default', () => {
+  const spec = [
+    'module neg @0.1.0 {}',
+    '',
+    'error Invalid',
+    '',
+    'service Api : http {',
+    '  contract {',
+    '    public op page(offset: int = -1) -> int {',
+    '      route: "GET /v1/page"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join(String.fromCharCode(10));
+  const mod = parse(spec, 'main.arc');
+  const diags = check(mod);
+  assert.equal(diags.filter((diag) => diag.severity === 'error').length, 0, 'a negated number is a literal default');
+
+  const doc = emitOpenapi(mod);
+  const paths = doc.paths as Record<string, { get: { parameters: Array<{ name: string; schema: { default?: unknown } }> } }>;
+  const offset = paths['/v1/page'].get.parameters.find((param) => param.name === 'offset');
+  assert.ok(offset, 'offset is a query parameter');
+  assert.equal(offset!.schema.default, -1, 'OpenAPI publishes the sign');
+
+  const bad = check(parse(spec.replace('offset: int = -1', 'offset: int = -"x"'), 'main.arc'));
+  const named = bad.filter((diag) => diag.code === 'A118');
+  assert.equal(named.length, 1, 'a negated string is not a literal of an int');
+  assert.match(named[0].message, /default of parameter offset is invalid/);
 });
 
 for (const language of ['node', 'python', 'go'] as const) {

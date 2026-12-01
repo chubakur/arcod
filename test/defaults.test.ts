@@ -53,6 +53,7 @@ test('DDL defaults quote strings and format numbers per column type', () => {
     '  kind: string = "o\'clock",',
     '  active: bool = true,',
     '  retries: int = 3,',
+    '  floor: int = -5,',
     '  note: string?',
     '}',
     'service Settings : http {',
@@ -71,6 +72,7 @@ test('DDL defaults quote strings and format numbers per column type', () => {
   assert.ok(table.up.includes("DEFAULT 'o''clock'"), 'a quote is escaped by doubling');
   assert.ok(table.up.includes('DEFAULT 1'), 'true becomes 1');
   assert.ok(table.up.includes('DEFAULT 3'), 'a number is written as is');
+  assert.ok(table.up.includes('DEFAULT -5'), 'a negative number keeps its sign');
   assert.ok(table.up.includes('`note` TEXT'), 'an optional field stays nullable');
 });
 

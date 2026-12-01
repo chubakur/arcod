@@ -15,7 +15,7 @@ import type {
 } from '../ast.ts';
 import { accessNotes, pickService, routeOf, statusForError } from './service.ts';
 import { parseRoute, successOutcomes as contractSuccessOutcomes } from './contract.ts';
-import { baseType } from '../migrate.ts';
+import { baseType, literalValue as defaultLiteral } from '../migrate.ts';
 import { canonicalInstant } from '../instant.ts';
 
 export interface OpenapiOptions {
@@ -141,7 +141,7 @@ function builtinSchema(name: string, args: TypeArg[]): Schema {
 // client sees the same value the server would insert. Only literals reach
 // here; check() rejects anything else (A059).
 function literalOf(expr: Expr | undefined): unknown {
-  return expr && expr.kind === 'literal' ? expr.value : undefined;
+  return expr ? defaultLiteral(expr) : undefined;
 }
 
 // A datetime default reaches the client in the spelling a store keeps, not the

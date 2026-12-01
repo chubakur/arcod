@@ -47,6 +47,19 @@ export function baseType(mod: ModuleNode, type: TypeExpr, depth = 0): string {
 
 export type DefaultValue = string | number | boolean | null;
 
+// The parser has no negative-number token: `-1` is a unary minus over the
+// literal 1. A negated number is still one static value that every runtime
+// compiles in, so it resolves like the literal it is. Anything else under the
+// minus, or any other expression, has no static value.
+export function literalValue(expr: Expr): DefaultValue | undefined {
+  if (expr.kind === 'literal') return expr.value;
+  if (expr.kind === 'unary' && expr.op === '-' && expr.operand.kind === 'literal'
+    && typeof expr.operand.value === 'number') {
+    return -expr.operand.value;
+  }
+  return undefined;
+}
+
 // A field default is a static scalar. The DDL, the runtime insert and the
 // OpenAPI schema all read the same resolved value, so one declaration cannot
 // mean different things in different layers. check() rejects anything that is
@@ -56,10 +69,10 @@ export function defaultValue(
   type: TypeExpr,
   expr: Expr,
 ): { ok: true; value: DefaultValue } | { ok: false; reason: string } {
-  if (expr.kind !== 'literal') return { ok: false, reason: 'default must be a literal' };
+  const value = literalValue(expr);
+  if (value === undefined) return { ok: false, reason: 'default must be a literal' };
   const optional = type.kind === 'optional';
   const base = baseType(mod, type);
-  const value = expr.value;
   if (value === null) {
     return optional ? { ok: true, value: null } : { ok: false, reason: 'default null needs an optional field' };
   }
