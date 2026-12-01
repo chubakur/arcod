@@ -88,6 +88,12 @@ const SPEC = [
   '      errors: NotFound',
   '      effects: store.update',
   '    }',
+  '',
+  '    public op drop(id: Key) -> bool {',
+  '      route: "POST /drop/:id"',
+  '      status: 200',
+  '      effects: store.remove',
+  '    }',
   '  }',
   '}',
   '',
@@ -167,6 +173,14 @@ const patchBody = [
   '    if answer["updated"] == 0:',
   '        raise ArcError("NotFound")',
   '    return answer["record"]',
+  '',
+].join('\n');
+
+// B186: remove walks the same table: the envelope goes, and a fetch after it
+// is a declared NotFound rather than a stale record.
+const dropBody = [
+  'def drop(input, io):',
+  "    return io.remove(\"Order\", input[\"id\"])",
   '',
 ].join('\n');
 
@@ -332,6 +346,7 @@ test(
       await writeFile(join(dir, 'impl', 'Ledger', 'keep.py'), keepBody, 'utf8');
       await writeFile(join(dir, 'impl', 'Ledger', 'see.py'), seeBody, 'utf8');
       await writeFile(join(dir, 'impl', 'Ledger', 'patch.py'), patchBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'Ledger', 'drop.py'), dropBody, 'utf8');
       const built = await buildExample(parse(SPEC, 'main.arc'), dir, {});
 
       // The python service directory is named after the service; find it by
@@ -444,6 +459,14 @@ test(
       assert.equal(duplicate.status, 409, 'a duplicate insert answered ' + duplicate.status + ': ' + ledgerLog.join(''));
       assert.equal(store.data.get('msg:order:o1'),
         '{"b":{"id":"o1","sku":"s1","qty":6,"status":"new"},"h":null}');
+      // B186: the node-seeded row is gone from the shared table after a python
+      // remove, and the same fetch is NotFound, not a stale envelope.
+      const dropped = await post(ledgerBase + '/drop/o1', { id: 'o1' });
+      assert.equal(dropped.status, 200, 'the python remove answered ' + dropped.status + ': ' + ledgerLog.join(''));
+      assert.equal(await dropped.text(), 'true');
+      assert.equal(store.data.has('msg:order:o1'), false, 'remove deleted the envelope');
+      const afterDrop = await fetch(ledgerBase + '/orders/o1');
+      assert.equal(afterDrop.status, 404, 'the removed row fetched ' + afterDrop.status + ': ' + ledgerLog.join(''));
       const missingPatch = await post(ledgerBase + '/patch/none', { id: 'none', by: 1 });
       assert.equal(missingPatch.status, 404, 'a patch on an absent row answered ' + missingPatch.status + ': ' + ledgerLog.join(''));
       const leftovers = [...store.data.keys()].filter((key) => key.includes('lock'));
