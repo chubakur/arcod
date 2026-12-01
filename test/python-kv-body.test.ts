@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { main } from '../src/cli.ts';
 import { PYTHON_KV_IO_METHODS, PYTHON_KV_MISSING_METHODS, pythonBodyIoMethods, pythonKvIoSurface } from '../src/emit/python.ts';
 
@@ -59,7 +60,7 @@ const SPEC = [
 const TAKEN = [
   'def take(input, io):',
   '    key = input["id"]',
-  '    io.insert("Shelf", {"id": key})',
+  '    io.update("Shelf", key, {"qty": 1})',
   '    return {"result": key}',
   '',
 ].join(String.fromCharCode(10));
@@ -75,11 +76,11 @@ const PLAIN = [
   '',
 ].join(String.fromCharCode(10));
 
-async function project(body: string): Promise<string> {
+async function project(body: string, spec = SPEC, op = 'take'): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-pykv-'));
   await mkdir(join(dir, 'impl', 'Shelf'), { recursive: true });
-  await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
-  await writeFile(join(dir, 'impl', 'Shelf', 'take.py'), body, 'utf8');
+  await writeFile(join(dir, 'main.arc'), spec, 'utf8');
+  await writeFile(join(dir, 'impl', 'Shelf', op + '.py'), body, 'utf8');
   return dir;
 }
 
@@ -114,7 +115,7 @@ test('check names a kv io method the Python kit does not carry (A120)', async ()
   const text = result.out + result.err;
   assert.equal(result.code, 1, text);
   assert.match(text, /A120/);
-  assert.match(text, /io\.insert/);
+  assert.match(text, /io\.update/);
   assert.match(text, /io\.takeIf/);
   assert.match(text, /impl\/Shelf\/take\.py/);
   assert.match(text, /may call io\.get, io\.set, io\.load, io\.save, io\.delete/);
@@ -124,7 +125,7 @@ test('build --impl refuses the same body before writing a service', async () => 
   const dir = await project(TAKEN);
   const result = await run(['build', '--impl', dir]);
   assert.equal(result.code, 2, result.err + result.out);
-  assert.match(result.err, /operation take calls io\.insert/);
+  assert.match(result.err, /operation take calls io\.update/);
   assert.match(result.err, /Python kv kit does not carry/);
 });
 
@@ -198,11 +199,119 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
   assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
     'arcodio.py defines exactly the io surface the message names');
   assert.equal(pythonKvIoSurface(),
-    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf and io.ping');
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert and io.ping');
   // A word the message offers can never be one check refuses.
   for (const method of PYTHON_KV_IO_METHODS) {
     assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);
   }
+});
+
+// B185: a kv body reaches an entity by name — insert and fetch — over the
+// same table layout the Node and Go kits write (a lowercase prefix, the
+// {b, h} envelope, a unique claim per declared tuple). update/remove/find/
+// count/aggregate/incr stay named by A120 until the next slice.
+const ENTITY_SPEC = [
+  'module pyent @0.1.0 {}',
+  '',
+  'use capability arcod.std.kv @1',
+  '',
+  'type OrderId = string',
+  '',
+  'type Order = {',
+  '  id: OrderId,',
+  '  sku: string,',
+  '  qty: int,',
+  '  status: string = "new"',
+  '}',
+  '',
+  'error Conflict',
+  '',
+  'service Shelf : http {',
+  '  language: python',
+  '  uses store: kv(ttl: 600s)',
+  '',
+  '  effects {',
+  '    allow store.insert, store.fetch',
+  '    deny net, fs, exec',
+  '  }',
+  '',
+  '  rules {',
+  '    unique Order.sku',
+  '  }',
+  '',
+  '  examples {',
+  '    example duplicate {',
+  '      when {',
+  '        let first = put("a", "s", 1)',
+  '        let again = put("b", "s", 1)',
+  '      }',
+  '      then {',
+  '        again is Conflict',
+  '      }',
+  '    }',
+  '  }',
+  '',
+  '  contract {',
+  '    public op put(id: OrderId, sku: string, qty: int) -> Order {',
+  '      route: "POST /v1/orders"',
+  '      status: 201',
+  '      errors: Conflict',
+  '      effects: store.insert, store.fetch',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind store -> redis(host: "kv", port: 6379)',
+  '  deploy docker',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+const ENTITY_BODY = [
+  'def put(input, io):',
+  '    io.insert("Order", {"id": input["id"], "sku": input["sku"], "qty": input["qty"]})',
+  '    return io.fetch("Order", input["id"])',
+  '',
+].join(String.fromCharCode(10));
+
+const ENTITY_UPDATE = [
+  'def put(input, io):',
+  '    return io.update("Order", input["id"], {"qty": input["qty"]})',
+  '',
+].join(String.fromCharCode(10));
+
+test('fetch and insert reach the same tables the Node kit writes (B185)', async () => {
+  const dir = await project(ENTITY_BODY, ENTITY_SPEC, 'put');
+  const checked = await run(['check', dir]);
+  assert.equal(checked.code, 0, checked.out + checked.err);
+  assert.doesNotMatch(checked.out + checked.err, /A120/);
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const file = join(dir, '.arcod', 'build', 'service', 'arcodio.py');
+  const source = await readFile(file, 'utf8');
+  // The layout, not a second namespace: fetch and insert must read the keys
+  // the Node adapter reads, or one redis would hold two copies of an order.
+  assert.match(source, /"prefix": "order:"/);
+  assert.match(source, /"columns": \[/);
+  assert.match(source, /"status": "new"/);
+  assert.match(source, /"unique": \[/);
+  assert.match(source, /"sku"/);
+  assert.match(source, /class ArcodioError/);
+  // main.py turns a typed entity failure into the declared status, not a 500.
+  const main = await readFile(join(dir, '.arcod', 'build', 'service', 'main.py'), 'utf8');
+  assert.match(main, /except arcodio\.ArcodioError as error:/);
+  // py_compile, not import: the facade opens a socket only at runtime.
+  const compiled = spawnSync('python3', ['-m', 'py_compile', file], { encoding: 'utf8' });
+  if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
+});
+
+test('update is still named by A120 (B185 left it to the next slice)', async () => {
+  const dir = await project(ENTITY_UPDATE, ENTITY_SPEC, 'put');
+  const result = await run(['check', dir]);
+  assert.equal(result.code, 1, result.out + result.err);
+  assert.match(result.out + result.err, /A120/);
+  assert.match(result.out + result.err, /io\.update/);
 });
 
 test('a carried method and a comment stay clean', async () => {

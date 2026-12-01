@@ -9,7 +9,8 @@ import { contractOps, inputKinds, successStatus, type ContractOp } from './contr
 import { storageKind } from '../capabilities.ts';
 import { endpointEnv } from '../providers.ts';
 import { routeOf, storageTtlMs } from './service.ts';
-import { PYTHON_SQL_EFFECTS, pythonSqlDockerLine } from './python-sql.ts';
+import { fieldDefault } from '../migrate.ts';
+import { PYTHON_SQL_EFFECTS, pythonLiteral, pythonSqlDockerLine } from './python-sql.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
@@ -82,7 +83,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
@@ -90,7 +91,7 @@ export function pythonKvIoSurface(): string {
   return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
 }
 export const PYTHON_KV_MISSING_METHODS = new Set([
-  'insert', 'fetch', 'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate', 'incr',
+  'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate', 'incr',
 ]);
 
 // The io calls in one body, comment lines excluded: a Python comment that
@@ -595,6 +596,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            except ArcError as error:');
   lines.push('                name = error.name');
   lines.push('                return self.reply(ERROR_STATUS.get(name, 500), {"error": name, "message": name.lower()})');
+  if (hasStore) {
+    // B185: an entity failure out of arcodio.py is the declared error the
+    // contract names (a taken id is Conflict, a bad record Invalid), the same
+    // way the Node adapter raises it — not a 500 with a Python trace.
+    lines.push('            except arcodio.ArcodioError as error:');
+    lines.push('                return self.reply(ERROR_STATUS.get(error.name, 500), {"error": error.name, "message": str(error)})');
+  }
   if (hasSql) {
     // A typed sql failure becomes the declared error the contract already
     // names: a duplicate key is Conflict, a missing row NotFound, a bad
@@ -673,6 +681,41 @@ export function pythonDockerfile(carries = false, sql: 'mysql' | 'postgres' | nu
 // keyword, so the effect `del` is `io.delete(key)` here; get/set/has keep
 // their names. The client speaks RESP over a socket per command, stdlib only:
 // the Docker image stays python:3.12-slim with no pip install.
+// B185: the entity tables a Python kv body reaches by name. The layout is the
+// Node and Go one — the id of a record lives under '<entity, lowercased>:<id>'
+// in the envelope { b, h }, and a declared unique tuple claims
+// 'unique:<entity>:<fields>:<json values>' — so fetch in Python reads what
+// insert in Node wrote, and one redis serves both. Only the record shapes of
+// the module are listed; a body that names any other name gets Invalid, the
+// same answer the Node adapter gives.
+function pythonKvTables(mod: ModuleNode, svc: ServiceNode): Record<string, unknown> {
+  const uniques: Record<string, string[][]> = {};
+  for (const rule of svc.rules) {
+    if (rule.kind !== 'unique') continue;
+    const entity = rule.path.split('.')[0];
+    (uniques[entity] ??= []).push(rule.fields);
+  }
+  const tables: Record<string, unknown> = {};
+  for (const decl of mod.types) {
+    if (decl.type.kind !== 'record') continue;
+    // A default is a static scalar (A059 rejects anything else), so it travels
+    // as a literal: a record fetched after a field gained a default answers
+    // the same shape in Python as in Node.
+    const defaults: Record<string, unknown> = {};
+    for (const field of decl.type.fields) {
+      const value = fieldDefault(mod, field);
+      if (value !== undefined) defaults[field.name] = value;
+    }
+    tables[decl.name] = {
+      prefix: decl.name.toLowerCase() + ':',
+      columns: decl.type.fields.map((field) => field.name),
+      unique: uniques[decl.name] ?? [],
+      defaults,
+    };
+  }
+  return tables;
+}
+
 export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   const ttl = storageTtlMs(svc);
   const hasKv = storageKind(svc) === 'kv';
@@ -739,6 +782,22 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
       "return 'ok'",
     ].join(String.fromCharCode(10));
     lines.push('LUA_TAKE_IF = ' + JSON.stringify(luaTake));
+    // B185: the tables the entity pair below reads by name, and the typed
+    // failure main.py turns into the declared status. The claim a unique
+    // tuple writes is the Node one, byte for byte.
+    lines.push('TABLES = ' + pythonLiteral(pythonKvTables(mod, svc)));
+    lines.push('');
+    lines.push('');
+    lines.push('class ArcodioError(Exception):');
+    lines.push('    \"\"\"A typed entity failure: main.py maps .name to the declared status.\"\"\"');
+    lines.push('');
+    lines.push('    def __init__(self, name, message=None):');
+    lines.push('        super().__init__(message or name)');
+    lines.push('        self.name = name');
+    lines.push('');
+    lines.push('');
+    lines.push('def _unique_key(entity, fields, values):');
+    lines.push('    return \"unique:\" + entity + \":\" + fields + \":\" + json.dumps(values, separators=(\",\", \":\"), ensure_ascii=False)');
   }
   if (hasQueue) {
     lines.push('# The namespace the Node queue runtime writes under (B25).');
@@ -908,6 +967,68 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('            ident = stored[len("msg:"):]');
   lines.push('            items.append({"id": ident, "b": self.get(ident)})');
   lines.push('        return items');
+  lines.push('');
+  // B185: the entity pair a kv body reads and writes by name (B182 named the
+  // gap). fetch answers null for a missing id and fills the declared columns
+  // with their defaults and nulls, exactly as the Node adapter does; insert
+  // refuses an unknown entity, a non-object or a missing id as Invalid, and a
+  // taken id or unique tuple as Conflict — the same answers, not a 500.
+  // update/remove/find/count/aggregate/incr still belong to the next slice,
+  // and A120 keeps naming them.
+  lines.push('    def fetch(self, entity, id):');
+  lines.push('        meta = TABLES.get(entity)');
+  lines.push('        if meta is None:');
+  lines.push('            raise ArcodioError(\"Invalid\", \"fetch \" + str(entity) + \": unknown entity\")');
+  lines.push('        raw = self.get(meta[\"prefix\"] + str(id))');
+  lines.push('        if raw is None:');
+  lines.push('            return None');
+  lines.push('        if not isinstance(raw, dict):');
+  lines.push('            return raw');
+  lines.push('        value = dict(raw)');
+  lines.push('        for field, fallback in meta[\"defaults\"].items():');
+  lines.push('            if field not in value:');
+  lines.push('                value[field] = fallback');
+  lines.push('        for field in meta[\"columns\"]:');
+  lines.push('            if field not in value:');
+  lines.push('                value[field] = None');
+  lines.push('        return value');
+  lines.push('');
+  lines.push('    def insert(self, entity, record):');
+  lines.push('        meta = TABLES.get(entity)');
+  lines.push('        if meta is None:');
+  lines.push('            raise ArcodioError(\"Invalid\", \"insert \" + str(entity) + \": unknown entity\")');
+  lines.push('        if not isinstance(record, dict):');
+  lines.push('            raise ArcodioError(\"Invalid\", \"insert \" + str(entity) + \": the record must be an object\")');
+  lines.push('        value = dict(record)');
+  lines.push('        for field, fallback in meta[\"defaults\"].items():');
+  lines.push('            if field not in value:');
+  lines.push('                value[field] = fallback');
+  lines.push('        ident = value.get(\"id\")');
+  lines.push('        if ident is None or ident == \"\":');
+  lines.push('            raise ArcodioError(\"Invalid\", \"insert \" + str(entity) + \": missing id\")');
+  lines.push('        key = meta[\"prefix\"] + str(ident)');
+  lines.push('        if self._call(\"EXISTS\", \"msg:\" + key) > 0:');
+  lines.push('            raise ArcodioError(\"Conflict\")');
+  lines.push('        claimed = []');
+  lines.push('        for group in meta[\"unique\"]:');
+  lines.push('            values = [value.get(field) for field in group]');
+  lines.push('            if any(item is None for item in values):');
+  lines.push('                continue');
+  lines.push('            claim = _unique_key(entity, \",\".join(group), values)');
+  lines.push('            args = [\"SET\", claim, \"1\", \"NX\"]');
+  lines.push('            if TTL_MS > 0:');
+  lines.push('                args.extend([\"PX\", str(TTL_MS)])');
+  lines.push('            if self._call(*args) is None:');
+  lines.push('                for item in claimed:');
+  lines.push('                    self._call(\"DEL\", item)');
+  lines.push('                raise ArcodioError(\"Conflict\")');
+  lines.push('            claimed.append(claim)');
+  lines.push('        text = json.dumps({\"b\": value, \"h\": None}, separators=(\",\", \":\"), ensure_ascii=False)');
+  lines.push('        args = [\"SET\", \"msg:\" + key, text]');
+  lines.push('        if TTL_MS > 0:');
+  lines.push('            args.extend([\"PX\", str(TTL_MS)])');
+  lines.push('        self._call(*args)');
+  lines.push('        return value');
   lines.push('');
   lines.push('');
   }

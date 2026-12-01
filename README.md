@@ -442,8 +442,17 @@ result value and raises `ArcError(name)` for a declared error. With
 redis (B183; `del` is a Python keyword, hence `delete`), plus `counter(key, by)`
 (an integer at the raw key, the same one the Node and Go kits move) and
 `ping()` for the health probe, spoken as RESP from
-the stdlib so the image needs no pip install. The entity methods over kv are
-not carried; `check` names them (A120) instead of answering 500 at runtime. The key stays `msg:<key>` and the stored record stays
+the stdlib so the image needs no pip install. A kv body also reaches one entity
+by name (B185): `fetch(entity, id)` answers the record or `null` with every
+declared column present (a default fills an omitted field, `null` the rest), and
+`insert(entity, record)` applies the defaults, refuses an unknown entity, a
+non-object or a missing id as `Invalid`, and a taken id or unique tuple as
+`Conflict` -- `main.py` maps that to 409, not a 500. The layout is the Node and
+Go one (a lowercase `<entity>:<id>` key, the `{ b, h }` envelope, a
+`unique:<entity>:<fields>:<values>` claim), so a Python insert is readable by a
+Node fetch on one redis. `update`/`remove`/`find`/`count`/`aggregate`/`incr` are
+not carried yet; `check` names them (A120) instead of answering 500 at runtime.
+The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
 two languages share one redis. With `uses bus: queue` (any alias) the same
 facade also carries `publish(topic, message)`, `publishLater(topic, message,

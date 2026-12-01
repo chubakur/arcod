@@ -52,7 +52,7 @@ function tableColumns(mod: ModuleNode, decl: TypeDecl, unique: string[][]) {
 // A Python dict literal for the emitted module. JSON is valid Python for the
 // shapes here (dict/list/string/number/bool/null -> True/False/None spelled
 // below), so one writer serves both.
-function pythonLiteral(value: unknown, indent = 0): string {
+export function pythonLiteral(value: unknown, indent = 0): string {
   const pad = ' '.repeat(indent);
   const inner = ' '.repeat(indent + 4);
   if (value === null || value === undefined) return 'None';
