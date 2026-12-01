@@ -125,6 +125,10 @@ function fakeStore(): Promise<FakeStore> {
   const bulk = (value: string): string => '$' + Buffer.byteLength(value) + '\r\n' + value + '\r\n';
   const server = createServer((socket: Socket) => {
     let buf = Buffer.alloc(0);
+    // The client is killed with SIGTERM at cleanup; its socket can reset while
+    // this broker is still writing, and an unhandled 'error' would fail the
+    // file with ECONNRESET (the same artifact CI hit on python-job.test.ts).
+    socket.on('error', () => {});
     socket.on('data', (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk]);
       for (;;) {

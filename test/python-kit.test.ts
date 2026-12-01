@@ -188,6 +188,10 @@ function fakeRedis(): Promise<FakeRedis> {
   const commands: string[][] = [];
   const server = net.createServer((socket) => {
     let buffer = '';
+    // The client is killed with SIGTERM at cleanup; its socket can reset while
+    // this broker is still writing, and an unhandled 'error' would fail the
+    // file with ECONNRESET (the same artifact CI hit on python-job.test.ts).
+    socket.on('error', () => {});
     socket.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
       for (;;) {
