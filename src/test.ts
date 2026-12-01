@@ -78,6 +78,18 @@ export async function runExamples(mod: ModuleNode, buildDir: string, external?: 
     const service = context.svc;
     if (service.examples.length === 0 && service.rules.length === 0) continue;
     if (external?.service && service.name !== external.service) continue;
+    // A go service is built to main.go + arcodio/, not to index.mjs: spawn
+    // would look for a file the build never wrote and report "service did not
+    // start" without naming the language. The harness carries node and python
+    // only, and the go kit has no memory driver, so say so with the one working
+    // route instead of crashing on ENOENT.
+    if ((service.language ?? 'node') === 'go' && !external?.baseUrl) {
+      throw new Error(
+        'service ' + service.name + ' is language: go; arcod test does not start a go service yet ' +
+        '(its kit has no memory driver) — run it yourself and pass --url <base>, ' +
+        'or test another service of this module',
+      );
+    }
     const report = await runServiceExamples(mod, buildDir, context, contexts.length > 1, external?.baseUrl);
     examples.push(...report.examples);
     rules.push(...report.rules);
