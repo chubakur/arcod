@@ -2149,9 +2149,10 @@ record-тип), потому что отличить сущность от DTO �
   было сравнением — check молчал, а `arcod test` отвечал `got false`, что
   читается как неверное значение вместо неверной спеки; пишите `==`;
 - `A120` тело kv-сервиса `language: python` зовёт метод io, которого нет в
-  Python-ките (`io.load`, `io.save`, `io.takeIf`, `io.seen`, `io.scan`, методы
-  сущностей): фасад несёт `get/set/delete/has/counter`, поэтому check называет
-  пропуск, а не отдаёт 500 на первом запросе;
+  Python-ките (методы сущностей `insert/fetch/update/updateWhere/remove/find/`
+  `count/aggregate/incr`): фасад несёт
+  `get/set/load/save/delete/has/counter/seen/scan/takeIf`, поэтому check
+  называет пропуск, а не отдаёт 500 на первом запросе;
 - `A059` значение по умолчанию у поля — не литерал его типа;
 - `A060` значение по умолчанию нарушает ограниченный тип (`email`, `url`, `enum`)
   или целочисленные `min`/`max`;

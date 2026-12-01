@@ -24,6 +24,7 @@ const SPEC = [
   '',
   'type Key = string',
   'error NotFound',
+  'error Gone',
   '',
   'service Api : http {',
   '  uses store: kv',
@@ -54,6 +55,12 @@ const SPEC = [
   '    public op meter(key: Key, by: number) -> number {',
   '      route: "POST /meter/:key"',
   '      status: 201',
+  '    }',
+  '',
+  '    public op take(key: Key) -> string {',
+  '      route: "POST /take/:key"',
+  '      status: 200',
+  '      errors: NotFound, Gone',
   '    }',
   '  }',
   '}',
@@ -93,6 +100,20 @@ const readBody = [
 const meterBody = [
   'def meter(input, io):',
   '    return io.counter(input["key"], int(input["by"]))',
+  '',
+].join('\n');
+
+const takeBody = [
+  'def take(input, io):',
+  '    key = input["key"]',
+  '    rec = io.load(key)',
+  '    if rec is None:',
+  '        if io.seen(key):',
+  '            raise ArcError("Gone")',
+  '        raise ArcError("NotFound")',
+  '    if not io.takeIf(key, rec):',
+  '        raise ArcError("Gone")',
+  '    return rec["b"]',
   '',
 ].join('\n');
 
@@ -156,6 +177,23 @@ function fakeStore(): Promise<Store> {
           const next = Number(current ?? '0') + Number(args[1]);
           data.set(args[0]!, String(next));
           socket.write(':' + next + crlf);
+        } else if (name === 'EVAL') {
+          // The B183 take script: compare, delete and leave the gone marker in
+          // one step. The fake is single-threaded between read and write, so
+          // this handler is the atomicity EVAL gives on redis.
+          const numKeys = Number(args[1] ?? 0);
+          const keys = args.slice(2, 2 + numKeys);
+          const argv = args.slice(2 + numKeys);
+          const value = data.get(keys[0]!);
+          if (value === undefined) {
+            socket.write('+' + (data.has(keys[1]!) ? 'gone' : 'missing') + crlf);
+          } else if (value !== argv[0]) {
+            socket.write('+conflict' + crlf);
+          } else {
+            data.delete(keys[0]!);
+            data.set(keys[1]!, '1');
+            socket.write('+ok' + crlf);
+          }
         } else if (name === 'PING') {
           socket.write('+PONG' + crlf);
         } else {
@@ -220,6 +258,7 @@ test(
       await writeFile(join(dir, 'impl', 'Api', 'bump.mjs'), bumpBody, 'utf8');
       await writeFile(join(dir, 'impl', 'Ledger', 'read.py'), readBody, 'utf8');
       await writeFile(join(dir, 'impl', 'Ledger', 'meter.py'), meterBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'Ledger', 'take.py'), takeBody, 'utf8');
       const built = await buildExample(parse(SPEC, 'main.arc'), dir, {});
 
       // The python service directory is named after the service; find it by
@@ -284,6 +323,18 @@ test(
       const summed = await again.json();
       assert.equal((summed.result ?? summed).value, 4);
       assert.equal(store.data.get('usage:x'), '4');
+
+      // B183: python loads the envelope, takes it once through EVAL, and the
+      // gone marker answers Gone on the second call instead of NotFound.
+      const seeded = await post(apiBase + '/limits/take:x', { key: 'take:x', value: 'take-me' });
+      assert.equal(seeded.status, 201, 'the node seed answered ' + seeded.status + ': ' + apiLog.join(''));
+      const taken = await post(ledgerBase + '/take/take:x', { key: 'take:x' });
+      assert.equal(taken.status, 200, 'the python take answered ' + taken.status + ': ' + ledgerLog.join(''));
+      assert.equal((await taken.text()).trim(), '"take-me"');
+      assert.equal(store.data.has('msg:take:x'), false, 'take deleted the record');
+      assert.equal(store.data.get('gone:take:x'), '1', 'take left the gone marker');
+      const twice = await post(ledgerBase + '/take/take:x', { key: 'take:x' });
+      assert.equal(twice.status, 410, 'the second take answered ' + twice.status + ': ' + ledgerLog.join(''));
 
       // A missing record stays a declared error on the python side, not a 500.
       const absent = await fetch(ledgerBase + '/limits/absent');

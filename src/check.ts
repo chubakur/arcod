@@ -3700,7 +3700,7 @@ export function checkPythonKvBodies(
         diags.push(
           diag('A120', 'error', implBodyPath(key, '.py'), { ...mod.loc, line: call.line, endLine: call.line },
             'services.' + svc.name + '.contract.' + op.name + '.io.' + call.method,
-            'the Python kv kit does not carry io.' + call.method + '; a kv body may call io.get, io.set, io.delete, io.has and io.counter',
+            'the Python kv kit does not carry io.' + call.method + '; a kv body may call io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan and io.takeIf',
             'keep this body in node, or wait for the next Python slice'),
         );
       }

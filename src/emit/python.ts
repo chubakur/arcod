@@ -77,7 +77,6 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // service that had started cleanly.
 export const PYTHON_KV_IO_METHODS = new Set(['get', 'set', 'delete', 'has', 'counter', 'ping']);
 export const PYTHON_KV_MISSING_METHODS = new Set([
-  'load', 'save', 'del', 'takeIf', 'seen', 'scan',
   'insert', 'fetch', 'update', 'updateWhere', 'remove', 'find', 'count', 'aggregate', 'incr',
 ]);
 
@@ -708,6 +707,26 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('');
   lines.push('TIMEOUT_S = 5.0');
   lines.push('TTL_MS = ' + ttl);
+  if (hasKv) {
+    // B183: the same one-step compare-and-delete the Node kit uses, so a
+    // Python take cannot lose a race between GET and DEL.
+    const luaTake = [
+      "local v = redis.call('GET', KEYS[1])",
+      'if not v then',
+      "  if redis.call('EXISTS', KEYS[2]) == 1 then return 'gone' end",
+      "  return 'missing'",
+      'end',
+      "if v ~= ARGV[1] then return 'conflict' end",
+      "redis.call('DEL', KEYS[1])",
+      "if ARGV[2] == '0' then",
+      "  redis.call('SET', KEYS[2], '1')",
+      'else',
+      "  redis.call('SET', KEYS[2], '1', 'PX', ARGV[2])",
+      'end',
+      "return 'ok'",
+    ].join(String.fromCharCode(10));
+    lines.push('LUA_TAKE_IF = ' + JSON.stringify(luaTake));
+  }
   if (hasQueue) {
     lines.push('# The namespace the Node queue runtime writes under (B25).');
     lines.push('QUEUE_PREFIX = \"arcod:q:\"');
@@ -820,6 +839,31 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('    def delete(self, key):');
   lines.push('        return self._call("DEL", "msg:" + key) > 0');
   lines.push('');
+  lines.push('    def load(self, key):');
+  lines.push('        "The record envelope io.save writes, not just its body (B183)."');
+  lines.push('        raw = self._call("GET", "msg:" + key)');
+  lines.push('        if raw is None:');
+  lines.push('            return None');
+  lines.push('        try:');
+  lines.push('            record = json.loads(raw)');
+  lines.push('        except ValueError:');
+  lines.push('            return {"b": raw, "h": None}');
+  lines.push('        if isinstance(record, dict) and "b" in record:');
+  lines.push('            return record');
+  lines.push('        return {"b": raw, "h": None}');
+  lines.push('');
+  lines.push('    def save(self, key, record):');
+  lines.push('        if isinstance(record, dict):');
+  lines.push('            body = record.get("b")');
+  lines.push('            head = record.get("h")');
+  lines.push('        else:');
+  lines.push('            body, head = record, None');
+  lines.push('        text = json.dumps({"b": body, "h": head}, separators=(",", ":"), ensure_ascii=False)');
+  lines.push('        args = ["SET", "msg:" + key, text]');
+  lines.push('        if TTL_MS > 0:');
+  lines.push('            args.extend(["PX", str(TTL_MS)])');
+  lines.push('        self._call(*args)');
+  lines.push('');
   lines.push('    def ping(self):');
   lines.push('        return self._call("PING")');
   lines.push('');
@@ -831,6 +875,27 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('        # same namespace io.KV.Incr writes in Go, so a polyglot module');
   lines.push('        # numbers one resource.');
   lines.push('        return self._call("INCRBY", key, int(by))');
+  lines.push('');
+  lines.push('    def seen(self, key):');
+  lines.push('        # The marker io.takeIf leaves behind: the record is gone, but the');
+  lines.push('        # answer must be Gone, not NotFound.');
+  lines.push('        return self._call("EXISTS", "gone:" + key) > 0');
+  lines.push('');
+  lines.push('    def takeIf(self, key, record):');
+  lines.push('        "One compare-and-delete: the same EVAL the Node kit runs (B183)."');
+  lines.push('        expected = json.dumps(record, separators=(",", ":"), ensure_ascii=False)');
+  lines.push('        reply = self._call("EVAL", LUA_TAKE_IF, "2", "msg:" + key, "gone:" + key, expected, str(TTL_MS))');
+  lines.push('        return reply == "ok"');
+  lines.push('');
+  lines.push('    def scan(self):');
+  lines.push('        "Every stored record as {id, b}, the shape io.scan answers (B183)."');
+  lines.push('        keys = self._call("KEYS", "msg:*") or []');
+  lines.push('        items = []');
+  lines.push('        for stored in keys:');
+  lines.push('            ident = stored[len("msg:"):]');
+  lines.push('            items.append({"id": ident, "b": self.get(ident)})');
+  lines.push('        return items');
+  lines.push('');
   lines.push('');
   }
   if (hasQueue) {

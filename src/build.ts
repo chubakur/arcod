@@ -752,7 +752,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
           if (missing.length > 0) {
             throw new BuildError(
               'operation ' + name + ' calls io.' + missing.join('/io.') +
-              ', which the Python kv kit does not carry; a kv body may call io.get, io.set, io.delete, io.has and io.counter',
+              ', which the Python kv kit does not carry; a kv body may call io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan and io.takeIf',
             );
           }
         }

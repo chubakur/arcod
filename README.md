@@ -2379,9 +2379,10 @@ Errors:
   comparison — check used to stay quiet and `arcod test` answered `got false`,
   which reads as a wrong value instead of a wrong spec; use `==`;
 - `A120` a `language: python` kv body calls an io method the Python kit does
-  not carry (`io.load`, `io.save`, `io.takeIf`, `io.seen`, `io.scan`, the
-  entity family): the generated facade has `get/set/delete/has/counter`, so
-  check named the gap instead of letting the first request answer 500;
+  not carry (the entity family `insert/fetch/update/updateWhere/remove/find/`
+  `count/aggregate/incr`): the kv facade carries
+  `get/set/load/save/delete/has/counter/seen/scan/takeIf`, so check named the
+  gap instead of letting the first request answer 500;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

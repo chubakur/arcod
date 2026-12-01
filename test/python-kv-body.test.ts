@@ -59,12 +59,8 @@ const SPEC = [
 const TAKEN = [
   'def take(input, io):',
   '    key = input["id"]',
-  '    rec = io.load(key)',
-  '    if rec is None:',
-  '        return {"error": "NotFound"}',
-  '    if not io.takeIf(key, rec):',
-  '        return {"error": "NotFound"}',
-  '    return {"result": rec["b"]}',
+  '    io.insert("Shelf", {"id": key})',
+  '    return {"result": key}',
   '',
 ].join(String.fromCharCode(10));
 
@@ -118,18 +114,37 @@ test('check names a kv io method the Python kit does not carry (A120)', async ()
   const text = result.out + result.err;
   assert.equal(result.code, 1, text);
   assert.match(text, /A120/);
-  assert.match(text, /io\.load/);
+  assert.match(text, /io\.insert/);
   assert.match(text, /io\.takeIf/);
   assert.match(text, /impl\/Shelf\/take\.py/);
-  assert.match(text, /may call io\.get, io\.set, io\.delete, io\.has and io\.counter/);
+  assert.match(text, /may call io\.get, io\.set, io\.load, io\.save, io\.delete/);
 });
 
 test('build --impl refuses the same body before writing a service', async () => {
   const dir = await project(TAKEN);
   const result = await run(['build', '--impl', dir]);
   assert.equal(result.code, 2, result.err + result.out);
-  assert.match(result.err, /operation take calls io\.load\/io\.takeIf/);
+  assert.match(result.err, /operation take calls io\.insert/);
   assert.match(result.err, /Python kv kit does not carry/);
+});
+
+test('load/save/takeIf are carried now and stay clean (B183)', async () => {
+  const body = [
+    'def take(input, io):',
+    '    key = input["id"]',
+    '    rec = io.load(key)',
+    '    if rec is None:',
+    '        return {"error": "NotFound"}',
+    '    if not io.takeIf(key, rec):',
+    '        return {"error": "NotFound"}',
+    '    return {"result": rec["b"]}',
+    '',
+  ].join(String.fromCharCode(10));
+  const dir = await project(body);
+  const result = await run(['check', dir]);
+  const text = result.out + result.err;
+  assert.equal(result.code, 0, text);
+  assert.doesNotMatch(text, /A120/);
 });
 
 test('a carried method and a comment stay clean', async () => {
