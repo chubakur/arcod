@@ -29,9 +29,15 @@ type IO struct {
 var ErrNoStore = errors.New("arcodio: no kv store is bound to this service")
 
 // Connect builds the facade from the environment the deployment provides:
-// KV_HOST/KV_PORT (compose writes both) or REDIS_URL. The connection opens on
-// the first command, so a service boots even while the store is starting.
+// KV_DRIVER=memory keeps the store in this process (the driver arcod test
+// sets for every service it starts, and the one Node and Python already read);
+// otherwise KV_HOST/KV_PORT (compose writes both) or REDIS_URL point at redis.
+// The connection opens on the first command, so a service boots even while the
+// store is starting.
 func Connect() *IO {
+	if os.Getenv("KV_DRIVER") == "memory" {
+		return &IO{KV: NewMemoryKV()}
+	}
 	if address := os.Getenv("KV_URL"); address != "" {
 		return &IO{KV: NewKV(address)}
 	}
@@ -52,6 +58,7 @@ type KV struct {
 	conn net.Conn
 	r    *bufio.Reader
 	w    *bufio.Writer
+	mem  *memStore
 }
 
 // NewKV points a client at "host:port"; the socket opens lazily.
@@ -76,6 +83,9 @@ func (kv *KV) dial() error {
 func (kv *KV) call(args ...string) (any, error) {
 	if kv == nil {
 		return nil, ErrNoStore
+	}
+	if kv.mem != nil {
+		return kv.mem.call(args...)
 	}
 	kv.mu.Lock()
 	defer kv.mu.Unlock()
@@ -124,6 +134,132 @@ func (kv *KV) Close() error {
 	defer kv.mu.Unlock()
 	kv.reset()
 	return nil
+}
+
+// The memory driver (KV_DRIVER=memory) keeps the store in this process, which
+// is what arcod test needs: it starts every service with a memory store and
+// no redis beside it. The driver answers the six commands the RESP client
+// sends — GET, SET with PX, DEL, EXISTS, INCRBY and the one-step read EVAL — so
+// the facade above keeps one code path and the two drivers cannot disagree on
+// what Get, Incr or Take means.
+type memEntry struct {
+	value   string
+	expires time.Time
+}
+
+type memStore struct {
+	mu   sync.Mutex
+	data map[string]memEntry
+}
+
+// NewMemoryKV returns a store that lives as long as the process.
+func NewMemoryKV() *KV { return &KV{mem: &memStore{data: map[string]memEntry{}}} }
+
+// read hands back the value of a live key; an expired entry is dropped, as
+// redis would have dropped it.
+func (m *memStore) read(key string) (string, bool) {
+	entry, ok := m.data[key]
+	if !ok {
+		return "", false
+	}
+	if !entry.expires.IsZero() && time.Now().After(entry.expires) {
+		delete(m.data, key)
+		return "", false
+	}
+	return entry.value, true
+}
+
+func (m *memStore) write(key, value string, ttl time.Duration) {
+	entry := memEntry{value: value}
+	if ttl > 0 {
+		entry.expires = time.Now().Add(ttl)
+	}
+	m.data[key] = entry
+}
+
+// call answers one command under the store lock, which is what makes INCRBY
+// and the one-step read atomic here as they are on redis.
+func (m *memStore) call(args ...string) (any, error) {
+	if len(args) == 0 {
+		return nil, errors.New("arcodio: empty command")
+	}
+	if len(args) < 2 {
+		return nil, errors.New("arcodio: " + args[0] + " without a key")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch strings.ToUpper(args[0]) {
+	case "GET":
+		value, ok := m.read(args[1])
+		if !ok {
+			return nil, nil
+		}
+		return value, nil
+	case "SET":
+		if len(args) < 3 {
+			return nil, errors.New("arcodio: SET without a value")
+		}
+		ttl := time.Duration(0)
+		if len(args) >= 5 && strings.ToUpper(args[3]) == "PX" {
+			millis, err := strconv.ParseInt(args[4], 10, 64)
+			if err != nil {
+				return nil, err
+			}
+			ttl = time.Duration(millis) * time.Millisecond
+		}
+		m.write(args[1], args[2], ttl)
+		return "OK", nil
+	case "DEL":
+		if _, ok := m.read(args[1]); !ok {
+			return int64(0), nil
+		}
+		delete(m.data, args[1])
+		return int64(1), nil
+	case "EXISTS":
+		if _, ok := m.read(args[1]); ok {
+			return int64(1), nil
+		}
+		return int64(0), nil
+	case "INCRBY":
+		if len(args) < 3 {
+			return nil, errors.New("arcodio: INCRBY without a step")
+		}
+		by, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil {
+			return nil, errors.New("arcodio: INCRBY expects an integer")
+		}
+		current, expires := int64(0), time.Time{}
+		if text, ok := m.read(args[1]); ok {
+			parsed, err := strconv.ParseInt(text, 10, 64)
+			if err != nil {
+				return nil, errors.New("arcodio: INCRBY on a key that is not a counter")
+			}
+			current, expires = parsed, m.data[args[1]].expires
+		}
+		next := current + by
+		// INCRBY keeps the ttl of an existing key, as redis does.
+		m.data[args[1]] = memEntry{value: strconv.FormatInt(next, 10), expires: expires}
+		return next, nil
+	case "EVAL":
+		if len(args) < 6 || args[1] != luaRead {
+			return nil, errors.New("arcodio: the memory driver carries only the one-step read script")
+		}
+		value, ok := m.read(args[3])
+		if !ok {
+			if _, gone := m.read(args[4]); gone {
+				return []any{"gone"}, nil
+			}
+			return []any{"missing"}, nil
+		}
+		delete(m.data, args[3])
+		ttl := time.Duration(0)
+		if millis, err := strconv.ParseInt(args[5], 10, 64); err == nil && millis > 0 {
+			ttl = time.Duration(millis) * time.Millisecond
+		}
+		m.write(args[4], "1", ttl)
+		return []any{"ok", value}, nil
+	}
+	return nil, errors.New("arcodio: " + args[0] + " is not carried by the memory driver")
 }
 
 func readReply(r *bufio.Reader) (any, error) {
