@@ -92,6 +92,12 @@ function fakeRedis(): Promise<FakeRedis> {
   const commands: string[][] = [];
   const server = net.createServer((socket) => {
     let buffer = '';
+    // The test kills the consumer with SIGTERM; the socket can reset while the
+    // fake broker is still writing, and an unhandled 'error' on the accepted
+    // socket fails the whole file with ECONNRESET - a transport artifact, not
+    // the behaviour under test (CI on f70d70a). Ignore resets; a closed socket
+    // simply stops answering.
+    socket.on('error', () => {});
     socket.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
       for (;;) {
