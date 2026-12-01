@@ -12,12 +12,7 @@ type Sku = string
 
 // One shelf row per sku. The default keeps a record written by an older body
 // the same shape the current schema declares.
-type Item = {
-  id: string,
-  sku: Sku,
-  qty: int,
-  note: string = ""
-}
+type Item = { id: string, sku: Sku, qty: int, note: string = "" }
 
 error Invalid
 error Conflict
