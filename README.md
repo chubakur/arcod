@@ -439,7 +439,9 @@ result value and raises `ArcError(name)` for a declared error. With
 `uses store: kv` the build also writes `arcodio.py`, and `io` is that facade:
 `get(key)`, `set(key, value)`, `load(key)`, `save(key, record)`, `delete(key)`,
 `has(key)`, `seen(key)`, `scan()` and the atomic `takeIf(key, record)` over
-redis (B183; `del` is a Python keyword, hence `delete`), spoken as RESP from
+redis (B183; `del` is a Python keyword, hence `delete`), plus `counter(key, by)`
+(an integer at the raw key, the same one the Node and Go kits move) and
+`ping()` for the health probe, spoken as RESP from
 the stdlib so the image needs no pip install. The entity methods over kv are
 not carried; `check` names them (A120) instead of answering 500 at runtime. The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in

@@ -128,6 +128,20 @@ test('build --impl refuses the same body before writing a service', async () => 
   assert.match(result.err, /Python kv kit does not carry/);
 });
 
+// B184: the two doors used to carry hand-copied prose; one dropped a word and
+// the other did not. Both now read the same list, and this pins the pair: the
+// words check prints are exactly the words build refuses with.
+test('build and check name the same surface (B184)', async () => {
+  const dir = await project(TAKEN);
+  const checked = await run(['check', dir]);
+  const checkedWords = (checked.out + checked.err).match(/may call ([^\n;]*)/);
+  assert.ok(checkedWords, 'check prints the allowed surface');
+  const built = await run(['build', '--impl', dir]);
+  const builtWords = built.err.match(/may call ([^\n;]*)/);
+  assert.ok(builtWords, 'build prints the allowed surface');
+  assert.equal(builtWords[1], checkedWords[1]);
+});
+
 test('load/save/takeIf are carried now and stay clean (B183)', async () => {
   const body = [
     'def take(input, io):',
