@@ -5,7 +5,7 @@
 // method (A120) and build refuses with the same words before an image exists.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli.ts';
@@ -145,6 +145,19 @@ test('load/save/takeIf are carried now and stay clean (B183)', async () => {
   const text = result.out + result.err;
   assert.equal(result.code, 0, text);
   assert.doesNotMatch(text, /A120/);
+});
+
+test('the generated facade carries the B183 methods over one EVAL', async () => {
+  const dir = await project(PLAIN);
+  const result = await run(['build', '--impl', dir]);
+  assert.equal(result.code, 0, result.out + result.err);
+  const source = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio.py'), 'utf8');
+  for (const name of ['load', 'save', 'seen', 'scan', 'takeIf']) {
+    assert.match(source, new RegExp('    def ' + name + '\\('), 'arcodio.py defines ' + name);
+  }
+  // takeIf is the one compare-and-delete step, not a GET+DEL pair.
+  assert.match(source, /LUA_TAKE_IF/);
+  assert.match(source, /\"EVAL\", LUA_TAKE_IF, \"2\"/);
 });
 
 test('a carried method and a comment stay clean', async () => {
