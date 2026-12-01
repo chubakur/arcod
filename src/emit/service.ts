@@ -413,7 +413,11 @@ const LUA_TAKE_IF = [
   "end",
   "if v ~= ARGV[1] then return 'conflict' end",
   "redis.call('DEL', KEYS[1])",
-  "redis.call('SET', KEYS[2], '1', 'PX', ARGV[2])",
+  "if ARGV[2] == '0' then",
+  "  redis.call('SET', KEYS[2], '1')",
+  "else",
+  "  redis.call('SET', KEYS[2], '1', 'PX', ARGV[2])",
+  "end",
   "return 'ok'",
 ].join('\\n');
 
@@ -421,7 +425,11 @@ const LUA_READ = [
   "local v = redis.call('GET', KEYS[1])",
   "if v then",
   "  redis.call('DEL', KEYS[1])",
-  "  redis.call('SET', KEYS[2], '1', 'PX', ARGV[1])",
+  "  if ARGV[1] == '0' then",
+  "    redis.call('SET', KEYS[2], '1')",
+  "  else",
+  "    redis.call('SET', KEYS[2], '1', 'PX', ARGV[1])",
+  "  end",
   "  return {'ok', v}",
   "end",
   "if redis.call('EXISTS', KEYS[2]) == 1 then return {'gone'} end",
@@ -691,7 +699,9 @@ class RedisStore {
     const value = await this.command('GET', messageKey);
     if (value !== null) {
       await this.command('DEL', messageKey);
-      await this.command('SET', goneKey, '1', 'PX', String(ttlMs));
+      // A ttl of zero means the marker does not expire (redis refuses PX 0).
+      if (Number(ttlMs) > 0) await this.command('SET', goneKey, '1', 'PX', String(ttlMs));
+      else await this.command('SET', goneKey, '1');
       return { state: 'ok', value: String(value) };
     }
     if ((await this.command('EXISTS', goneKey)) === 1) return { state: 'gone' };
@@ -809,7 +819,11 @@ class MemoryStore {
     if (!entry || entry.expires <= Date.now()) return false;
     if (String(entry.value) !== String(expected)) return false;
     this.map.delete(messageKey);
-    this.map.set(goneKey, { value: '1', expires: Date.now() + ttlMs });
+    // No ttl (or a missing one) means the marker never expires: adding an
+    // undefined ttl to the clock yields NaN, which compares false against
+    // every deadline and so outlives the record by accident instead of by
+    // rule.
+    this.map.set(goneKey, { value: '1', expires: Number(ttlMs) > 0 ? Date.now() + Number(ttlMs) : Infinity });
     return true;
   }
 
@@ -826,7 +840,7 @@ class MemoryStore {
     }
     if (value !== null) {
       this.map.delete(messageKey);
-      this.map.set(goneKey, { value: '1', expires: Date.now() + ttlMs });
+      this.map.set(goneKey, { value: '1', expires: Number(ttlMs) > 0 ? Date.now() + Number(ttlMs) : Infinity });
       return { state: 'ok', value };
     }
     this.map.delete(messageKey);
@@ -2627,6 +2641,12 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
     port: options.port ?? 3000,
     ttlMs,
     instant: ttlMs,
+    // The gone marker a one-step take leaves behind lives as long as the
+    // record did. The scaffold handlers and the body facade read this name;
+    // nothing defined it, so `io.takeIf` handed redis `PX undefined` and
+    // answered 500 on the live store while the memory driver silently kept a
+    // marker that never expired (B181).
+    goneTtlMs: ttlMs,
     minBody: limits.min,
     maxBody: limits.max,
     concurrency: budgetConcurrency(svc),
