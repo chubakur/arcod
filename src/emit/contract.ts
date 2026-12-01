@@ -3,7 +3,7 @@
 // so the parts a language changes only by template live here, once. A copy per
 // emitter is the fork B108 warns about.
 import type { ModuleNode, OpNode } from '../ast.ts';
-import { baseType } from '../migrate.ts';
+import { baseType, defaultValue, type DefaultValue } from '../migrate.ts';
 
 export interface RouteParts {
   method: string;
@@ -46,9 +46,38 @@ export function inputKinds(mod: ModuleNode, op: OpNode): Record<string, string> 
 // path, the query nor the body is a caller mistake, and every runtime names the
 // parameter in a 400 Invalid. Before B167 Node answered 200 with null from a
 // GET that never sent it, while Go answered 400 — one contract, two answers.
-// '?' (and only '?') makes an absent parameter a legitimate null.
+// '?', a declared default and only those make an absent parameter legitimate.
 export function requiredParams(op: OpNode): string[] {
+  return op.params
+    .filter((param) => param.type.kind !== 'optional' && param.default === undefined)
+    .map((param) => param.name);
+}
+
+// A non-'?' parameter does not admit null, not even an explicit one: a JSON
+// body carrying 'null' promised a string to the caller and handed the body
+// null. A '?' parameter keeps null as its legitimate absent value.
+export function strictParams(op: OpNode): string[] {
   return op.params.filter((param) => param.type.kind !== 'optional').map((param) => param.name);
+}
+
+// A declared parameter default is a compiled-in literal: the boundary fills it
+// for an omitted parameter, exactly as a record field default fills an omitted
+// field, and OpenAPI already published the parameter as optional. The value and
+// the base type go into the contract once, so Node, Python and Go fill the same
+// thing rather than each emitter reading the expression again.
+export interface ParamDefault {
+  value: DefaultValue;
+  kind: string;
+}
+
+export function paramDefaults(mod: ModuleNode, op: OpNode): Record<string, ParamDefault> {
+  const table: Record<string, ParamDefault> = {};
+  for (const param of op.params) {
+    if (param.default === undefined) continue;
+    const resolved = defaultValue(mod, param.type, param.default);
+    if (resolved.ok) table[param.name] = { value: resolved.value, kind: baseType(mod, param.type) };
+  }
+  return table;
 }
 
 // Every successful answer the operation declares, in declaration order. The
@@ -81,6 +110,8 @@ export interface ContractOp {
   route: RouteParts | null;
   inputKinds: Record<string, string>;
   required: string[];
+  strict: string[];
+  defaults: Record<string, ParamDefault>;
 }
 
 // One operation as every emitter sees it. A service's contract keeps the
@@ -89,5 +120,12 @@ export interface ContractOp {
 export function contractOps(mod: ModuleNode, ops: OpNode[]): ContractOp[] {
   return ops
     .filter((op) => op.kind === 'op')
-    .map((op) => ({ name: op.name, route: parseRoute(op), inputKinds: inputKinds(mod, op), required: requiredParams(op) }));
+    .map((op) => ({
+      name: op.name,
+      route: parseRoute(op),
+      inputKinds: inputKinds(mod, op),
+      required: requiredParams(op),
+      strict: strictParams(op),
+      defaults: paramDefaults(mod, op),
+    }));
 }

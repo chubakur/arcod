@@ -3,7 +3,7 @@
 // status — are read from the contract IR, so a fix there reaches both languages
 // and the two emitters cannot drift into two contracts.
 import type { ModuleNode, ServiceNode } from '../ast.ts';
-import { contractOps, successOutcomes, successStatus, type ContractOp } from './contract.ts';
+import { contractOps, successOutcomes, successStatus, type ContractOp, type ParamDefault } from './contract.ts';
 import { messageForError, statusForError } from './service.ts';
 import { goModulePath } from './arcodio.ts';
 
@@ -171,6 +171,27 @@ function kindsLiteral(op: ContractOp): string {
 
 function namesLiteral(op: ContractOp, svc: ServiceNode): string {
   return '[]string{' + opOf(svc, op).params.map((param) => goString(param.name)).join(', ') + '}';
+}
+
+// A parameter default crosses into Go with the type the body expects: an int
+// parameter reads int64 (coerce turns a JSON number into one), a decimal reads
+// float64, and a string stays a string. A nil default is only legal for a '?'
+// parameter, which check() enforces (A118).
+function goDefault(item: ParamDefault): string {
+  if (item.value === null) return 'nil';
+  if (typeof item.value === 'boolean') return item.value ? 'true' : 'false';
+  if (typeof item.value === 'number') return item.kind === 'int' ? 'int64(' + item.value + ')' : 'float64(' + item.value + ')';
+  return goString(item.value);
+}
+
+function defaultsLiteral(op: ContractOp): string {
+  const entries = Object.entries(op.defaults);
+  if (entries.length === 0) return 'nil';
+  return 'map[string]any{' + entries.map(([name, item]) => goString(name) + ': ' + goDefault(item)).join(', ') + '}';
+}
+
+function strictLiteral(op: ContractOp): string {
+  return '[]string{' + op.strict.map((name) => goString(name)).join(', ') + '}';
 }
 
 function requiredLiteral(op: ContractOp): string {
@@ -453,7 +474,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   for (const op of ops) {
     lines.push('');
     lines.push('func ' + handlerName(op.name) + '(w http.ResponseWriter, r *http.Request) {');
-    lines.push('\tin, err := input(r, ' + kindsLiteral(op) + ', ' + namesLiteral(op, svc) + ', ' + requiredLiteral(op) + ')');
+    lines.push('\tin, err := input(r, ' + kindsLiteral(op) + ', ' + namesLiteral(op, svc) + ', ' + requiredLiteral(op) + ', ' + strictLiteral(op) + ', ' + defaultsLiteral(op) + ')');
     lines.push('\tif err != nil {');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
@@ -479,7 +500,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('');
   lines.push('// input reads the path captures, the query string and the JSON body into');
   lines.push('// one map, then coerces the scalars a URL carries as text.');
-  lines.push('func input(r *http.Request, kinds map[string]string, names, required []string) (map[string]any, error) {');
+  lines.push('func input(r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any) (map[string]any, error) {');
   lines.push('\tin := map[string]any{}');
   lines.push('\tfor _, name := range names {');
   lines.push('\t\tif value := r.PathValue(name); value != "" {');
@@ -506,6 +527,18 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\tfor _, name := range required {');
   lines.push('\t\tif _, ok := in[name]; !ok {');
   lines.push('\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: "missing parameter " + name}');
+  lines.push('\t\t}');
+  lines.push('\t}');
+  lines.push('\t// A declared default fills only an omitted parameter, and a non-? one');
+  lines.push('\t// is not null even when the caller writes it (B171).');
+  lines.push('\tfor name, fallback := range defaults {');
+  lines.push('\t\tif _, taken := in[name]; !taken {');
+  lines.push('\t\t\tin[name] = fallback');
+  lines.push('\t\t}');
+  lines.push('\t}');
+  lines.push('\tfor _, name := range strict {');
+  lines.push('\t\tif value, ok := in[name]; ok && value == nil {');
+  lines.push('\t\t\treturn nil, &OpError{Name: \"Invalid\", Status: 400, Message: \"parameter \" + name + \" must not be null\"}');
   lines.push('\t\t}');
   lines.push('\t}');
   lines.push('\treturn in, nil');

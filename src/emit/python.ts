@@ -124,6 +124,16 @@ function pythonString(value: string): string {
   return JSON.stringify(value);
 }
 
+// A parameter default crosses into Python as the same literal the Node and Go
+// kits carry: a string stays a string, a whole number an int, and null becomes
+// the None a '?' parameter reads.
+function pythonValue(value: string | number | boolean | null): string {
+  if (value === null) return 'None';
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
+  if (typeof value === 'number') return String(value);
+  return pythonString(value);
+}
+
 const ERROR_TABLE: Array<[string, number]> = [
   ['Invalid', 400], ['Unauthorized', 401], ['Forbidden', 403], ['NotFound', 404],
   ['Gone', 410], ['Conflict', 409], ['RateLimited', 429], ['Unavailable', 503],
@@ -365,6 +375,26 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('}');
   lines.push('');
+  // Every non-'?' parameter, whether it is demanded or defaulted: none of them
+  // admits an explicit null (B171). The required list above is the subset the
+  // request must carry.
+  lines.push('STRICT = {');
+  for (const op of ops) {
+    if (op.strict.length === 0) continue;
+    lines.push('    ' + pythonString(op.name) + ': [' + op.strict.map((name) => pythonString(name)).join(', ') + '],');
+  }
+  lines.push('}');
+  lines.push('');
+  lines.push('DEFAULTS = {');
+  for (const op of ops) {
+    const entries = Object.entries(op.defaults);
+    if (entries.length === 0) continue;
+    lines.push('    ' + pythonString(op.name) + ': {');
+    for (const [name, item] of entries) lines.push('        ' + pythonString(name) + ': ' + pythonValue(item.value) + ',');
+    lines.push('    },');
+  }
+  lines.push('}');
+  lines.push('');
   lines.push('');
   lines.push('def coerce(kind, value):');
   lines.push('    if value is None:');
@@ -509,6 +539,14 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            missing = [field for field in REQUIRED.get(name, []) if field not in values]');
   lines.push('            if missing:');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "missing parameter " + missing[0]})');
+  lines.push('            # A non-? parameter is not null, not even an explicit one; a');
+  lines.push('            # declared default fills only an omitted parameter (B171).');
+  lines.push('            for field in STRICT.get(name, []):');
+  lines.push('                if field in values and values[field] is None:');
+  lines.push('                    return self.reply(400, {"error": "Invalid", "message": "parameter " + field + " must not be null"})');
+  lines.push('            for key, fallback in DEFAULTS.get(name, {}).items():');
+  lines.push('                if key not in values:');
+  lines.push('                    values[key] = fallback');
   lines.push('            try:');
   lines.push('                result = dispatch(name, values)');
   lines.push('            except ArcError as error:');

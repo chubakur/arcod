@@ -21,7 +21,7 @@ import { localEnvironment } from './compose.ts';
 import { endpointEnv } from '../providers.ts';
 import { baseType, entitiesFromBodies, fieldDefault, migrationPlan, recordColumns, type Column, type DefaultValue } from '../migrate.ts';
 import { boundsOf, constraintTable, lengthBoundsOf } from '../constraints.ts';
-import { inputKinds as contractInputKinds, parseRoute, requiredParams, successOutcomes } from './contract.ts';
+import { inputKinds as contractInputKinds, paramDefaults, parseRoute, requiredParams, strictParams, successOutcomes } from './contract.ts';
 import type { ProviderRegistry } from '../registry.ts';
 
 export interface EmitOptions {
@@ -3252,12 +3252,26 @@ function implHandlers(
   // empty string and the contract promised a string, so only an absent name is
   // Invalid. A '?param' is not in this table and stays a legitimate null.
   const requiredInputs: Record<string, string[]> = {};
+  // A parameter that declares a default is not required, but it still cannot be
+  // null: an explicit null is a value the contract does not admit (B171). The
+  // strict list is every non-'?' parameter; the required list is the subset the
+  // request must actually carry.
+  const strictInputs: Record<string, string[]> = {};
+  // The literal a declared default fills an omitted parameter with. Computing
+  // it once here is why the three runtimes cannot drift: each one reads the same
+  // resolved value (src/migrate.ts defaultValue), not the expression again.
+  const defaultInputs: Record<string, Record<string, DefaultValue>> = {};
   for (const op of svc.contract) {
     if (op.kind !== 'op') continue;
     const table = contractInputKinds(mod, op);
     if (Object.keys(table).length > 0) inputKinds[op.name] = table;
     const required = requiredParams(op);
     if (required.length > 0) requiredInputs[op.name] = required;
+    const strict = strictParams(op);
+    if (strict.length > 0) strictInputs[op.name] = strict;
+    const defaults: Record<string, DefaultValue> = {};
+    for (const [name, item] of Object.entries(paramDefaults(mod, op))) defaults[name] = item.value;
+    if (Object.keys(defaults).length > 0) defaultInputs[op.name] = defaults;
   }
   parts.push(
     'const CONSTRAINTS = ' + JSON.stringify(constraints, null, 2) + ';',
@@ -3265,6 +3279,10 @@ function implHandlers(
     'const INPUT_KINDS = ' + JSON.stringify(inputKinds, null, 2) + ';',
     '',
     'const REQUIRED = ' + JSON.stringify(requiredInputs, null, 2) + ';',
+    '',
+    'const STRICT = ' + JSON.stringify(strictInputs, null, 2) + ';',
+    '',
+    'const DEFAULTS = ' + JSON.stringify(defaultInputs, null, 2) + ';',
     '',
     'function coerceUrl(op, input, fromUrl) {',
     '  const spec = INPUT_KINDS[op];',
@@ -3660,7 +3678,7 @@ function implHandlers(
   parts.push(
     "const BODYLESS_METHODS = new Set(['GET', 'HEAD', 'DELETE']);",
     '',
-    'async function readInput(req, params, names, required) {',
+    'async function readInput(req, params, names, required, strict, defaults) {',
     "  const url = new URL(req.url || '/', 'http://localhost');",
     '  const input = {};',
     '  const fromUrl = new Set();',
@@ -3689,16 +3707,23 @@ function implHandlers(
     '      // Only a present key is a value: an absent required parameter must',
     '      // stay absent so the required check below can name it (B167).',
     '      for (const name of missing) if (Object.hasOwn(parsed, name)) { fromBody.add(name); input[name] = parsed[name]; }',
-    '    } else if (missing.length === 1) {',
+    '    } else if (missing.length === 1 && raw !== \'\') {',
     '      fromBody.add(missing[0]);',
     '      input[missing[0]] = raw;',
-    '    } else {',
+    '    } else if (raw !== \'\') {',
     "      return { error: 'Invalid' };",
     '    }',
     '  }',
     '  // A required parameter absent from the path, the query and the body is the',
     '  // caller mistake the contract names, not a null the body has to guess at.',
     "    for (const name of required) if (!Object.hasOwn(input, name)) return { error: 'Invalid', message: 'missing parameter ' + name };",
+    '  // A non-? parameter does not admit null even when the caller writes one:',
+    '  // the contract promised a value, and the body (and the store) used to get',
+    '  // null. A ? parameter keeps null as its absent value (B171).',
+    "  for (const name of strict) if (Object.hasOwn(input, name) && input[name] === null) return { error: 'Invalid', message: 'parameter ' + name + ' must not be null' };",
+    '  // A declared default fills only an omitted parameter: an explicit value',
+    '  // (including an explicit null, refused just above) wins and is judged as itself.',
+    '  for (const name of Object.keys(defaults)) if (!Object.hasOwn(input, name)) input[name] = defaults[name];',
     '  for (const name of names) if (!Object.hasOwn(input, name)) input[name] = null;',
     '  return { input, fromUrl, fromBody };',
     '}',
@@ -3721,7 +3746,7 @@ function implHandlers(
       .map((item) => '[' + JSON.stringify(item.op.name) + ', { type: ' + JSON.stringify((item.file as { contentType: string }).contentType) + ', name: ' + JSON.stringify((item.file as { filename: string }).filename) + ' }]')
       .join(', ') + ']);',
     'async function callImpl(req, res, params, implFn, names, statuses, opName) {',
-    '  const read = await readInput(req, params, names, REQUIRED[opName] || []);',
+    '  const read = await readInput(req, params, names, REQUIRED[opName] || [], STRICT[opName] || [], DEFAULTS[opName] || {});',
     '  if (read.error) return sendError(res, read.error, read);',
     '  const input = read.input;',
     '  const coerced = coerceUrl(opName, input, read.fromUrl);',

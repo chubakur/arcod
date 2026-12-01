@@ -895,6 +895,19 @@ empty string, not a missing parameter; a `?`-suffixed parameter may be absent
 and reads as `null` (Go used to demand it too, while node and python answered
 null — the three runtimes now share one rule).
 
+A parameter may declare a default: `limit: number = 20`. That declaration is
+part of the contract — OpenAPI already published such a parameter as optional
+and the service answered 400 `missing parameter limit`, so the document and the
+service disagreed. Now the boundary fills the declared literal for an omitted
+parameter, and node, python and go read the same value. Only an omission takes
+the default: an explicit value wins, and an explicit `null` on a parameter
+without `?` is a 400 `Invalid` (`parameter currency must not be null`) — a
+non-optional declaration never admits null, defaulted or not. The literal is
+resolved once, from the same rule a record field default uses, and `A118` names
+a default that is not a literal of the parameter type (including `null` on a
+non-`?` parameter). A request with no body at all carries no parameter, so a
+POST without a body reads the default like a missing key.
+
 Checks: `A037` no `route`; `A038` `uses` or effects declared for a foreign
 service; `A039` bound to something other than `endpoint`; `W026` called but no
 address configured.
@@ -2336,6 +2349,9 @@ Errors:
   ever call the hook, so the clause is dead text;
 - `A117` a job's `on failure:` names an operation the service does not declare
   (the hook is a name, not a call — a missed rename would surface only at 3am);
+- `A118` a parameter default is not a literal of the parameter type (or a
+  `null` on a non-`?` parameter): the value is compiled into every runtime, so a
+  computed one cannot mean one thing in three of them;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

@@ -53,7 +53,7 @@ func health(w http.ResponseWriter, r *http.Request) {
 }
 
 func handlePlace(w http.ResponseWriter, r *http.Request) {
-	in, err := input(r, nil, []string{"id", "sku"}, []string{"id", "sku"})
+	in, err := input(r, nil, []string{"id", "sku"}, []string{"id", "sku"}, []string{"id", "sku"}, nil)
 	if err != nil {
 		fail(w, err)
 		return
@@ -68,7 +68,7 @@ func handlePlace(w http.ResponseWriter, r *http.Request) {
 
 // input reads the path captures, the query string and the JSON body into
 // one map, then coerces the scalars a URL carries as text.
-func input(r *http.Request, kinds map[string]string, names, required []string) (map[string]any, error) {
+func input(r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any) (map[string]any, error) {
 	in := map[string]any{}
 	for _, name := range names {
 		if value := r.PathValue(name); value != "" {
@@ -95,6 +95,18 @@ func input(r *http.Request, kinds map[string]string, names, required []string) (
 	for _, name := range required {
 		if _, ok := in[name]; !ok {
 			return nil, &OpError{Name: "Invalid", Status: 400, Message: "missing parameter " + name}
+		}
+	}
+	// A declared default fills only an omitted parameter, and a non-? one
+	// is not null even when the caller writes it (B171).
+	for name, fallback := range defaults {
+		if _, taken := in[name]; !taken {
+			in[name] = fallback
+		}
+	}
+	for _, name := range strict {
+		if value, ok := in[name]; ok && value == nil {
+			return nil, &OpError{Name: "Invalid", Status: 400, Message: "parameter " + name + " must not be null"}
 		}
 	}
 	return in, nil

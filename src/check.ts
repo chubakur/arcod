@@ -278,6 +278,18 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         }
         paramNames.add(param.name);
       }
+      // A118 — a parameter default is a literal every runtime compiles in: an
+      // omitted parameter reads it in Node, Python and Go alike. Anything
+      // computed, or a null on a non-'?' parameter, cannot be one value in three
+      // runtimes, so it is a contract error and not a build-time guess.
+      for (const param of op.params) {
+        if (param.default === undefined) continue;
+        const resolved = defaultValue(mod, param.type, param.default);
+        if (resolved.ok) continue;
+        diags.push(diag('A118', 'error', mod.file, param.loc, `services.${svc.name}.contract.${op.name}.params.${param.name}`,
+          `default of parameter ${param.name} is invalid: ${resolved.reason}`,
+          'use a literal of the parameter type'));
+      }
     }
   }
 
