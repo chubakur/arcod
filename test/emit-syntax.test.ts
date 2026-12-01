@@ -27,7 +27,7 @@ async function sources(dir: string): Promise<string[]> {
   for (const entry of entries) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...(await sources(path)));
-    else if (entry.name.endsWith('.mjs') || entry.name.endsWith('.js') || entry.name.endsWith('.py')) out.push(path);
+    else if (entry.name.endsWith('.mjs') || entry.name.endsWith('.js') || entry.name.endsWith('.py') || entry.name.endsWith('.go')) out.push(path);
   }
   return out;
 }
@@ -60,9 +60,16 @@ for (const name of examples) {
         try {
           // A node module must parse; a python body-spliced service must
           // compile. main.py is not JavaScript, so --check would only ever
-          // report the language, not a slipped escape.
+          // report the language, not a slipped escape. A go file is read by
+          // gofmt, which rejects a template slip the same way; a host without
+          // go or gofmt skips this arm (the live-go job compiles the kit).
           if (file.endsWith('.py')) await run('python3', ['-m', 'py_compile', file]);
-          else await run(process.execPath, ['--check', file]);
+          else if (file.endsWith('.go')) {
+            await run('gofmt', ['-e', '-l', file]).catch((error: any) => {
+              if (error?.code === 'ENOENT') return;
+              throw error;
+            });
+          } else await run(process.execPath, ['--check', file]);
         } catch (error: any) {
           assert.fail(file.slice(built.dir.length + 1) + ' does not parse: ' + String(error.stderr || error.message).split('\n').slice(0, 4).join(' '));
         }

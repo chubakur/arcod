@@ -12,6 +12,7 @@ type Key = string
 
 service Counter : http {
   language: go
+
   uses store: kv
 
   effects {
@@ -35,6 +36,7 @@ service Counter : http {
   }
 
   examples {
+
     example roundtrip {
       when {
         let written = set("plan:a", "100000")
