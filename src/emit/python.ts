@@ -9,7 +9,7 @@ import { contractOps, inputKinds, successStatus, type ContractOp } from './contr
 import { storageKind } from '../capabilities.ts';
 import { endpointEnv } from '../providers.ts';
 import { routeOf, storageTtlMs } from './service.ts';
-import { fieldDefault } from '../migrate.ts';
+import { baseType, fieldDefault } from '../migrate.ts';
 import { PYTHON_SQL_EFFECTS, pythonLiteral, pythonSqlDockerLine } from './python-sql.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
@@ -83,7 +83,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'incr', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
@@ -91,7 +91,7 @@ export function pythonKvIoSurface(): string {
   return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
 }
 export const PYTHON_KV_MISSING_METHODS = new Set([
-  'updateWhere', 'find', 'count', 'aggregate', 'incr',
+  'updateWhere', 'find', 'count', 'aggregate',
 ]);
 
 // The io calls in one body, comment lines excluded: a Python comment that
@@ -709,6 +709,9 @@ function pythonKvTables(mod: ModuleNode, svc: ServiceNode): Record<string, unkno
     tables[decl.name] = {
       prefix: decl.name.toLowerCase() + ':',
       columns: decl.type.fields.map((field) => field.name),
+      // B188: incr may only move a declared numeric field; the base type
+      // decides, as it does for the Node adapter.
+      numeric: decl.type.fields.filter((field) => ['int', 'float', 'number', 'decimal'].includes(baseType(mod, field.type))).map((field) => field.name),
       unique: uniques[decl.name] ?? [],
       defaults,
     };
@@ -1081,13 +1084,47 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('            return write()');
   lines.push('        finally:');
   lines.push('            self._call("EVAL", LUA_UNLOCK, "1", lock_key, token)');
+  // B188: incr is a read-modify-write, so it holds the same lease update
+  // takes: two increments of one record do not lose a step, and a missing id
+  // is NotFound. The field must be declared numeric and hold a number — the
+  // answers the Node adapter gives.
+  lines.push('    def incr(self, entity, id, field, by):');
+  lines.push('        meta = TABLES.get(entity)');
+  lines.push('        if meta is None:');
+  lines.push('            raise ArcodioError("Invalid", "incr " + str(entity) + ": unknown entity")');
+  lines.push('        if field not in meta["numeric"]:');
+  lines.push('            raise ArcodioError("Invalid", "incr " + str(entity) + ": field " + json.dumps(field) + " is not numeric")');
+  lines.push('        if isinstance(by, bool) or not isinstance(by, (int, float)):');
+  lines.push('            raise ArcodioError("Invalid", "incr " + str(entity) + ": step must be a number")');
+  lines.push('        key = meta["prefix"] + str(id)');
+  lines.push('        lock_key = "lock:" + key');
+  lines.push('        token = str(uuid.uuid4())');
+  lines.push('        _lease(self, lock_key, token, "incr " + str(entity))');
+  lines.push('        try:');
+  lines.push('            raw = self.get(key)');
+  lines.push('            if raw is None:');
+  lines.push('                raise ArcodioError("NotFound")');
+  lines.push('            base = raw if isinstance(raw, dict) else {}');
+  lines.push('            current = base.get(field)');
+  lines.push('            if current is not None and (isinstance(current, bool) or not isinstance(current, (int, float))):');
+  lines.push('                raise ArcodioError("Invalid", "incr " + str(entity) + ": field " + json.dumps(field) + " is not numeric")');
+  lines.push('            value = dict(base)');
+  lines.push('            value[field] = (current or 0) + by');
+  lines.push('            text = json.dumps({"b": value, "h": None}, separators=(",", ":"), ensure_ascii=False)');
+  lines.push('            args = ["SET", "msg:" + key, text]');
+  lines.push('            if TTL_MS > 0:');
+  lines.push('                args.extend(["PX", str(TTL_MS)])');
+  lines.push('            self._call(*args)');
+  lines.push('            return value[field]');
+  lines.push('        finally:');
+  lines.push('            self._call("EVAL", LUA_UNLOCK, "1", lock_key, token)');
   // B185: the entity pair a kv body reads and writes by name (B182 named the
   // gap). fetch answers null for a missing id and fills the declared columns
   // with their defaults and nulls, exactly as the Node adapter does; insert
   // refuses an unknown entity, a non-object or a missing id as Invalid, and a
   // taken id or unique tuple as Conflict — the same answers, not a 500.
-  // B187 carried update, B186 remove; find/count/aggregate/incr still belong
-  // to the next slice, and A120 keeps naming them.
+  // B187 carried update, B186 remove, B188 incr; find/count/aggregate still
+  // belong to the next slice, and A120 keeps naming them.
   lines.push('    def fetch(self, entity, id):');
   lines.push('        meta = TABLES.get(entity)');
   lines.push('        if meta is None:');

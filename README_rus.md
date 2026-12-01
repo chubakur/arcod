@@ -413,7 +413,7 @@ unique-кортеж, а `remove(entity, id)` отвечает `false` на от�
 отсутствующий id — `NotFound`, смена id — `Invalid`, изменившийся unique-кортеж
 снимает старую заявку и берёт новую, а предусловие `{ if }` читается и
 пишется под арендой, поэтому гонка получает `Conflict`, а не перезапись.
-`find/count/aggregate/incr` в ките нет; `check` называет их
+`incr(entity, id, field, by)` двигает одно объявленное числовое поле под той же арендой и отвечает новым значением (нет id — `NotFound`, нечисловое поле — `Invalid`). `find/count/aggregate` в ките нет; `check` называет их
 (A120), а не отдаёт 500 на запросе. Клиент — RESP на stdlib, без
 pip install; `del` — ключевое слово Python, поэтому эффект `del` называется
 `delete`. Ключ остаётся `msg:<key>`, запись — `{ b, h }`, байт в байт как у
@@ -2167,9 +2167,9 @@ record-тип), потому что отличить сущность от DTO �
   было сравнением — check молчал, а `arcod test` отвечал `got false`, что
   читается как неверное значение вместо неверной спеки; пишите `==`;
 - `A120` тело kv-сервиса `language: python` зовёт метод io, которого нет в
-  Python-ките (`updateWhere/find/count/aggregate/incr`): фасад
+  Python-ките (`updateWhere/find/count/aggregate`): фасад
   несёт `get/set/load/save/delete/has/counter/seen/scan/takeIf/fetch/insert/
-  update/remove`,
+  update/remove/incr`,
   поэтому check называет пропуск, а не отдаёт 500 на первом запросе;
 - `A059` значение по умолчанию у поля — не литерал его типа;
 - `A060` значение по умолчанию нарушает ограниченный тип (`email`, `url`, `enum`)

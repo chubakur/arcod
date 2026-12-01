@@ -457,7 +457,9 @@ patches a record in place: a missing id is `NotFound`, a move of the id is
 `Invalid`, a changed unique tuple releases the old claim and takes the new
 one, and the `{ if }` precondition is read and written under a lease, so a
 racing patch loses with `Conflict` instead of overwriting.
-`find`/`count`/`aggregate`/`incr` are
+`incr(entity, id, field, by)` moves one declared numeric field under the
+same lease and answers the new value (a missing id is `NotFound`, a
+non-numeric field `Invalid`). `find`/`count`/`aggregate` are
 not carried yet; `check` names them (A120) instead of answering 500 at runtime.
 The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
@@ -2400,9 +2402,9 @@ Errors:
   comparison — check used to stay quiet and `arcod test` answered `got false`,
   which reads as a wrong value instead of a wrong spec; use `==`;
 - `A120` a `language: python` kv body calls an io method the Python kit does
-  not carry (`updateWhere/find/count/aggregate/incr`): the kv
+  not carry (`updateWhere/find/count/aggregate`): the kv
   facade carries `get/set/load/save/delete/has/counter/seen/scan/takeIf/fetch/
-  insert/update/remove`, so check named the gap instead of letting the first request answer
+  insert/update/remove/incr`, so check named the gap instead of letting the first request answer
   500;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or

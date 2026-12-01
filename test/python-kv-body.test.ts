@@ -199,7 +199,7 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
   assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
     'arcodio.py defines exactly the io surface the message names');
   assert.equal(pythonKvIoSurface(),
-    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove and io.ping');
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.incr and io.ping');
   // A word the message offers can never be one check refuses.
   for (const method of PYTHON_KV_IO_METHODS) {
     assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);
@@ -283,6 +283,15 @@ const ENTITY_UPDATE = [
 
 // B186: remove answers false for a missing id and releases the record's
 // unique claims, so the same sku can be used again afterwards.
+// B188: incr moves one numeric field under a lease, so two increments do not
+// lose a step; a non-numeric field is Invalid, a missing record NotFound.
+const ENTITY_INCR = [
+  'def put(input, io):',
+  '    io.incr("Order", input["id"], "qty", input["qty"])',
+  '    return io.fetch("Order", input["id"])',
+  '',
+].join(String.fromCharCode(10));
+
 const ENTITY_REMOVE = [
   'def put(input, io):',
   '    removed = io.remove("Order", input["id"])',
@@ -363,6 +372,23 @@ test('update is carried, with the unique claim moved and a lease for { if } (B18
   assert.match(source, /LUA_UNLOCK/);
   assert.match(source, /_lease\(self, lock_key, token/);
   assert.match(source, /raise ArcodioError\("Conflict", "update "/);
+  const compiled = spawnSync('python3', ['-m', 'py_compile', file], { encoding: 'utf8' });
+  if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
+});
+
+test('incr moves one numeric field under a lease (B188)', async () => {
+  const dir = await project(ENTITY_INCR, ENTITY_SPEC, 'put');
+  const checked = await run(['check', dir]);
+  assert.equal(checked.code, 0, checked.out + checked.err);
+  assert.doesNotMatch(checked.out + checked.err, /A120/);
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const file = join(dir, '.arcod', 'build', 'service', 'arcodio.py');
+  const source = await readFile(file, 'utf8');
+  assert.match(source, /"numeric":/);
+  assert.match(source, /    def incr\(self, entity, id, field, by\):/);
+  assert.match(source, /_lease\(self, lock_key, token, "incr "/);
+  assert.match(source, /is not numeric/);
   const compiled = spawnSync('python3', ['-m', 'py_compile', file], { encoding: 'utf8' });
   if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
 });
