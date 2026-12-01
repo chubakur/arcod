@@ -1,0 +1,96 @@
+// B172: a Go body implements the function it declares, not the file it is
+// saved in. Keying bodies by file name made two shapes wrong: a file with two
+// bodies (validate.go with opValidate and opArchive) answered one route and
+// redeclared the other, and a file named otherwise than its function
+// (validateBatch.go with opValidate) built a silent 501 with only W050 as a
+// hint. The key is now the symbol, and one file is spliced once.
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { parse } from '../src/parser.ts';
+import { buildExample, goBodyKeysFor } from '../src/build.ts';
+
+const spec = `module gobody @0.1.0 {}
+
+error Invalid
+
+service Catalog : http {
+  language: go
+
+  contract {
+    public op validate(name: string) -> string {
+      route: "POST /v1/validate"
+    }
+
+    public op archive(name: string) -> string {
+      route: "POST /v1/archive"
+    }
+
+    public op list(limit: int) -> list<string> {
+      route: "GET /v1/items"
+    }
+  }
+}
+`;
+
+function body(name: string, value: string): string {
+  return 'func op' + name + '(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+    '\tv, _ := in["' + value + '"].(string)\n' +
+    '\treturn v, nil\n' +
+    '}\n';
+}
+
+async function build(files: Record<string, string>) {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-gobody-'));
+  // Bodies go where the CLI looks for them (impl/ beside the spec), so the
+  // check's evidence and the build read the same directory.
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  for (const [name, text] of Object.entries(files)) await writeFile(join(implDir, name), text);
+  const result = await buildExample(parse(spec, 'main.arc'), dir, { implDir });
+  return { dir, result, implDir };
+}
+
+function count(text: string, needle: string): number {
+  return text.split(needle).length - 1;
+}
+
+test('one file with two bodies answers both routes and is spliced once', async () => {
+  const { dir } = await build({ 'validate.go': body('Validate', 'name') + '\n' + body('Archive', 'name') });
+  try {
+    const ops = await readFile(join(dir, '.arcod', 'build', 'service', 'ops.go'), 'utf8');
+    assert.equal(count(ops, 'func opValidate('), 1, 'opValidate is declared once');
+    assert.equal(count(ops, 'func opArchive('), 1, 'opArchive is declared once, not redeclared');
+    // The third operation has no body and keeps its named 501 stub.
+    assert.match(ops, /func opList\(io \*arcodio\.IO, in map\[string\]any\) \(any, error\) \{\n\treturn nil, &OpError\{Name: "NotImplemented"/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a body is found by the symbol it declares, not by its file name', async () => {
+  const { dir, implDir } = await build({ 'validateBatch.go': body('Validate', 'name') });
+  try {
+    const keys = await goBodyKeysFor(dir);
+    assert.ok(keys.has('validate'), 'validateBatch.go carrying opValidate is a body for validate');
+    assert.equal(keys.has('validateBatch'), false, 'the file name is not an operation');
+    const ops = await readFile(join(dir, '.arcod', 'build', 'service', 'ops.go'), 'utf8');
+    assert.equal(count(ops, 'func opValidate('), 1, 'the body is spliced under its own operation');
+    assert.doesNotMatch(ops, /func opValidateBatch\(/, 'no operation is invented from the file name');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a file with no op signature fails the build and names the file', async () => {
+  await assert.rejects(
+    () => build({ 'validate.go': 'func helper() {}\n' }),
+    (error: Error) => {
+      assert.match(error.message, /impl\/validate\.go/);
+      assert.match(error.message, /func op<Name>/);
+      return true;
+    },
+  );
+});

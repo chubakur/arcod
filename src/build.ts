@@ -161,12 +161,18 @@ async function readGoBodies(
         'Go body ' + display + ' declares its own import; arcod splices the body into ops.go and adds the stdlib imports it spells (json, strconv, time, …)',
       );
     }
-    if (!/func\s+op[A-Za-z0-9_]*\s*\(/.test(text)) {
+    const symbols = goOpSymbols(text);
+    if (symbols.length === 0) {
       throw new BuildError('Go body ' + display + ' has no func op<Name>(in map[string]any) (any, error) signature');
     }
-    const op = file.slice(file.lastIndexOf('/') + 1, -'.go'.length);
-    if (bodies[op] !== undefined) throw new BuildError('operation ' + op + ' has two Go bodies: ' + display);
-    bodies[op] = text.trimEnd() + '\n';
+    // The operation is the symbol the file declares, not its name: a file may
+    // carry several bodies (validate.go with opValidate and opArchive), and a
+    // file named otherwise than its function used to build a 501 stub silently
+    // (B172). One file, one splice — goOps skips a text it already emitted.
+    for (const op of symbols) {
+      if (bodies[op] !== undefined) throw new BuildError('operation ' + op + ' has two Go bodies: ' + display);
+      bodies[op] = text.trimEnd() + '\n';
+    }
     files.push(display);
   };
   const visit = async (base: string, prefix: string): Promise<void> => {
@@ -305,6 +311,19 @@ export async function hasImplBodies(exampleDir: string, serviceNames: string[] =
   return (await pythonBodiesFor(exampleDir, serviceNames)) !== undefined;
 }
 
+// The operation a Go body implements is the func it declares, not its file
+// name: 'validate.go' may carry opValidate and opArchive, and 'validateBatch.go'
+// carrying opValidate is a body for validate, not a silent 501 (B172). Both the
+// build and this evidence read the same symbols.
+export function goOpSymbols(text: string): string[] {
+  const names: string[] = [];
+  for (const match of text.matchAll(/^func\s+op([A-Z][A-Za-z0-9_]*)\s*\(/gm)) {
+    const symbol = match[1];
+    names.push(symbol.charAt(0).toLowerCase() + symbol.slice(1));
+  }
+  return names;
+}
+
 export async function goBodyKeysFor(exampleDir: string, serviceNames: string[] = []): Promise<Set<string>> {
   const dir = await implDirFor(exampleDir);
   const keys = new Set<string>();
@@ -313,7 +332,13 @@ export async function goBodyKeysFor(exampleDir: string, serviceNames: string[] =
     if (!entries) return;
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.endsWith('.go')) continue;
-      keys.add(prefix + entry.name.slice(0, -'.go'.length));
+      const text = await readFile(join(base, entry.name), 'utf8').catch(() => '');
+      const symbols = goOpSymbols(text);
+      if (symbols.length === 0) {
+        keys.add(prefix + entry.name.slice(0, -'.go'.length));
+        continue;
+      }
+      for (const op of symbols) keys.add(prefix + op);
     }
   };
   if (serviceNames.length <= 1) await visit(dir, '');

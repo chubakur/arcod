@@ -663,12 +663,19 @@ export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, 
   } else {
     lines.push('import arcodio ' + goString(goModulePath(svc) + '/arcodio'));
   }
+  // One file may declare several bodies (B172): splice it once, under the
+  // first operation it serves, and keep the other operations silent here —
+  // their functions are already in the text.
+  const spliced = new Set<string>();
   for (const op of entries) {
     lines.push('');
     lines.push('// op' + pascal(op.name) + ' ' + op.comment + '.');
     const body = bodies[op.name];
     if (body !== undefined) {
-      lines.push(body.trimEnd());
+      if (!spliced.has(body)) {
+        spliced.add(body);
+        lines.push(body.trimEnd());
+      }
       continue;
     }
     lines.push('func op' + pascal(op.name) + '(io *arcodio.IO, in map[string]any) (any, error) {');
