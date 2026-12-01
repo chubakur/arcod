@@ -71,11 +71,11 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 }
 
 // B182: the io words a Python kv body can actually call. arcodio.py defines
-// exactly these over a kv store; the rest of the kv contract (load/save,
-// takeIf/seen/scan, and the entity family insert/fetch/update/remove/find/
-// count/aggregate/incr) belongs to the Node and Go kits. check and build name
-// the gap because the runtime answer was an AttributeError and a 500 on a
-// service that had started cleanly.
+// exactly these over a kv store. B193 carried the last one, updateWhere, so
+// the kv family is complete; the missing set beside the list is empty today,
+// and check (A120) and build still name any word a later slice adds to the
+// contract before the kit grows it — the runtime answer was an AttributeError
+// and a 500 on a service that had started cleanly.
 // B184: the same list fed one message in two places (check A120 and build)
 // while the set beside it still said "get/set/delete/has/counter/ping" after
 // B183 taught the facade load/save/seen/scan/takeIf — dead text that would
@@ -83,15 +83,17 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'aggregate', 'incr', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'aggregate', 'updateWhere', 'incr', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
   const named = PYTHON_KV_IO_METHODS.map((method) => 'io.' + method);
   return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
 }
-export const PYTHON_KV_MISSING_METHODS = new Set([
-  'updateWhere',
+// B193: the entity family is complete, so nothing a kv body may call is
+// missing. The set stays as the seam the next contract word lands in, and the
+// test beside it pins this emptiness to CAPABILITIES.kv.
+export const PYTHON_KV_MISSING_METHODS = new Set<string>([
 ]);
 
 // The io calls in one body, comment lines excluded: a Python comment that
@@ -1294,14 +1296,135 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     '            return total / seen',
     '        return best',
   ]) lines.push(line);
+  // B193: updateWhere is the last word of the entity family: one filter, one
+  // patch and a count instead of a 409. Each matching record is re-checked
+  // under the same lease update takes, so two racing patches see one winner
+  // and {inc}/{dec} never lose a step. The patch is a record patch with one
+  // arithmetic step per field (Node's patchChanges): a literal writes, {inc}
+  // and {dec} move a declared numeric field, and a typo such as {incr: 1} is a
+  // literal — the Node answer, not a silent different one.
+  for (const line of [
+    '    def updateWhere(self, entity, where, patch):',
+    '        meta = TABLES.get(entity)',
+    '        if meta is None:',
+    '            raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": unknown entity")',
+    '        if not isinstance(where, dict):',
+    '            raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": where must be an object")',
+    '        if not isinstance(patch, dict):',
+    '            raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": patch must be an object")',
+    '        for field, want in where.items():',
+    '            if field not in meta["columns"]:',
+    '                raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": unknown field " + json.dumps(field))',
+    '            if isinstance(want, (dict, list)):',
+    '                raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": a filter on " + json.dumps(field) + " needs one value; operator filters are not carried by the Python kv kit")',
+    '        if patch.get("id") is not None:',
+    '            raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": id cannot be changed")',
+    '        changes = []',
+    '        for field, item in patch.items():',
+    '            if field not in meta["columns"]:',
+    '                raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": unknown field " + json.dumps(field))',
+    '            keys = list(item.keys()) if isinstance(item, dict) else []',
+    '            step = keys[0] if len(keys) == 1 and keys[0] in ("inc", "dec") else None',
+    '            if step is None:',
+    '                changes.append((field, item, False))',
+    '                continue',
+    '            if field not in meta["numeric"]:',
+    '                raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": " + str(field) + " is not numeric")',
+    '            amount = item[step]',
+    '            if isinstance(amount, bool) or not isinstance(amount, (int, float)):',
+    '                raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": " + step + " of " + str(field) + " must be a number")',
+    '            changes.append((field, amount if step == "inc" else -amount, True))',
+    '        prefix = meta["prefix"]',
+    '        updated = 0',
+    '        record = None',
+    '        for stored in self._call("KEYS", "msg:" + prefix + "*") or []:',
+    '            ident = str(stored)[len("msg:" + prefix):]',
+    '            raw = self.get(prefix + ident)',
+    '            if raw is None:',
+    '                continue',
+    '            base = dict(raw) if isinstance(raw, dict) else {}',
+    '            for field, fallback in meta["defaults"].items():',
+    '                if field not in base:',
+    '                    base[field] = fallback',
+    '            matched = True',
+    '            for field, want in where.items():',
+    '                if base.get(field) != want:',
+    '                    matched = False',
+    '                    break',
+    '            if not matched:',
+    '                continue',
+    '            lock_key = "lock:" + prefix + ident',
+    '            token = str(uuid.uuid4())',
+    '            _lease(self, lock_key, token, "updateWhere " + str(entity))',
+    '            try:',
+    '                raw = self.get(prefix + ident)',
+    '                if raw is None:',
+    '                    continue',
+    '                base = dict(raw) if isinstance(raw, dict) else {}',
+    '                for field, fallback in meta["defaults"].items():',
+    '                    if field not in base:',
+    '                        base[field] = fallback',
+    '                matched = True',
+    '                for field, want in where.items():',
+    '                    if base.get(field) != want:',
+    '                        matched = False',
+    '                        break',
+    '                if not matched:',
+    '                    continue',
+    '                value = dict(base)',
+    '                for field, amount, add in changes:',
+    '                    if add:',
+    '                        current = value.get(field)',
+    '                        if current is not None and (isinstance(current, bool) or not isinstance(current, (int, float))):',
+    '                            raise ArcodioError("Invalid", "updateWhere " + str(entity) + ": " + str(field) + " is not numeric")',
+    '                        value[field] = (current or 0) + amount',
+    '                    else:',
+    '                        value[field] = amount',
+    '                if value.get("id") is None:',
+    '                    value["id"] = ident',
+    '                claimed = []',
+    '                released = []',
+    '                for group in meta["unique"]:',
+    '                    before = [base.get(field) for field in group]',
+    '                    after = [value.get(field) for field in group]',
+    '                    if before == after:',
+    '                        continue',
+    '                    if all(item is not None for item in before):',
+    '                        released.append(_unique_key(entity, ",".join(group), before))',
+    '                    if any(item is None for item in after):',
+    '                        continue',
+    '                    claim = _unique_key(entity, ",".join(group), after)',
+    '                    args = ["SET", claim, "1", "NX"]',
+    '                    if TTL_MS > 0:',
+    '                        args.extend(["PX", str(TTL_MS)])',
+    '                    if self._call(*args) is None:',
+    '                        for item in claimed:',
+    '                            self._call("DEL", item)',
+    '                        raise ArcodioError("Conflict")',
+    '                    claimed.append(claim)',
+    '                text = json.dumps({"b": value, "h": None}, separators=(",", ":"), ensure_ascii=False)',
+    '                args = ["SET", "msg:" + prefix + ident, text]',
+    '                if TTL_MS > 0:',
+    '                    args.extend(["PX", str(TTL_MS)])',
+    '                self._call(*args)',
+    '                for item in released:',
+    '                    self._call("DEL", item)',
+    '                for field in meta["columns"]:',
+    '                    if field not in value:',
+    '                        value[field] = None',
+    '                updated += 1',
+    '                record = value',
+    '            finally:',
+    '                self._call("EVAL", LUA_UNLOCK, "1", lock_key, token)',
+    '        return {"updated": updated, "record": record}',
+  ]) lines.push(line);
   // B185: the entity pair a kv body reads and writes by name (B182 named the
   // gap). fetch answers null for a missing id and fills the declared columns
   // with their defaults and nulls, exactly as the Node adapter does; insert
   // refuses an unknown entity, a non-object or a missing id as Invalid, and a
   // taken id or unique tuple as Conflict — the same answers, not a 500.
   // B187 carried update, B186 remove, B188 incr, B190 find, B191 count and
-  // B192 aggregate; updateWhere is the one word of the entity family A120
-  // still names.
+  // B193 carried updateWhere last, so the entity family is complete.
   lines.push('    def fetch(self, entity, id):');
   lines.push('        meta = TABLES.get(entity)');
   lines.push('        if meta is None:');

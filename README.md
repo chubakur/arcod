@@ -467,8 +467,11 @@ same filters as an integer without building the page, and `aggregate(entity,
 { field, op, where })` totals one declared numeric field — `sum`, `avg`, `min`,
 `max` — answering `0` for a sum of no rows and `null` for the others; an
 unknown op, an unknown field or a text field is `Invalid`, as the Node store
-answers. `check` names the one word the kit still lacks (`updateWhere`, A120)
-instead of answering 500 at runtime. Operator filters and opaque cursors are refused rather than ignored:
+answers. `updateWhere(entity, where, patch)` is the filter-and-count write: every
+matching record is re-checked under the same lease, `{ inc }`/`{ dec }` move one
+numeric field, and the answer is `{ updated, record }`; the kv family is complete,
+and `check` (A120) still names any word a later slice adds before the kit grows
+it. Operator filters and opaque cursors are refused rather than ignored:
 they need the query a SQL store executes, so a body that needs them stays in
 node.
 The key stays `msg:<key>` and the stored record stays
@@ -2412,10 +2415,11 @@ Errors:
   comparison — check used to stay quiet and `arcod test` answered `got false`,
   which reads as a wrong value instead of a wrong spec; use `==`;
 - `A120` a `language: python` kv body calls an io method the Python kit does
-  not carry (`updateWhere`): the kv
-  facade carries `get/set/load/save/delete/has/counter/seen/scan/takeIf/fetch/
-  insert/update/remove/find/count/aggregate/incr`, so check names the gap
-  instead of letting the first request answer 500;
+  not carry: the kv facade carries
+  `get/set/load/save/delete/has/counter/seen/scan/takeIf/fetch/insert/update/
+  remove/find/count/aggregate/updateWhere/incr`, so check names the gap instead
+  of letting the first request answer 500. The family is complete (B193), so the
+  list is empty today; the code stays the seam the next contract word lands in;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

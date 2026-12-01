@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { main } from '../src/cli.ts';
+import { CAPABILITIES } from '../src/capabilities.ts';
 import { PYTHON_KV_IO_METHODS, PYTHON_KV_MISSING_METHODS, pythonBodyIoMethods, pythonKvIoSurface } from '../src/emit/python.ts';
 
 const SPEC = [
@@ -109,38 +110,65 @@ async function run(argv: string[]): Promise<Result> {
   }
 }
 
-test('check names a kv io method the Python kit does not carry (A120)', async () => {
+test('updateWhere is carried: a body that patches by filter stays clean (B193)', async () => {
   const dir = await project(TAKEN);
   const result = await run(['check', dir]);
   const text = result.out + result.err;
-  assert.equal(result.code, 1, text);
-  assert.match(text, /A120/);
-  assert.match(text, /io\.updateWhere/);
-  assert.match(text, /io\.takeIf/);
-  assert.match(text, /impl\/Shelf\/take\.py/);
-  assert.match(text, /may call io\.get, io\.set, io\.load, io\.save, io\.delete/);
-});
-
-test('build --impl refuses the same body before writing a service', async () => {
-  const dir = await project(TAKEN);
-  const result = await run(['build', '--impl', dir]);
-  assert.equal(result.code, 2, result.err + result.out);
-  assert.match(result.err, /operation take calls io\.updateWhere/);
-  assert.match(result.err, /Python kv kit does not carry/);
-});
-
-// B184: the two doors used to carry hand-copied prose; one dropped a word and
-// the other did not. Both now read the same list, and this pins the pair: the
-// words check prints are exactly the words build refuses with.
-test('build and check name the same surface (B184)', async () => {
-  const dir = await project(TAKEN);
-  const checked = await run(['check', dir]);
-  const checkedWords = (checked.out + checked.err).match(/may call ([^\n;]*)/);
-  assert.ok(checkedWords, 'check prints the allowed surface');
+  assert.equal(result.code, 0, text);
+  assert.doesNotMatch(text, /A120/);
   const built = await run(['build', '--impl', dir]);
-  const builtWords = built.err.match(/may call ([^\n;]*)/);
-  assert.ok(builtWords, 'build prints the allowed surface');
-  assert.equal(builtWords[1], checkedWords[1]);
+  assert.equal(built.code, 0, built.err + built.out);
+  const source = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio.py'), 'utf8');
+  assert.match(source, /    def updateWhere\(self, entity, where, patch\):/, 'arcodio.py defines updateWhere');
+  assert.match(source, /_lease\(self, lock_key, token, "updateWhere /, 'updateWhere re-reads under a lease');
+  const compiled = spawnSync('python3', ['-m', 'py_compile', join(dir, '.arcod', 'build', 'service', 'arcodio.py')], { encoding: 'utf8' });
+  if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
+});
+
+// B193: the kv family is complete, so A120 has no word to name today. The arm
+// still has to fire for the next word a slice adds before the kit grows it:
+// this puts one in the set for the length of the test and proves check and
+// build still print the same surface (the B184 promise, kept alive).
+const SEAM = [
+  'def take(input, io):',
+  '    key = input["id"]',
+  '    io.olapSelect("Shelf", {"qty": 1})',
+  '    return {"result": key}',
+  '',
+].join(String.fromCharCode(10));
+
+test('A120 still fires for a word the kit lacks, and build names the same surface (B193)', async () => {
+  PYTHON_KV_MISSING_METHODS.add('olapSelect');
+  try {
+    const dir = await project(SEAM);
+    const checked = await run(['check', dir]);
+    const text = checked.out + checked.err;
+    assert.equal(checked.code, 1, text);
+    assert.match(text, /A120/);
+    assert.match(text, /io\.olapSelect/);
+    assert.match(text, /impl\/Shelf\/take\.py/);
+    const checkedWords = text.match(/may call ([^\n;]*)/);
+    assert.ok(checkedWords, 'check prints the allowed surface');
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 2, built.err + built.out);
+    assert.match(built.err, /operation take calls io\.olapSelect/);
+    assert.match(built.err, /Python kv kit does not carry/);
+    const builtWords = built.err.match(/may call ([^\n;]*)/);
+    assert.ok(builtWords, 'build prints the allowed surface');
+    assert.equal(builtWords[1], checkedWords[1]);
+  } finally {
+    PYTHON_KV_MISSING_METHODS.delete('olapSelect');
+  }
+});
+
+test('the kv word list is the whole kv contract (B193)', () => {
+  assert.equal(PYTHON_KV_MISSING_METHODS.size, 0, 'the kv kit carries every kv word');
+  const effects = Object.keys(CAPABILITIES.kv.effects);
+  assert.ok(effects.length >= 15, 'the kv contract is populated');
+  for (const effect of effects) {
+    const name = effect === 'del' ? 'delete' : effect;
+    assert.ok(PYTHON_KV_IO_METHODS.includes(name), 'arcodio.py names io.' + name);
+  }
 });
 
 test('load/save/takeIf are carried now and stay clean (B183)', async () => {
@@ -245,7 +273,7 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
   assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
     'arcodio.py defines exactly the io surface the message names');
   assert.equal(pythonKvIoSurface(),
-    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.find, io.count, io.aggregate, io.incr and io.ping');
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.find, io.count, io.aggregate, io.updateWhere, io.incr and io.ping');
   // A word the message offers can never be one check refuses.
   for (const method of PYTHON_KV_IO_METHODS) {
     assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);
@@ -254,8 +282,7 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
 
 // B185: a kv body reaches an entity by name — insert and fetch — over the
 // same table layout the Node and Go kits write (a lowercase prefix, the
-// {b, h} envelope, a unique claim per declared tuple). update/remove/incr/find
-// are carried now; count/aggregate stay named by A120 until the next slice.
+// {b, h} envelope, a unique claim per declared tuple). update/remove/incr/find/count/aggregate and, with B193, updateWhere are carried.
 const ENTITY_SPEC = [
   'module pyent @0.1.0 {}',
   '',
@@ -555,6 +582,37 @@ test('the generated kit keeps the guard, the unique claim and the step (B187/B18
   "try:",
   "    io.count('Order', {'where': {'qty': {'gt': 1}}})",
   "    raise AssertionError('an operator filter must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
+  "patched = io.updateWhere('Order', {'sku': 's3'}, {'qty': {'inc': 2}, 'status': 'paid'})",
+  "assert patched['updated'] == 1, patched",
+  "assert patched['record']['qty'] == 10 and patched['record']['status'] == 'paid', patched",
+  "assert io.updateWhere('Order', {'sku': 'gone'}, {'qty': {'inc': 1}})['updated'] == 0",
+  "stepped = io.updateWhere('Order', {'sku': 's3'}, {'qty': {'dec': 4}})",
+  "assert stepped['record']['qty'] == 6, stepped",
+  "try:",
+  "    io.updateWhere('Order', {'sku': 's1'}, {'sku': 's3'})",
+  "    raise AssertionError('a taken sku must be Conflict')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Conflict', error.name",
+  "try:",
+  "    io.updateWhere('Order', {'sku': 's3'}, {'id': 'zzz'})",
+  "    raise AssertionError('id cannot be changed')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
+  "try:",
+  "    io.updateWhere('Order', {'sku': 's3'}, {'sku': {'inc': 1}})",
+  "    raise AssertionError('a non-numeric step must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
+  "try:",
+  "    io.updateWhere('Order', {'qty': {'gt': 1}}, {'qty': 1})",
+  "    raise AssertionError('an operator filter must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
+  "try:",
+  "    io.updateWhere('Order', {'sku': 's3'}, {'nope': 1})",
+  "    raise AssertionError('an unknown field must be Invalid')",
   "except arcodio.ArcodioError as error:",
   "    assert error.name == 'Invalid', error.name",
   "print('ok')",
