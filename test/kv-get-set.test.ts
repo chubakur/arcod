@@ -111,7 +111,9 @@ test('the scaffolded impl/README names the io surface and the record shape', asy
     const { scaffold } = await import('../src/new.ts');
     const made = await scaffold('demo', dir);
     const readme = await readFile(join(made.dir, 'impl', 'README.md'), 'utf8');
-    for (const needle of ['io.get(key)', 'io.set(key, value)', 'msg:<key>', '{ b: <value>, h: <hash|null> }', 'io.load/io.save']) {
+    // B174: the counter is the one key that is not a record, and the
+    // scaffold must say so — a body that wraps a counter in save() breaks it.
+    for (const needle of ['io.get(key)', 'io.set(key, value)', 'msg:<key>', '{ b: <value>, h: <hash|null> }', 'io.load/io.save', 'io.counter(key, by)', 'io.KV.Incr']) {
       assert.ok(readme.includes(needle), 'impl/README.md names ' + needle);
     }
   } finally {
