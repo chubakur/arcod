@@ -60,7 +60,7 @@ const SPEC = [
 const TAKEN = [
   'def take(input, io):',
   '    key = input["id"]',
-  '    io.aggregate("Shelf", {"sum": "qty"})',
+  '    io.updateWhere("Shelf", {"qty": 1}, {"qty": 2})',
   '    return {"result": key}',
   '',
 ].join(String.fromCharCode(10));
@@ -115,7 +115,7 @@ test('check names a kv io method the Python kit does not carry (A120)', async ()
   const text = result.out + result.err;
   assert.equal(result.code, 1, text);
   assert.match(text, /A120/);
-  assert.match(text, /io\.aggregate/);
+  assert.match(text, /io\.updateWhere/);
   assert.match(text, /io\.takeIf/);
   assert.match(text, /impl\/Shelf\/take\.py/);
   assert.match(text, /may call io\.get, io\.set, io\.load, io\.save, io\.delete/);
@@ -125,7 +125,7 @@ test('build --impl refuses the same body before writing a service', async () => 
   const dir = await project(TAKEN);
   const result = await run(['build', '--impl', dir]);
   assert.equal(result.code, 2, result.err + result.out);
-  assert.match(result.err, /operation take calls io\.aggregate/);
+  assert.match(result.err, /operation take calls io\.updateWhere/);
   assert.match(result.err, /Python kv kit does not carry/);
 });
 
@@ -184,6 +184,22 @@ test('find is carried: a body that pages an entity stays clean (B190)', async ()
   assert.match(source, /KEYS/, 'find scans the entity prefix, not every key');
 });
 
+test('aggregate totals one numeric field (B192)', async () => {
+  const body = [
+    'def take(input, io):',
+    '    return {"result": io.aggregate("Order", {"field": "qty", "op": "sum"})}',
+    '',
+  ].join(String.fromCharCode(10));
+  const dir = await project(body, ENTITY_SPEC);
+  const checked = await run(['check', dir]);
+  assert.equal(checked.code, 0, checked.out + checked.err);
+  assert.doesNotMatch(checked.out + checked.err, /A120/);
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const source = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio.py'), 'utf8');
+  assert.match(source, /    def aggregate\(self, entity, query=None\):/, 'arcodio.py defines aggregate');
+});
+
 test('count answers the same filters without a page (B191)', async () => {
   const dir = await project(PLAIN);
   const built = await run(['build', '--impl', dir]);
@@ -229,7 +245,7 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
   assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
     'arcodio.py defines exactly the io surface the message names');
   assert.equal(pythonKvIoSurface(),
-    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.find, io.count, io.incr and io.ping');
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.find, io.count, io.aggregate, io.incr and io.ping');
   // A word the message offers can never be one check refuses.
   for (const method of PYTHON_KV_IO_METHODS) {
     assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);
@@ -519,6 +535,23 @@ test('the generated kit keeps the guard, the unique claim and the step (B187/B18
   "assert io.count('Order') == 2, io.count('Order')",
   "assert io.count('Order', {'where': {'sku': 's3'}}) == 1, io.count('Order', {'where': {'sku': 's3'}})",
   "assert io.count('Order', {'where': {'sku': 'gone'}}) == 0",
+  "assert io.aggregate('Order', {'field': 'qty', 'op': 'sum'}) == 9, io.aggregate('Order', {'field': 'qty', 'op': 'sum'})",
+  "assert io.aggregate('Order', {'field': 'qty', 'op': 'max'}) == 8",
+  "assert io.aggregate('Order', {'field': 'qty', 'op': 'min'}) == 1",
+  "assert io.aggregate('Order', {'field': 'qty', 'op': 'avg'}) == 4.5",
+  "assert io.aggregate('Order', {'field': 'qty', 'op': 'sum', 'where': {'sku': 's3'}}) == 8",
+  "assert io.aggregate('Order', {'field': 'qty', 'op': 'sum', 'where': {'sku': 'gone'}}) == 0",
+  "assert io.aggregate('Order', {'field': 'qty', 'op': 'min', 'where': {'sku': 'gone'}}) is None",
+  "try:",
+  "    io.aggregate('Order', {'field': 'sku', 'op': 'sum'})",
+  "    raise AssertionError('a non-numeric field must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
+  "try:",
+  "    io.aggregate('Order', {'field': 'qty', 'op': 'median'})",
+  "    raise AssertionError('an unknown op must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
   "try:",
   "    io.count('Order', {'where': {'qty': {'gt': 1}}})",
   "    raise AssertionError('an operator filter must be Invalid')",

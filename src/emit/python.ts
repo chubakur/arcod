@@ -83,7 +83,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'incr', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'aggregate', 'incr', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
@@ -91,7 +91,7 @@ export function pythonKvIoSurface(): string {
   return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
 }
 export const PYTHON_KV_MISSING_METHODS = new Set([
-  'updateWhere', 'aggregate',
+  'updateWhere',
 ]);
 
 // The io calls in one body, comment lines excluded: a Python comment that
@@ -1231,13 +1231,77 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     '                total += 1',
     '        return total',
   ]) lines.push(line);
+  // B192: aggregate reads a total over one numeric field — sum/avg/min/max —
+  // with the same equality filters count takes. A report that silently sums
+  // text is worse than a 400, so an unknown op, an unknown field and a
+  // non-numeric field are Invalid, exactly as the Node store answers. sum of
+  // no rows is 0; avg/min/max of no rows is None.
+  for (const line of [
+    '    def aggregate(self, entity, query=None):',
+    '        meta = TABLES.get(entity)',
+    '        if meta is None:',
+    '            raise ArcodioError("Invalid", "aggregate " + str(entity) + ": unknown entity")',
+    '        opts = query or {}',
+    '        if not isinstance(opts, dict):',
+    '            raise ArcodioError("Invalid", "aggregate " + str(entity) + ": the query must be an object")',
+    '        op = str(opts.get("op") or "")',
+    '        if op not in ("sum", "avg", "min", "max"):',
+    '            raise ArcodioError("Invalid", "aggregate: unknown op " + json.dumps(op) + "; use sum, avg, min or max")',
+    '        field = str(opts.get("field") or "")',
+    '        if field not in meta["columns"]:',
+    '            raise ArcodioError("Invalid", "aggregate: unknown field " + json.dumps(field))',
+    '        if field not in meta["numeric"]:',
+    '            raise ArcodioError("Invalid", "aggregate: field " + json.dumps(field) + " is not numeric")',
+    '        where = opts.get("where") or {}',
+    '        if not isinstance(where, dict):',
+    '            raise ArcodioError("Invalid", "count " + str(entity) + ": where must be an object")',
+    '        for name, want in where.items():',
+    '            if name not in meta["columns"]:',
+    '                raise ArcodioError("Invalid", "aggregate " + str(entity) + ": unknown field " + json.dumps(name))',
+    '            if isinstance(want, (dict, list)):',
+    '                raise ArcodioError("Invalid", "aggregate " + str(entity) + ": a filter on " + json.dumps(name) + " needs one value; operator filters are not carried by the Python kv kit")',
+    '        prefix = meta["prefix"]',
+    '        total = 0',
+    '        seen = 0',
+    '        best = None',
+    '        for stored in self._call("KEYS", "msg:" + prefix + "*") or []:',
+    '            ident = str(stored)[len("msg:" + prefix):]',
+    '            raw = self.get(prefix + ident)',
+    '            if raw is None:',
+    '                continue',
+    '            value = dict(raw) if isinstance(raw, dict) else {}',
+    '            matched = True',
+    '            for name, want in where.items():',
+    '                if value.get(name) != want:',
+    '                    matched = False',
+    '                    break',
+    '            if not matched:',
+    '                continue',
+    '            cell = value.get(field)',
+    '            if cell is None:',
+    '                continue',
+    '            if isinstance(cell, bool) or not isinstance(cell, (int, float)):',
+    '                raise ArcodioError("Invalid", "aggregate: field " + json.dumps(field) + " is not numeric")',
+    '            seen += 1',
+    '            total += cell',
+    '            if best is None or (cell < best if op == "min" else cell > best if op == "max" else False):',
+    '                best = cell',
+    '        if op == "sum":',
+    '            return total',
+    '        if seen == 0:',
+    '            return None',
+    '        if op == "avg":',
+    '            return total / seen',
+    '        return best',
+  ]) lines.push(line);
   // B185: the entity pair a kv body reads and writes by name (B182 named the
   // gap). fetch answers null for a missing id and fills the declared columns
   // with their defaults and nulls, exactly as the Node adapter does; insert
   // refuses an unknown entity, a non-object or a missing id as Invalid, and a
   // taken id or unique tuple as Conflict — the same answers, not a 500.
-  // B187 carried update, B186 remove, B188 incr, B190 find, B191 count;
-  // aggregate still belongs to the next slice, and A120 keeps naming it.
+  // B187 carried update, B186 remove, B188 incr, B190 find, B191 count and
+  // B192 aggregate; updateWhere is the one word of the entity family A120
+  // still names.
   lines.push('    def fetch(self, entity, id):');
   lines.push('        meta = TABLES.get(entity)');
   lines.push('        if meta is None:');
