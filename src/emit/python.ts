@@ -1086,8 +1086,8 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   // with their defaults and nulls, exactly as the Node adapter does; insert
   // refuses an unknown entity, a non-object or a missing id as Invalid, and a
   // taken id or unique tuple as Conflict — the same answers, not a 500.
-  // update/remove/find/count/aggregate/incr still belong to the next slice,
-  // and A120 keeps naming them.
+  // B187 carried update, B186 remove; find/count/aggregate/incr still belong
+  // to the next slice, and A120 keeps naming them.
   lines.push('    def fetch(self, entity, id):');
   lines.push('        meta = TABLES.get(entity)');
   lines.push('        if meta is None:');
