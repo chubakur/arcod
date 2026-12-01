@@ -317,7 +317,8 @@ test(
         'arcod:q:orders',
         JSON.stringify({ payload: { id: 'a1' }, attempts: 0 }),
       ]);
-      await waitFor('the job to write fulfilled:a1', async () => store.data.get('fulfilled:a1') === 'yes');
+      // B174: 'msg:' + envelope, the same record wire a Node body writes.
+      await waitFor('the job to write fulfilled:a1', async () => store.data.get('msg:fulfilled:a1') === '{"b":"yes","h":null}');
       assert.equal((store.lists.get('arcod:q:orders') ?? []).length, 0, 'the consumed message was acked');
 
       // The same wire, a body that answers a declared error: the message leaves
@@ -356,7 +357,7 @@ test(
         'arcod:q:orders',
         JSON.stringify({ payload: { id: 'a2' }, attempts: 0 }),
       ]);
-      await waitFor('the job to keep consuming after an unreadable message', async () => store.data.get('fulfilled:a2') === 'yes');
+      await waitFor('the job to keep consuming after an unreadable message', async () => store.data.get('msg:fulfilled:a2') === '{"b":"yes","h":null}');
 
       // A message parked in the due set is publishLater's wire (B25): envelope
       // behind a nonce, score = due moment. The consumer promotes it before its
@@ -367,7 +368,7 @@ test(
         String(Date.now() - 1000),
         'n1 ' + JSON.stringify({ payload: { id: 'z1' }, attempts: 0 }),
       ]);
-      await waitFor('the due message to be promoted and consumed', async () => store.data.get('fulfilled:z1') === 'yes');
+      await waitFor('the due message to be promoted and consumed', async () => store.data.get('msg:fulfilled:z1') === '{"b":"yes","h":null}');
       assert.equal((store.zsets.get('arcod:q:orders:later') ?? new Map()).size, 0, 'the due member left the set');
     } finally {
       service?.kill('SIGKILL');

@@ -320,7 +320,9 @@ test(
       // The Node runtime wrote the envelope; the Go consumer must drain it and
       // run the body, whose only observable effect is the kv write.
       try {
-        await waitFor('the go worker to write fulfilled:n1', async () => store.data.get('fulfilled:n1') === 'yes');
+        // B174: the Go kit writes the shared record wire, so the id is
+        // 'msg:fulfilled:n1' and the value is the {b,h} envelope.
+        await waitFor('the go worker to write fulfilled:n1', async () => store.data.get('msg:fulfilled:n1') === '{"b":"yes","h":null}');
       } catch (error) {
         const lists = [...store.lists.entries()].map(([key, values]) => key + '=' + JSON.stringify(values)).join(' ');
         throw new Error(
