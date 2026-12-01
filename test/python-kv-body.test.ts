@@ -393,6 +393,84 @@ test('incr moves one numeric field under a lease (B188)', async () => {
   if (compiled.error === undefined) assert.equal(compiled.status, 0, compiled.stderr);
 });
 
+// B187/B188: the answers, not just the text. The generated kit runs against
+// a dict-backed _call, so the Conflict of a stale guard, the released unique
+// claim and the step of incr are proven without a broker.
+test('the generated kit keeps the guard, the unique claim and the step (B187/B188)', async () => {
+  const dir = await project(ENTITY_BODY, ENTITY_SPEC, 'put');
+  const built = await run(['build', '--impl', dir]);
+  assert.equal(built.code, 0, built.out + built.err);
+  const script = [
+  "import sys",
+  "sys.path.insert(0, '.arcod/build/service')",
+  "import arcodio",
+  "",
+  "data = {}",
+  "",
+  "def call(*args):",
+  "    cmd = args[0].upper()",
+  "    if cmd == 'GET':",
+  "        return data.get(args[1])",
+  "    if cmd == 'SET':",
+  "        key, value = args[1], args[2]",
+  "        if 'NX' in args[3:] and key in data:",
+  "            return None",
+  "        data[key] = value",
+  "        return 'OK'",
+  "    if cmd == 'DEL':",
+  "        return 1 if data.pop(args[1], None) is not None else 0",
+  "    if cmd == 'EXISTS':",
+  "        return 1 if args[1] in data else 0",
+  "    if cmd == 'EVAL':",
+  "        key, token = args[3], args[4]",
+  "        if data.get(key) == token:",
+  "            del data[key]",
+  "            return 1",
+  "        return 0",
+  "    raise AssertionError('unexpected ' + cmd)",
+  "",
+  "io = object.__new__(arcodio.Io)",
+  "io._call = call",
+  "",
+  "created = io.insert('Order', {'id': 'a', 'sku': 's1', 'qty': 2})",
+  "assert created['status'] == 'new', created",
+  "patched = io.update('Order', 'a', {'qty': 5}, {'if': {'status': 'new'}})",
+  "assert patched['qty'] == 5 and patched['status'] == 'new', patched",
+  "try:",
+  "    io.update('Order', 'a', {'qty': 6}, {'if': {'status': 'old'}})",
+  "    raise AssertionError('a stale guard must be Conflict')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Conflict', error.name",
+  "io.insert('Order', {'id': 'b', 'sku': 's2', 'qty': 1})",
+  "try:",
+  "    io.update('Order', 'a', {'sku': 's2'})",
+  "    raise AssertionError('a taken sku must be Conflict')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Conflict', error.name",
+  "io.update('Order', 'a', {'sku': 's3'})",
+  "io.update('Order', 'b', {'sku': 's1'})",
+  "grown = io.incr('Order', 'a', 'qty', 3)",
+  "assert grown == 8, grown",
+  "try:",
+  "    io.incr('Order', 'a', 'sku', 1)",
+  "    raise AssertionError('a non-numeric field must be Invalid')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'Invalid', error.name",
+  "try:",
+  "    io.incr('Order', 'nope', 'qty', 1)",
+  "    raise AssertionError('a missing id must be NotFound')",
+  "except arcodio.ArcodioError as error:",
+  "    assert error.name == 'NotFound', error.name",
+  "print('ok')",
+  "",
+  ].join(String.fromCharCode(10));
+  await writeFile(join(dir, 'probe.py'), script, 'utf8');
+  const probe = spawnSync('python3', ['probe.py'], { cwd: dir, encoding: 'utf8' });
+  if (probe.error !== undefined) return;
+  assert.equal(probe.status, 0, probe.stderr + probe.stdout);
+  assert.equal(probe.stdout.trim(), 'ok');
+});
+
 test('a carried method and a comment stay clean', async () => {
   const dir = await project(PLAIN);
   const result = await run(['check', dir]);
