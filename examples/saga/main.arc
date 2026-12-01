@@ -75,6 +75,14 @@ service Checkout : http {
       effects: store.find
     }
 
+    // The same read side, narrowed to one step. The examples of a service
+    // share its store, and the consumer that start_publishes wakes records a
+    // failure of its own, so a bare count is a race, not an assertion (B189).
+    public op failuresOf(step: string) -> int {
+      route: "GET /v1/failures-of"
+      effects: store.find
+    }
+
     job run_checkout(label: string) {
       on: events.checkout
       saga: checkout
@@ -116,17 +124,17 @@ service Checkout : http {
 
     // The failure hook is an operation like any other, so it has a read side:
     // a recorded failure keeps the step that failed and its error. The count
-    // is at least one, not exactly one: the examples of a service share its
-    // store, and boom_is_invalid below records a failure of its own when it
-    // runs first (CI ran them in the other order and `== 1` read false while
-    // the hook had done its job; B189 tracks the duplicate the load path can
-    // still make).
+    // is narrowed to this example's own step: the examples of a service share
+    // its store and the consumer that start_publishes wakes records a failure
+    // of its own (step "boom"), so `failures() == 1` was a race — CI ran the
+    // two orders and read false while the hook had done its job (B189).
     example record_failure {
       when {
-        let f = recordFailure("boom", "Invalid")
+        let f = recordFailure("record_failure", "Invalid")
       }
       then {
-        f.step == "boom"
+        f.step == "record_failure"
+        failuresOf("record_failure") == 1
         failures() >= 1
       }
     }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { mkdtemp } from 'node:fs/promises';
+import { cp, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -141,6 +141,42 @@ test('a compensated saga calls its failure hook exactly once, and the row stays'
     assert.equal(more, 2, 'one row per compensated run, not per retry');
     const metrics = await (await fetch(base + '/metrics')).text();
     assert.ok(metrics.includes('saga.checkout.compensated'), 'the saga reported compensation');
+  } finally {
+    child.kill('SIGTERM');
+  }
+});
+
+// B189. The docs promise the hook runs once per failed run, "never per retry",
+// but no test made a step retry. Here the failing step is tried three times
+// (retry: 2) and leaves a marker per attempt: the marker count proves the
+// attempts happened, and the failure rows stay at one.
+test('a retried step calls the hook once, after its last attempt', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-saga-retry-'));
+  const implDir = await mkdtemp(join(tmpdir(), 'arcod-saga-retry-impl-'));
+  await cp(fileURLToPath(new URL('../examples/saga/impl', import.meta.url)), implDir, { recursive: true });
+  await writeFile(join(implDir, 'boom.mjs'), [
+    '// One marker per attempt, so the test can count the tries.',
+    'export async function boom(input, io) {',
+    "  await io.insert('Marker', { id: io.new(), label: 'attempt' });",
+    "  return { error: 'Invalid' };",
+    '}',
+    '',
+  ].join('\n'));
+  const retried = source.replace('step boom { call: boom }', 'step boom { call: boom retry: 2 }');
+  assert.notEqual(retried, source, 'the step carries a retry budget');
+  const ast = parse(retried, 'main.arc');
+  assert.equal(check(ast).filter((d) => d.severity === 'error').length, 0, 'the retried spec is clean');
+  const built = await buildExample(ast, dir, { implDir });
+  const port = 20100 + Math.floor(Math.random() * 60);
+  const { child, base } = await spawnService(built.dir, port);
+  try {
+    await startSaga(base, 'retry-1');
+    const rows = await waitFor(async () => {
+      const n = await countOf(base, '/v1/failures');
+      return n > 0 ? n : null;
+    });
+    assert.equal(await countOf(base, '/v1/mark?label=attempt'), 3, 'the step was tried three times');
+    assert.equal(rows, 1, 'one failure row for the run, not one per attempt');
   } finally {
     child.kill('SIGTERM');
   }
