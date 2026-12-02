@@ -620,7 +620,12 @@ GET, DEL and the `gone:<id>` marker share a step, so two concurrent
 two round trips and loses that promise on a slow store. `Incr(key, by)` is the
 exception: one `INCRBY` at the raw key with no prefix, because a counter is one
 integer, not a record, and it is the namespace `io.counter(key, by)` moves in
-Node and Python — two languages, one counter. The wire is proven live, not only
+Node and Python — two languages, one counter. `Incr` alone was one-way though:
+`Get` reads the record envelope, so a Go body could not read the counter it had
+just moved and the only workaround, `Incr(key, 0)`, created a zero key. `GetRaw`
+answers the raw `GET` and `Counter` parses it, both without writing anything
+(B199), so a counter Node wrote reads back in Go and a missing key stays
+missing. The wire is proven live, not only
 in the generated text: `test/kv-wire-live.test.ts` runs Node beside Go and
 `test/kv-wire-python-live.test.ts` runs Node beside Python, both against one
 broker. `Incr` is not `store.incr`: that

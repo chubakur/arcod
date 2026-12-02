@@ -490,6 +490,39 @@ func (kv *KV) Incr(key string, by int64) (int64, error) {
 	return number, nil
 }
 
+// GetRaw reads a key exactly as written, without the record prefix (B199):
+// the raw GET that io.counter/io.incr use in Node and Python (B174). A missing
+// key answers found false and nothing is created.
+func (kv *KV) GetRaw(key string) (string, bool, error) {
+	reply, err := kv.call("GET", key)
+	if err != nil {
+		return "", false, err
+	}
+	if reply == nil {
+		return "", false, nil
+	}
+	value, ok := reply.(string)
+	if !ok {
+		return "", false, errors.New("arcodio: GET answered a non-string")
+	}
+	return value, true, nil
+}
+
+// Counter reads a counter that Incr wrote: the number at the raw key, with
+// found false when the key is not there. It never writes the zero that the
+// Incr(key, 0) workaround left behind.
+func (kv *KV) Counter(key string) (int64, bool, error) {
+	text, found, err := kv.GetRaw(key)
+	if err != nil || !found {
+		return 0, found, err
+	}
+	number, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return 0, true, errors.New("arcodio: the key is not a counter")
+	}
+	return number, true, nil
+}
+
 // luaRead is the one-step read (B116), the Go twin of the Node runtime's
 // LUA_READ: GET, DEL and the gone marker share one EVAL, so two concurrent
 // reads cannot both see the value.
