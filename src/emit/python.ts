@@ -11,6 +11,7 @@ import { endpointEnv } from '../providers.ts';
 import { routeOf, storageTtlMs } from './service.ts';
 import { baseType, fieldDefault } from '../migrate.ts';
 import { PYTHON_SQL_EFFECTS, pythonLiteral, pythonSqlDockerLine } from './python-sql.ts';
+import { pythonBlobSource } from './python-blob.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
@@ -34,6 +35,10 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     // hash (B204): scrypt hash/verify plus deterministic digest/hmac, all
     // stdlib; it needs no client and no provider, so it composes like ids.
     if (use.capability === 'hash' || use.capability.endsWith('.hash')) continue;
+    // blob (B196): the kit carries the S3 client and the memory driver, so a
+    // Python body reads and writes objects through io.blobGet/blobPut and
+    // lists them through blobList (B205).
+    if (use.capability === 'blob' || use.capability.endsWith('.blob')) continue;
     if (sqlAlias !== undefined && use.alias === sqlAlias) continue;
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
@@ -333,7 +338,8 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const hasRemote = mod.services.some((item) => item.external);
   const hasIds = svc.uses.some((use) => use.capability === 'ids' || use.capability.endsWith('.ids'));
   const hasHash = svc.uses.some((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
-  const carries = hasStore || hasQueue || hasRemote || hasSql;
+  const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
+  const carries = hasStore || hasQueue || hasRemote || hasSql || hasBlob;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
   const lines: string[] = [];
@@ -367,7 +373,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
   lines.push('from urllib.parse import parse_qs, unquote, urlparse');
-  if (hasStore || hasQueue || hasRemote) lines.push('import arcodio');
+  if (hasStore || hasQueue || hasRemote || hasBlob) lines.push('import arcodio');
   if (hasSql) lines.push('import arcodsql');
   if (hasIds) lines.push('import uuid');
   if (hasHash) {
@@ -485,6 +491,12 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('');
     lines.push('');
     ioExpr = 'HashIo(' + ioExpr + ')';
+  }
+  if (hasBlob) {
+    // B196: blob is a facade beside the store one, not a store: it wraps the
+    // io a body already had, so io.get and io.blobGet work on one object.
+    lines.push('');
+    ioExpr = 'arcodio.BlobIo(' + ioExpr + ')';
   }
   lines.push('IO = ' + ioExpr);
   lines.push('');
@@ -845,6 +857,7 @@ function pythonKvTables(mod: ModuleNode, svc: ServiceNode): Record<string, unkno
 export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   const ttl = storageTtlMs(svc);
   const hasKv = storageKind(svc) === 'kv';
+  const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
   const hasQueue = queueBound(svc);
   // An external service is a client, not a store: the facade carries
   // io.remote(service, op, input) for every declared route, with the base URL
@@ -1914,5 +1927,8 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('        queue = Redis(*_address(qurl))');
   lines.push('    return Io(redis, queue)');
   lines.push('');
+  // B196: the blob facade lives beside the store facade; pythonMain wraps it
+  // around io, so a body reaches io.blobGet and io.get on the same object.
+  if (hasBlob) lines.push(pythonBlobSource());
   return lines.join('\n');
 }

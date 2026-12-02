@@ -446,7 +446,12 @@ result value and raises `ArcError(name)` for a declared error. With
 redis (B183; `del` is a Python keyword, hence `delete`), plus `counter(key, by)`
 (an integer at the raw key, the same one the Node and Go kits move) and
 `ping()` for the health probe, spoken as RESP from
-the stdlib so the image needs no pip install. A kv body also reaches one entity
+the stdlib so the image needs no pip install. A service that declares
+`uses files: blob` carries the blob facade (B196): `blobPut/blobGet`,
+`blobPutBytes/blobGetBytes`, `blobDelete`, and B205's `blobList`,
+`blobStat` and `blobSign`, over the same S3 SigV4 wire the Node and Go kits
+speak, so a Python job reads an object a Node service wrote. `BLOB_PREFIX`,
+`BLOB_DRIVER=memory` and the `S3_*` variables mean what they mean elsewhere. A kv body also reaches one entity
 by name (B185): `fetch(entity, id)` answers the record or `null` with every
 declared column present (a default fills an omitted field, `null` the rest), and
 `insert(entity, record)` applies the defaults, refuses an unknown entity, a
@@ -656,7 +661,10 @@ service. A service without a queue carries no queue code and a call says
 `io.BlobPut`, `io.BlobPutBytes` and `io.BlobDelete`, spoken over S3 with the
 same hand-written SigV4 canonical request as the Node runtime, so a Go job
 reads an object a Node service wrote instead of carrying the file inside a
-queue message. The settings are the Node ones — `S3_ENDPOINT` (default
+queue message. B205 adds `BlobList(prefix, limit, cursor)` (one page plus
+`Next`), `BlobStat(key)` (size and type without the bytes) and
+`BlobSign(key, method, ttl)` (a presigned URL); the memory driver keeps the
+page shape and refuses to sign. The settings are the Node ones — `S3_ENDPOINT` (default
 `http://s3:9000`), `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`
 — and `BLOB_DRIVER=memory` backs the store with maps. The key is the object
 name the body passes: `BLOB_PREFIX` (empty by default) is the one bucket

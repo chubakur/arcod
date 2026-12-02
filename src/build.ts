@@ -779,7 +779,10 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       const hasQueue = svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'))
         || svc.contract.some((op) => op.kind === 'job');
       const hasRemote = mod.services.some((item) => item.external);
-      const carries = hasKv || hasQueue || hasRemote;
+      // B196: blob is carried by arcodio.py too, so a blob-only Python
+      // service still gets the facade file.
+      const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
+      const carries = hasKv || hasQueue || hasRemote || hasBlob;
       files.push(
         [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies, imports)],
         [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null)],

@@ -403,7 +403,11 @@ MAIL/RCPT/DATA, поэтому в образ не попадает ни один
 сборка пишет ещё `arcodio.py`, и `io` — эта обёртка: `get(key)`, `set(key,
 value)`, `load(key)`, `save(key, record)`, `delete(key)`, `has(key)`,
 `seen(key)`, `scan()`, `counter(key, by)`, `ping()` и атомарный
-`takeIf(key, record)` поверх redis (B183). Тело дотягивается и до одной
+`takeIf(key, record)` поверх redis (B183). Сервис с `uses files: blob` получает
+blob-фасад (B196): `blobPut/blobGet`, `blobPutBytes/blobGetBytes`, `blobDelete`
+и B205 — `blobList`, `blobStat`, `blobSign`; провод — тот же S3 SigV4, что у
+Node и Go, поэтому Python-джоб читает объект, записанный Node-сервисом.
+`BLOB_PREFIX`, `BLOB_DRIVER=memory` и переменные `S3_*` значат то же, что везде. Тело дотягивается и до одной
 сущности по имени (B185): `fetch(entity, id)` отдаёт запись или `null`, с
 всеми объявленными колонками (default заполняет пропущенное поле, остальное —
 `null`), а `insert(entity, record)` применяет defaults, отвечает `Invalid` на
