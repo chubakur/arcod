@@ -3738,7 +3738,7 @@ function implHandlers(
   parts.push(
     'const AUTHZ = ' + JSON.stringify(authzTable, null, 2) + ';',
     '',
-    'const OUTBOX_OPS = new Set(' + JSON.stringify([...outboxOps(svc)]) + ');',
+    'const TX_OPS = new Set(' + JSON.stringify([...new Set([...outboxOps(svc), ...svc.contract.filter((op) => op.transactional).map((op) => op.name)])]) + ');',
     'const STORE_GATE = createTxGate();',
     '',
     'async function authorize(spec, io, input) {',
@@ -3838,7 +3838,7 @@ function implHandlers(
     '  const io = makeIo(req);',
     '  const denied = await authorize(AUTHZ[opName], io, input);',
     '  if (denied) return sendError(res, denied);',
-    '  const tx = OUTBOX_OPS.has(opName);',
+    '  const tx = TX_OPS.has(opName);',
     '  let out;',
     '  try {',
     '    if (tx) {',

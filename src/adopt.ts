@@ -225,6 +225,7 @@ function buildOps(paths: Record<string, any>, documentSecurity: any[] | null): O
       ops.push({
         kind: 'op',
         name: opName,
+        transactional: false,
         isPublic: !guarded,
         auth: guarded,
         params,

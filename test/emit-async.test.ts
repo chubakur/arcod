@@ -616,7 +616,7 @@ test('the outbox makes publish and fact write atomic on sql', async () => {
   const implDir = fileURLToPath(new URL('../examples/orders/impl', import.meta.url));
   const built = await buildExample(ordersAst, dir, { implDir });
   const code = await readFile(join(built.dir, 'service', 'index.mjs'), 'utf8');
-  assert.ok(code.includes('const OUTBOX_OPS = new Set(["create"])'), 'the atomic op is marked');
+  assert.ok(code.includes('const TX_OPS = new Set(["create"])'), 'the atomic op is marked');
   assert.ok(code.includes('store.outboxAppend('), 'publish routes through the outbox table');
   assert.ok(code.includes('startOutboxDispatcher()'), 'the dispatcher is wired');
   assert.ok(code.includes('async outboxPending('), 'the store polls pending rows');

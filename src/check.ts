@@ -2088,6 +2088,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkExternalServices(mod, diags);
   checkWorkflows(mod, diags);
   checkSagas(mod, diags);
+  checkTransactionalOps(mod, diags);
   checkEntityLiterals(mod, diags, options.impl);
   checkWhereOperators(mod, diags, options.impl);
   checkEndpointCalls(mod, diags, options.impl, env);
@@ -2941,6 +2942,41 @@ export function checkDigestCalls(
             `io.${method} algorithm "${algo}" is not supported; the runtime answers Invalid`,
             'use sha256 or sha512'));
         }
+      }
+    }
+  }
+}
+
+// A125/A126 (B206): a `transactional op` promises that every store effect of
+// the body lands in one SQL transaction. Only a sql store can open one, so the
+// clause on a kv service (or on a service with no store) is an error rather
+// than a no-op that looks atomic. A transactional body that declares no store
+// write wraps nothing, and a silent gate is worse than a warning: it also
+// serializes every other request for nothing.
+const TX_WRITE_METHODS = new Set(['insert', 'update', 'updateWhere', 'incr', 'remove', 'set', 'del', 'takeIf', 'append']);
+
+export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): void {
+  for (const svc of mod.services) {
+    if (svc.external) continue;
+    const store = storageKind(svc) === 'sql' ? storageUse(svc) : null;
+    for (const op of svc.contract) {
+      if (!op.transactional) continue;
+      if (!store) {
+        diags.push(diag('A125', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+          `transactional op ${op.name} needs a sql store, and service ${svc.name} does not declare one`,
+          'add uses <alias>: sql and bind it to a database, or drop transactional from the op'));
+        continue;
+      }
+      const effects = op.clauses.find((clause) => clause.kind === 'effects');
+      const names = effects && effects.kind === 'effects' ? effects.names : [];
+      const writes = names.filter((name) => {
+        const [alias, method] = name.split('.');
+        return alias === store.alias && TX_WRITE_METHODS.has(method);
+      });
+      if (writes.length === 0) {
+        diags.push(diag('A126', 'warning', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+          `transactional op ${op.name} declares no write to ${store.alias}: the transaction would wrap nothing`,
+          `list the writes in effects (e.g. ${store.alias}.insert) or drop transactional`));
       }
     }
   }

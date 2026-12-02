@@ -360,15 +360,17 @@ class Parser {
     while (!this.is('}')) {
       const isPublic = this.accept('public');
       const auth = this.accept('auth');
+      const transactional = this.accept('transactional');
       if (isPublic && auth) this.error('public and auth are mutually exclusive');
       if (this.is('op')) {
         this.next();
-        svc.contract.push(this.parseOp('op', isPublic, auth));
+        svc.contract.push(this.parseOp('op', isPublic, auth, transactional));
         continue;
       }
       if (this.is('job')) {
+        if (transactional) this.error('`transactional` belongs on an op: a job body runs outside the store gate of a request');
         this.next();
-        svc.contract.push(this.parseOp('job', false, false));
+        svc.contract.push(this.parseOp('job', false, false, false));
         continue;
       }
       this.error('expected op or job, got ' + this.describe(this.peek()));
@@ -376,7 +378,7 @@ class Parser {
     this.expect('}');
   }
 
-  private parseOp(kind: 'op' | 'job', isPublic: boolean, auth: boolean): OpNode {
+  private parseOp(kind: 'op' | 'job', isPublic: boolean, auth: boolean, transactional: boolean): OpNode {
     const start = this.prev();
     const name = this.expectIdent('operation name').value;
     const params = this.parseParams();
@@ -545,7 +547,7 @@ class Parser {
       this.error('unknown op clause ' + JSON.stringify(key));
     }
     const end = this.expect('}');
-    return { kind, name, isPublic, auth, params, returns, clauses, loc: this.loc(start, end) };
+    return { kind, name, transactional, isPublic, auth, params, returns, clauses, loc: this.loc(start, end) };
   }
 
   private parseParams(): Param[] {

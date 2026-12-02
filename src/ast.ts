@@ -222,6 +222,10 @@ export interface CapUse {
 export interface OpNode {
   kind: 'op' | 'job';
   name: string;
+  // `transactional op` makes every store effect of the body one SQL
+  // transaction: the runtime opens it around the whole body, a thrown or
+  // declared error rolls back, and the gate keeps other requests out (B206).
+  transactional: boolean;
   isPublic: boolean;
   // `auth op` requires an authenticated actor; anonymous callers get 401
   // before the body runs. Mutually exclusive with isPublic.

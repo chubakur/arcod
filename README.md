@@ -1472,6 +1472,14 @@ outbox) holds the whole store for its body: other requests wait until it
 commits or rolls back, so a second `BEGIN` never lands inside the open
 transaction and a loser's rollback cannot discard the winner's row.
 
+An operation can ask for the same guarantee explicitly: `transactional op`
+opens one transaction around the whole body, so every store effect in it
+commits together or not at all (a thrown or declared error rolls back). The
+clause needs a `sql` store (A125) and names a body that declares no store
+write as a warning (A126), because an empty transaction would only serialize
+the service. `publish` inside such a body still goes through the outbox and
+commits with the rows.
+
 When a service uses `queue` on the `sql` driver, a publish in an operation that
 also writes a fact goes through the **outbox**: the body runs in a transaction,
 the event is appended to `arcod_outbox` in the same transaction, and a
@@ -2482,6 +2490,11 @@ Errors:
   that does not sign URLs (or the service declares no `blob` capability at
   all): the runtime would accept the call and fail while a browser is already
   uploading, so check names the provider and the binding;
+- `A125` an operation is marked `transactional` in a service without a `sql`
+  store: only a SQL connection opens a transaction, so the word would be a
+  silent no-op; check names the op and the missing store;
+- `A126` (warning) a `transactional` operation declares no write to its store:
+  the transaction would wrap nothing while still keeping other requests out;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

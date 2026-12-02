@@ -1,0 +1,111 @@
+// B206: a transactional op is explicit. The runtime wraps the whole body in
+// one SQL transaction (the store gate stays exclusive), refuses the clause on a
+// service without a sql store (A125) and warns when the body declares no write
+// (A126), so the word never means "maybe atomic".
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parse } from '../src/parser.ts';
+import { check } from '../src/check.ts';
+import { buildExample } from '../src/build.ts';
+import { formatSource } from '../src/fmt.ts';
+
+const header = [
+  'module m @0.1.0 {}',
+  'use capability arcod.std.sql @1',
+  'use capability arcod.std.kv @1',
+  'type Order = { id: uuid, total: int }',
+];
+
+const sqlService = [
+  'service Shop : http {',
+  '  uses store: sql',
+  '  contract {',
+  '    transactional op place(id: uuid, total: int) -> Order {',
+  '      route: "POST /v1/orders"',
+  '      effects: store.insert, store.updateWhere',
+  '    }',
+  '  }',
+  '}',
+  'environment prod { bind store -> postgres }',
+];
+
+const spec = (lines: string[]) => parse([...header, ...lines].join(String.fromCharCode(10)), 'tx.arc');
+const codes = (lines: string[]) => check(spec(lines)).map((d) => d.code);
+
+test('a transactional op on a sql store is clean and keeps the keyword', () => {
+  const mod = spec(sqlService);
+  const found = codes(sqlService);
+  assert.deepEqual(found.filter((code) => code === 'A125' || code === 'A126'), []);
+  assert.equal(mod.services[0].contract[0].transactional, true);
+  assert.match(formatSource([...header, ...sqlService].join(String.fromCharCode(10)), 'tx.arc'), /transactional op place\(/);
+});
+
+test('A125 names a transactional op without a sql store', () => {
+  const lines = [
+    'service Shop : http {',
+    '  uses counters: kv',
+    '  contract {',
+    '    transactional op place(id: uuid) -> int {',
+    '      route: "POST /v1/orders"',
+    '      effects: counters.set',
+    '    }',
+    '  }',
+    '}',
+    'environment prod { bind counters -> redis }',
+  ];
+  const diags = check(spec(lines)).filter((d) => d.code === 'A125');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].message, /needs a sql store/);
+  assert.match(diags[0].message, /Shop/);
+});
+
+test('A126 warns when the transaction would wrap no write', () => {
+  const lines = [
+    'service Shop : http {',
+    '  uses store: sql',
+    '  contract {',
+    '    transactional op peek(id: uuid) -> Order {',
+    '      route: "GET /v1/orders"',
+    '      effects: store.get',
+    '    }',
+    '  }',
+    '}',
+    'environment prod { bind store -> postgres }',
+  ];
+  const diags = check(spec(lines)).filter((d) => d.code === 'A126');
+  assert.equal(diags.length, 1);
+  assert.equal(diags[0].severity, 'warning');
+  assert.match(diags[0].message, /wrap nothing/);
+});
+
+test('the emitted service routes a transactional op through the gate', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-tx-op-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir);
+  await writeFile(join(implDir, 'place.mjs'), 'export async function place(input, io) { return { id: input.id, total: input.total }; }' + String.fromCharCode(10));
+  const ast = spec(sqlService);
+  const built = await buildExample(ast, dir, { implDir });
+  const code = await readFile(join(built.dir, 'service', 'index.mjs'), 'utf8');
+  assert.ok(code.includes('const TX_OPS = new Set(["place"])'), 'the op is marked transactional');
+  assert.ok(code.includes('const tx = TX_OPS.has(opName);'), 'the request reads the set');
+  assert.ok(code.includes('out = await STORE_GATE.hold(async () => {'), 'the store is held exclusively');
+  assert.ok(code.includes('await store.begin();') && code.includes('await store.rollback();'), 'begin and rollback are emitted');
+});
+
+test('transactional is refused on a job', () => {
+  const lines = [
+    'service Shop : http {',
+    '  uses store: sql',
+    '  contract {',
+    '    transactional job sweep() {',
+    '      on: store.items',
+    '    }',
+    '  }',
+    '}',
+    'environment prod { bind store -> postgres }',
+  ];
+  assert.throws(() => spec(lines), /transactional/);
+});
