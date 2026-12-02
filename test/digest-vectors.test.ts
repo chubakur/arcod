@@ -4,8 +4,8 @@
 // vectors are the published ones (FIPS 180-4, RFC 4231).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildExample } from '../src/build.ts';
@@ -153,6 +153,74 @@ test('the Python kit answers the same vectors through HashIo (B204)', async () =
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+});
+
+const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
+
+test('the Go kit answers the same vectors through arcodio.IO (B204)', { skip: hasGo ? false : 'no go toolchain on PATH' }, async () => {
+  const goSpec = SPEC.replace('service Signer : http {\n', 'service Signer : http {\n  language: go\n');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-digest-go-'));
+  let service: ReturnType<typeof spawn> | null = null;
+  try {
+    await mkdir(join(dir, 'impl'), { recursive: true });
+    await writeFile(
+      join(dir, 'impl', 'hashOf.go'),
+      'func opHashOf(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+        '\ttext, _ := in["text"].(string)\n' +
+        '\thex, err := io.Digest("sha256", text)\n' +
+        '\tif err != nil {\n\t\treturn nil, err\n\t}\n' +
+        '\treturn map[string]any{"hex": hex}, nil\n' +
+        '}\n',
+      'utf8',
+    );
+    await writeFile(
+      join(dir, 'impl', 'sign.go'),
+      'func opSign(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+        '\ttext, _ := in["text"].(string)\n' +
+        '\tkey, _ := in["key"].(string)\n' +
+        '\thex, err := io.Hmac("sha256", key, text)\n' +
+        '\tif err != nil {\n\t\treturn nil, err\n\t}\n' +
+        '\treturn map[string]any{"hex": hex}, nil\n' +
+        '}\n',
+      'utf8',
+    );
+    await buildExample(parse(goSpec, 'main.arc'), dir);
+    const serviceDir = join(dir, '.arcod', 'build', 'service');
+    const binary = join(dir, 'service');
+    const built = spawnSync('go', ['build', '-o', binary, '.'], {
+      cwd: serviceDir,
+      encoding: 'utf8',
+      env: { ...process.env, GOFLAGS: '-mod=mod' },
+    });
+    assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+    const probe = await import('node:net').then((net) => net.createServer());
+    const port = await new Promise<number>((resolve) => {
+      probe.listen(0, '127.0.0.1', () => {
+        const address = probe.address();
+        resolve(typeof address === 'object' && address ? address.port : 0);
+        probe.close();
+      });
+    });
+    const base = 'http://127.0.0.1:' + port;
+    service = spawn(binary, [], { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      try {
+        if ((await fetch(base + '/healthz')).ok) break;
+      } catch {
+        // not up yet
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    const digest = await post(base + '/v1/digest', { text: 'abc' });
+    assert.ok(digest.status === 200 || digest.status === 201, 'go digest ' + digest.status);
+    assert.equal(((await digest.json()) as { hex: string }).hex, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    const mac = await post(base + '/v1/sign', { key: 'Jefe', text: 'what do ya want for nothing?' });
+    assert.ok(mac.status === 200 || mac.status === 201, 'go hmac ' + mac.status);
+    assert.equal(((await mac.json()) as { hex: string }).hex, '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
+  } finally {
+    service?.kill('SIGKILL');
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
