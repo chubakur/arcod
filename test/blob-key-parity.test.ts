@@ -159,5 +159,6 @@ test('both kits emit the same key contract: no objects/ in Node, blobKey in Go',
 
   const goSource = arcodioBlobSource();
   assert.match(goSource, /var blobPrefix = os\.Getenv\("BLOB_PREFIX"\)/);
-  assert.equal((goSource.match(/key = blobKey\(key\)/g) || []).length, 5, 'put, putBytes, get, getBytes, delete all normalize');
+  // B205 added BlobStat, which normalizes the key the same way.
+  assert.equal((goSource.match(/key = blobKey\(key\)/g) || []).length, 6, 'put, putBytes, get, getBytes, delete and stat all normalize');
 });
