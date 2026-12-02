@@ -436,23 +436,34 @@ export const PG_SQL_STORE_SOURCE = `// ---------- postgres store ----------
 const MIGRATIONS_TABLE = 'CREATE TABLE IF NOT EXISTS arcod_migrations (version VARCHAR(16) NOT NULL PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL)';
 
 async function applyMigrations(connection) {
-  await connection.run(MIGRATIONS_TABLE);
-  for (const migration of MIGRATIONS) {
-    const found = await connection.run(
-      'SELECT checksum FROM arcod_migrations WHERE version = ' + pgLiteral('string', migration.version) + ' LIMIT 1'
-    );
-    if (found.rows.length > 0) {
-      if (String(found.rows[0][0]) !== migration.checksum) {
-        throw new Error('migration ' + migration.version + ' (' + migration.name + ') was edited after it was applied: checksum mismatch');
+  // Two services on one database used to race here: both saw no row for
+  // 0001, both ran CREATE TABLE, and the loser died on a duplicate
+  // pg_type_typname_nsp_index. A session advisory lock serializes the
+  // changelog on the database itself; the second runner waits, then finds
+  // the version already applied and does nothing.
+  await connection.run("SELECT pg_advisory_lock(hashtext('arcod:' || current_database()))");
+  try {
+    await connection.run(MIGRATIONS_TABLE);
+    for (const migration of MIGRATIONS) {
+      const found = await connection.run(
+        'SELECT checksum FROM arcod_migrations WHERE version = ' + pgLiteral('string', migration.version) + ' LIMIT 1'
+      );
+      if (found.rows.length > 0) {
+        if (String(found.rows[0][0]) !== migration.checksum) {
+          throw new Error('migration ' + migration.version + ' (' + migration.name + ') was edited after it was applied: checksum mismatch');
+        }
+        continue;
       }
-      continue;
+      await connection.run(migration.up);
+      await connection.run(
+        'INSERT INTO arcod_migrations (version, checksum, applied_at) VALUES (' +
+          pgLiteral('string', migration.version) + ', ' + pgLiteral('string', migration.checksum) + ', ' + Date.now() + ')'
+      );
+      console.log('migration applied: ' + migration.version + ' ' + migration.name);
     }
-    await connection.run(migration.up);
-    await connection.run(
-      'INSERT INTO arcod_migrations (version, checksum, applied_at) VALUES (' +
-        pgLiteral('string', migration.version) + ', ' + pgLiteral('string', migration.checksum) + ', ' + Date.now() + ')'
-    );
-    console.log('migration applied: ' + migration.version + ' ' + migration.name);
+  } finally {
+    // A dead connection has already released the lock with its session.
+    await connection.run("SELECT pg_advisory_unlock(hashtext('arcod:' || current_database()))").catch(() => {});
   }
 }
 

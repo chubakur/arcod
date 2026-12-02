@@ -13,23 +13,36 @@ const MIGRATIONS_TABLE = 'CREATE TABLE IF NOT EXISTS arcod_migrations (version V
 // exactly the state the service expects; a re-run is a no-op; and a migration
 // that was edited after it was applied refuses to start the service.
 async function applyMigrations(connection) {
-  await connection.run(MIGRATIONS_TABLE);
-  for (const migration of MIGRATIONS) {
-    const found = await connection.run(
-      'SELECT checksum FROM arcod_migrations WHERE version = ' + literal(hexOf(migration.version)) + ' LIMIT 1'
-    );
-    if (found.rows.length > 0) {
-      const applied = utf8Of(found.rows[0][0]);
-      if (applied !== migration.checksum) {
-        throw new Error('migration ' + migration.version + ' (' + migration.name + ') was edited after it was applied: checksum mismatch');
+  // Two services on one schema used to race the first CREATE TABLE and the
+  // loser died on a duplicate table. GET_LOCK serializes the changelog on
+  // the database itself; the second runner waits, then finds the version
+  // already applied and does nothing.
+  const held = await connection.run("SELECT GET_LOCK('arcod_migrations', 30) AS held");
+  if (held.rows.length === 0 || utf8Of(held.rows[0][0]) !== '1') {
+    throw new Error('arcod_migrations: another service holds the migration lock');
+  }
+  try {
+    await connection.run(MIGRATIONS_TABLE);
+    for (const migration of MIGRATIONS) {
+      const found = await connection.run(
+        'SELECT checksum FROM arcod_migrations WHERE version = ' + literal(hexOf(migration.version)) + ' LIMIT 1'
+      );
+      if (found.rows.length > 0) {
+        const applied = utf8Of(found.rows[0][0]);
+        if (applied !== migration.checksum) {
+          throw new Error('migration ' + migration.version + ' (' + migration.name + ') was edited after it was applied: checksum mismatch');
+        }
+        continue;
       }
-      continue;
+      await connection.run(migration.up);
+      await connection.run(
+        'INSERT INTO arcod_migrations (version, checksum, applied_at) VALUES (' + literal(hexOf(migration.version)) + ', ' + literal(hexOf(migration.checksum)) + ', ' + Date.now() + ')'
+      );
+      console.log('migration applied: ' + migration.version + ' ' + migration.name);
     }
-    await connection.run(migration.up);
-    await connection.run(
-      'INSERT INTO arcod_migrations (version, checksum, applied_at) VALUES (' + literal(hexOf(migration.version)) + ', ' + literal(hexOf(migration.checksum)) + ', ' + Date.now() + ')'
-    );
-    console.log('migration applied: ' + migration.version + ' ' + migration.name);
+  } finally {
+    // A dead connection has already released its locks with the session.
+    await connection.run("SELECT RELEASE_LOCK('arcod_migrations')").catch(() => {});
   }
 }
 
