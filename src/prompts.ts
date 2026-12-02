@@ -309,7 +309,8 @@ function taskFor(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean
 
   // The signature, the error contract and the answer fence follow the
   // service's language: a Python body is spliced into main.py as a top-level
-  // function, so it must be a def with no imports, returning the value.
+  // function, so it must be a def returning the value; imports are limited to
+  // the stdlib allow-list (B202), which the build moves to the header.
   const python = svc.language === 'python';
   const lines = [
     '# Task ' + id,

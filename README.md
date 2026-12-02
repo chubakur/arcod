@@ -2619,7 +2619,8 @@ Warnings:
 - `W015` an error is declared but never used;
 - `W016` `deny` for a whole capability (e.g. `deny store`) is not enforced in
   v0.1; native denies (`net`, `fs`, `exec`) are enforced — bodies are validated
-  to have no imports, no raw network and no environment access;
+  to have no imports (a Python body may import the stdlib allow-list, B202), no
+  raw network and no environment access;
 - `W017` `job` is not executed in v0.1 (unless it declares an `on:` queue consumer);
 - `W018` operation bodies are not in the spec: they come from `arcod impl`,
   `--reference` or a TODO in the scaffold;
