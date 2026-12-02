@@ -35,7 +35,9 @@ service Orders : http {
   }
 
   contract {
-    public op create(sku: string, qty: int) -> Order {
+    // The insert and the event commit together: the explicit spelling of
+    // what the outbox path already does (B206).
+    public transactional op create(sku: string, qty: int) -> Order {
       route: "POST /v1/orders"
       effects: store.insert, uuid.new, events.publish
       errors: Invalid, Conflict
