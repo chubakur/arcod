@@ -2092,6 +2092,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkWhereOperators(mod, diags, options.impl);
   checkEndpointCalls(mod, diags, options.impl, env);
   checkDigestCalls(mod, diags, options.impl, options.implPython);
+  checkBlobSignCalls(mod, diags, options.impl, options.implPython, env, registry);
   checkOlapRawSql(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
   const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
@@ -2950,6 +2951,73 @@ export function checkDigestCalls(
 // record fields can no longer be kept in step with it. The typed append/select
 // keep that guarantee, so the trade is named at check time instead of at the
 // first 500 (B95.4 left this warning for B95.5).
+// A124 (B205): blobSign asks the bound store for a presigned URL. Only a
+// bucket that signs URLs can answer; a blob provider without `presign` would
+// accept the call and fail while a browser is already uploading. The binding
+// is in hand at check time, so the diagnostic names the provider here.
+const BLOB_SIGN_CALL = /\bio\.blobSign\s*\(/;
+
+export function checkBlobSignCalls(
+  mod: ModuleNode,
+  diags: Diagnostic[],
+  impl: Record<string, string> | undefined,
+  implPython: Record<string, string> | undefined,
+  env: EnvironmentNode | undefined,
+  registry: ProviderRegistry,
+): void {
+  if ((!impl && !implPython) || !env) return;
+  for (const svc of mod.services) {
+    if (svc.external) continue;
+    const blobUses = svc.uses.filter((use) => {
+      const short = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
+      return short === 'blob';
+    });
+    const signers: string[] = [];
+    for (const use of blobUses) {
+      const bind = env.binds.find((entry) => entry.alias === use.alias);
+      const spec = bind ? registry.get(bind.provider) : null;
+      if (spec?.presign) signers.push(use.alias);
+    }
+    const firstBind = blobUses.length > 0
+      ? env.binds.find((entry) => entry.alias === blobUses[0].alias)
+      : undefined;
+    const variants = [
+      { bodies: impl, ext: '.mjs' },
+      { bodies: implPython, ext: '.py' },
+    ];
+    for (const variant of variants) {
+      const bodies = variant.bodies;
+      if (!bodies) continue;
+      for (const op of svc.contract) {
+        if (op.kind !== 'op' && op.kind !== 'job') continue;
+        const key = implBodyKeyFor(bodies, svc.name, op.name);
+        if (key === null) continue;
+        const source = bodies[key];
+        if (typeof source !== 'string') continue;
+        const text = source.replace(/\\(['"])/g, '$1');
+        const at = text.search(BLOB_SIGN_CALL);
+        if (at < 0) continue;
+        const line = text.slice(0, at).split(String.fromCharCode(10)).length;
+        const loc = { ...mod.loc, line, endLine: line };
+        const where = implBodyPath(key, variant.ext);
+        if (blobUses.length === 0) {
+          diags.push(diag('A124', 'error', where, loc, 'impl.' + op.name + '.blobSign',
+            `io.blobSign needs a blob capability, and service ${svc.name} does not declare one`,
+            'add uses <alias>: blob and bind it to a bucket that signs URLs'));
+          continue;
+        }
+        if (signers.length > 0) continue;
+        const provider = firstBind ? firstBind.provider : 'nothing';
+        diags.push(diag('A124', 'error', where, loc, 'impl.' + op.name + '.blobSign',
+          `io.blobSign cannot be served by ${blobUses[0].alias}: provider ${provider} does not sign URLs`,
+          firstBind
+            ? `bind ${blobUses[0].alias} -> s3(...), or upload through the service`
+            : `bind ${blobUses[0].alias} -> s3(...) in environment ${env.name}`));
+      }
+    }
+  }
+}
+
 const OLAP_SQL_CALL = /\bio\.olapSql\s*\(/;
 
 export function checkOlapRawSql(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {

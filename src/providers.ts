@@ -45,6 +45,9 @@ export interface ProviderSpec {
   // work silently falls back to memory. The text names what is missing; check
   // turns it into A083 when a service actually uses that capability.
   noRuntime?: string;
+  // A bucket that can sign a URL (B205): io.blobSign asks for a presigned
+  // upload/download, and a provider without it can only answer at runtime.
+  presign?: boolean;
   port?: number;
   extraPorts?: number[];
   command?: string[];
@@ -216,6 +219,7 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
     name: 's3',
     secrets: ['S3_SECRET_KEY'],
     capability: 'blob',
+    presign: true,
     image: 'motoserver/moto:5.2.6',
     port: 9000,
     command: ['-H', '0.0.0.0', '-p', '9000'],

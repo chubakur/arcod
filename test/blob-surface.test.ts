@@ -1,0 +1,191 @@
+// B205: a tree of objects needs a listing, metadata without the bytes, and a
+// URL a client can use without the service. The Node adapter gets all three;
+// this file pins the page shape, the memory driver's honesty about signing,
+// the presigned URL, and the check that names a provider which cannot sign.
+import assert from 'node:assert/strict';
+import { createHash, createHmac } from 'node:crypto';
+import http from 'node:http';
+import { test } from 'node:test';
+import { BLOB_SOURCE, BLOB_SURFACE_SOURCE } from '../src/emit/blob.ts';
+import { check } from '../src/check.ts';
+import { parse } from '../src/parser.ts';
+import { builtinRegistry } from '../src/registry.ts';
+
+type Item = { key: string; size: number; type: string | null };
+type Driver = {
+  blobPut: (key: string, value: string, type?: string) => Promise<void>;
+  blobPutBytes: (key: string, value: Uint8Array, type?: string) => Promise<void>;
+  blobGet: (key: string) => Promise<string | null>;
+  blobGetBytes: (key: string) => Promise<Buffer | null>;
+  blobList: (prefix: string, limit?: number, cursor?: string | null) => Promise<{ items: Item[]; next: string | null }>;
+  blobStat: (key: string) => Promise<{ size: number; type: string | null } | null>;
+  blobSign: (key: string, method?: string, ttlSeconds?: number) => string;
+};
+
+function loadDriver(env: Record<string, string>, fetchImpl: typeof fetch = fetch): Driver {
+  const factory = new Function(
+    'createHmac',
+    'createHash',
+    'fetch',
+    'process',
+    BLOB_SOURCE + BLOB_SURFACE_SOURCE + String.fromCharCode(10) +
+      'return { blobPut, blobGet, blobPutBytes, blobGetBytes, blobList, blobStat, blobSign };',
+  ) as (...args: unknown[]) => Driver;
+  return factory(createHmac, createHash, fetchImpl, { env });
+}
+
+test('memory driver lists one page at a time and names the next cursor', async () => {
+  const driver = loadDriver({ BLOB_DRIVER: 'memory' });
+  await driver.blobPut('docs/a.txt', 'one');
+  await driver.blobPutBytes('docs/b.bin', Uint8Array.from([1, 2, 3]), 'image/png');
+  await driver.blobPut('docs/c.txt', 'three');
+  await driver.blobPut('other/d.txt', 'four');
+
+  const first = await driver.blobList('docs/', 2);
+  assert.deepEqual(first.items, [
+    { key: 'docs/a.txt', size: 3, type: 'text/plain' },
+    { key: 'docs/b.bin', size: 3, type: 'image/png' },
+  ]);
+  assert.equal(first.next, 'docs/b.bin');
+
+  const second = await driver.blobList('docs/', 2, first.next);
+  assert.deepEqual(second.items, [{ key: 'docs/c.txt', size: 5, type: 'text/plain' }]);
+  assert.equal(second.next, null);
+
+  // The prefix is a key prefix, not a directory listing of the whole bucket.
+  const other = await driver.blobList('other/');
+  assert.deepEqual(other.items.map((item) => item.key), ['other/d.txt']);
+});
+
+test('memory driver stats an object without reading it, and refuses to sign', async () => {
+  const driver = loadDriver({ BLOB_DRIVER: 'memory' });
+  await driver.blobPutBytes('x/blob.bin', Uint8Array.from([9, 9, 9, 9]), 'application/octet-stream');
+  assert.deepEqual(await driver.blobStat('x/blob.bin'), { size: 4, type: 'application/octet-stream' });
+  assert.equal(await driver.blobStat('x/missing.bin'), null);
+  assert.throws(() => driver.blobSign('x/blob.bin', 'PUT'), /BLOB_DRIVER=memory cannot presign/);
+});
+
+test('S3 driver lists with a continuation token and stats with HEAD', async () => {
+  const seen: string[] = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    seen.push(req.method + ' ' + url.pathname + url.search);
+    if (req.method === 'GET' && url.searchParams.get('list-type') === '2') {
+      const cursor = url.searchParams.get('continuation-token');
+      const body = cursor
+        ? '<ListBucketResult><IsTruncated>false</IsTruncated>' +
+          '<Contents><Key>two.txt</Key><Size>6</Size></Contents></ListBucketResult>'
+        : '<ListBucketResult><IsTruncated>true</IsTruncated>' +
+          '<NextContinuationToken>tok-1</NextContinuationToken>' +
+          '<Contents><Key>one.txt</Key><Size>5</Size></Contents></ListBucketResult>';
+      res.writeHead(200, { 'content-type': 'application/xml' }).end(body);
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, { 'content-length': '7', 'content-type': 'text/plain' }).end();
+      return;
+    }
+    if (req.method === 'PUT') {
+      // ensureBucket creates the bucket before the first list.
+      res.writeHead(200).end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const driver = loadDriver({
+    S3_ENDPOINT: 'http://127.0.0.1:' + address.port,
+    S3_BUCKET: 'files',
+    S3_ACCESS_KEY: 'minio',
+    S3_SECRET_KEY: 'minio123',
+    S3_REGION: 'us-east-1',
+  });
+  try {
+    const first = await driver.blobList('', 1);
+    assert.deepEqual(first.items, [{ key: 'one.txt', size: 5, type: null }]);
+    assert.equal(first.next, 'tok-1');
+    const second = await driver.blobList('', 1, first.next);
+    assert.deepEqual(second.items.map((item) => item.key), ['two.txt']);
+    assert.equal(second.next, null);
+    // The continuation token travelled in the signed query string.
+    assert.ok(seen.some((line) => line.includes('continuation-token=tok-1')));
+
+    assert.deepEqual(await driver.blobStat('one.txt'), { size: 7, type: 'text/plain' });
+    assert.ok(seen.some((line) => line === 'HEAD /files/one.txt'));
+  } finally {
+    server.close();
+  }
+});
+
+test('a presigned PUT names the bucket, the method and an expiry', () => {
+  const driver = loadDriver({
+    S3_ENDPOINT: 'http://s3:9000',
+    S3_BUCKET: 'files',
+    S3_ACCESS_KEY: 'minio',
+    S3_SECRET_KEY: 'minio123',
+    S3_REGION: 'us-east-1',
+    BLOB_PREFIX: 'tenant/',
+  });
+  const url = new URL(driver.blobSign('uploads/a.txt', 'PUT', 120));
+  assert.equal(url.pathname, '/files/tenant/uploads/a.txt');
+  assert.equal(url.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
+  assert.equal(url.searchParams.get('X-Amz-Expires'), '120');
+  assert.equal(url.searchParams.get('X-Amz-SignedHeaders'), 'host');
+  const credential = url.searchParams.get('X-Amz-Credential') ?? '';
+  assert.ok(credential.startsWith('minio/'), credential);
+  assert.ok(credential.endsWith('/us-east-1/s3/aws4_request'), credential);
+  assert.equal(credential.split('/')[1].length, 8, 'the credential carries the UTC date');
+  assert.match(url.searchParams.get('X-Amz-Signature') ?? '', /^[0-9a-f]{64}$/);
+});
+
+function signSpec(uses: string, bind: string, body: string): string {
+  return [
+    'module vault @0.1.0 {}',
+    '',
+    'use capability arcod.std.blob @1',
+    '',
+    'service Vault : http {',
+    '  ' + uses,
+    '',
+    '  contract {',
+    '    public op upload(key: string) -> { url: string } {',
+    '      route: "PUT /v1/upload"',
+    '      errors: none',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  ' + bind,
+    '  deploy docker',
+    '}',
+  ].join(String.fromCharCode(10));
+}
+
+const signBody = 'export async function upload(input, io) { const url = io.blobSign(String(input.key), "PUT", 600); return { result: { url } }; }';
+
+function codes(text: string, body: string, bind: string): string[] {
+  const mod = parse(text, 'main.arc');
+  return check(mod, { impl: { upload: body } }).map((entry) => entry.code);
+}
+
+test('check accepts blobSign on s3 and names a provider that cannot sign (B205)', () => {
+  // W011 (declared but unchecked effects) and W012 (no examples) are about the
+  // fixture, not the rule: only errors matter here.
+  const errors = codes(signSpec('uses files: blob', 'bind files -> s3(host: "s3", port: 9000)', signBody), signBody, 's3')
+    .filter((code) => !code.startsWith('W'));
+  assert.deepEqual(errors, []);
+
+  const text = signSpec('uses files: blob', 'bind files -> disk(host: "disk", port: 9300)', signBody);
+  const base = builtinRegistry();
+  const registry = {
+    ...base,
+    specs: { ...base.specs, disk: { name: 'disk', capability: 'blob' } },
+  };
+  const diags = check(parse(text, 'main.arc'), { impl: { upload: signBody }, registry });
+  const a124 = diags.find((entry) => entry.code === 'A124');
+  assert.ok(a124, JSON.stringify(diags.map((entry) => entry.code)));
+  assert.match(a124!.message, /provider disk does not sign URLs/);
+});

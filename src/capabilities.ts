@@ -73,6 +73,13 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       putBytes: 'blobPutBytes(id: string, value: bytes, type: string?) -> void',
       getBytes: 'blobGetBytes(id: string) -> bytes | null',
       del: 'blobDelete(id: string) -> void',
+      // B205: a tree of objects needs a page, not a name per call; a stat is
+      // metadata without bytes; a signed URL lets a client move bytes without
+      // the service. type is null in a listing: S3 ListObjectsV2 carries no
+      // content type, so blobStat is the one that answers it.
+      list: 'blobList(prefix: string, limit: int?, cursor: string?) -> { items: list<{ key: string, size: int, type: string | null }>, next: string | null }',
+      stat: 'blobStat(id: string) -> { size: int, type: string | null } | null',
+      sign: 'blobSign(id: string, method: string?, ttlSeconds: int?) -> string',
     },
     short: {
       put: 'blobPut(id, value)',
@@ -80,6 +87,9 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       putBytes: 'blobPutBytes(id, bytes)',
       getBytes: 'blobGetBytes(id) -> bytes|null',
       del: 'blobDelete(id)',
+      list: 'blobList(prefix, limit?, cursor?) -> {items, next}',
+      stat: 'blobStat(id) -> {size,type}|null',
+      sign: 'blobSign(id, method?, ttlSeconds?) -> string',
     },
     notes: 'Objects, not rows. The adapter owns bucket and naming.',
   },

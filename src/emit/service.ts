@@ -7,7 +7,7 @@ import { referenceBodies } from '../reference.ts';
 import { SQL_STORE_SOURCE } from './sql-store.ts';
 import { PG_STORE_SOURCE, PG_SQL_STORE_SOURCE } from './pg-store.ts';
 import { IDENTITY_SOURCE } from './identity.ts';
-import { BLOB_SOURCE } from './blob.ts';
+import { BLOB_SOURCE, BLOB_SURFACE_SOURCE } from './blob.ts';
 import { LLM_SOURCE } from './llm.ts';
 import { endpointSource } from './endpoint.ts';
 import { olapRuntime } from './olap-runtime.ts';
@@ -90,7 +90,7 @@ function pluginCapabilityName(capability: string): string {
 const RESERVED_IO_METHODS = new Set([
   'load', 'save', 'get', 'set', 'scan', 'del', 'seen', 'takeIf', 'new', 'actor', 'users', 'chat', 'model',
   'updateWhere', 'call', 'olapAppend', 'olapSelect', 'olapSql',
-  'publish', 'queuePublish', 'queuePublishLater', 'queueDead', 'queueDeadDrop', 'cancelJob', 'remote', 'blobPut', 'blobGet', 'blobPutBytes', 'blobGetBytes', 'blobDelete', 'hash', 'verify', 'count', 'aggregate', 'embed',
+  'publish', 'queuePublish', 'queuePublishLater', 'queueDead', 'queueDeadDrop', 'cancelJob', 'remote', 'blobPut', 'blobGet', 'blobPutBytes', 'blobGetBytes', 'blobDelete', 'blobList', 'blobStat', 'blobSign', 'hash', 'verify', 'count', 'aggregate', 'embed',
 ]);
 
 export function pluginBindings(mod: ModuleNode, registry?: ProviderRegistry): PluginBinding[] {
@@ -3457,7 +3457,7 @@ function implHandlers(
   const hasMail = svc.uses.some((use) => use.capability === 'mail' || use.capability.endsWith('.mail'));
 
   if (hasIdentity) parts.push(IDENTITY_SOURCE);
-  if (hasBlob) parts.push(BLOB_SOURCE);
+  if (hasBlob) parts.push(BLOB_SOURCE, BLOB_SURFACE_SOURCE);
   if (hasLlm) parts.push(LLM_SOURCE);
   if (hasMail) parts.push(mailRuntime());
   if (olapTables) {
@@ -3652,7 +3652,12 @@ function implHandlers(
       '    async blobGet(id) { return blobGet(id); },',
       '    async blobPutBytes(id, value, type) { return blobPutBytes(id, value, type); },',
       '    async blobGetBytes(id) { return blobGetBytes(id); },',
-      '    async blobDelete(id) { return blobDelete(id); },',
+      '    async blobDelete(id) { return blobDelete(id); },' +
+      // B205: a listing is a page plus a cursor, a stat is metadata without the
+      // bytes, and a signed URL lets a browser upload without the service.
+      '    async blobList(prefix, limit, cursor) { return blobList(prefix, limit, cursor); },' +
+      '    async blobStat(id) { return blobStat(id); },' +
+      '    async blobSign(id, method, ttlSeconds) { return blobSign(id, method, ttlSeconds); },'
     );
   }
 
