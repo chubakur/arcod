@@ -4,6 +4,8 @@
 // serves a Node writer and a Go reader. A job reads a 100k-row CSV by key
 // instead of carrying the file inside a queue message; BLOB_DRIVER=memory
 // backs the store with maps, as the Node runtime does for tests.
+import { arcodioBlobSurfaceSource } from './arcodio-blob-surface.ts';
+
 export function arcodioBlobSource(): string {
   return [
     '// Code generated from the .arc model by arcod. DO NOT EDIT.',
@@ -23,6 +25,8 @@ export function arcodioBlobSource(): string {
     '\t"net/http"',
     '\t"net/url"',
     '\t"os"',
+    '\t"sort"',
+    '\t"strconv"',
     '\t"strings"',
     '\t"sync"',
     '\t"time"',
@@ -298,5 +302,5 @@ export function arcodioBlobSource(): string {
     '\treturn nil',
     '}',
     '',
-  ].join('\n');
+  ].join('\n') + arcodioBlobSurfaceSource();
 }

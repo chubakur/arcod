@@ -10,6 +10,7 @@ import { BLOB_SOURCE, BLOB_SURFACE_SOURCE } from '../src/emit/blob.ts';
 import { check } from '../src/check.ts';
 import { parse } from '../src/parser.ts';
 import { builtinRegistry } from '../src/registry.ts';
+import { emitService } from '../src/emit/service.ts';
 
 type Item = { key: string; size: number; type: string | null };
 type Driver = {
@@ -138,6 +139,18 @@ test('a presigned PUT names the bucket, the method and an expiry', () => {
   assert.ok(credential.endsWith('/us-east-1/s3/aws4_request'), credential);
   assert.equal(credential.split('/')[1].length, 8, 'the credential carries the UTC date');
   assert.match(url.searchParams.get('X-Amz-Signature') ?? '', /^[0-9a-f]{64}$/);
+});
+
+test('the generated service carries the whole surface, not just the adapter', () => {
+  const source = emitService(parse(signSpec('uses files: blob', 'bind files -> s3(host: "s3", port: 9000)', signBody), 'main.arc'), {
+    impl: { upload: signBody },
+  });
+  // Both halves: the io method a body calls and the adapter function behind it.
+  assert.match(source, /async blobList\(prefix, limit, cursor\) \{ return blobList\(prefix, limit, cursor\); \}/);
+  assert.match(source, /async blobStat\(id\) \{ return blobStat\(id\); \}/);
+  assert.match(source, /async blobSign\(id, method, ttlSeconds\) \{ return blobSign\(id, method, ttlSeconds\); \}/);
+  assert.match(source, /^async function blobList\(prefix, limit, cursor\)/m);
+  assert.match(source, /^function blobSign\(key, method, ttlSeconds\)/m);
 });
 
 function signSpec(uses: string, bind: string, body: string): string {

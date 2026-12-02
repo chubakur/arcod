@@ -1203,6 +1203,13 @@ environment dev {
 `io.blobPutBytes/io.blobGetBytes`
 (`files.putBytes`/`files.getBytes`) move binary payloads byte-for-byte — no
 base64 or UTF-8 in between, and the S3 driver signs the same bytes it sends.
+`io.blobList(prefix, limit, cursor)` answers one page of `{ key, size, type }`
+with `next` for the following page, so a body never keeps its own manifest;
+`io.blobStat(key)` is a HEAD: size and type without the bytes; and
+`io.blobSign(key, method, ttlSeconds)` returns a presigned URL, so a browser
+uploads or downloads without the service in the path. A listing carries no
+content type (S3 ListObjectsV2 has none), so `type` is `null` there and
+`blobStat` is the call that names it.
 A body that returns bytes (a Buffer or Uint8Array) answers them as the
 response body with `application/octet-stream`, not as JSON of a Buffer.
 An operation that *is* a download says so in the contract, so the client never
@@ -2463,6 +2470,10 @@ Errors:
   `sha256`/`sha512`, or calls either in a service with no `hash` capability:
   check names the call and its line, because the runtime would answer Invalid
   on every request; a computed algorithm stays a runtime Invalid;
+- `A124` a body calls `io.blobSign` while its blob alias is bound to a provider
+  that does not sign URLs (or the service declares no `blob` capability at
+  all): the runtime would accept the call and fail while a browser is already
+  uploading, so check names the provider and the binding;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
