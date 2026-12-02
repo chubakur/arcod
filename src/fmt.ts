@@ -695,7 +695,15 @@ class Printer {
     this.emitComments(op.loc.offset, indent);
     let head = '';
     if (op.kind === 'job') head = 'job ' + op.name;
-    else head = (op.isPublic ? 'public op ' : op.auth ? 'auth op ' : op.transactional ? 'transactional op ' : 'op ') + op.name;
+    else {
+      // The modifiers stack: formatting a `public transactional op` as
+      // `public op` would drop the transaction from the printed model.
+      const mods: string[] = [];
+      if (op.isPublic) mods.push('public');
+      if (op.auth) mods.push('auth');
+      if (op.transactional) mods.push('transactional');
+      head = (mods.length > 0 ? mods.join(' ') + ' ' : '') + 'op ' + op.name;
+    }
     head += params(op.params);
     if (op.returns) head += ' -> ' + type(op.returns);
     this.raw(indent, head + ' {');

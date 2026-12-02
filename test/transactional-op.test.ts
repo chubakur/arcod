@@ -95,6 +95,26 @@ test('the emitted service routes a transactional op through the gate', async () 
   assert.ok(code.includes('await store.begin();') && code.includes('await store.rollback();'), 'begin and rollback are emitted');
 });
 
+test('a public transactional op keeps both words in fmt', () => {
+  const lines = [
+    'service Shop : http {',
+    '  uses store: sql',
+    '  contract {',
+    '    public transactional op place(id: uuid) -> Order {',
+    '      route: "POST /v1/orders"',
+    '      effects: store.insert',
+    '    }',
+    '  }',
+    '}',
+    'environment prod { bind store -> postgres }',
+  ];
+  const printed = formatSource([...header, ...lines].join(String.fromCharCode(10)), 'tx.arc');
+  assert.match(printed, /public transactional op place\(/);
+  const mod = spec(lines);
+  assert.equal(mod.services[0].contract[0].isPublic, true);
+  assert.equal(mod.services[0].contract[0].transactional, true);
+});
+
 test('A127 names a runtime kit that does not open the transaction', () => {
   const lines = [
     'service Shop : http {',
