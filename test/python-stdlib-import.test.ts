@@ -64,6 +64,25 @@ test('an allow-listed stdlib import moves to the header, once (B202)', async () 
   assert.match(main, /hashlib\.sha256\(input\["text"\]\.encode\("utf-8"\)\)/);
 });
 
+test('a from-import of an allow-listed module is carried too (B202)', async () => {
+  const body = [
+    'from datetime import timezone',
+    '',
+    'def digest(input, io):',
+    '    return {"hex": str(timezone.utc), "text": input["text"]}',
+    '',
+  ].join(String.fromCharCode(10));
+  const { main, built, dir } = await project(body);
+  assert.equal(main.match(/^from datetime import timezone$/gm)?.length, 1);
+  // The header already has `import datetime`; a from-import is its own line and
+  // must not be folded into it.
+  assert.equal(main.match(/^import datetime$/gm)?.length, 1);
+  // py_compile is the build's own gate for a body it spliced.
+  const compiled = spawnSync('python3', ['-m', 'py_compile', join(built, 'main.py')], { encoding: 'utf8' });
+  assert.equal(compiled.status, 0, (compiled.stdout || '') + (compiled.stderr || ''));
+  assert.ok(dir);
+});
+
 test('an import outside the allow-list is refused by name and line (B202)', async () => {
   const body = [
     'import requests',
