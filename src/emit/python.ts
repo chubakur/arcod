@@ -96,6 +96,20 @@ export function pythonKvIoSurface(): string {
 export const PYTHON_KV_MISSING_METHODS = new Set<string>([
 ]);
 
+// B198: the queue half of the same seam. The capability declares
+// queuePublish/queuePublishLater and the cancel/dead names; the Python kit
+// carries publish/publishLater (an alias answers the queuePublish spelling),
+// dead and drop. A body that calls a name the facade does not define raises
+// AttributeError only when that line runs — check names it first.
+export const PYTHON_QUEUE_IO_METHODS: readonly string[] = Object.freeze([
+  'publish', 'publishLater', 'queuePublish', 'queuePublishLater', 'dead', 'drop',
+]);
+
+export function pythonQueueIoSurface(): string {
+  const named = PYTHON_QUEUE_IO_METHODS.map((method) => 'io.' + method);
+  return named.slice(0, -1).join(', ') + ' and ' + named[named.length - 1];
+}
+
 // The io calls in one body, comment lines excluded: a Python comment that
 // mentions io.takeIf is prose, not a call, and would otherwise blame a body
 // for a name it never runs.

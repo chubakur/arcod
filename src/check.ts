@@ -11,7 +11,7 @@ import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, u
 import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
 import { runtimeTopLevelNames } from './emit/service.ts';
-import { PYTHON_KV_MISSING_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonUnsupported } from './emit/python.ts';
+import { PYTHON_KV_MISSING_METHODS, PYTHON_QUEUE_IO_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonQueueIoSurface, pythonUnsupported } from './emit/python.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -2091,6 +2091,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkServiceLanguage(mod, diags);
   checkPythonUnsupported(mod, diags);
   checkPythonKvBodies(mod, diags, options.implPython);
+  checkPythonQueueBodies(mod, diags, options.implPython);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
   checkStatusOutcomeLiterals(mod, diags, options.impl);
   checkDuplicateImplBodies(mod, diags, options.implDuplicates);
@@ -3702,6 +3703,54 @@ export function checkPythonKvBodies(
             'services.' + svc.name + '.contract.' + op.name + '.io.' + call.method,
             'the Python kv kit does not carry io.' + call.method + '; a kv body may call ' + pythonKvIoSurface(),
             'keep this body in node, or wait for the next Python slice'),
+        );
+      }
+    }
+  }
+}
+
+// B198: a queue body that calls a name the Python facade does not define was
+// green in check and 500 (or an AttributeError into the dead letter) at run
+// time. The Python queue service has exactly one io surface, so any io call
+// outside it — a typo like io.publsh, or a Node spelling the kit lacks
+// (queueDead, cancelJob, signal) — is named here with its file and line. The
+// gate is deliberately limited to services whose only capability is the queue:
+// with kv or sql in play the surface is the union of several kits, and the
+// next slice widens it.
+export function checkPythonQueueBodies(
+  mod: ModuleNode,
+  diags: Diagnostic[],
+  implPython: Record<string, string> | undefined,
+): void {
+  if (!implPython) return;
+  for (const svc of mod.services) {
+    if (svc.external || svc.language !== 'python') continue;
+    let queueOnly = svc.uses.length > 0;
+    for (const use of svc.uses) {
+      const key = use.capability.includes('.') ? use.capability.split('.').pop() : use.capability;
+      if (key !== 'queue') {
+        queueOnly = false;
+        break;
+      }
+    }
+    if (!queueOnly) continue;
+    for (const op of svc.contract) {
+      if (op.kind !== 'op' && op.kind !== 'job') continue;
+      const key = implBodyKeyFor(implPython, svc.name, op.name);
+      if (key === null) continue;
+      const source = implPython[key];
+      if (typeof source !== 'string') continue;
+      const blamed = new Set<string>();
+      for (const call of pythonBodyIoMethods(source)) {
+        if (PYTHON_QUEUE_IO_METHODS.includes(call.method)) continue;
+        if (call.method === 'actor' || call.method === 'users' || call.method === 'remote') continue;
+        if (blamed.has(call.method)) continue;
+        blamed.add(call.method);
+        diags.push(
+          diag('A121', 'error', implBodyPath(key, '.py'), { ...mod.loc, line: call.line, endLine: call.line },
+            'services.' + svc.name + '.contract.' + op.name + '.io.' + call.method,
+            'the Python queue kit does not carry io.' + call.method + '; a queue body may call ' + pythonQueueIoSurface(),
+            'use the name the facade declares, or keep this body in node'),
         );
       }
     }

@@ -2436,6 +2436,13 @@ Errors:
   remove/find/count/aggregate/updateWhere/incr`, so check names the gap instead
   of letting the first request answer 500. The family is complete (B193), so the
   list is empty today; the code stays the seam the next contract word lands in;
+- `A121` a `language: python` queue body calls an io name the Python facade
+  does not define — `io.publsh` or a Node spelling the kit lacks
+  (`queueDead`, `cancelJob`, `signal`): the queue facade carries
+  `publish/publishLater/queuePublish/queuePublishLater/dead/drop`, and check
+  names the call with its file and line instead of letting AttributeError reach
+  the dead letter. The gate is the queue-only surface today; a service that also
+  uses kv or sql is left to its own kit's check until the surfaces merge;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
