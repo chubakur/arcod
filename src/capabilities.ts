@@ -55,14 +55,14 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
   },
   identity: {
     effects: {
-      actor: 'actor() -> { id: string, name: string, admin: boolean } | null',
-      users: 'users() -> list<{ id: string, name: string }>',
+      actor: 'actor() -> { id: string, name: string, email: string, admin: boolean } | null',
+      users: 'users() -> list<{ id: string, name: string, email: string }>',
     },
     short: {
-      actor: 'actor() -> {id,name,admin}|null',
-      users: 'users() -> list<{id,name}>',
+      actor: 'actor() -> {id,name,email,admin}|null',
+      users: 'users() -> list<{id,name,email}>',
     },
-    notes: 'Tokens are verified against the provider JWKS; roles come from the token.',
+    notes: 'Tokens are verified against the provider JWKS; roles and email come from the token. email is what the provider asserted, so a service can write to the signed-in user without trusting a body field; it is an empty string when the token carries no address.',
   },
   blob: {
     effects: {

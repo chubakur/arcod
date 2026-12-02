@@ -61,7 +61,9 @@ test('full prompt of an auth operation says the guards already ran', () => {
   const prompt = task(buildPrompts(files, { format: 'full' }), 'upload').prompt;
   assert.match(prompt, /auth and owner: guards before the body runs: do not re-check them/);
   // Only the service allow-list becomes io: a method nobody allowed is absent.
-  assert.match(prompt, /io\.actor\(\) -> \{ id: string, name: string, admin: boolean \} \| null/);
+  // email rides along: a service mails the signed-in user without asking the
+  // client for an address (issue #94).
+  assert.match(prompt, /io\.actor\(\) -> \{ id: string, name: string, email: string, admin: boolean \} \| null/);
   assert.ok(!prompt.includes('no signature registered'));
   // The same list is the whole io section: no method from another capability.
   const ioSection = prompt.slice(prompt.indexOf('## io'), prompt.indexOf('## Storage'));

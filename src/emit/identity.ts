@@ -32,9 +32,13 @@ async function signingKey(kid) {
 function memoryActor(req) {
   const id = req.headers['x-actor'];
   if (!id) return null;
+  const name = String(req.headers['x-actor-name'] || id);
   return {
     id: String(id),
-    name: String(req.headers['x-actor-name'] || id),
+    name,
+    // The memory driver has no directory: the header is the source, and an
+    // absent address stays an empty string, never a guess.
+    email: String(req.headers['x-actor-email'] || ''),
     admin: String(req.headers['x-admin'] || '') === 'true',
     roles: [],
   };
@@ -62,6 +66,9 @@ async function actorFrom(req) {
   return {
     id: claims.sub,
     name: claims.preferred_username || claims.email || claims.sub,
+    // The verified token already carried the address; dropping it forced every
+    // service to ask the client for it (B/issue #94).
+    email: claims.email || '',
     admin: roles.includes(KEYCLOAK_ADMIN_ROLE),
     roles,
   };
@@ -87,15 +94,15 @@ async function serviceAccountToken() {
 async function listUsers() {
   if (AUTH_MEMORY) {
     return [
-      { id: 'u-andrey', name: 'andrey' },
-      { id: 'u-vika', name: 'vika' },
-      { id: 'u-guest', name: 'guest' },
+      { id: 'u-andrey', name: 'andrey', email: 'andrey@example.com' },
+      { id: 'u-vika', name: 'vika', email: 'vika@example.com' },
+      { id: 'u-guest', name: 'guest', email: 'guest@example.com' },
     ];
   }
   const token = await serviceAccountToken();
   const data = await identityJson(KEYCLOAK_URL + '/admin/realms/' + KEYCLOAK_REALM + '/users?max=200', {
     headers: { authorization: 'Bearer ' + token },
   });
-  return data.map((user) => ({ id: user.id, name: user.username }));
+  return data.map((user) => ({ id: user.id, name: user.username, email: user.email || '' }));
 }
 `;
