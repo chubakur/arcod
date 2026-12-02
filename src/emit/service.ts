@@ -3645,11 +3645,14 @@ function implHandlers(
 
   if (hasBlob) {
     parts.push(
-      "    async blobPut(id, value, type) { return blobPut('objects/' + id, value, type); },",
-      "    async blobGet(id) { return blobGet('objects/' + id); },",
-      "    async blobPutBytes(id, value, type) { return blobPutBytes('objects/' + id, value, type); },",
-      "    async blobGetBytes(id) { return blobGetBytes('objects/' + id); },",
-      "    async blobDelete(id) { return blobDelete('objects/' + id); },",
+      // B197: the body names the object (`attestations/b1.txt`); the adapter
+      // owns any bucket namespace through BLOB_PREFIX, so a Go or Python kit
+      // reads the same key instead of a Node-only `objects/` layout.
+      '    async blobPut(id, value, type) { return blobPut(id, value, type); },',
+      '    async blobGet(id) { return blobGet(id); },',
+      '    async blobPutBytes(id, value, type) { return blobPutBytes(id, value, type); },',
+      '    async blobGetBytes(id) { return blobGetBytes(id); },',
+      '    async blobDelete(id) { return blobDelete(id); },',
     );
   }
 

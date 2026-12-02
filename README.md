@@ -649,7 +649,11 @@ same hand-written SigV4 canonical request as the Node runtime, so a Go job
 reads an object a Node service wrote instead of carrying the file inside a
 queue message. The settings are the Node ones — `S3_ENDPOINT` (default
 `http://s3:9000`), `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`
-— and `BLOB_DRIVER=memory` backs the store with maps. A service that
+— and `BLOB_DRIVER=memory` backs the store with maps. The key is the object
+name the body passes: `BLOB_PREFIX` (empty by default) is the one bucket
+namespace both kits prepend, so `blobPut("attestations/b1.txt")` from Node and
+`BlobGet("attestations/b1.txt")` from Go name the same object, and no runtime
+hides an `objects/` layout of its own. A service that
 declares `uses store: sql` and binds postgres carries `arcodio/pg.go`: the
 frontend/backend text protocol written by hand (startup, trust/cleartext/MD5/
 SCRAM-SHA-256 auth, simple query), with no module in `go.mod`, because a CI
@@ -1185,7 +1189,9 @@ environment dev {
 
 `io.actor()` verifies the JWT against the provider JWKS and returns
 `{ id, name, admin }`; `io.users()` reads the user list from the admin API;
-`io.blobPut/blobGet` store and read text objects; `io.blobPutBytes/io.blobGetBytes`
+`io.blobPut/blobGet` store and read text objects under the key the body names
+(`BLOB_PREFIX`, empty by default, is the deployment namespace the adapter adds);
+`io.blobPutBytes/io.blobGetBytes`
 (`files.putBytes`/`files.getBytes`) move binary payloads byte-for-byte — no
 base64 or UTF-8 in between, and the S3 driver signs the same bytes it sends.
 A body that returns bytes (a Buffer or Uint8Array) answers them as the

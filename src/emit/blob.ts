@@ -7,6 +7,11 @@ const S3_ACCESS = process.env.S3_ACCESS_KEY || 'minio';
 const S3_SECRET = process.env.S3_SECRET_KEY || 'minio123';
 const S3_REGION = process.env.S3_REGION || 'us-east-1';
 const BLOB_MEMORY = process.env.BLOB_DRIVER === 'memory';
+// B197: one key contract across runtimes. The body names the object it wants
+// (attestations/b1.txt); a deployment can put every object under a namespace
+// with BLOB_PREFIX, and the memory driver applies the same prefix so a test
+// sees the key the bucket would see.
+const BLOB_PREFIX = process.env.BLOB_PREFIX || '';
 const blobMemory = new Map();
 // Bytes and text are separate maps: a caller that asked for a string must not
 // receive a Buffer, and a byte round-trip must not pass through UTF-8.
@@ -72,6 +77,7 @@ async function ensureBucket() {
 }
 
 async function blobPut(key, value, type) {
+  key = BLOB_PREFIX + String(key);
   if (BLOB_MEMORY) {
     blobMemory.set(key, { value: String(value), type: type || 'text/plain' });
     return;
@@ -83,6 +89,7 @@ async function blobPut(key, value, type) {
 
 // bytes in, bytes out (B79): no String(), no .text().
 async function blobPutBytes(key, value, type) {
+  key = BLOB_PREFIX + String(key);
   const bytes = payloadBytes(value);
   if (BLOB_MEMORY) {
     blobMemoryBytes.set(key, { value: Buffer.from(bytes), type: type || 'application/octet-stream' });
@@ -94,6 +101,7 @@ async function blobPutBytes(key, value, type) {
 }
 
 async function blobGet(key) {
+  key = BLOB_PREFIX + String(key);
   if (BLOB_MEMORY) {
     const item = blobMemory.get(key);
     return item ? item.value : null;
@@ -105,6 +113,7 @@ async function blobGet(key) {
 }
 
 async function blobGetBytes(key) {
+  key = BLOB_PREFIX + String(key);
   if (BLOB_MEMORY) {
     const item = blobMemoryBytes.get(key);
     return item ? Buffer.from(item.value) : null;
@@ -116,6 +125,7 @@ async function blobGetBytes(key) {
 }
 
 async function blobDelete(key) {
+  key = BLOB_PREFIX + String(key);
   if (BLOB_MEMORY) {
     blobMemory.delete(key);
     blobMemoryBytes.delete(key);
