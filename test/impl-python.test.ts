@@ -294,7 +294,10 @@ test('a JS body is refused for a Python service instead of saved as .py', async 
 });
 
 test('validatePythonBody names the escape it refuses', () => {
-  assert.match(validatePythonBody('import os\ndef ping(input, io):\n    return 1\n', 'ping') ?? '', /must not import/);
+  // B202: os is outside the stdlib allow-list; a listed module is spliced by
+  // the build and accepted here.
+  assert.match(validatePythonBody('import os\ndef ping(input, io):\n    return 1\n', 'ping') ?? '', /may not import os \(line 1\)/);
+  assert.equal(validatePythonBody('import hashlib\ndef ping(input, io):\n    return hashlib.sha256(b"x").hexdigest()\n', 'ping'), null);
   assert.match(validatePythonBody('def ping(input, io):\n    return os.environ["X"]\n', 'ping') ?? '', /environment/);
   assert.match(validatePythonBody('def ping(input, io):\n    return socket.gethostname()\n', 'ping') ?? '', /raw network/);
   assert.match(validatePythonBody('def ping(input, io):\n    open("/etc/passwd").read()\n', 'ping') ?? '', /filesystem/);

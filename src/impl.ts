@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { ModuleNode } from './ast.ts';
 import { buildPrompts, estimateTokens, type PromptTask } from './prompts.ts';
+import { PYTHON_STDLIB_IMPORTS, pythonImportSplit } from './emit/python.ts';
 
 export interface ImplOptions {
   endpoint: string;
@@ -62,13 +63,16 @@ const SYSTEM =
   'Return { result } on success or { error: "Name" } for a declared error.';
 
 // A Python body is spliced into main.py as a top-level function: same job, a
-// different answer shape (return the value, raise ArcError) and no imports,
-// because the container file already imports json, os, re and sys.
+// different answer shape (return the value, raise ArcError). The container
+// already imports json, os, re, sys and datetime; a body may also import one
+// of the stdlib allow-list (B202) and the build moves that line to the header.
 const SYSTEM_PYTHON =
   'You write one Python function for an existing service. ' +
   'Reply with only one python code block containing the file. ' +
-  'It is one top-level def <op>(input, io) and nothing else: no imports, ' +
-  'no HTTP, no statuses, no classes at module level. ' +
+  'It is one top-level def <op>(input, io) and nothing else: no HTTP, no ' +
+  'statuses, no classes at module level. ' +
+  'Imports are limited to ' + PYTHON_STDLIB_IMPORTS.join(', ') +
+  ': any of them may be imported and the build moves the line to the top of main.py. ' +
   'The caller handles routing, validation and JSON. ' +
   'now() is already defined (the current UTC instant as ISO 8601 with Z): ' +
   'call it for a timestamp instead of importing datetime. ' +
@@ -360,7 +364,13 @@ export function validateBody(code: string, op: string, language: ImplLanguage = 
 // py_compile runs after it (runTask): imports are a build error, not a syntax
 // error, and only the build sees them.
 export function validatePythonBody(code: string, op: string): string | null {
-  if (/^\s*(?:import|from)\s+\S+/m.test(code)) return 'body must not import: main.py already imports json, os, re and sys';
+  // B202: the same allow-list the build moves to the header; any other module
+  // is still refused here, before the file is written.
+  const split = pythonImportSplit(code);
+  if (split.refused.length > 0) {
+    const first = split.refused[0]!;
+    return 'body may not import ' + first.module + ' (line ' + first.line + '): allowed ' + PYTHON_STDLIB_IMPORTS.join(', ');
+  }
   const expected = new RegExp('^def\\s+' + op.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\(', 'm');
   if (!expected.test(code)) return 'expected def ' + op + '(input, io)';
   if (/\bos\s*\.\s*environ\b/.test(code)) return 'body must not read the environment';

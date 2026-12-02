@@ -6,7 +6,7 @@ import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
 import { goBlobBound, goDockerfile, goMain, goMod, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
-import { PYTHON_KV_MISSING_METHODS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
+import { PYTHON_KV_MISSING_METHODS, PYTHON_STDLIB_IMPORTS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonImportSplit, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { arcodioBlobSource } from './emit/arcodio-blob.ts';
@@ -195,17 +195,25 @@ async function readPythonBodies(
   dir: string,
   serviceNames: string[],
   single: boolean,
-): Promise<{ bodies: Record<string, string>; files: string[] }> {
+): Promise<{ bodies: Record<string, string>; files: string[]; imports: string[] }> {
   const bodies: Record<string, string> = {};
   const files: string[] = [];
+  const imports: string[] = [];
   const read = async (file: string, display: string): Promise<void> => {
-    const text = await readFile(join(dir, file), 'utf8');
-    if (text.trim().length === 0) throw new BuildError('Python body ' + display + ' is empty');
-    if (/^\s*(import|from)\s+/m.test(text)) {
+    const source = await readFile(join(dir, file), 'utf8');
+    if (source.trim().length === 0) throw new BuildError('Python body ' + display + ' is empty');
+    // B202: an import of a stdlib module the header can carry moves to the top
+    // of main.py; the body keeps only the function. Anything else is refused
+    // by name and line instead of becoming a NameError on the first request.
+    const split = pythonImportSplit(source);
+    if (split.refused.length > 0) {
+      const first = split.refused[0]!;
       throw new BuildError(
-        'Python body ' + display + ' declares its own import; arcod splices the function into main.py, which already imports json, os, re and sys',
-      );
+        'Python body ' + display + ':' + first.line + ' imports ' + first.module +
+        '; a Python body may import ' + PYTHON_STDLIB_IMPORTS.join(', ') + ' and nothing else');
     }
+    for (const item of split.imports) if (!imports.includes(item.statement)) imports.push(item.statement);
+    const text = split.body;
     const op = file.slice(file.lastIndexOf('/') + 1, -'.py'.length);
     const signature = new RegExp('^def\\s+' + op.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\(', 'm');
     if (!signature.test(text)) {
@@ -225,7 +233,7 @@ async function readPythonBodies(
   };
   if (single) await visit(dir, '');
   for (const name of serviceNames) await visit(join(dir, name), name + '/');
-  return { bodies, files };
+  return { bodies, files, imports };
 }
 
 // Bodies are keyed by the service folder plus the operation (B147), so
@@ -737,8 +745,8 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       }
       // implDir === null is build --reference / a plain scaffold build: it must
       // not splice a body from impl/, the same rule the node bodies follow.
-      const { bodies } = options.implDir === null
-        ? { bodies: {} as Record<string, string> }
+      const { bodies, imports } = options.implDir === null
+        ? { bodies: {} as Record<string, string>, imports: [] as string[] }
         : await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
       for (const op of Object.keys(bodies)) otherBodies.add(op);
       const hasKv = storageKind(svc) === 'kv';
@@ -767,7 +775,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       const hasRemote = mod.services.some((item) => item.external);
       const carries = hasKv || hasQueue || hasRemote;
       files.push(
-        [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies)],
+        [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies, imports)],
         [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null)],
       );
       if (carries) files.push([join(serviceDir, 'arcodio.py'), pythonArcodio(mod, svc)]);

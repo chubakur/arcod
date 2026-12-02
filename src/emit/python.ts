@@ -129,6 +129,49 @@ export function pythonBodyIoMethods(source: string): Array<{ method: string; lin
   return found;
 }
 
+// B202: a Python body may name a stdlib module the header does not already
+// import (hashlib, hmac, base64, math; datetime/json/re are imported anyway).
+// The statement moves to the top of main.py and out of the function body, and
+// anything else is refused with the file and the line instead of being spliced
+// into a module that never imports it.
+export const PYTHON_STDLIB_IMPORTS: readonly string[] = Object.freeze([
+  'base64', 'datetime', 'hashlib', 'hmac', 'json', 'math', 're',
+]);
+
+export interface PythonImportSplit {
+  imports: Array<{ statement: string; line: number }>;
+  refused: Array<{ module: string; line: number; statement: string }>;
+  body: string;
+}
+
+// pythonImportSplit reads a body once: allowed import lines are returned (with
+// their line numbers) and dropped from the body, every other import line is
+// returned as a refusal. Comments and blank lines stay in place.
+export function pythonImportSplit(source: string): PythonImportSplit {
+  const imports: Array<{ statement: string; line: number }> = [];
+  const refused: Array<{ module: string; line: number; statement: string }> = [];
+  const kept: string[] = [];
+  const lines = source.split(String.fromCharCode(10));
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const match = /^\s*(import|from)\s+(.+?)\s*(?:#.*)?$/.exec(line);
+    if (!match) { kept.push(line); continue; }
+    const modules: string[] = [];
+    if (match[1] === 'from') {
+      modules.push(match[2]!.split(/\s+/)[0]!);
+    } else {
+      for (const part of match[2]!.split(',')) modules.push(part.trim().split(/\s+/)[0]!);
+    }
+    const bad = modules.filter((name) => !PYTHON_STDLIB_IMPORTS.includes(name));
+    if (bad.length > 0) {
+      for (const name of bad) refused.push({ module: name, line: index + 1, statement: line.trim() });
+      continue;
+    }
+    imports.push({ statement: line.trim(), line: index + 1 });
+  }
+  return { imports, refused, body: kept.join(String.fromCharCode(10)) };
+}
+
 // queueBound: the service declares the queue capability, whatever alias it
 // bound it to. The facade is emitted from this, not from the presence of a
 // job, so a plain op can publish.
@@ -278,7 +321,7 @@ function pythonConsumer(job: PythonJob): string {
   return lines.join('\n');
 }
 
-export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}): string {
+export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}, imports: string[] = []): string {
   const ops = opEntries(mod, svc);
   const hasStore = storageKind(svc) === 'kv';
   const hasSql = storageKind(svc) === 'sql';
@@ -304,6 +347,14 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('import os');
   lines.push('import re');
   lines.push('import sys');
+  // A body's own stdlib import (B202) lands here, once: two bodies importing
+  // hashlib or a module the header already carries do not repeat the line.
+  const spelled = new Set(lines.filter((line) => line.startsWith('import ') || line.startsWith('from ')));
+  for (const statement of imports) {
+    if (spelled.has(statement)) continue;
+    spelled.add(statement);
+    lines.push(statement);
+  }
   // A job consumer runs beside the http server: one thread per job, so a
   // slow body does not stop health checks or other routes.
   if (jobs.length > 0) {
