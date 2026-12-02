@@ -244,6 +244,11 @@ namespace), constrained-типы (`email`, `url`, `enum`) и вторая реа
 - **явные request timeouts** — `server.requestTimeout`/`headersTimeout` и
   `AbortSignal.timeout` у внешних вызовов; настраивается `ARCod_TIMEOUT_MS`
   (по умолчанию 30000).
+- **Sentry** — ✅ (2026-12-02): `bind errors -> sentry(dsn: ...)` больше не
+  только кладёт `SENTRY_DSN` в окружение. Node-сервис отправляет конверт
+  Sentry на 500 операции и на uncaught exception (тело операции вендора не
+  знает, SDK нет). Дизайн и приватность: `docs/sentry.md`;
+  `test/sentry-runtime.test.ts`.
 
 Тесты: `/metrics`, эхо request-id и access-log покрыты интеграционно;
 capability-счётчики считают store-операции и remote-вызовы.

@@ -366,8 +366,10 @@ arcod deploy . --env prod  # target развёртывания и манифес
 возможности пока нет, и адаптер в сервис не попадает: `document` (mongodb),
 `proxy` (nginx), `migrations` (liquibase),
 `metrics` (prometheus), `errors` (sentry), `tracing`
-(jaeger), `dashboards` (grafana), `secrets` (vault). `olap` (clickhouse), наоборот,
-обслуживается: в сервис попадает адаптер `append`/`select`/`sql` поверх HTTP
+(jaeger), `dashboards` (grafana), `secrets` (vault). `errors` — исключение:
+эффекта для тела у возможности по-прежнему нет, но сгенерированный
+Node-сервис сам отправляет в Sentry пятьсотки и необработанные исключения
+(`docs/sentry.md`). `olap` (clickhouse), наоборот, обслуживается: в сервис попадает адаптер `append`/`select`/`sql` поверх HTTP
 8123, `/healthz` проверяет его через `SELECT 1`, а `arcod build`/`arcod migrate`
 пишут `.arcod/build/clickhouse/schema.sql` из объявленных записей. Bind с
 `olap` больше не `A083`.
@@ -1705,7 +1707,10 @@ compose/k8s/terraform и `arcod build`: файл провайдера с `runtim
 
 Провайдер может быть внешним: `bind errors -> sentry(dsn: "...")` не создаёт
 контейнер, но добавляет `SENTRY_DSN` в окружение сервиса; без `dsn` — ошибка
-`A026`.
+`A026`. Это не только переменная: сгенерированный Node-сервис сам отправляет
+в Sentry пятьсотки операции и необработанные исключения процесса — конвертом,
+через `fetch`, без SDK. Тело операции про вендора не знает; при пустом
+`SENTRY_DSN` код спит. Что попадает в событие, а что нет: `docs/sentry.md`.
 
 Адаптер в рантайме пока есть только у `kv`/`redis` — остальные провайдеры
 поднимаются, но телу недоступны. Это следующая итерация.

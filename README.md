@@ -404,7 +404,10 @@ capability has no effect signatures yet and no adapter reaches the service:
 `document` (mongodb), `proxy` (nginx),
 `migrations` (liquibase), `metrics` (prometheus),
 `errors` (sentry), `tracing` (jaeger), `dashboards` (grafana), `secrets`
-(vault). `olap` (clickhouse) is served instead: the generated service carries
+(vault). `errors` is the exception among them: bodies still have no effect to
+call, but the generated Node service reports 5xx answers and uncaught
+exceptions to Sentry itself (`docs/sentry.md`). `olap` (clickhouse) is served
+instead: the generated service carries
 an adapter for `append`/`select`/`sql` over HTTP 8123, `/healthz` probes it
 with `SELECT 1`, and `arcod build`/`arcod migrate` write
 `.arcod/build/clickhouse/schema.sql` from the declared records. A bind that
@@ -1962,7 +1965,11 @@ Live examples: `examples/project1` (Redis) and `examples/project1-mysql`
 (MySQL) — the same spec, two lines differ.
 
 A provider can be external: `bind errors -> sentry(dsn: "...")` creates no
-container.
+container. It is not only an environment variable: the generated Node service
+reports a failed operation and an uncaught exception to Sentry itself — a
+Sentry envelope over `fetch`, no SDK. The body never names the vendor, and an
+empty `SENTRY_DSN` leaves the reporter dormant. What an event carries and what
+it deliberately omits: `docs/sentry.md`.
 
 ## Build modes
 
