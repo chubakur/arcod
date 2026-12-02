@@ -202,6 +202,18 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         ', or upgrade with a tool that knows ' + mod.version)];
   }
 
+  // A122 — `use module X` parses, but nothing loads a module: the clause only
+  // switched W023 off (a workflow `call` into an undeclared op went unflagged).
+  // A file naming a module that does not exist was reported clean. Reuse today
+  // has two supported routes and the diagnostic names both instead of
+  // pretending the clause does something.
+  for (const use of mod.uses) {
+    if (use.what !== 'module') continue;
+    diags.push(diag('A122', 'error', mod.file, use.loc, 'use.module',
+      'use module ' + use.name + ' loads nothing: no compiler or runtime loads modules',
+      'reuse a body through the registry (use capability + a plugin package, docs/plugin-registry.md) or through external service + endpoint(url) + io.remote'));
+  }
+
   // A066 — two declarations of one name are ambiguous: every emitter keys by
   // name, so the second silently replaced the first in the generated service.
   const declaredNames = new Map<string, Loc>();
@@ -2974,7 +2986,7 @@ function checkWorkflows(mod: ModuleNode, diags: Diagnostic[]): void {
       byName.set(step.name, step);
 
       // W023 — call points at an operation the module does not declare.
-      if (step.call && !knownOps.has(step.call) && mod.uses.every((use) => use.what !== 'module')) {
+      if (step.call && !knownOps.has(step.call)) {
         diags.push(diag('W023', 'warning', mod.file, step.loc, path + '.steps.' + step.name,
           'call ' + step.call + ' is not declared in the module',
           'the step body must be an operation of this module or of an imported module'));

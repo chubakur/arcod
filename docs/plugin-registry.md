@@ -1,6 +1,8 @@
 # Plugin registry: capabilities and providers outside the compiler
 
-Status: RFC for B11.1, accepted for implementation; no code loads plugins yet.
+Status: RFC for B11.1; steps 1–4 are implemented (a package declares its
+capabilities and providers, `arcod` reads the declaration). Nothing loads a
+plugin at run time yet, and the reference fixture is `test/fixtures/plugin-notify`.
 Audience: someone who wants a capability (`queue`, `llm`, `blob`, …) or a
 provider (`redis`, `postgres`, `yandex`, …) that arcod does not ship.
 

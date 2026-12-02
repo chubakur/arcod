@@ -2037,6 +2037,8 @@ value: {b: string, h: string|null}; h = password hash or null
 
 A call into an `external service` is spelled in the same io list: `remote("Ledger", "record", input) -> { status, body }`. The alias has no capability signature, so without that line a body would have to guess how the other service is reached.
 
+Reuse across specs has exactly two seams today: a capability and its providers come from a plugin package (`use capability`, `docs/plugin-registry.md`), and calling another service is `external service` + `endpoint(url)` + `io.remote`; `use module` is a check error (`A122`) until spec modules have an RFC of their own.
+
 115 tokens for `create`, 197 for `read` in the password example; `--full` pays
 353 and 395 for the header, contract, io list and storage shape. No routes, no
 other operations, no infrastructure: everything constant ("one file, no
@@ -2448,6 +2450,11 @@ Errors:
   names the call with its file and line instead of letting AttributeError reach
   the dead letter. The gate is the queue-only surface today; a service that also
   uses kv or sql is left to its own kit's check until the surfaces merge;
+- `A122` a module writes `use module <name>`: nothing loads a module today, so
+  the clause only switched W023 off and a spec importing a module that does not
+  exist checked clean. Reuse is the registry (`use capability` + a plugin
+  package, `docs/plugin-registry.md`) or `external service` + `endpoint(url)` +
+  `io.remote`; spec modules need an RFC before the clause can mean anything;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
