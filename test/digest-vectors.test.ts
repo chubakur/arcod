@@ -93,6 +93,13 @@ test('check names a literal algorithm the runtime would reject', async () => {
   assert.ok(codes.includes('A123'), 'check reports A123: ' + codes.join(','));
 });
 
+test('check names a literal algorithm in a Python body too', async () => {
+  const pySpec = SPEC.replace('service Signer : http {\n', 'service Signer : http {\n  language: python\n');
+  const implPython = { hashOf: 'def hashOf(input, io):\n    return {"hex": io.digest("md5", input["text"])}\n' };
+  const codes = check(parse(pySpec, 'main.arc'), { implPython }).map((d) => d.code);
+  assert.ok(codes.includes('A123'), 'check reports A123 for impl/hashOf.py: ' + codes.join(','));
+});
+
 test('check names a digest call in a service with no hash capability', async () => {
   const bare = SPEC.replace('  uses sig: hash\n', '').replace('    allow sig.digest, sig.hmac\n', '');
   const mod = parse(bare, 'main.arc');

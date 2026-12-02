@@ -2091,7 +2091,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkEntityLiterals(mod, diags, options.impl);
   checkWhereOperators(mod, diags, options.impl);
   checkEndpointCalls(mod, diags, options.impl, env);
-  checkDigestCalls(mod, diags, options.impl);
+  checkDigestCalls(mod, diags, options.impl, options.implPython);
   checkOlapRawSql(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
   const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
@@ -2898,39 +2898,48 @@ export function checkDigestCalls(
   mod: ModuleNode,
   diags: Diagnostic[],
   impl: Record<string, string> | undefined,
+  implPython?: Record<string, string>,
 ): void {
-  if (!impl) return;
+  if (!impl && !implPython) return;
   for (const svc of mod.services) {
     if (svc.external) continue;
     const hashUse = svc.uses.find((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
-    for (const op of svc.contract) {
-      if (op.kind !== 'op' && op.kind !== 'job') continue;
-      const key = implBodyKeyFor(impl, svc.name, op.name);
-      if (key === null) continue;
-      const source = impl[key];
-      if (typeof source !== 'string') continue;
-      const text = source.replace(/\\(['"])/g, '$1');
-      const blamed = new Set<string>();
-      for (const match of text.matchAll(DIGEST_CALL)) {
-        const method = match[1];
-        const algo = match[3];
-        const line = text.slice(0, match.index).split(String.fromCharCode(10)).length;
-        const loc = { ...mod.loc, line, endLine: line };
-        const where = 'impl/' + op.name + '.mjs';
-        if (!hashUse) {
-          if (blamed.has('use')) continue;
-          blamed.add('use');
+    const variants = [
+      { bodies: impl, ext: '.mjs' },
+      { bodies: implPython, ext: '.py' },
+    ];
+    for (const variant of variants) {
+      const bodies = variant.bodies;
+      if (!bodies) continue;
+      for (const op of svc.contract) {
+        if (op.kind !== 'op' && op.kind !== 'job') continue;
+        const key = implBodyKeyFor(bodies, svc.name, op.name);
+        if (key === null) continue;
+        const source = bodies[key];
+        if (typeof source !== 'string') continue;
+        const text = source.replace(/\\(['"])/g, '$1');
+        const where = implBodyPath(key, variant.ext);
+        const blamed = new Set<string>();
+        for (const match of text.matchAll(DIGEST_CALL)) {
+          const method = match[1];
+          const algo = match[3];
+          const line = text.slice(0, match.index).split(String.fromCharCode(10)).length;
+          const loc = { ...mod.loc, line, endLine: line };
+          if (!hashUse) {
+            if (blamed.has('use')) continue;
+            blamed.add('use');
+            diags.push(diag('A123', 'error', where, loc, 'impl.' + op.name + '.' + method,
+              `io.${method} needs a hash capability, and service ${svc.name} does not declare one`,
+              'add uses <alias>: hash and bind it to local'));
+            continue;
+          }
+          if (DIGEST_ALGOS.has(algo.toLowerCase())) continue;
+          if (blamed.has('algo:' + algo)) continue;
+          blamed.add('algo:' + algo);
           diags.push(diag('A123', 'error', where, loc, 'impl.' + op.name + '.' + method,
-            `io.${method} needs a hash capability, and service ${svc.name} does not declare one`,
-            'add uses <alias>: hash and bind it to local'));
-          continue;
+            `io.${method} algorithm "${algo}" is not supported; the runtime answers Invalid`,
+            'use sha256 or sha512'));
         }
-        if (DIGEST_ALGOS.has(algo.toLowerCase())) continue;
-        if (blamed.has('algo:' + algo)) continue;
-        blamed.add('algo:' + algo);
-        diags.push(diag('A123', 'error', where, loc, 'impl.' + op.name + '.' + method,
-          `io.${method} algorithm "${algo}" is not supported; the runtime answers Invalid`,
-          'use sha256 or sha512'));
       }
     }
   }
