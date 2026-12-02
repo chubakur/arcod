@@ -738,9 +738,15 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       const svc = build.service!;
       const missing = pythonUnsupported(mod, svc);
       if (missing.length > 0) {
+        // B203: the sql+kv refusal keeps a way forward instead of "wait":
+        // the facade carries no alias, so the compiler cannot route io.get to
+        // one store and io.fetch to the other.
+        const split = missing.indexOf('sql with kv in one service') >= 0;
         throw new BuildError(
           'service ' + svc.name + ' is language: python, but the Python kit does not carry ' + missing.join(', ') +
-          ' yet; keep the service in node or wait for the next Python slice',
+          ' yet; ' + (split
+            ? 'split them into two services (one holds the sql rows, one the kv counters) or keep the counters in the sql table'
+            : 'keep the service in node or wait for the next Python slice'),
         );
       }
       // implDir === null is build --reference / a plain scaffold build: it must

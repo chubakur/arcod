@@ -3782,10 +3782,20 @@ export function checkPythonUnsupported(mod: ModuleNode, diags: Diagnostic[]): vo
       // since B143, so its line must not be blamed for another feature.
       const alias = missing.startsWith('uses ') ? missing.slice('uses '.length).split(':')[0]!.trim() : null;
       const use = alias === null ? undefined : svc.uses.find((item) => item.alias === alias);
+      // B203: the one refusal that has a supported alternative today. The kit
+      // exposes a single io facade, and get/set/incr exist on both the kv and
+      // the sql side, so the compiler cannot tell which store the body meant;
+      // two services (or one table) do not need that guess.
+      const mixed = missing === 'sql with kv in one service';
+      const kvUse = mixed
+        ? svc.uses.find((item) => item.capability === 'kv' || item.capability.endsWith('.kv'))
+        : undefined;
       diags.push(
-        diag('A115', 'error', mod.file, use?.loc ?? loc, 'services.' + svc.name,
+        diag('A115', 'error', mod.file, kvUse?.loc ?? use?.loc ?? loc, 'services.' + svc.name,
           'service ' + svc.name + ' is language: python, but the Python kit does not carry ' + missing + ' yet',
-          'keep the service in node or wait for the next Python slice'),
+          mixed
+            ? 'split them into two services (one holds the sql rows, one the kv counters) or keep the counters in the sql table; one io facade cannot tell io.get from io.fetch'
+            : 'keep the service in node or wait for the next Python slice'),
       );
     }
   }
