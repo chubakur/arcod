@@ -389,7 +389,8 @@ arcod deploy . --env prod  # deployment target and manifest
 consume, retry, dead letter) and `ids`/`hash`, which bind to
 `local` — the compiler's own runtime. `local` provisions nothing and serves
 only those two: binding `kv`, `sql` or `queue` to it is `A068`. `hash` answers
-`io.hash`/`io.verify` (scrypt, a fresh salt per call) as soon as it is used,
+`io.hash`/`io.verify` (scrypt, a fresh salt per call) and the deterministic
+`io.digest`/`io.hmac` (sha256 or sha512, lowercase hex) as soon as it is used,
 not only when an operation takes a `password`.
 
 `rabbitmq` and `kafka` also declare `queue` and are provisioned, but the
@@ -2458,6 +2459,10 @@ Errors:
   exist checked clean. Reuse is the registry (`use capability` + a plugin
   package, `docs/plugin-registry.md`) or `external service` + `endpoint(url)` +
   `io.remote`; spec modules need an RFC before the clause can mean anything;
+- `A123` a body calls `io.digest`/`io.hmac` with a literal algorithm other than
+  `sha256`/`sha512`, or calls either in a service with no `hash` capability:
+  check names the call and its line, because the runtime would answer Invalid
+  on every request; a computed algorithm stays a runtime Invalid;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

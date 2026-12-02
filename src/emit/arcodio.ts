@@ -47,8 +47,13 @@ package arcodio
 
 import (
 	"bufio"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hash"
 	"io"
 	"net"
 	"os"
@@ -554,6 +559,36 @@ func (kv *KV) Take(id string, ttl time.Duration) (string, string, error) {
 		value = recordText(decoded)
 	}
 	return value, state, nil
+}
+
+// Digest is the deterministic content hash B204 adds: the same text and
+// algorithm give the same lowercase hex on every call and in every kit, unlike
+// a salted password record.
+func (io *IO) Digest(algo, text string) (string, error) {
+	switch strings.ToLower(algo) {
+	case "sha256":
+		sum := sha256.Sum256([]byte(text))
+		return hex.EncodeToString(sum[:]), nil
+	case "sha512":
+		sum := sha512.Sum512([]byte(text))
+		return hex.EncodeToString(sum[:]), nil
+	}
+	return "", errors.New("arcodio: Digest: unknown algorithm \"" + algo + "\"; use sha256 or sha512")
+}
+
+// Hmac is the keyed twin of Digest.
+func (io *IO) Hmac(algo, key, text string) (string, error) {
+	var mac hash.Hash
+	switch strings.ToLower(algo) {
+	case "sha256":
+		mac = hmac.New(sha256.New, []byte(key))
+	case "sha512":
+		mac = hmac.New(sha512.New, []byte(key))
+	default:
+		return "", errors.New("arcodio: Hmac: unknown algorithm \"" + algo + "\"; use sha256 or sha512")
+	}
+	mac.Write([]byte(text))
+	return hex.EncodeToString(mac.Sum(nil)), nil
 }
 `;
 }

@@ -2091,6 +2091,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkEntityLiterals(mod, diags, options.impl);
   checkWhereOperators(mod, diags, options.impl);
   checkEndpointCalls(mod, diags, options.impl, env);
+  checkDigestCalls(mod, diags, options.impl);
   checkOlapRawSql(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
   const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
@@ -2836,6 +2837,13 @@ export function checkWhereOperators(mod: ModuleNode, diags: Diagnostic[], impl: 
 // earlier: it answers Unavailable and no host exists to reach, and a literal
 // method outside the adapter's set answers Invalid on every call.
 const ENDPOINT_CALL = /\bio\.call\(\s*(['\"])([A-Za-z_$][A-Za-z0-9_$-]*)\1\s*,\s*(['\"])([A-Za-z]+)\3\s*,\s*(['\"])([^'\"\n]*)\5/g;
+
+// A123 (B204): digest/hmac take the algorithm as their first argument, and a
+// typo like "md5" or "sha-256" would otherwise reach the runtime and answer
+// Invalid on every call. The literal is visible while the body is in hand, so
+// check names it; a computed algorithm stays a runtime Invalid. The same scan
+// names a body that calls either method without `uses ...: hash`.
+const DIGEST_CALL = /\bio\.(digest|hmac)\(\s*(['\"])([^'\"\n]*)\2/g;
 const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const ENDPOINT_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
 
@@ -2879,6 +2887,50 @@ export function checkEndpointCalls(
         diags.push(diag('W053', 'warning', where, loc, 'impl.' + op,
           'io.call path "' + path + '" must start with /',
           'write /v1/hook; the bound base URL supplies scheme and host'));
+      }
+    }
+  }
+}
+
+const DIGEST_ALGOS = new Set(['sha256', 'sha512']);
+
+export function checkDigestCalls(
+  mod: ModuleNode,
+  diags: Diagnostic[],
+  impl: Record<string, string> | undefined,
+): void {
+  if (!impl) return;
+  for (const svc of mod.services) {
+    if (svc.external) continue;
+    const hashUse = svc.uses.find((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
+    for (const op of svc.contract) {
+      if (op.kind !== 'op' && op.kind !== 'job') continue;
+      const key = implBodyKeyFor(impl, svc.name, op.name);
+      if (key === null) continue;
+      const source = impl[key];
+      if (typeof source !== 'string') continue;
+      const text = source.replace(/\\(['"])/g, '$1');
+      const blamed = new Set<string>();
+      for (const match of text.matchAll(DIGEST_CALL)) {
+        const method = match[1];
+        const algo = match[3];
+        const line = text.slice(0, match.index).split(String.fromCharCode(10)).length;
+        const loc = { ...mod.loc, line, endLine: line };
+        const where = 'impl/' + op.name + '.mjs';
+        if (!hashUse) {
+          if (blamed.has('use')) continue;
+          blamed.add('use');
+          diags.push(diag('A123', 'error', where, loc, 'impl.' + op.name + '.' + method,
+            `io.${method} needs a hash capability, and service ${svc.name} does not declare one`,
+            'add uses <alias>: hash and bind it to local'));
+          continue;
+        }
+        if (DIGEST_ALGOS.has(algo.toLowerCase())) continue;
+        if (blamed.has('algo:' + algo)) continue;
+        blamed.add('algo:' + algo);
+        diags.push(diag('A123', 'error', where, loc, 'impl.' + op.name + '.' + method,
+          `io.${method} algorithm "${algo}" is not supported; the runtime answers Invalid`,
+          'use sha256 or sha512'));
       }
     }
   }

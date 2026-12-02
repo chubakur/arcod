@@ -195,9 +195,16 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
     effects: {
       hash: 'hash(password: string) -> string',
       verify: 'verify(password: string, hash: string) -> boolean',
+      digest: 'digest(algo: string, text: string) -> string',
+      hmac: 'hmac(algo: string, key: string, text: string) -> string',
     },
-    short: { hash: 'hash(password)', verify: 'verify(password, hash) -> bool' },
-    notes: 'hash returns a salted scrypt record; verify compares in constant time.',
+    short: {
+      hash: 'hash(password)',
+      verify: 'verify(password, hash) -> bool',
+      digest: 'digest(algo, text) -> hex',
+      hmac: 'hmac(algo, key, text) -> hex',
+    },
+    notes: 'hash returns a salted scrypt record; verify compares in constant time. digest and hmac are deterministic content hashes over sha256 or sha512 and return lowercase hex; an unknown algorithm is Invalid.',
   },
   // Analytical writes land in a column store, not in the record store: the
   // typed select groups and aggregates by the columns of a declared type, and

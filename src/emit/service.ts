@@ -2559,7 +2559,7 @@ function cryptoImportFor(svc: ServiceNode, withBodies: boolean, dialect: 'mysql'
   // `hash` is a capability, not a property of a password body: a service that
   // declares `uses sig: hash` gets io.hash/io.verify whether or not any op
   // takes a password (issue #44).
-  if (withBodies && (isGuarded(svc) || usesHashCapability(svc))) names.push('randomBytes', 'scryptSync', 'timingSafeEqual');
+  if (withBodies && (isGuarded(svc) || usesHashCapability(svc))) names.push('randomBytes', 'scryptSync', 'timingSafeEqual', 'createHash', 'createHmac');
   if (storageKind(svc) === 'sql') names.push('constants', 'createHash', 'createPublicKey', 'publicEncrypt');
   if (hasStream(svc)) names.push('createHash');
   // SCRAM-SHA-256 needs HMAC and PBKDF2; the client only travels with a
@@ -3660,6 +3660,8 @@ function implHandlers(
     parts.push(
       '    async hash(password) { return hashPassword(String(password || "")); },',
       '    async verify(password, hash) { return verifyPassword(String(password || ""), String(hash || "")); },',
+      '    async digest(algo, text) { return digestText(algo, text); },',
+      '    async hmac(algo, key, text) { return hmacText(algo, key, text); },',
     );
   }
 
@@ -3680,6 +3682,23 @@ function implHandlers(
       '  if (salt.length === 0 || expected.length === 0) return false;',
       "  const actual = scryptSync(String(password || ''), salt, expected.length);",
       '  return actual.length === expected.length && timingSafeEqual(actual, expected);',
+      '}',
+      '',
+      // B204: a content hash is deterministic, unlike the salted password
+      // record above, so audit chains and checksums get the same bytes on
+      // every call and in every kit.
+      'function digestAlgo(algo) {',
+      '  const name = String(algo == null ? "" : algo).toLowerCase();',
+      "  if (name !== 'sha256' && name !== 'sha512') throw new ArcodError('Invalid', { message: 'digest: unknown algorithm \"' + algo + '\"; use sha256 or sha512' });",
+      '  return name;',
+      '}',
+      'function digestText(algo, text) {',
+      "  return createHash(digestAlgo(algo)).update(String(text == null ? '' : text)).digest('hex');",
+      '}',
+      'function hmacText(algo, key, text) {',
+      '  const name = String(algo == null ? "" : algo).toLowerCase();',
+      "  if (name !== 'sha256' && name !== 'sha512') throw new ArcodError('Invalid', { message: 'hmac: unknown algorithm \"' + algo + '\"; use sha256 or sha512' });",
+      "  return createHmac(name, String(key == null ? '' : key)).update(String(text == null ? '' : text)).digest('hex');",
       '}',
       '',
     );
