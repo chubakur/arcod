@@ -95,6 +95,26 @@ test('the emitted service routes a transactional op through the gate', async () 
   assert.ok(code.includes('await store.begin();') && code.includes('await store.rollback();'), 'begin and rollback are emitted');
 });
 
+test('A127 names a runtime kit that does not open the transaction', () => {
+  const lines = [
+    'service Shop : http {',
+    '  language: python',
+    '  uses store: sql',
+    '  contract {',
+    '    transactional op place(id: uuid) -> Order {',
+    '      route: "POST /v1/orders"',
+    '      effects: store.insert',
+    '    }',
+    '  }',
+    '}',
+    'environment prod { bind store -> postgres }',
+  ];
+  const diags = check(spec(lines)).filter((d) => d.code === 'A127');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].message, /python kit/);
+  assert.match(diags[0].message, /without a transaction/);
+});
+
 test('transactional is refused on a job', () => {
   const lines = [
     'service Shop : http {',

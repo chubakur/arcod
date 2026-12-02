@@ -2495,6 +2495,9 @@ Errors:
   silent no-op; check names the op and the missing store;
 - `A126` (warning) a `transactional` operation declares no write to its store:
   the transaction would wrap nothing while still keeping other requests out;
+- `A127` a `transactional` operation is compiled for `go` or `python`: those
+  kits do not open a transaction yet, and ignoring the clause would run the
+  body without one, so check names the runtime;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

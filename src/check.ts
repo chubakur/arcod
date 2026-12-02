@@ -2947,7 +2947,7 @@ export function checkDigestCalls(
   }
 }
 
-// A125/A126 (B206): a `transactional op` promises that every store effect of
+// A125/A126/A127 (B206): a `transactional op` promises that every store effect of
 // the body lands in one SQL transaction. Only a sql store can open one, so the
 // clause on a kv service (or on a service with no store) is an error rather
 // than a no-op that looks atomic. A transactional body that declares no store
@@ -2965,6 +2965,16 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
         diags.push(diag('A125', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
           `transactional op ${op.name} needs a sql store, and service ${svc.name} does not declare one`,
           'add uses <alias>: sql and bind it to a database, or drop transactional from the op'));
+        continue;
+      }
+      // A127: the go and python kits do not open a transaction yet. Ignoring
+      // the clause would run the body without one while the model says
+      // otherwise, so the gap is named here (B206).
+      const language = svc.language ?? 'node';
+      if (language !== 'node') {
+        diags.push(diag('A127', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+          `transactional op ${op.name} is not carried by the ${language} kit yet: the body would run without a transaction`,
+          'keep the operation in a node service, or drop transactional until the kit opens one'));
         continue;
       }
       const effects = op.clauses.find((clause) => clause.kind === 'effects');
