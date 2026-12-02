@@ -4,6 +4,11 @@
 // vectors are the published ones (FIPS 180-4, RFC 4231).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildExample } from '../src/build.ts';
 import { check } from '../src/check.ts';
 import { parse } from '../src/parser.ts';
 import { startService } from './harness.ts';
@@ -93,6 +98,62 @@ test('check names a digest call in a service with no hash capability', async () 
   const mod = parse(bare, 'main.arc');
   const codes = check(mod, { impl: IMPL }).map((d) => d.code);
   assert.ok(codes.includes('A123'), 'check reports A123: ' + codes.join(','));
+});
+
+test('the Python kit answers the same vectors through HashIo (B204)', async () => {
+  const pySpec = SPEC.replace('service Signer : http {\n', 'service Signer : http {\n  language: python\n');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-digest-py-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  const space = String.fromCharCode(32);
+  await writeFile(join(dir, 'main.arc'), pySpec, 'utf8');
+  await writeFile(
+    join(dir, 'impl', 'hashOf.py'),
+    'def hashOf(input, io):' + String.fromCharCode(10) +
+      space.repeat(4) + 'return {"hex": io.digest("sha256", input.get("text") or "")}' + String.fromCharCode(10),
+    'utf8',
+  );
+  await writeFile(
+    join(dir, 'impl', 'sign.py'),
+    'def sign(input, io):' + String.fromCharCode(10) +
+      space.repeat(4) + 'return {"hex": io.hmac("sha256", input.get("key") or "", input.get("text") or "")}' + String.fromCharCode(10),
+    'utf8',
+  );
+  const built = await buildExample(parse(pySpec, 'main.arc'), dir);
+  const main = await import('node:fs/promises').then((fs) => fs.readFile(join(built.dir, 'service', 'main.py'), 'utf8'));
+  assert.match(main, /class HashIo:/);
+  assert.match(main, /hashlib\.scrypt/);
+  const probe = await import('node:net').then((net) => net.createServer());
+  const port = await new Promise<number>((resolve) => {
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      resolve(typeof address === 'object' && address ? address.port : 0);
+      probe.close();
+    });
+  });
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      try {
+        if ((await fetch(base + '/healthz')).ok) break;
+      } catch {
+        // not up yet
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const digest = await post(base + '/v1/digest', { text: 'abc' });
+    assert.ok(digest.status === 200 || digest.status === 201, 'python digest ' + digest.status);
+    assert.equal(((await digest.json()) as { hex: string }).hex, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    const mac = await post(base + '/v1/sign', { key: 'Jefe', text: 'what do ya want for nothing?' });
+    assert.ok(mac.status === 200 || mac.status === 201, 'python hmac ' + mac.status);
+    assert.equal(((await mac.json()) as { hex: string }).hex, '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 });
 
 test('an unknown algorithm is Invalid, not a silent sha256', async () => {

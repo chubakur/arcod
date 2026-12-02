@@ -31,6 +31,9 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     // ids (B108.8o): the facade gains new(), a v4 uuid from the stdlib; it
     // needs no client and no binding, so it composes with every store.
     if (use.capability === 'ids' || use.capability.endsWith('.ids')) continue;
+    // hash (B204): scrypt hash/verify plus deterministic digest/hmac, all
+    // stdlib; it needs no client and no provider, so it composes like ids.
+    if (use.capability === 'hash' || use.capability.endsWith('.hash')) continue;
     if (sqlAlias !== undefined && use.alias === sqlAlias) continue;
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
@@ -329,6 +332,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const jobs = pythonJobs(mod, svc);
   const hasRemote = mod.services.some((item) => item.external);
   const hasIds = svc.uses.some((use) => use.capability === 'ids' || use.capability.endsWith('.ids'));
+  const hasHash = svc.uses.some((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
   const carries = hasStore || hasQueue || hasRemote || hasSql;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
@@ -366,6 +370,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   if (hasStore || hasQueue || hasRemote) lines.push('import arcodio');
   if (hasSql) lines.push('import arcodsql');
   if (hasIds) lines.push('import uuid');
+  if (hasHash) {
+    lines.push('import hashlib');
+    lines.push('import hmac');
+    lines.push('import secrets');
+  }
   lines.push('');
   lines.push('ERROR_STATUS = {');
   for (const [name, code] of ERROR_TABLE) lines.push('    ' + pythonString(name) + ': ' + code + ',');
@@ -411,6 +420,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   } else {
     base = hasSql ? 'arcodsql.connect()' : carries ? 'arcodio.connect()' : 'None';
   }
+  let ioExpr = base;
   if (hasIds) {
     // ids (B108.8o): `new()` is a v4 uuid from the stdlib, so it needs no
     // client; a store still answers every other name through the base io.
@@ -427,10 +437,56 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('        return getattr(self._base, name)');
     lines.push('');
     lines.push('');
-    lines.push('IO = IdsIo(' + base + ')');
-  } else {
-    lines.push('IO = ' + base);
+    ioExpr = 'IdsIo(' + ioExpr + ')';
   }
+  if (hasHash) {
+    // hash (B204): the same scrypt record Node writes, so a password sealed by
+    // one kit verifies in the other, plus the deterministic content hashes.
+    lines.push('');
+    lines.push('');
+    lines.push('class HashIo:');
+    lines.push('    def __init__(self, base):');
+    lines.push('        self._base = base');
+    lines.push('');
+    lines.push('    def hash(self, password):');
+    lines.push('        salt = secrets.token_bytes(16)');
+    lines.push('        digest = hashlib.scrypt(str(password).encode(), salt=salt, n=16384, r=8, p=1, dklen=32)');
+    lines.push('        return "scrypt$" + salt.hex() + "$" + digest.hex()');
+    lines.push('');
+    lines.push('    def verify(self, password, stored):');
+    lines.push('        parts = str(stored or "").split("$")');
+    lines.push('        if len(parts) != 3 or parts[0] != "scrypt":');
+    lines.push('            return False');
+    lines.push('        try:');
+    lines.push('            salt = bytes.fromhex(parts[1])');
+    lines.push('            expected = bytes.fromhex(parts[2])');
+    lines.push('        except ValueError:');
+    lines.push('            return False');
+    lines.push('        if not salt or not expected:');
+    lines.push('            return False');
+    lines.push('        actual = hashlib.scrypt(str(password).encode(), salt=salt, n=16384, r=8, p=1, dklen=len(expected))');
+    lines.push('        return hmac.compare_digest(actual, expected)');
+    lines.push('');
+    lines.push('    @staticmethod');
+    lines.push('    def _algo(algo):');
+    lines.push('        name = str(algo or "").lower()');
+    lines.push('        if name not in ("sha256", "sha512"):');
+    lines.push('            raise ArcError("Invalid")');
+    lines.push('        return name');
+    lines.push('');
+    lines.push('    def digest(self, algo, text):');
+    lines.push('        return hashlib.new(self._algo(algo), str("" if text is None else text).encode()).hexdigest()');
+    lines.push('');
+    lines.push('    def hmac(self, algo, key, text):');
+    lines.push('        return hmac.new(str(key or "").encode(), str("" if text is None else text).encode(), self._algo(algo)).hexdigest()');
+    lines.push('');
+    lines.push('    def __getattr__(self, name):');
+    lines.push('        return getattr(self._base, name)');
+    lines.push('');
+    lines.push('');
+    ioExpr = 'HashIo(' + ioExpr + ')';
+  }
+  lines.push('IO = ' + ioExpr);
   lines.push('');
   if (ops.length === 0) lines.push('');
   for (const op of ops) {

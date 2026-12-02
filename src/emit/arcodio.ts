@@ -573,7 +573,7 @@ func (io *IO) Digest(algo, text string) (string, error) {
 		sum := sha512.Sum512([]byte(text))
 		return hex.EncodeToString(sum[:]), nil
 	}
-	return "", errors.New("arcodio: Digest: unknown algorithm \"" + algo + "\"; use sha256 or sha512")
+	return "", errors.New("arcodio: Digest: unknown algorithm " + algo + "; use sha256 or sha512")
 }
 
 // Hmac is the keyed twin of Digest.
@@ -585,7 +585,7 @@ func (io *IO) Hmac(algo, key, text string) (string, error) {
 	case "sha512":
 		mac = hmac.New(sha512.New, []byte(key))
 	default:
-		return "", errors.New("arcodio: Hmac: unknown algorithm \"" + algo + "\"; use sha256 or sha512")
+		return "", errors.New("arcodio: Hmac: unknown algorithm " + algo + "; use sha256 or sha512")
 	}
 	mac.Write([]byte(text))
 	return hex.EncodeToString(mac.Sum(nil)), nil
