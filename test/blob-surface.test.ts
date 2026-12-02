@@ -66,12 +66,55 @@ test('memory driver stats an object without reading it, and refuses to sign', as
   assert.throws(() => driver.blobSign('x/blob.bin', 'PUT'), /BLOB_DRIVER=memory cannot presign/);
 });
 
+// A list request signs a query string, and a canonical request that drifted
+// from the bucket's reading would be a 403 against a real S3. Verify it here
+// the way the bucket does, without a regex: split the authorization apart.
+function verifyListSignature(req: http.IncomingMessage, secret: string): string | null {
+  const authorization = String(req.headers.authorization ?? '');
+  const marker = 'AWS4-HMAC-SHA256 Credential=';
+  if (!authorization.startsWith(marker)) return 'malformed authorization';
+  const rest = authorization.slice(marker.length);
+  const split = rest.split(', SignedHeaders=');
+  if (split.length !== 2) return 'malformed signed headers';
+  const credential = split[0].split('/');
+  const signature = split[1].split(', Signature=')[1] ?? '';
+  if (credential.length !== 5) return 'malformed credential';
+  const [access, date, region, service, terminator] = credential;
+  if (access !== 'minio' || region !== 'us-east-1' || service !== 's3' || terminator !== 'aws4_request') return 'unexpected scope';
+  const payloadHash = String(req.headers['x-amz-content-sha256'] ?? '');
+  const stamp = String(req.headers['x-amz-date'] ?? '');
+  if (stamp.slice(0, 8) !== date) return 'date mismatch';
+  const raw = req.url ?? '/';
+  const question = raw.indexOf('?');
+  const path = question < 0 ? raw : raw.slice(0, question);
+  const query = question < 0 ? '' : raw.slice(question + 1);
+  const canonicalHeaders = 'host:' + String(req.headers.host ?? '') + String.fromCharCode(10)
+    + 'x-amz-content-sha256:' + payloadHash + String.fromCharCode(10)
+    + 'x-amz-date:' + stamp + String.fromCharCode(10);
+  const canonical = 'GET' + String.fromCharCode(10) + path + String.fromCharCode(10) + query + String.fromCharCode(10)
+    + canonicalHeaders + String.fromCharCode(10) + 'host;x-amz-content-sha256;x-amz-date' + String.fromCharCode(10) + payloadHash;
+  const scope = date + '/us-east-1/s3/aws4_request';
+  const toSign = 'AWS4-HMAC-SHA256' + String.fromCharCode(10) + stamp + String.fromCharCode(10) + scope + String.fromCharCode(10)
+    + createHash('sha256').update(canonical).digest('hex');
+  const hmac = (key: Buffer | string, value: string): Buffer => createHmac('sha256', key).update(value).digest();
+  const signing = hmac(hmac(hmac(hmac('AWS4' + secret, date), 'us-east-1'), 's3'), 'aws4_request');
+  const expected = createHmac('sha256', signing).update(toSign).digest('hex');
+  return expected === signature ? null : 'signature mismatch';
+}
+
 test('S3 driver lists with a continuation token and stats with HEAD', async () => {
   const seen: string[] = [];
+  const rejected: string[] = [];
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x');
     seen.push(req.method + ' ' + url.pathname + url.search);
     if (req.method === 'GET' && url.searchParams.get('list-type') === '2') {
+      const problem = verifyListSignature(req, 'minio123');
+      if (problem !== null) {
+        rejected.push(problem);
+        res.writeHead(403).end('forbidden');
+        return;
+      }
       const cursor = url.searchParams.get('continuation-token');
       const body = cursor
         ? '<ListBucketResult><IsTruncated>false</IsTruncated>' +
@@ -115,6 +158,9 @@ test('S3 driver lists with a continuation token and stats with HEAD', async () =
 
     assert.deepEqual(await driver.blobStat('one.txt'), { size: 7, type: 'text/plain' });
     assert.ok(seen.some((line) => line === 'HEAD /files/one.txt'));
+    // Every list request that reached the bucket carried the signature the
+    // bucket expects: the canonical query string is not decorative.
+    assert.deepEqual(rejected, []);
   } finally {
     server.close();
   }
@@ -138,7 +184,21 @@ test('a presigned PUT names the bucket, the method and an expiry', () => {
   assert.ok(credential.startsWith('minio/'), credential);
   assert.ok(credential.endsWith('/us-east-1/s3/aws4_request'), credential);
   assert.equal(credential.split('/')[1].length, 8, 'the credential carries the UTC date');
-  assert.match(url.searchParams.get('X-Amz-Signature') ?? '', /^[0-9a-f]{64}$/);
+  const signature = url.searchParams.get('X-Amz-Signature') ?? '';
+  assert.match(signature, /^[0-9a-f]{64}$/);
+
+  // Recompute the signature the way the bucket does: the URL is only a
+  // presigned URL if the query it carries is the one that was signed.
+  const query = url.search.slice(1, url.search.indexOf('&X-Amz-Signature='));
+  const stamp = url.searchParams.get('X-Amz-Date') ?? '';
+  const scope = (url.searchParams.get('X-Amz-Credential') ?? '').split('/').slice(1).join('/');
+  const canonical = 'PUT' + String.fromCharCode(10) + url.pathname + String.fromCharCode(10) + query + String.fromCharCode(10)
+    + 'host:' + url.host + String.fromCharCode(10) + String.fromCharCode(10) + 'host' + String.fromCharCode(10) + 'UNSIGNED-PAYLOAD';
+  const toSign = 'AWS4-HMAC-SHA256' + String.fromCharCode(10) + stamp + String.fromCharCode(10) + scope + String.fromCharCode(10)
+    + createHash('sha256').update(canonical).digest('hex');
+  const mac = (key: Buffer | string, value: string): Buffer => createHmac('sha256', key).update(value).digest();
+  const signing = mac(mac(mac(mac('AWS4' + 'minio123', stamp.slice(0, 8)), 'us-east-1'), 's3'), 'aws4_request');
+  assert.equal(createHmac('sha256', signing).update(toSign).digest('hex'), signature);
 });
 
 test('the generated service carries the whole surface, not just the adapter', () => {
