@@ -261,4 +261,16 @@ test('check accepts blobSign on s3 and names a provider that cannot sign (B205)'
   const a124 = diags.find((entry) => entry.code === 'A124');
   assert.ok(a124, JSON.stringify(diags.map((entry) => entry.code)));
   assert.match(a124!.message, /provider disk does not sign URLs/);
+
+  // The same rule reads a Python body: the kit refuses at runtime, and check
+  // should not make the author find that out from a 500.
+  const pythonBody = ['def upload(input, io):', '    return io.blobSign(str(input.get("key")), "PUT", 600)'].join(String.fromCharCode(10));
+  const pythonSpec = signSpec('uses files: blob', 'bind files -> disk(host: "disk", port: 9300)', pythonBody)
+    .replace('service Vault : http {', ['service Vault : http {', '  language: python'].join(String.fromCharCode(10)));
+  const pythonDiags = check(parse(pythonSpec, 'main.arc'), {
+    impl: undefined,
+    implPython: { upload: pythonBody },
+    registry,
+  });
+  assert.ok(pythonDiags.some((entry) => entry.code === 'A124'), JSON.stringify(pythonDiags.map((entry) => entry.code)));
 });
