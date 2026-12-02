@@ -305,7 +305,7 @@
               <span><b style="color:var(--text); font-size:18px">0</b><br>runtime deps</span>
               <span><b style="color:var(--text); font-size:18px">145</b><br>diagnostics</span>
               <span><b style="color:var(--text); font-size:18px">12</b><br>capabilities</span>
-              <span><b style="color:var(--text); font-size:18px">1800+</b><br>tests</span>
+              <span><b style="color:var(--text); font-size:18px">2000+</b><br>tests</span>
             </div>
           </div>
         </div>
@@ -316,49 +316,47 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-11-30.</h2>
+      <h2>Three things shipped on 2026-12-01.</h2>
       <p class="sub">Each is covered by tests in the repository.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-11-30 · GO KIT</span>
-          <h3>A Go service on the same database</h3>
-          <p>A service with <code>language: go</code> and a postgres-bound
-          <code>store: sql</code> now carries <code>arcodio/pg.go</code>: the wire
-          protocol written by hand — startup,
-          trust/cleartext/MD5/SCRAM-SHA-256 auth, simple query — with no dependency
-          in <code>go.mod</code>, because a CI build has no network.
-          <code>StoreGet</code>, <code>StoreSet</code>, <code>StoreDel</code>,
-          <code>StoreHas</code> and <code>StoreScan</code> read and write the same
-          <code>arcod_kv</code> rows as the Node and Python runtimes, so one database
-          serves a writer of one language and a reader of another. A live test drives
-          the emitted binary against an in-process Postgres; mysql is still refused
-          by name.</p>
+          <span class="num">2026-12-01 · PYTHON · KV</span>
+          <h3>A Python body pages, counts and patches</h3>
+          <p>The Python kit now answers the entity words the Node kit does:
+          <code>find</code> returns a page with <code>where</code>, <code>order</code>
+          and <code>limit</code>; <code>count</code> answers the same filter as an
+          integer without building the page; <code>aggregate</code> totals one declared
+          numeric field (<code>sum</code>, <code>avg</code>, <code>min</code>,
+          <code>max</code>); <code>incr</code> moves one numeric field;
+          <code>update</code> honours an <code>{ if }</code> precondition under a
+          lease; and <code>updateWhere</code> matches, re-checks and patches with
+          <code>{ inc }</code> in one call — no read-modify-write in the body. Operator
+          filters and opaque cursors are refused as <code>Invalid</code>, not silently
+          ignored.</p>
         </div>
         <div class="card">
-          <span class="num">2026-11-30 · GO + FILES</span>
-          <h3>A Go job reads the file, not the queue message</h3>
-          <p><code>uses files: blob</code> now emits <code>arcodio/blob.go</code>
-          with <code>BlobGet</code>, <code>BlobPut</code> and
-          <code>BlobDelete</code>, over the same hand-written S3 SigV4 request as the
-          Node runtime and with the same <code>S3_*</code> settings. An import
-          worker reads its CSV from the bucket by key instead of carrying the whole
-          file inside one Redis message, and a Go job reads an object a Node service
-          wrote. The live test starts a fake S3 that verifies the signature, so a
-          request that drifted from the Node client fails as a 403 rather than
-          passing.</p>
+          <span class="num">2026-12-01 · PYTHON · TEST</span>
+          <h3>The Python demo runs without Redis</h3>
+          <p><code>arcod test</code> binds <code>KV_DRIVER=memory</code>, and the
+          generated Python facade runs against an in-process store with the same
+          answers: a default fills an omitted field, a taken unique tuple is
+          <code>Conflict</code>, a racing patch loses with <code>Conflict</code>,
+          a missing id is <code>NotFound</code>. A <code>PX</code>/<code>EX</code>
+          deadline is kept beside the value and aged on read, so a short-lived row
+          expires there too. <code>examples/shelf</code> is the demo:
+          <code>put</code>, <code>restock</code>, <code>page</code> and
+          <code>total</code> in Python, with no broker to start.</p>
         </div>
         <div class="card">
-          <span class="num">2026-11-30 · HTTP</span>
-          <h3>Same request, same answer in three runtimes</h3>
-          <p>A GET whose required <code>q</code> never arrived used to reach the
-          body as <code>null</code> and answer 200, while Go answered 400 and
-          rejected <code>?q</code>. The required set now comes from the contract
-          once, and <code>node</code>, <code>go</code> and <code>python</code>
-          agree: an absent required parameter is <code>400 Invalid</code> naming it,
-          <code>?q=</code> is the empty string, an optional <code>?</code> parameter
-          keeps its <code>null</code>. <code>HEAD</code> is answered by the
-          <code>GET</code> route in all three — headers, no body — and a JSON body
-          that is not an object is <code>Invalid</code>.</p>
+          <span class="num">2026-12-01 · POLYGLOT · WIRE</span>
+          <h3>Node writes, Python reads the same rows</h3>
+          <p>The kv wire is proven live between the runtimes: a Node seed is read,
+          counted, patched and removed by the Python kit over one Redis. A duplicate
+          insert is <code>Conflict</code> on both sides, an <code>updateWhere</code>
+          with <code>{ inc }</code> moves <code>qty</code> from 5 to 8, a
+          <code>remove</code> deletes the shared row and releases its unique claim, and
+          a row written with <code>EX</code> is gone on the Python side once it
+          expires. One database, a writer in one language and a reader in another.</p>
         </div>
       </div>
     </div>
@@ -572,7 +570,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           different services. In Python, <code>uses store: sql</code> emits
           <code>arcodsql.py</code> with migrations and a record facade, and
           <code>kv</code>, a queue and an external service compose into one
-          <code>io</code>. In Go, a Postgres binding emits <code>arcodio/pg.go</code>
+          <code>io</code>, and the kv facade answers the same entity family:
+          <code>fetch</code>, <code>insert</code>, <code>update</code>,
+          <code>updateWhere</code>, <code>incr</code>, <code>remove</code>,
+          <code>find</code>, <code>count</code>, <code>aggregate</code>. A test binds
+          <code>KV_DRIVER=memory</code>, so a Python kv service is tested without
+          Redis. In Go, a Postgres binding emits <code>arcodio/pg.go</code>
           over the hand-written wire protocol and the same <code>arcod_kv</code> rows
           as the other runtimes, <code>files: blob</code> an S3 client and a queue
           both publish and consume — with no dependency in <code>go.mod</code>, so
@@ -740,8 +743,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
   <section id="examples">
     <div class="wrap">
       <div class="kicker">examples that run</div>
-      <h2>Twenty services, all in the repository.</h2>
-      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty.</p>
+      <h2>Twenty-two services, all in the repository.</h2>
+      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-two.</p>
       <div class="examples">
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage">
           <span class="path">examples/onetimemessage</span>
@@ -863,6 +866,18 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <p>An <code>email</code>, a plan enum and an optional <code>url</code>; a bad value is 400, not 500.</p>
           <div class="tags"><span class="tag">email</span><span class="tag">enum</span><span class="tag">sql</span></div>
         </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/shelf">
+          <span class="path">examples/shelf</span>
+          <h3>A shelf, bodies in Python</h3>
+          <p><code>restock</code> is one <code>updateWhere</code> with an <code>{ inc }</code> step; <code>page</code> and <code>total</code> are <code>find</code> and <code>count</code>. Tests run it on the in-process store, no Redis.</p>
+          <div class="tags"><span class="tag">python</span><span class="tag">kv</span><span class="tag">records</span></div>
+        </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/counter-go">
+          <span class="path">examples/counter-go</span>
+          <h3>A counter in Go</h3>
+          <p><code>language: go</code> with a <code>kv</code> store: set, read and bump a counter, built and tested by <code>arcod test</code>.</p>
+          <div class="tags"><span class="tag">go</span><span class="tag">kv</span></div>
+        </a>
       </div>
     </div>
   </section>
@@ -877,12 +892,13 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>What does not work yet</h3>
           <ul>
             <li><b>Scaffold without bodies</b> answers <code>501 NotImplemented</code> for every operation; a build is contracts, routes and adapters until bodies come from <code>--impl</code> or your own code.</li>
-            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty demos are single-service, so a multi-service module has tests but no example to copy.</li>
+            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-two demos are single-service, so a multi-service module has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
             <li><b>The ClickHouse store is append-and-read.</b> <code>io.olapAppend</code> is at-least-once — a retried job writes the row twice, so a metric that must not inflate asks for <code>distinct</code> — and there is no update or delete: a correction is another row. No demo binds <code>olap</code> yet; the store is covered by tests, not by an example to copy.</li>
             <li><b>Metrics and secrets</b> are provisioned in compose but have no effect signatures; <b>Kafka and RabbitMQ</b> provision a queue the adapter cannot speak — bind <code>queue</code> to Redis.</li>
             <li><b><code>find</code> on <code>kv</code> is a scan with a filter</b>, not a query planner: one entity namespace matched in memory. On <code>sql</code> the same <code>find</code> is pushed into <code>WHERE</code>/<code>ORDER BY</code>/<code>LIMIT</code>. Indexes are single-field (<code>index Task.dueAt</code>); composite and partial indexes are not generated.</li>
+            <li><b>A Python <code>kv</code> <code>find</code> compares equality only.</b> Operator filters (<code>gt</code>, <code>in</code>, …) and an opaque cursor are <code>Invalid</code> in the Python kit rather than ignored, so a body that needs them stays in <code>node</code> until the kit grows the query.</li>
             <li><b>Vector search is a scan.</b> <code>examples/vector</code> reads the notes it can find and ranks them in the body: there is no ANN index and no distance <code>order by</code> in the store. Cosine scores stay between -1 and 1, so a caller can pick a threshold; a large corpus needs an index this example does not have.</li>
             <li><b>SSR embeds one first screen.</b> A page whose operations all need input cannot fill it and gets <code>W030</code>; later changes still come from the generated form, not from streamed updates.</li>
             <li><b><code>datetime</code> keeps milliseconds on SQL.</b> A datetime column is <code>DATETIME(3)</code>, so a timestamp written with six fractional digits reads back trimmed on MySQL while <code>kv</code> keeps the string as sent; sub-millisecond precision is not preserved across drivers.</li>
