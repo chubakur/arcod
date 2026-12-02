@@ -1629,6 +1629,13 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('        self._queue_call("ZADD", QUEUE_PREFIX + topic + ":later", str(due), nonce + "\\n" + text)');
     lines.push('        return True');
     lines.push('');
+    // B198: the capability calls these queuePublish/queuePublishLater (Node
+    // and Go spell them so); the Python kit answered only publish and
+    // publishLater, so a body written to the signature raised AttributeError
+    // and the message never left. One implementation behind both names.
+    lines.push('    queuePublish = publish');
+    lines.push('    queuePublishLater = publishLater');
+    lines.push('');
     lines.push('    def _promote(self, topic):');
     lines.push('        """Move due arcod:q:<topic>:later members into the list, as the Node');
     lines.push('        runtime does. ZREM is the claim: two replicas polling one topic race');

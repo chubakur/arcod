@@ -353,3 +353,72 @@ test('a Python service may carry both kv and queue: one facade, one broker', asy
     await redis.close();
   }
 });
+
+// B198: the capability names the method queuePublish/queuePublishLater (Node
+// and Go spell them so). The Python kit carried only publish/publishLater, so
+// a body written to the signature died on AttributeError and the message never
+// left. The alias is one implementation, and the wire is the Node one.
+const ALIAS_SPEC = [
+  'module pyalias @0.1.0 {}',
+  '',
+  'service Outbox : http {',
+  '  language: python',
+  '  uses bus: queue',
+  '',
+  '  contract {',
+  '    public op send(topic: string, body: string) -> { ok: boolean } {',
+  '      route: "POST /v1/send"',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  deploy docker',
+  '}',
+  '',
+].join('\n');
+
+test('a python body calls io.queuePublish, the spelling the capability declares', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-alias-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), ALIAS_SPEC, 'utf8');
+  await writeFile(
+    join(dir, 'impl', 'send.py'),
+    ['def send(input, io):', '    return {"ok": io.queuePublish(input["topic"], {"text": input["body"]})}', ''].join('\n'),
+    'utf8',
+  );
+  const built = await buildExample(parse(ALIAS_SPEC, 'main.arc'), dir);
+  const facade = await readFile(join(built.dir, 'service', 'arcodio.py'), 'utf8');
+  assert.match(facade, /^    queuePublish = publish$/m, 'the capability spelling resolves to the implementation');
+  assert.match(facade, /^    queuePublishLater = publishLater$/m);
+
+  const redis = await fakeRedis();
+  const port = await freePort();
+  const url = 'redis://127.0.0.1:' + redis.port;
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: url, REDIS_URL: url },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const base = 'http://127.0.0.1:' + port;
+    await waitFor('the service to listen', async () => {
+      try {
+        return (await fetch(base + '/healthz')).ok;
+      } catch {
+        return false;
+      }
+    });
+    const published = await fetch(base + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'alias', body: 'hi' }),
+    });
+    assert.ok(published.ok, 'queuePublish answered ' + published.status);
+    assert.deepEqual(await published.json(), { ok: true });
+    assert.deepEqual(redis.lists.get('arcod:q:alias'), ['{"payload":{"text":"hi"},"attempts":0}']);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await redis.close();
+  }
+});
