@@ -10,6 +10,7 @@ export function pythonBlobSource(): string {
 
 const BLOCKS = [
   '# ---------- blob (B196, B205) ----------',
+  'import datetime',
   'import hashlib',
   'import hmac',
   'import urllib.error',
@@ -82,9 +83,9 @@ const BLOCKS = [
   '    request = urllib.request.Request(url, data=payload if method in ("PUT", "POST") else None, headers=headers, method=method)',
   '    try:',
   '        with urllib.request.urlopen(request, timeout=30) as response:',
-  '            return response.status, response.read(), dict(response.headers)',
+  '            return response.status, response.read(), response.headers',
   '    except urllib.error.HTTPError as error:',
-  '        return error.code, error.read(), dict(error.headers)',
+  '        return error.code, error.read(), error.headers',
   '',
   '',
   'def _blob_ensure_bucket():',

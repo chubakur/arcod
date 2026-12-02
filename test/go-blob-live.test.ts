@@ -43,6 +43,14 @@ service Vault : http {
       status: 201
       errors: none
     }
+
+    public op list(prefix: string) -> { keys: list<string>, next: string | null } {
+      route: "GET /v1/list"
+    }
+
+    public op stat(key: Key) -> { size: int, found: bool } {
+      route: "GET /v1/objects/:key/stat"
+    }
   }
 }
 
@@ -74,6 +82,32 @@ const writeBody = `func opWrite(io *arcodio.IO, in map[string]any) (any, error) 
 	return map[string]any{"size": len(body)}, nil
 }
 `;
+
+
+const listBody = `func opList(io *arcodio.IO, in map[string]any) (any, error) {
+	prefix, _ := in["prefix"].(string)
+	page, err := io.BlobList(prefix, 100, "")
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(page.Items))
+	for _, item := range page.Items {
+		keys = append(keys, item.Key)
+	}
+	if page.Next == "" {
+		return map[string]any{"keys": keys, "next": nil}, nil
+	}
+	return map[string]any{"keys": keys, "next": page.Next}, nil
+}`;
+
+const statBody = `func opStat(io *arcodio.IO, in map[string]any) (any, error) {
+	key, _ := in["key"].(string)
+	item, found, err := io.BlobStat(key)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"size": item.Size, "found": found}, nil
+}`;
 
 const SECRET = 'minio123';
 const ACCESS = 'minio';
@@ -112,7 +146,13 @@ function checkSignature(req: IncomingMessage, body: string): string | null {
   const canonicalHeaders = 'host:' + req.headers.host + '\n'
     + 'x-amz-content-sha256:' + digest + '\n'
     + 'x-amz-date:' + stamp + '\n';
-  const canonical = (req.method ?? '') + '\n' + req.url + '\n\n' + canonicalHeaders + '\n'
+  // B205: a list signs a query string, so the request line is path and query
+  // on their own lines; a request without a query keeps the empty line.
+  const raw = req.url ?? '/';
+  const question = raw.indexOf('?');
+  const path = question < 0 ? raw : raw.slice(0, question);
+  const query = question < 0 ? '' : raw.slice(question + 1);
+  const canonical = (req.method ?? '') + '\n' + path + '\n' + query + '\n' + canonicalHeaders + '\n'
     + signedHeaders + '\n' + digest;
   const scope = date + '/' + REGION + '/s3/aws4_request';
   const toSign = 'AWS4-HMAC-SHA256\n' + stamp + '\n' + scope + '\n' + sha256(canonical);
@@ -137,6 +177,38 @@ function fakeS3(): Promise<FakeS3> {
         return;
       }
       const url = req.url ?? '/';
+      const parsed = new URL(url, 'http://bucket');
+      if (req.method === 'GET' && parsed.searchParams.get('list-type') === '2') {
+        // B205: one page and a continuation token, the shape S3 answers with.
+        const prefix = parsed.searchParams.get('prefix') ?? '';
+        const max = Number(parsed.searchParams.get('max-keys') ?? '100');
+        const cursor = parsed.searchParams.get('continuation-token') ?? '';
+        const keys = [...objects.keys()].filter((k) => k.startsWith(prefix) && k > cursor).sort();
+        const page = keys.slice(0, max);
+        const more = keys.length > page.length;
+        let xml = '<ListBucketResult><IsTruncated>' + (more ? 'true' : 'false') + '</IsTruncated>';
+        if (more) xml += '<NextContinuationToken>' + page[page.length - 1] + '</NextContinuationToken>';
+        for (const k of page) {
+          xml += '<Contents><Key>' + k + '</Key><Size>' + Buffer.byteLength(objects.get(k) ?? '') + '</Size></Contents>';
+        }
+        xml += '</ListBucketResult>';
+        res.writeHead(200, { 'content-type': 'application/xml' }).end(xml);
+        return;
+      }
+      if (req.method === 'HEAD') {
+        const headKey = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+        const object = headKey.startsWith(BUCKET + '/') ? headKey.slice(BUCKET.length + 1) : null;
+        const value = object === null ? undefined : objects.get(object);
+        if (value === undefined) {
+          res.writeHead(404).end();
+          return;
+        }
+        res.writeHead(200, {
+          'content-length': String(Buffer.byteLength(value)),
+          'content-type': 'text/plain',
+        }).end();
+        return;
+      }
       const key = decodeURIComponent(url.replace(/^\/+/, ''));
       if (req.method === 'PUT' && (key === BUCKET || key === BUCKET + '/')) {
         // The bucket exists: 200 is the Node client's first-put answer.
@@ -219,6 +291,8 @@ test(
       await mkdir(join(dir, 'impl'), { recursive: true });
       await writeFile(join(dir, 'impl', 'read.go'), readBody, 'utf8');
       await writeFile(join(dir, 'impl', 'write.go'), writeBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'list.go'), listBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'stat.go'), statBody, 'utf8');
       const result = await buildExample(parse(spec, 'main.arc'), dir, { reference: true });
       assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'blob.go'))), 'blob.go is emitted');
 
@@ -270,6 +344,21 @@ test(
       const writeText = await write.text();
       assert.equal(write.status, 201, 'write answered ' + write.status + ': ' + writeText);
       assert.equal(bucket.objects.get('out/report.txt'), 'done');
+
+      // B205: the tree the other runtime left is listed and stat-ed from Go,
+      // over a signed ListObjectsV2 request the fake bucket verifies.
+      const listedResponse = await fetch(url + '/v1/list?prefix=reports/');
+      const listedText = await listedResponse.text();
+      assert.equal(listedResponse.status, 200, 'list answered ' + listedResponse.status + ': ' + listedText + ' rejected=' + JSON.stringify(bucket.rejected));
+      const listed = JSON.parse(listedText) as { keys?: string[]; next?: string | null };
+      assert.deepEqual(listed.keys, ['reports/q1.csv'], listedText);
+      assert.equal(listed.next, null);
+      const listedOut = await (await fetch(url + '/v1/list?prefix=out/')).json() as { keys?: string[] };
+      assert.deepEqual(listedOut.keys, ['out/report.txt']);
+      const stat = await (await fetch(url + '/v1/objects/reports%2Fq1.csv/stat')).json() as { size?: number; found?: boolean };
+      assert.deepEqual(stat, { size: 12, found: true });
+      const statMissing = await (await fetch(url + '/v1/objects/none/stat')).json() as { size?: number; found?: boolean };
+      assert.deepEqual(statMissing, { size: 0, found: false });
       // Every request the service made was signed the way S3 verifies; a
       // rejected signature is the failure this test must never hide.
       assert.deepEqual(bucket.rejected, []);
