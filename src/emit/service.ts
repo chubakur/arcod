@@ -850,12 +850,27 @@ class MemoryStore {
     return { state: 'missing' };
   }
 
-  // Outbox + transaction are no-ops in-process: a body completes or throws
-  // before the dispatcher ever sees the row, so begin/commit are vacuous and
-  // the pending list is just an array the dispatcher drains.
-  async begin() {}
-  async commit() {}
-  async rollback() {}
+  // A transaction takes a snapshot of the map and the pending outbox rows:
+  // commit drops it, rollback restores it. A transactional body therefore
+  // behaves the same in arcod test as on a real database instead of
+  // committing its first write before the second one fails (B206).
+  async begin() {
+    this.snapshot = { map: new Map(this.map), outbox: this.outbox.length };
+  }
+
+  async commit() {
+    this.snapshot = null;
+  }
+
+  async rollback() {
+    if (!this.snapshot) return;
+    this.map = this.snapshot.map;
+    this.outbox.length = this.snapshot.outbox;
+    this.snapshot = null;
+  }
+
+  // The dispatcher drains pending rows; a rollback simply restores the
+  // length it recorded, so no row from a rolled-back body is ever relayed.
   async outboxAppend(id, topic, payload, dueAt) {
     // at is the moment the relay may publish the row: Date.now() for an
     // ordinary event, later for publishLater. The pending read waits for it.
