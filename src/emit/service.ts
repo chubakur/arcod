@@ -2376,7 +2376,12 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
 
 // The hub is emitted only where someone can subscribe to it.
 function streamSource(template: string, svc: ServiceNode): string {
-  return template.replace('__STREAM_SOURCE__', () => (hasStream(svc) ? STREAM_SOURCE : ''));
+  // B210: with an identity cap in the service the websocket handshake checks
+  // the same actor as the http route; without one the stream has nothing to
+  // check against and stays open.
+  const hasIdentity = svc.uses.some((use) => use.capability === 'identity' || use.capability.endsWith('.identity'));
+  return template.replace('__STREAM_SOURCE__', () =>
+    hasStream(svc) ? STREAM_SOURCE.replace('__WS_AUTH__', hasIdentity ? 'true' : 'false') : '');
 }
 
 export function hasStream(svc: ServiceNode | null): boolean {

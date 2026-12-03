@@ -15,6 +15,10 @@ const WS_PATH = '/ws';
 const WS_MAX_PAYLOAD = 65536;
 const WS_MAX_CLIENTS = 5000;
 const WS_TOPICS = new Map();
+// A service that carries an identity cap checks the handshake: a websocket is
+// the same private data as the http route next to it, and a topic name is not
+// a secret (B210). Without identity the stream stays open, as before.
+const WS_AUTH = __WS_AUTH__;
 const STREAM_CHANNEL = 'arcod:stream:';
 const STREAM_REDIS_URL = String(process.env.STREAM_REDIS_URL || '');
 
@@ -116,7 +120,17 @@ function wsRead(client, chunk) {
   }
 }
 
-function wsUpgrade(req, socket, head) {
+// The token a browser can carry: a browser WebSocket cannot set an
+// Authorization header, so the handshake accepts ?token=; a server-side
+// client may send the header instead.
+function wsToken(url, req) {
+  const query = String(url.searchParams.get('token') || '');
+  if (query) return query;
+  const header = String(req.headers.authorization || '');
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
+}
+
+async function wsUpgrade(req, socket, head) {
   let url;
   try {
     url = new URL(req.url || '/', 'http://localhost');
@@ -127,6 +141,23 @@ function wsUpgrade(req, socket, head) {
   if (url.pathname !== WS_PATH) {
     socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
     return;
+  }
+  // The refusal is an http answer before 101, not a silent close: a client
+  // that only sees the socket drop cannot tell a bad token from an outage.
+  if (WS_AUTH) {
+    const token = wsToken(url, req);
+    const headers = Object.assign({}, req.headers);
+    if (token) headers.authorization = 'Bearer ' + token;
+    const actor = await actorFrom({ headers });
+    if (!actor) {
+      socket.end(
+        'HTTP/1.1 401 Unauthorized\r\n' +
+        'WWW-Authenticate: Bearer realm="arcod"\r\n' +
+        'Content-Length: 0\r\n' +
+        'Connection: close\r\n\r\n',
+      );
+      return;
+    }
   }
   const key = req.headers['sec-websocket-key'];
   const topic = String(url.searchParams.get('topic') || '').slice(0, 200);

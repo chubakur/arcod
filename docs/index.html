@@ -296,6 +296,10 @@
           <div class="card" style="margin-bottom:14px">
             <span class="num">LIVE, NOT POLLED</span>
             <h3>One page, a websocket, zero idle traffic</h3>
+            <p>A stream in a service with <code>identity</code> checks the handshake:
+            the token rides <code>?token=</code>, and an anonymous client gets
+            <code>401</code> before the upgrade — a private room is not protected by
+            its name (<code>B210</code>).</p>
             <p>The service publishes an event after every mutation and the page reads
             <code>state</code>. A slide reaches the phones in <b>13–17 ms</b>, and an idle room
             sends nothing at all; polling every 3 s would keep every phone talking all session.</p>

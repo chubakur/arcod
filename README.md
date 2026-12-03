@@ -1374,6 +1374,10 @@ What is generated:
   ping/pong and close per RFC 6455, vendored into a single file — there is no
   `ws` dependency;
 - **subscription by topic**: a message reaches only those listening to that room;
+- **the handshake carries the actor**: a service that declares `identity`
+  checks the token from `?token=` or `Authorization: Bearer` before the
+  upgrade and answers `401` (with `WWW-Authenticate`) instead of `101`, so a
+  private room is no longer protected by its name alone (B210);
 - **nginx** gets `location /ws` with `Upgrade` and a one hour
   `proxy_read_timeout`;
 - **the page** listens, reconnects with a 1→10 s backoff and polls every 3 s
