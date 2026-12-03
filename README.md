@@ -1275,7 +1275,9 @@ error is still what attaches fields to the body — the declared entry wins.
 An error of the module has no place in that table, so it says its status
 where it is declared: `error InvalidCredentials status 401`. Without the
 clause the name keeps answering `500` (B212); the code must be `4xx` or `5xx`,
-anything else is a parse error.
+anything else is a parse error. The declared number is the one the contract
+publishes too: the openapi response, the GraphQL field description and the
+gRPC code all read it, so a client sees the same status the runtime answers.
 
 The operation name is yours to choose. The generated module keeps its own
 dispatcher (`handleRequest`), so the per-operation wrappers carry the prefix —

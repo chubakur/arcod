@@ -127,3 +127,47 @@ test('the openapi document publishes the declared status', async () => {
   assert.ok(path.responses['401'], 'the error answers 401 in the contract: ' + Object.keys(path.responses).join(','));
   assert.ok(path.responses['423'], 'a second declared status lands on its own code');
 });
+// B212 slice 4: graphql and grpc read the same declaration, and an example that
+// attaches an error lands on the declared code in the openapi document.
+test('graphql and grpc publish the declared status', async () => {
+  const { graphqlSchema } = await import('../src/emit/graphql.ts');
+  const { grpcProto } = await import('../src/emit/grpc.ts');
+  const mod = parse(spec, 'main.arc');
+  const schema = graphqlSchema(mod);
+  assert.match(schema, /InvalidCredentials \(401\)/, 'the field description carries the declared number');
+  assert.match(schema, /Locked \(423\)/);
+  assert.match(schema, /NoStatus \(500\)/, 'a bare name keeps the fallback');
+  const proto = grpcProto(mod);
+  assert.match(proto, /InvalidCredentials \(UNAUTHENTICATED\)/);
+  assert.match(proto, /Locked \(FAILED_PRECONDITION\)/);
+});
+
+test('an api example attaches the error to its declared status', async () => {
+  const { emitOpenapi } = await import('../src/emit/openapi.ts');
+  const src = [
+    'module m @0.1.0 {}',
+    'error InvalidCredentials status 401',
+    'service Auth : http {',
+    '  contract {',
+    '    public op login(user: string) -> string {',
+      '      route: "POST /v1/login"',
+    '      errors: InvalidCredentials',
+    '    }',
+    '  }',
+    '  examples {',
+    '    example wrong {',
+    '      when {',
+        '        let e = login("ann")',
+    '      }',
+    '      then {',
+    '        e is InvalidCredentials',
+    '      }',
+    '    }',
+    '  }',
+    '}',
+  ].join(String.fromCharCode(10));
+  const doc = emitOpenapi(parse(src, 'main.arc')) as any;
+  const responses = doc.paths['/v1/login'].post.responses;
+  assert.ok(responses['401'], 'the declared status is a response: ' + Object.keys(responses).join(','));
+  assert.equal(responses['401'].content['application/json'].examples.wrong.value.error, 'InvalidCredentials');
+});

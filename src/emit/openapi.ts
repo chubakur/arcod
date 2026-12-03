@@ -510,7 +510,7 @@ export function emitOpenapi(mod: ModuleNode, options: OpenapiOptions = {}): Open
       const responses = operation.responses as Record<string, unknown>;
       for (const entry of examples.errors) {
         if (entry.target !== op.name) continue;
-        const status = String(statusForError(entry.error));
+        const status = String(statusForError(entry.error, declaredErrorStatus(mod, entry.error)));
         const response = responses[status] as Record<string, unknown> | undefined;
         if (!response) continue;
         const content = (response.content ??= {}) as Record<string, unknown>;

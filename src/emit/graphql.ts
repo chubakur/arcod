@@ -15,7 +15,7 @@ import type {
   ServiceNode,
   TypeExpr,
 } from '../ast.ts';
-import { accessNotes, pickService, statusForError } from './service.ts';
+import { accessNotes, declaredErrorStatus, pickService, statusForError } from './service.ts';
 import { parseRoute } from './contract.ts';
 import { boundsNote } from '../constraints.ts';
 
@@ -266,19 +266,22 @@ class Registry {
   }
 }
 
-function fieldDescription(op: OpNode): string[] {
+// B212: the description publishes the number the runtime answers with, so a
+// module's own `status N` is what a GraphQL client reads here too.
+function fieldDescription(mod: ModuleNode, op: OpNode): string[] {
   const lines: string[] = [];
   const route = routeInfo(op);
   if (route) lines.push('HTTP: ' + route.method + ' ' + route.path);
   const errors = errorNamesOf(op);
   if (errors.length > 0) {
-    lines.push('Errors: ' + errors.map((name) => name + ' (' + statusForError(name) + ')').join(', '));
+    const listed = errors.map((name) => name + ' (' + statusForError(name, declaredErrorStatus(mod, name)) + ')');
+    lines.push('Errors: ' + listed.join(', '));
   }
   for (const note of accessNotes(op)) lines.push(note + '.');
   return lines;
 }
 
-function rootField(registry: Registry, op: OpNode): string {
+function rootField(mod: ModuleNode, registry: Registry, op: OpNode): string {
   const args = op.params.map((param) => {
     const hint = pascal(op.name) + pascal(param.name);
     const rendered = registry.ref(param.type, hint, 'in');
@@ -289,7 +292,7 @@ function rootField(registry: Registry, op: OpNode): string {
     ? registry.ref(op.returns, pascal(op.name) + 'Result', 'out')
     : { ref: 'Boolean', nonNull: true };
   const signature = '  ' + op.name + (args.length > 0 ? '(' + args.join(', ') + ')' : '') + ': ' + returns.ref + (returns.nonNull ? '!' : '');
-  const description = fieldDescription(op);
+  const description = fieldDescription(mod, op);
   if (description.length === 0) return signature;
   return '  """\n' + description.map((line) => '  ' + line).join('\n') + '\n  """\n' + signature;
 }
@@ -313,7 +316,7 @@ export function graphqlSchema(mod: ModuleNode, options: GraphqlOptions = {}): st
     if (op.kind !== 'op') continue;
     const route = routeInfo(op);
     if (!route) continue;
-    roots.push({ method: route.method, field: rootField(registry, op) });
+    roots.push({ method: route.method, field: rootField(mod, registry, op) });
   }
 
   const queries = roots.filter((item) => item.method === 'GET' || item.method === 'HEAD');

@@ -17,7 +17,7 @@ import type {
   ServiceNode,
   TypeExpr,
 } from '../ast.ts';
-import { pickService, statusForError } from './service.ts';
+import { declaredErrorStatus, pickService, statusForError } from './service.ts';
 import { parseRoute } from './contract.ts';
 import { boundsNote } from '../constraints.ts';
 
@@ -52,7 +52,9 @@ const GRPC_CODES: Record<number, string> = {
   403: 'PERMISSION_DENIED',
   404: 'NOT_FOUND',
   409: 'ABORTED',
+  410: 'NOT_FOUND',
   422: 'INVALID_ARGUMENT',
+  423: 'FAILED_PRECONDITION',
   429: 'RESOURCE_EXHAUSTED',
   500: 'INTERNAL',
   503: 'UNAVAILABLE',
@@ -256,13 +258,18 @@ class Registry {
   }
 }
 
-function methodComment(op: OpNode): string[] {
+// B212: the code a client sees comes from the status the module declared, not
+// from a guess at the built-in table.
+function methodComment(mod: ModuleNode, op: OpNode): string[] {
   const lines: string[] = [];
   const route = routeInfo(op);
   if (route) lines.push('  // HTTP: ' + route.method + ' ' + route.path);
   const errors = errorNamesOf(op);
   if (errors.length > 0) {
-    const codes = errors.map((name) => name + ' (' + (GRPC_CODES[statusForError(name)] ?? 'UNKNOWN') + ')');
+    const codes = errors.map((name) => {
+      const status = statusForError(name, declaredErrorStatus(mod, name));
+      return name + ' (' + (GRPC_CODES[status] ?? 'UNKNOWN') + ')';
+    });
     lines.push('  // Errors: ' + codes.join(', '));
   }
   return lines;
@@ -302,7 +309,7 @@ export function grpcProto(mod: ModuleNode, options: GrpcOptions = {}): string {
     if (op.kind !== 'op') continue;
     if (!routeInfo(op)) continue;
     if (methods.length > 0) methods.push('');
-    methods.push(...methodComment(op));
+    methods.push(...methodComment(mod, op));
     methods.push('  rpc ' + pascal(op.name) + '(' + requestMessage(registry, op) + ') returns (' + responseMessage(registry, op) + ');');
   }
 
