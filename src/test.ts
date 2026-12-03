@@ -209,7 +209,7 @@ async function runServiceExamples(
     service,
     ops: service.contract.filter((op) => op.kind === 'op'),
     baseUrl,
-    statusToError: buildStatusMap(service),
+    statusToError: buildStatusMap(service, mod),
     recordTypes,
   };
 
@@ -593,12 +593,17 @@ function describe(expr: Expr): string {
   return 'expression';
 }
 
-function buildStatusMap(service: ServiceNode): Map<number, string> {
+function buildStatusMap(service: ServiceNode, mod: ModuleNode): Map<number, string> {
   const map = new Map<number, string>();
+  // B212: `error TooManyRequests status 429` is the number the runtime
+  // answers; reading only the built-in table mapped 429 to nothing and the
+  // example saw HTTP_429 instead of the name it asserted.
+  const declared = new Map<string, number>();
+  for (const item of mod.errors) if (item.status != null) declared.set(item.name, item.status);
   for (const op of service.contract) {
     for (const clause of op.clauses) {
       if (clause.kind !== 'errors') continue;
-      for (const name of clause.names) map.set(statusForError(name), name);
+      for (const name of clause.names) map.set(statusForError(name, declared.get(name) ?? null), name);
     }
   }
   return map;

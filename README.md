@@ -94,7 +94,10 @@ Website: <https://chubakur.github.io/arcod/> · Russian version: [README_rus.md]
 
 Every demo under `examples/` is a working service, not a snippet:
 [docs/examples.md](docs/examples.md) says what each one proves and how to run
-it. Every rule a record must satisfy before it is stored — and the message each
+it. `gateway` is the request-shaped one: a single `ANY /gateway/*` route reads
+`X-Api-Key` through `request()`, counts the caller with `kv.counter` (the third
+request is a declared `429`, answered before the upstream is called) and hands
+the rest of the path and the payload to the host the bind owns. Every rule a record must satisfy before it is stored — and the message each
 one answers — is in [docs/record-rules.md](docs/record-rules.md). Why a name
 such as `toString` or `__proto__` is looked up by ownership everywhere the
 compiler keys a table by a model name is

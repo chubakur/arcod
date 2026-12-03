@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { buildExample } from '../src/build.ts';
-import { startService } from './harness.ts';
+import { mockHttp, startService } from './harness.ts';
 
 const spec = [
   'module gw @0.1.0 {}',
@@ -136,4 +136,50 @@ test('the body prompt names request() where a wildcard route needs it', async ()
   const plain = buildPrompts(parse(spec, 'main.arc'), { format: 'full' }) as any;
   const look = plain.tasks.find((item: any) => item.op === 'look');
   assert.doesNotMatch(look.prompt, /request\(\)/, 'an exact route keeps the prompt unchanged');
+});
+
+// B207 slice 5: the shipped gateway demo, driven the way a caller drives it.
+// A fake upstream stands in for the host the bind names: the key is checked
+// before it, the quota refuses the third request without reaching it, and a
+// paid request arrives with the method, the suffix and the payload intact.
+test('the gateway demo answers 401, forwards, then refuses the quota', async () => {
+  const top = new URL('..', import.meta.url);
+  const source = await readFile(new URL('examples/gateway/main.arc', top), 'utf8');
+  const body = await readFile(new URL('examples/gateway/impl/forward.mjs', top), 'utf8');
+  const api = await mockHttp((req) => ({ status: 200, body: { seen: req.method + ' ' + req.url, got: req.body } }));
+  const svc = await startService(source, { impl: { forward: body }, env: { UPSTREAM_URL: api.base } });
+  try {
+    const denied = await fetch(svc.base + '/gateway/orders', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ payload: '{"orderId":7}' }),
+    });
+    assert.equal(denied.status, 401, 'the key is checked before the upstream');
+    assert.equal((await denied.json()).error, 'Unauthorized');
+    assert.equal(api.requests.length, 0, 'nothing left the service without a key');
+
+    const paid = await fetch(svc.base + '/gateway/orders/7', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': 'k-live' },
+      body: JSON.stringify({ payload: '{"orderId":7}' }),
+    });
+    const receipt = await paid.json();
+    assert.equal(receipt.status, 200, JSON.stringify(receipt));
+    const call = api.requests.find((item) => item.url === '/orders/7');
+    assert.ok(call, 'the suffix of the wildcard is the upstream path: ' + JSON.stringify(api.requests));
+    assert.equal(call.method, 'POST');
+    assert.equal(call.body, '{"orderId":7}', 'the payload reaches the upstream verbatim');
+    assert.ok(receipt.body.includes('orders/7'), 'the upstream answer is returned unchanged: ' + receipt.body);
+
+    const again = await fetch(svc.base + '/gateway/orders/8', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'k-live' }, body: '{}' });
+    assert.equal(again.status, 201, 'the second paid request still goes through');
+    const before = api.requests.length;
+    const refused = await fetch(svc.base + '/gateway/orders/9', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'k-live' }, body: '{}' });
+    assert.equal(refused.status, 429);
+    assert.equal((await refused.json()).error, 'TooManyRequests');
+    assert.equal(api.requests.length, before, 'the refused request never reached the upstream');
+  } finally {
+    await svc.stop();
+    await api.stop();
+  }
 });
