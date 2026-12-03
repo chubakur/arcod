@@ -11,6 +11,7 @@ module gateway @0.1.0 {
 // and hands it to the host the bind owns. Nothing here fetches a URL: the
 // bind names the host, the body names the path it was asked for.
 use capability arcod.std.endpoint @1
+
 use capability arcod.std.kv @1
 
 type Receipt = { status: int, body: string }
