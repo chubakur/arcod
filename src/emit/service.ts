@@ -192,6 +192,26 @@ let inFlight = 0;
 
 const requestCtx = new AsyncLocalStorage();
 
+// B207: the request itself, for a body that routes by header or path (an API
+// gateway) instead of by declared parameters. It lives on the same
+// AsyncLocalStorage as the request id, so a concurrent request cannot see
+// another one's headers across an await. A job has no request: null.
+function request() {
+  const ctx = requestCtx.getStore();
+  return ctx && ctx.request ? ctx.request : null;
+}
+
+function requestSnapshot(req) {
+  const parsed = new URL(String(req.url || '/'), 'http://arcod.local');
+  const query = {};
+  for (const [key, value] of parsed.searchParams) query[key] = value;
+  const headers = {};
+  for (const [key, value] of Object.entries(req.headers)) {
+    headers[key.toLowerCase()] = Array.isArray(value) ? value.join(', ') : String(value);
+  }
+  return { method: String(req.method || 'GET'), path: parsed.pathname, query, headers };
+}
+
 const HISTO_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
 
 const METRICS = {
@@ -2091,7 +2111,7 @@ const server = http.createServer((req, res) => {
   const start = Date.now();
   const requestId = String(req.headers['x-request-id'] || '').slice(0, 128) || randomUUID();
   res.setHeader('x-request-id', requestId);
-  requestCtx.run({ id: requestId, actor: null }, () => handleRequest(req, res, start));
+  requestCtx.run({ id: requestId, actor: null, request: requestSnapshot(req) }, () => handleRequest(req, res, start));
 });
 
 async function handleRequest(req, res, start) {

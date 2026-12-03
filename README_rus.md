@@ -1048,7 +1048,11 @@ environment dev {
 ```
 
 `io.actor()` проверяет JWT по JWKS провайдера и отдаёт `{ id, name, admin }`,
-`io.users()` берёт список пользователей из admin API, `io.blobPut/blobGet`
+`io.users()` берёт список пользователей из admin API, `request()` — сам
+HTTP-запрос `{ method, path, query, headers }` (имена заголовков в нижнем
+регистре, путь без строки запроса), поэтому тело маршрутизирует по `X-Api-Key`
+или по пути, которого нет в контракте. Это не эффект: у job запроса нет, там
+`null` (B207). `io.blobPut/blobGet`
 кладут и читают текстовые объекты; `io.blobPutBytes/io.blobGetBytes`
 (`files.putBytes`/`files.getBytes`) переносят бинарные данные байт-в-байт — без
 base64 и UTF-8 посередине, а S3-драйвер подписывает те же байты, что отправляет.

@@ -1206,6 +1206,10 @@ environment dev {
 
 `io.actor()` verifies the JWT against the provider JWKS and returns
 `{ id, name, admin }`; `io.users()` reads the user list from the admin API;
+`request()` is the HTTP request itself — `{ method, path, query, headers }`
+with header names lowercased and the path without the query string — so a body
+routes by `X-Api-Key` or by a path the contract never declared. It is not an
+effect: a job has no request and sees `null` (B207).
 `io.blobPut/blobGet` store and read text objects under the key the body names
 (`BLOB_PREFIX`, empty by default, is the deployment namespace the adapter adds);
 `io.blobPutBytes/io.blobGetBytes`
