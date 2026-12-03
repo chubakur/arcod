@@ -316,47 +316,46 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-01.</h2>
+      <h2>Three things shipped on 2026-12-03.</h2>
       <p class="sub">Each is covered by tests in the repository.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-01 · PYTHON · KV</span>
-          <h3>A Python body pages, counts and patches</h3>
-          <p>The Python kit now answers the entity words the Node kit does:
-          <code>find</code> returns a page with <code>where</code>, <code>order</code>
-          and <code>limit</code>; <code>count</code> answers the same filter as an
-          integer without building the page; <code>aggregate</code> totals one declared
-          numeric field (<code>sum</code>, <code>avg</code>, <code>min</code>,
-          <code>max</code>); <code>incr</code> moves one numeric field;
-          <code>update</code> honours an <code>{ if }</code> precondition under a
-          lease; and <code>updateWhere</code> matches, re-checks and patches with
-          <code>{ inc }</code> in one call — no read-modify-write in the body. Operator
-          filters and opaque cursors are refused as <code>Invalid</code>, not silently
-          ignored.</p>
+          <span class="num">2026-12-03 &middot; TRANSACTION</span>
+          <h3>One operation, one transaction, declared</h3>
+          <p><code>public transactional op create</code> puts one transaction around
+          the whole body: every store write and every <code>publish</code> commits
+          together or rolls back together. It is a clause in the model, not a habit in
+          a body, so <code>check</code> names the versions that would be a silent no-op:
+          <code>A125</code> (error) without a <code>sql</code> store,
+          <code>A127</code> (error) for a <code>go</code> or <code>python</code> kit
+          that opens no transaction, <code>A126</code> (warning) for a body that
+          writes nothing.
+          <code>examples/orders</code> declares it on <code>create</code>; a test
+          throws <code>Conflict</code> mid-body and finds no row afterwards.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-01 · PYTHON · TEST</span>
-          <h3>The Python demo runs without Redis</h3>
-          <p><code>arcod test</code> binds <code>KV_DRIVER=memory</code>, and the
-          generated Python facade runs against an in-process store with the same
-          answers: a default fills an omitted field, a taken unique tuple is
-          <code>Conflict</code>, a racing patch loses with <code>Conflict</code>,
-          a missing id is <code>NotFound</code>. A <code>PX</code>/<code>EX</code>
-          deadline is kept beside the value and aged on read, so a short-lived row
-          expires there too. <code>examples/shelf</code> is the demo:
-          <code>put</code>, <code>restock</code>, <code>page</code> and
-          <code>total</code> in Python, with no broker to start.</p>
+          <span class="num">2026-12-03 &middot; BLOB</span>
+          <h3>List, stat and presign — in three kits</h3>
+          <p><code>io.blobList</code> answers one page of <code>{ key, size, type }</code>
+          with a continuation cursor, <code>io.blobStat</code> reads size and type with
+          a <code>HEAD</code> and no bytes, and <code>io.blobSign</code> returns a
+          presigned URL a browser can upload to. Node, Go and Python speak all three
+          over the same S3 SigV4 wire, and the tests verify the presigned query, not
+          just the shape. One key means one object: <code>BLOB_PREFIX</code> is the
+          only namespace, so a file Node writes is listed by Go and stat-ed by Python.
+          A provider that cannot sign is <code>A124</code> at check time, not a
+          failure once a browser is already uploading.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-01 · POLYGLOT · WIRE</span>
-          <h3>Node writes, Python reads the same rows</h3>
-          <p>The kv wire is proven live between the runtimes: a Node seed is read,
-          counted, patched and removed by the Python kit over one Redis. A duplicate
-          insert is <code>Conflict</code> on both sides, an <code>updateWhere</code>
-          with <code>{ inc }</code> moves <code>qty</code> from 5 to 8, a
-          <code>remove</code> deletes the shared row and releases its unique claim, and
-          a row written with <code>EX</code> is gone on the Python side once it
-          expires. One database, a writer in one language and a reader in another.</p>
+          <span class="num">2026-12-03 &middot; HASH</span>
+          <h3>A deterministic digest, without a crypto dependency</h3>
+          <p><code>io.digest</code> and <code>io.hmac</code> are effects on the
+          <code>hash</code> capability: sha256 or sha512, lowercase hex, computed by
+          the runtime rather than a library the body imports. A checksum, an audit
+          chain or a dedup key finally has a stable value next to the salted
+          <code>io.hash</code>. All three kits answer the published FIPS 180-4 and
+          RFC 4231 vectors, and <code>A123</code> refuses any other literal algorithm
+          when the spec is checked.</p>
         </div>
       </div>
     </div>
@@ -497,6 +496,18 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>cursor</code>, so a page does not shift under inserts.</p>
         </div>
         <div class="card">
+          <h3>A transaction the model declares</h3>
+          <p><code>public transactional op create</code> wraps the whole body in one
+          SQL transaction: rows and the outbox event commit or roll back together, and a
+          declared or thrown error rolls back. Because the guarantee lives in the
+          model, <code>check</code> can refuse a version that would be a silent no-op
+          — no <code>sql</code> store (<code>A125</code>) or a
+          <code>go</code>/<code>python</code> build (<code>A127</code>) — and warns
+          when the body writes nothing (<code>A126</code>). The in-memory
+          SQL driver restores its snapshot on rollback, so the generated service is
+          tested without a database.</p>
+        </div>
+        <div class="card">
           <h3>Defaults that hold everywhere</h3>
           <p><code>done: bool = false</code> is written once and honoured by the migration
           (<code>DEFAULT 0</code>), by <code>io.insert</code> (only missing fields are
@@ -569,7 +580,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           contract IR the Node service uses, so one spec cannot describe two
           different services. In Python, <code>uses store: sql</code> emits
           <code>arcodsql.py</code> with migrations and a record facade, and
-          <code>kv</code>, a queue and an external service compose into one
+          <code>kv</code>, a queue, <code>blob</code> and an external service compose into one
           <code>io</code>, and the kv facade answers the same entity family:
           <code>fetch</code>, <code>insert</code>, <code>update</code>,
           <code>updateWhere</code>, <code>incr</code>, <code>remove</code>,
@@ -895,6 +906,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-two demos are single-service, so a multi-service module has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
+            <li><b><code>transactional</code> is carried by the Node service.</b> A <code>go</code> or <code>python</code> build refuses the clause (<code>A127</code>) instead of running the body without a transaction; the rollback is proven on the in-memory SQL driver, and the live Postgres case is not in the suite yet.</li>
             <li><b>The ClickHouse store is append-and-read.</b> <code>io.olapAppend</code> is at-least-once — a retried job writes the row twice, so a metric that must not inflate asks for <code>distinct</code> — and there is no update or delete: a correction is another row. No demo binds <code>olap</code> yet; the store is covered by tests, not by an example to copy.</li>
             <li><b>Metrics and secrets</b> are provisioned in compose but have no effect signatures; <b>Kafka and RabbitMQ</b> provision a queue the adapter cannot speak — bind <code>queue</code> to Redis.</li>
             <li><b><code>find</code> on <code>kv</code> is a scan with a filter</b>, not a query planner: one entity namespace matched in memory. On <code>sql</code> the same <code>find</code> is pushed into <code>WHERE</code>/<code>ORDER BY</code>/<code>LIMIT</code>. Indexes are single-field (<code>index Task.dueAt</code>); composite and partial indexes are not generated.</li>
@@ -907,7 +919,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>Streams and queues are in-process</b> until you bind them to Redis; only then do replicas share events. OpenAPI publishes a <code>bearerAuth</code> scheme for a service that uses <code>auth: identity</code>, and the token requirement is listed only on operations that need it; a <code>public</code> operation opts out with <code>security: []</code>.</li>
             <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not.</li>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
-            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR, but Go refuses a mysql <code>sql</code> store (postgres is carried), <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>files</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; <code>store: sql</code> beside a separate <code>kv</code> alias in one service is refused too, because <code>store:</code> already answers <code>get</code>/<code>set</code> — by name at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
+            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR, but Go refuses a mysql <code>sql</code> store (postgres is carried), <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; <code>store: sql</code> beside a separate <code>kv</code> alias in one service is refused too, because <code>store:</code> already answers <code>get</code>/<code>set</code> — by name at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
           </ul>
         </div>
