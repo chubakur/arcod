@@ -458,7 +458,10 @@ async function invoke(op: OpNode, args: Value[], ctx: Context): Promise<Value> {
   if (!route) throw new Error('op ' + op.name + ' has no route');
   const space = route.indexOf(' ');
   // Route clauses may be written in any case (A070), the wire wants upper.
-  const method = route.slice(0, space).toUpperCase();
+  // An ANY route answers every method (B207); an example drives it as a POST,
+  // the method that carries a body, so a declared payload reaches the body.
+  const declared = route.slice(0, space).toUpperCase();
+  const method = declared === 'ANY' ? 'POST' : declared;
   // HEAD is a GET without a response body: query, no body. Only these three
   // methods keep their parameters out of the payload.
   const bodyless = method === 'GET' || method === 'DELETE' || method === 'HEAD';
