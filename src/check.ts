@@ -17,7 +17,9 @@ import { VERSIONS, isKnownVersion } from './versions.ts';
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
 // The HTTP methods a route may name. Anything else (or no method at all)
 // would silently become GET with path "/" in the emitters.
-const ROUTE_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+// ANY answers every method; a path ending in /* takes the rest of the path
+// (B207), which is what an API gateway forwards under.
+const ROUTE_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'ANY']);
 // Delay units a trigger may use; a runner has to convert them to a timer.
 const TRIGGER_UNITS = ['ms', 's', 'm', 'h', 'd'];
 // The size units a byte bound may use; the multiplier lives in web/constraints.
@@ -1599,7 +1601,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       if (wellFormed) continue;
       diags.push(diag('A070', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
         'route ' + JSON.stringify(route) + ' must be "METHOD /path" with a known method',
-        'for example "GET /v1/tasks" or "POST /v1/tasks"'));
+        'for example "GET /v1/tasks" or "ANY /gateway/*"'));
     }
 
     // A092 — /healthz and /metrics are answered by the runtime itself: the

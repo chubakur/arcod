@@ -68,3 +68,51 @@ test('check stays quiet about request()', () => {
   const named = check(parse(spec, 'main.arc')).filter((item) => /request/.test(item.message));
   assert.deepEqual(named, [], 'a bare request() is not an undeclared effect');
 });
+
+// B207 slice 2: `ANY /gateway/*` answers every method and hands the rest of
+// the path to the body, and an exact route still wins over the wildcard.
+const wildSpec = [
+  'module gw @0.1.0 {}',
+  'service Gateway : http {',
+  '  contract {',
+  '    public op forward() -> { method: string, path: string, suffix: string } {',
+      '      route: "ANY /gateway/*"',
+  '    }',
+  '    public op ping() -> string {',
+      '      route: "GET /gateway/ping"',
+  '    }',
+  '  }',
+  '}',
+].join(String.fromCharCode(10));
+
+const wildBody = [
+  'export async function forward(input, io) {',
+  '  const r = request();',
+  '  return { result: { method: r.method, path: r.path, suffix: r.suffix } };',
+  '}',
+  'export async function ping() { return { result: "pong" }; }',
+].join(String.fromCharCode(10));
+
+test('ANY /gateway/* answers every method and keeps the suffix', async () => {
+  const svc = await startService(wildSpec, { impl: { forward: wildBody, ping: 'export async function ping() { return { result: "pong" }; }' } });
+  try {
+    const posted = await fetch(svc.base + '/gateway/orders/7', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const seen = await posted.json();
+    assert.equal(seen.method, 'POST');
+    assert.equal(seen.path, '/gateway/orders/7', 'the whole path stays on request().path');
+    assert.equal(seen.suffix, '/orders/7', 'the wildcard leaves the rest for the body');
+    const got = await fetch(svc.base + '/gateway/x');
+    assert.equal((await got.json()).method, 'GET');
+    const exact = await fetch(svc.base + '/gateway/ping');
+    assert.equal(await exact.text(), 'pong', 'an exact route wins over the wildcard');
+    const missing = await fetch(svc.base + '/elsewhere/x');
+    assert.equal(missing.status, 404);
+  } finally {
+    await svc.stop();
+  }
+});
+
+test('check accepts ANY and a wildcard path', () => {
+  const errors = check(parse(wildSpec, 'main.arc')).filter((item) => item.severity === 'error');
+  assert.deepEqual(errors, []);
+});

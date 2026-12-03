@@ -1970,10 +1970,15 @@ function safeDecode(segment) {
 
 function findRoute(method, pathname) {
   const actual = pathname.split('/').filter(Boolean);
-  for (const route of ROUTES) {
-    if (route.method !== method) continue;
+  // B207: an exact route wins over a wildcard, whatever the declaration
+  // order, so a gateway prefix cannot shadow a concrete operation.
+  const ordered = ROUTES.filter((route) => !route.path.endsWith('/*')).concat(ROUTES.filter((route) => route.path.endsWith('/*')));
+  for (const route of ordered) {
+    if (route.method !== method && route.method !== 'ANY') continue;
+    const wildcard = route.path.endsWith('/*');
     const expected = route.path.split('/').filter(Boolean);
-    if (expected.length !== actual.length) continue;
+    if (wildcard) expected.pop();
+    if (wildcard ? actual.length < expected.length : expected.length !== actual.length) continue;
     const params = {};
     let ok = true;
     for (let i = 0; i < expected.length; i++) {
@@ -1990,7 +1995,7 @@ function findRoute(method, pathname) {
         break;
       }
     }
-    if (ok) return { op: route.op, path: route.path, params };
+    if (ok) return { op: route.op, path: route.path, params, rest: wildcard ? '/' + actual.slice(expected.length).join('/') : null };
   }
   return null;
 }
@@ -2165,6 +2170,11 @@ __HEALTH_CHECK__
     }
     routeName = route.path;
     opName = route.op;
+    // B207: the part of the path a wildcard route left for the body (null on
+    // an exact route). request().path stays the whole path, so a body keeps
+    // the prefix it was mounted under.
+    const wild = requestCtx.getStore();
+    if (wild && wild.request) wild.request.suffix = route.rest;
     const handler = HANDLERS[route.op];
     if (!handler) {
       send(res, 501, JSON.stringify({ error: 'NotImplemented', op: route.op }));
