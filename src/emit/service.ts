@@ -4378,8 +4378,10 @@ function resolveType(mod: ModuleNode, type: TypeExpr): TypeExpr {
   return current;
 }
 
-export function statusForError(name: string): number {
-  return errorInfo(name).status;
+export function statusForError(name: string, declared?: number | null): number {
+  // B212: a module's own error carries `status N`; the built-in table is the
+  // fallback, and the kits read the same number the Node runtime answers with.
+  return declared ?? errorInfo(name).status;
 }
 
 // The Go kit answers a declared error with the same message the Node runtime

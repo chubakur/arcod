@@ -3,7 +3,11 @@
 // after the name carries it: error InvalidCredentials status 401.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parse } from '../src/parser.ts';
+import { buildExample } from '../src/build.ts';
 import { check } from '../src/check.ts';
 import { formatSource } from '../src/fmt.ts';
 import { startService } from './harness.ts';
@@ -75,3 +79,43 @@ test('a declared status is the answer, a bare name keeps 500', async () => {
     await svc.stop();
   }
 });
+
+
+// B212 parity: the go and python kits carry the same table, so a client
+// cannot tell which language generated the service from the status alone.
+const kitSpec = (language: string) => [
+  'module m @0.1.0 {}',
+  'error InvalidCredentials status 401',
+  'service Auth : http {',
+  '  language: ' + language,
+  '  contract {',
+  '    public op login(user: string, password: string) -> string {',
+  '      route: "POST /v1/login"',
+  '      errors: InvalidCredentials',
+  '    }',
+  '  }',
+  '}',
+].join(String.fromCharCode(10));
+
+test('the go kit answers the declared status', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-error-go-'));
+  try {
+    const built = await buildExample(parse(kitSpec('go'), 'main.arc'), dir, {});
+    const source = await readFile(join(built.dir, 'service', 'main.go'), 'utf8');
+    assert.match(source, /Status: 401, Message: "InvalidCredentials"/, 'the declaration wins over the 500 fallback');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the python kit answers the declared status', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-error-py-'));
+  try {
+    const built = await buildExample(parse(kitSpec('python'), 'main.arc'), dir, {});
+    const source = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+    assert.match(source, /"InvalidCredentials": 401,/, 'the status is in ERROR_STATUS');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+

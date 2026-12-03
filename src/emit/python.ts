@@ -384,6 +384,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('ERROR_STATUS = {');
   for (const [name, code] of ERROR_TABLE) lines.push('    ' + pythonString(name) + ': ' + code + ',');
+  // B212: a module's own error declares its status (`error X status N`); the
+  // table above is the fallback and the declaration wins, as in the Node table.
+  for (const decl of mod.errors) {
+    if (decl.status !== null) lines.push('    ' + pythonString(decl.name) + ': ' + decl.status + ',');
+  }
   lines.push('}');
   lines.push('');
   lines.push('');

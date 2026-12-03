@@ -256,7 +256,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   if (errors.length > 0) {
     lines.push('var (');
     for (const name of errors) {
-      lines.push('\tErr' + pascal(name) + ' = &OpError{Name: ' + goString(name) + ', Status: ' + statusForError(name) + ', Message: ' + goString(messageForError(name)) + '}');
+      // B212: a module's own error says its status in the declaration, so the
+      // Go kit answers with the same code the Node runtime does.
+      const declared = mod.errors.find((decl) => decl.name === name)?.status ?? null;
+      lines.push('\tErr' + pascal(name) + ' = &OpError{Name: ' + goString(name) + ', Status: ' + statusForError(name, declared) + ', Message: ' + goString(messageForError(name)) + '}');
     }
     lines.push(')');
     lines.push('');
