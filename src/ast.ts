@@ -57,6 +57,10 @@ export interface TypeDecl {
 export interface ErrorDecl {
   kind: 'error';
   name: string;
+  // B212: the http status this error answers with. A built-in name keeps its
+  // own status; a name of the module has no other place to declare one, so
+  // the word after the name carries it instead of a second table.
+  status: number | null;
   fields: Param[];
   loc: Loc;
 }

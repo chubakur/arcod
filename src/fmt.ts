@@ -527,19 +527,20 @@ class Printer {
   private errorDecl(e: ErrorDecl): void {
     this.emitComments(e.loc.offset, 0);
     const tail = this.bodyTails.has(e.loc.end);
+    const head = 'error ' + e.name + (e.status ? ' status ' + e.status : '');
     if (e.fields.length === 0 && !tail) {
-      this.closeLine(0, 'error ' + e.name, e.loc.end);
+      this.closeLine(0, head, e.loc.end);
       return;
     }
     const commented = tail || e.fields.some((field) => this.comments.has(field.loc.offset) || this.trailing.has(field.loc.offset));
     if (!commented) {
-      this.raw(0, 'error ' + e.name + ' {');
+      this.raw(0, head + ' {');
       for (const f of e.fields) this.raw(1, param(f));
       this.closeLine(0, '}', e.loc.end);
       return;
     }
     // Same rule as a record: a commented field needs a line of its own.
-    this.raw(0, 'error ' + e.name + ' {');
+    this.raw(0, head + ' {');
     for (const f of e.fields) {
       this.emitComments(f.loc.offset, 1);
       this.raw(1, param(f));

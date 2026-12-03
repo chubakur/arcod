@@ -1272,6 +1272,11 @@ get their status: an `auth op` with no `errors:` answers `401` (it used to
 answer `500`, because the table was built from `errors:` alone). Declaring the
 error is still what attaches fields to the body — the declared entry wins.
 
+An error of the module has no place in that table, so it says its status
+where it is declared: `error InvalidCredentials status 401`. Without the
+clause the name keeps answering `500` (B212); the code must be `4xx` or `5xx`,
+anything else is a parse error.
+
 The operation name is yours to choose. The generated module keeps its own
 dispatcher (`handleRequest`), so the per-operation wrappers carry the prefix —
 `arcodHandle<Op>` — and an operation called `request` builds and loads instead

@@ -2654,11 +2654,22 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
   for (const decl of mod.errors) {
     if (decl.fields.length > 0) errorFields[decl.name] = decl.fields.map((field) => field.name);
   }
+  // B212: a module's own error carries its status in the declaration
+  // (`error Locked status 423`); a built-in name keeps the table entry. An own
+  // name without a status is still a 500, which check names as A129.
+  const errorStatus: Record<string, number> = {};
+  for (const decl of mod.errors) {
+    if (decl.status !== null) errorStatus[decl.name] = decl.status;
+  }
   const errors: Record<string, { status: number; message: string; fields: string[] }> = {};
   for (const op of svc.contract) {
     for (const clause of op.clauses) {
       if (clause.kind !== 'errors') continue;
-      for (const name of clause.names) errors[name] = { ...errorInfo(name), fields: errorFields[name] ?? [] };
+      for (const name of clause.names) {
+        const declared = errorStatus[name];
+        const info = declared ? { status: declared, message: errorInfo(name).message } : errorInfo(name);
+        errors[name] = { ...info, fields: errorFields[name] ?? [] };
+      }
     }
   }
 

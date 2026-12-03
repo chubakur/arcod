@@ -168,6 +168,16 @@ class Parser {
   private parseErrorDecl(): ErrorDecl {
     const start = this.expect('error');
     const name = this.expectIdent('error name').value;
+    // B212: `error Locked status 423` — the status a module's own error
+    // answers with. A 3-digit code only: the built-in table stays the default.
+    let status: number | null = null;
+    if (this.accept('status')) {
+      const code = this.parseIntLiteral('error status');
+      if (!Number.isInteger(code) || code < 400 || code > 599) {
+        this.error('error status must be an http error code between 400 and 599');
+      }
+      status = code;
+    }
     let fields: Param[] = [];
     if (this.accept('{')) {
       while (!this.is('}')) {
@@ -176,7 +186,7 @@ class Parser {
       }
       this.expect('}');
     }
-    return { kind: 'error', name, fields, loc: this.loc(start, this.prev()) };
+    return { kind: 'error', name, status, fields, loc: this.loc(start, this.prev()) };
   }
 
   private parseEnumDecl(): EnumDecl {
