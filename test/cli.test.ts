@@ -87,7 +87,8 @@ test('help and version answer without a spec', async () => {
   const bare = await run([]);
   assert.equal(bare.code, 0);
   assert.match(bare.out, /usage:/);
-  assert.match(bare.out, /arcod 0\.1\.0/);
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.match(bare.out, new RegExp('arcod ' + pkg.version.replace(/\./g, '\\.')));
 
   const flagged = await run(['--help']);
   assert.equal(flagged.code, 0);
@@ -96,7 +97,7 @@ test('help and version answer without a spec', async () => {
   for (const argv of [['version'], ['--version'], ['-v']]) {
     const r = await run(argv);
     assert.equal(r.code, 0, argv.join(' '));
-    assert.equal(r.out.trim(), '0.1.0');
+    assert.equal(r.out.trim(), pkg.version);
   }
 });
 

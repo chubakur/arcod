@@ -1,5 +1,6 @@
 # Publishes to npm and creates a GitHub release when a version tag is pushed.
-# Inert until a v* tag exists and NPM_TOKEN is set as a repository secret.
+# The publish step is skipped when that exact version is already on the registry,
+# so a tag that documents an existing release stays green.
 name: release
 on:
   push:
@@ -17,8 +18,22 @@ jobs:
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
+      - name: install
+        run: npm ci --no-audit --no-fund
       - run: npm test
+      - name: is this version already published?
+        id: probe
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "$name@$version is already on the registry — skipping publish"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: publish to npm
+        if: steps.probe.outputs.published != 'true'
         run: npm publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
