@@ -116,3 +116,13 @@ test('check accepts ANY and a wildcard path', () => {
   const errors = check(parse(wildSpec, 'main.arc')).filter((item) => item.severity === 'error');
   assert.deepEqual(errors, []);
 });
+
+// B207: the wildcard is a Node-router feature; a Go or Python service would
+// emit a literal pattern that never matches, so check names the runtime.
+test('a wildcard route in a kit service is A129', () => {
+  const goSpec = wildSpec.replace('service Gateway : http {', 'service Gateway : http {' + String.fromCharCode(10) + '  language: go');
+  const diags = check(parse(goSpec, 'main.arc')).filter((item) => item.code === 'A129');
+  assert.equal(diags.length, 1, 'only the wildcard is refused; an exact route stays legal');
+  assert.match(diags[0].message, /language: go/);
+  assert.deepEqual(check(parse(wildSpec, 'main.arc')).filter((item) => item.code === 'A129'), [], 'a node service keeps it');
+});

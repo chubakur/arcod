@@ -2521,6 +2521,9 @@ Errors:
   compensation or a job's `on failure` hook: the runner calls the body
   directly, so no transaction opens (a qualified `Service.op` call goes over
   http and keeps it);
+- `A129` a route uses `ANY` or ends in `/*`, but the service is not `node`: the
+  wildcard is answered by the Node router only, and the Go/Python kits emit a
+  literal pattern that never matches;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
