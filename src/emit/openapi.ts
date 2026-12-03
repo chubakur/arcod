@@ -13,7 +13,7 @@ import type {
   TypeArg,
   TypeExpr,
 } from '../ast.ts';
-import { accessNotes, pickService, routeOf, statusForError } from './service.ts';
+import { accessNotes, declaredErrorStatus, pickService, routeOf, statusForError } from './service.ts';
 import { parseRoute, successOutcomes as contractSuccessOutcomes } from './contract.ts';
 import { baseType, literalValue as defaultLiteral } from '../migrate.ts';
 import { canonicalInstant } from '../instant.ts';
@@ -401,7 +401,7 @@ function operationFor(mod: ModuleNode, svc: ServiceNode, op: OpNode): Record<str
   const successCodes = new Set(outcomes.map((outcome) => outcome.code));
 
   for (const name of errorNamesOf(op)) {
-    const status = statusForError(name);
+    const status = statusForError(name, declaredErrorStatus(mod, name));
     const body = errorSchema(mod, name);
     const existing = responses[String(status)] as Record<string, unknown> | undefined;
     if (existing && successCodes.has(status)) continue; // success owns its status

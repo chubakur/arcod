@@ -4378,6 +4378,13 @@ function resolveType(mod: ModuleNode, type: TypeExpr): TypeExpr {
   return current;
 }
 
+// B212: the status a module declared for its own error, or null when the name
+// is built-in or says nothing. The surfaces (openapi, graphql, grpc, kits)
+// read it through statusForError so one table serves every emitter.
+export function declaredErrorStatus(mod: ModuleNode, name: string): number | null {
+  return mod.errors.find((decl) => decl.name === name)?.status ?? null;
+}
+
 export function statusForError(name: string, declared?: number | null): number {
   // B212: a module's own error carries `status N`; the built-in table is the
   // fallback, and the kits read the same number the Node runtime answers with.

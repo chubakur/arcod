@@ -119,3 +119,11 @@ test('the python kit answers the declared status', async () => {
   }
 });
 
+
+test('the openapi document publishes the declared status', async () => {
+  const { emitOpenapi } = await import('../src/emit/openapi.ts');
+  const doc = emitOpenapi(parse(spec, 'main.arc')) as any;
+  const path = doc.paths['/v1/login'].post;
+  assert.ok(path.responses['401'], 'the error answers 401 in the contract: ' + Object.keys(path.responses).join(','));
+  assert.ok(path.responses['423'], 'a second declared status lands on its own code');
+});
