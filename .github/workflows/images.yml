@@ -4,12 +4,17 @@ name: images
 # tag is a release action and needs the owner's registry and credentials
 # (see DECISIONS.md / B7 in BACKLOG.md). The job exists to prove that the name
 # in deploy.<env>.json is buildable by a plain Docker.
+#
+# 'arcod build <spec> --env <env>' writes the artifacts next to the spec, not
+# in the repository root, and only a spec that declares that environment gets a
+# deploy.<env>.json. The default spec therefore has to be one that declares a
+# deploy target, and every path below is anchored at the spec directory.
 on:
   workflow_dispatch:
     inputs:
       spec:
         description: example directory with a deploy environment
-        default: examples/tasks
+        default: examples/orders
       environment:
         description: environment whose image contract to build
         default: prod
@@ -20,6 +25,9 @@ on:
 jobs:
   image:
     runs-on: ubuntu-latest
+    env:
+      ARC_SPEC: ${{ inputs.spec || 'examples/orders' }}
+      ARC_ENV: ${{ inputs.environment || 'prod' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,22 +36,20 @@ jobs:
       - name: install
         run: npm ci --no-audit --no-fund
       - name: build the service
-        run: node bin/arcod.mjs build "${{ inputs.spec || 'examples/tasks' }}"
+        run: node bin/arcod.mjs build "$ARC_SPEC" --env "$ARC_ENV"
       - name: read the image contract
         id: contract
-        env:
-          ARC_ENV: ${{ inputs.environment || 'prod' }}
-          ARC_SPEC: ${{ inputs.spec || 'examples/tasks' }}
         run: |
           node --input-type=module -e "
             import { readFileSync } from 'node:fs';
-            const manifest = JSON.parse(readFileSync('.arcod/build/deploy.' + process.env.ARC_ENV + '.json', 'utf8'));
+            const path = process.env.ARC_SPEC + '/.arcod/build/deploy.' + process.env.ARC_ENV + '.json';
+            const manifest = JSON.parse(readFileSync(path, 'utf8'));
             const image = manifest.services[0].image;
             console.log('image=' + image);
             console.log('artifact=' + process.env.ARC_SPEC);
           " >> "$GITHUB_OUTPUT"
       - name: docker build
-        run: docker build -t "${{ steps.contract.outputs.image }}" .arcod/build/service
+        run: docker build -t "${{ steps.contract.outputs.image }}" "$ARC_SPEC/.arcod/build/service"
       - name: summary
         run: |
           echo "built ${{ steps.contract.outputs.image }} (not pushed)" >> "$GITHUB_STEP_SUMMARY"
