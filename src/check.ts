@@ -2988,6 +2988,30 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
           `transactional op ${op.name} declares no write to ${store.alias}: the transaction would wrap nothing`,
           `list the writes in effects (e.g. ${store.alias}.insert) or drop transactional`));
       }
+      // A128: an own operation called by the saga runner or the failure hook
+      // runs as a bare body (OWN_OPS in the emitted service), not through the
+      // request path that opens the transaction. A transactional op named
+      // there would silently run outside one — the word would lie about
+      // atomicity — and taking the gate inside the job's shared hold would
+      // wait on itself. Both are errors, not warnings.
+      const inProcess: string[] = [];
+      for (const saga of svc.sagas) {
+        for (const step of saga.steps) {
+          if (step.call === op.name) inProcess.push('step ' + saga.name + '.' + step.name);
+          if (step.compensate === op.name) inProcess.push('compensation of ' + saga.name + '.' + step.name);
+        }
+      }
+      for (const other of svc.contract) {
+        const failure = other.clauses.find((clause) => clause.kind === 'failure');
+        if (failure && failure.kind === 'failure' && failure.op === op.name) {
+          inProcess.push('failure hook of ' + other.name);
+        }
+      }
+      if (inProcess.length > 0) {
+        diags.push(diag('A128', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+          `transactional op ${op.name} is called in-process by ${inProcess.join(', ')}: the runner calls the body directly, so no transaction opens`,
+          `call it over http (call: ${svc.name}.${op.name}) or keep its writes in one non-transactional body`));
+      }
     }
   }
 }

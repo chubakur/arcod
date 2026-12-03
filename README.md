@@ -2498,6 +2498,10 @@ Errors:
 - `A127` a `transactional` operation is compiled for `go` or `python`: those
   kits do not open a transaction yet, and ignoring the clause would run the
   body without one, so check names the runtime;
+- `A128` a `transactional` operation is named in-process by a saga step, a
+  compensation or a job's `on failure` hook: the runner calls the body
+  directly, so no transaction opens (a qualified `Service.op` call goes over
+  http and keeps it);
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

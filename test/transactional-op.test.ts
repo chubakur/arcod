@@ -149,3 +149,63 @@ test('transactional is refused on a job', () => {
   ];
   assert.throws(() => spec(lines), /transactional/);
 });
+
+// A128: the saga runner and the failure hook call an own body directly
+// (OWN_OPS), not through the request path that opens the transaction. A
+// transactional op named there would run outside one, so the model is refused
+// instead of quietly losing atomicity. A qualified name goes over http and
+// keeps the transaction.
+const sagaSpec = (call: string, hook = '') => [
+  'module m @0.1.0 {}',
+  'use capability arcod.std.sql @1',
+  'use capability arcod.std.queue @1',
+  'type Order = { id: uuid, total: int }',
+  'service Shop : http {',
+  '  uses store: sql',
+  '  uses events: queue',
+  '  contract {',
+  '    transactional op place(id: uuid, total: int) -> Order {',
+  '      route: "POST /v1/orders"',
+  '      effects: store.insert',
+  '    }',
+  '    transactional op report(step: string, error: string) -> Order {',
+  '      route: "POST /v1/report"',
+  '      effects: store.insert',
+  '    }',
+  '    op undo(id: uuid) -> Order {',
+  '      route: "POST /v1/undo"',
+  '      effects: store.remove',
+  '    }',
+  '    op peek(id: uuid) -> Order {',
+  '      route: "GET /v1/peek/:id"',
+  '      effects: store.fetch',
+  '    }',
+  '    job drive(id: uuid) { on: events.t saga: checkout' + hook + ' }',
+  '  }',
+  '  saga checkout {',
+  '    step place { call: ' + call + ' compensate: undo }',
+  '  }',
+  '}',
+  'environment prod { bind store -> postgres }',
+].join(String.fromCharCode(10));
+
+test('A128 refuses a transactional op as a saga step', () => {
+  const diags = check(parse(sagaSpec('place'), 'tx.arc')).filter((d) => d.code === 'A128');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].message, /transactional op place/);
+  assert.match(diags[0].message, /step checkout\.place/);
+  assert.match(diags[0].message, /no transaction opens/);
+  assert.match(diags[0].hint || '', /call it over http/);
+});
+
+test('A128 keeps a qualified saga call that goes over http', () => {
+  const diags = check(parse(sagaSpec('Shop.place'), 'tx.arc')).filter((d) => d.code === 'A128');
+  assert.deepEqual(diags, [], 'a qualified name is a remote call, so the step opens its own transaction');
+});
+
+test('A128 refuses a transactional op as a failure hook', () => {
+  const diags = check(parse(sagaSpec('undo', ' on failure: report'), 'tx.arc')).filter((d) => d.code === 'A128');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].message, /transactional op report/);
+  assert.match(diags[0].message, /failure hook of drive/);
+});
