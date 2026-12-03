@@ -1209,7 +1209,11 @@ environment dev {
 `request()` is the HTTP request itself — `{ method, path, query, headers }`
 with header names lowercased and the path without the query string — so a body
 routes by `X-Api-Key` or by a path the contract never declared. It is not an
-effect: a job has no request and sees `null` (B207).
+effect: a job has no request and sees `null` (B207). A wildcard route says
+`route: "ANY /gateway/*"`: it answers every method, takes the rest of the path
+(the route pattern must end in `/*`), and leaves that remainder in
+`request().suffix` while `request().path` stays whole; an exact route declared
+next to it always wins.
 `io.blobPut/blobGet` store and read text objects under the key the body names
 (`BLOB_PREFIX`, empty by default, is the deployment namespace the adapter adds);
 `io.blobPutBytes/io.blobGetBytes`
