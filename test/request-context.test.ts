@@ -126,3 +126,14 @@ test('a wildcard route in a kit service is A129', () => {
   assert.match(diags[0].message, /language: go/);
   assert.deepEqual(check(parse(wildSpec, 'main.arc')).filter((item) => item.code === 'A129'), [], 'a node service keeps it');
 });
+
+test('the body prompt names request() where a wildcard route needs it', async () => {
+  const { buildPrompts } = await import('../src/prompts.ts');
+  const set: any = buildPrompts(parse(wildSpec, 'main.arc'), { format: 'full' });
+  const forward = set.tasks.find((item: any) => item.op === 'forward');
+  assert.ok(forward, 'task forward exists');
+  assert.match(forward.prompt, /request\(\) -> \{ method, path, suffix, query, headers \}/);
+  const plain = buildPrompts(parse(spec, 'main.arc'), { format: 'full' }) as any;
+  const look = plain.tasks.find((item: any) => item.op === 'look');
+  assert.doesNotMatch(look.prompt, /request\(\)/, 'an exact route keeps the prompt unchanged');
+});

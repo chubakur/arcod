@@ -337,6 +337,18 @@ function taskFor(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean
   if (rules.length > 0) lines.push('## Rules of the service', ...rules.map((item) => '- ' + item), '');
 
   const io = ioLines(svc, mod);
+  // B207: a body behind a wildcard route routes by the request itself, so the
+  // prompt names the helper the runtime already provides; a Python body cannot
+  // call it, and check refuses such a route (A129).
+  if (!python && svc.contract.some((item) => {
+    if (item.kind !== 'op') return false;
+    const written = routeOf(item);
+    if (!written) return false;
+    const parts = written.trim().split(/\s+/);
+    return parts[0]?.toUpperCase() === 'ANY' || (parts[1] ?? '').endsWith('/*');
+  })) {
+    io.push('request() -> { method, path, suffix, query, headers } | null (the served request; null in a job)');
+  }
   lines.push('## io (use only these)', ...(io.length > 0 ? io.map((item) => '- ' + item) : ['- (none)']), '');
 
   const storage = storageLines(svc, guarded);
