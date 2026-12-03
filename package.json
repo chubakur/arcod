@@ -1,6 +1,6 @@
 {
-  "name": "arcod",
-  "version": "0.1.0",
+  "name": "@chubakur/arcod",
+  "version": "0.1.2",
   "description": "Arcod — a specification language for agent-built services",
   "type": "module",
   "bin": {
