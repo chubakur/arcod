@@ -2350,7 +2350,11 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
             // ('msg:', 'gone:') goes to the kv alias. The body and the
             // generated handlers call one store, so the split is a proxy.
             'function kvOver(store, kvStore) {',
-            "  const kvOnly = new Set(['get', 'set', 'del', 'exists', 'seen', 'scan', 'take', 'takeIf', 'markGone']);",
+            // B211: B174's bare counter is store.incrby on the raw key, and
+            // only the kv store has it. Without it here io.counter fell through
+            // to the sql client and died with 'incrby is not a function' the
+            // moment a service used sql and kv together.
+            "  const kvOnly = new Set(['get', 'set', 'del', 'exists', 'seen', 'scan', 'take', 'takeIf', 'markGone', 'incrby']);",
             '  return new Proxy(store, {',
             '    get(target, prop, receiver) {',
             '      const source = kvOnly.has(String(prop)) ? kvStore : target;',
