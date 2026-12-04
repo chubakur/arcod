@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
-import { check } from '../src/check.ts';
+import { check, tryCatchBodyRanges } from '../src/check.ts';
 
 function spec(): string {
   return [
@@ -160,4 +160,36 @@ test('a caught llm.chat is answered, a bare one still warns', () => {
 test('no body keeps the warning', () => {
   const diags = w048({});
   assert.equal(diags.length, 6);
+});
+
+// The scanner is a heuristic, so its blind spots are pinned: a "try" inside a
+// string or a comment opens nothing, and a brace inside a string does not close
+// the block early.
+test('a try inside a literal or comment is not a handler', () => {
+  const text = [
+    'const note = "try { not code";',
+    '// try { also not code',
+    'const other = \'try { nor this\';',
+    'export async function guarded(input, io) {',
+    '  return { result: { status: 1 } };',
+    '}',
+  ].join(String.fromCharCode(10));
+  assert.deepEqual(tryCatchBodyRanges(text), []);
+});
+
+test('a brace inside a string does not close the try block', () => {
+  const text = [
+    'export async function guarded(input, io) {',
+    '  try {',
+    '    const brace = "}";',
+    '    await io.remote("Foreign", "look", { id: brace });',
+    '  } catch (error) {',
+    '    return { result: { status: 503 } };',
+    '  }',
+    '}',
+  ].join(String.fromCharCode(10));
+  const ranges = tryCatchBodyRanges(text);
+  assert.equal(ranges.length, 1);
+  const call = text.indexOf('io.remote(');
+  assert.ok(ranges[0]![0] < call && call < ranges[0]![1], 'the call sits inside the try body');
 });
