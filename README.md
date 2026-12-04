@@ -3064,6 +3064,14 @@ wire clients. The same job builds and runs `examples/tasks-sql-py` on Python
 (`python3 main.py`, pymysql and psycopg) in its own database and runs the same
 five examples there: one contract, Python bodies. The host needs no docker and
 no system database.
+The same job proves the rollback itself: `test/transactional-live.test.ts`
+(env-gated by `ARCOD_LIVE_DB`) starts a ledger whose transactional body writes
+two rows and publishes an event, repeats one id so the unique index aborts the
+second statement, and checks that neither row nor the outbox event is left
+behind — while a committed pair is visible whole and its event is delivered.
+Each dialect runs in its own empty `arcod_tx` database; without
+`ARCOD_LIVE_DB` the file is a single skip, so a host without a database stays
+green.
 
 Job `live-mail` is the same idea for the mail contract: it starts Mailpit,
 builds `examples/mail` and posts three letters through the HTTP API — one with

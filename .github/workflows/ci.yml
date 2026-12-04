@@ -161,6 +161,27 @@ jobs:
           node bin/arcod.mjs test examples/tasks-sql --url http://127.0.0.1:8092
           kill "$service_pid"
 
+      # B215: the real BEGIN/COMMIT/ROLLBACK. The memory driver has a snapshot
+      # in one process; only a server proves that the unique violation on the
+      # second insert takes the first row and its outbox row with it, and that
+      # a committed pair is never half-visible. Each dialect gets its own empty
+      # database because the generated service applies its migrations at
+      # startup (an already-migrated arcod_tx would fail the checksum).
+      - name: postgres — live transaction
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$DB_CONTAINER" psql -h 127.0.0.1 -U arcod -d arcod -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS arcod_tx' -c 'CREATE DATABASE arcod_tx'
+          ARCOD_LIVE_DB=postgres://arcod:arcod@127.0.0.1:5432/arcod_tx node --test test/transactional-live.test.ts
+      - name: mysql — live transaction
+        env:
+          DB_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$DB_CONTAINER" mysql -h 127.0.0.1 -uroot -parcod -e 'DROP DATABASE IF EXISTS arcod_tx; CREATE DATABASE arcod_tx'
+          ARCOD_LIVE_DB=mysql://root:arcod@127.0.0.1:3306/arcod_tx node --test test/transactional-live.test.ts
+
       # B108.8o.3: the Python twin of the same contract. The bodies are Python
       # and the facade is arcodsql, so the live proof is the same five examples
       # against the same two real databases — a fake driver would only prove
