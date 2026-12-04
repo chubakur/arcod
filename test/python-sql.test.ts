@@ -6,6 +6,7 @@
 // proven without a live database.
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createServer } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -13,6 +14,20 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
 import { parse } from '../src/parser.ts';
+
+// A fixed random port raced another file's listener under the batch runner
+// (B208 shift: 'a kv body takes once over HTTP' failed in batch 4, green
+// alone). Ask the kernel for a free port instead of guessing one.
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  return new Promise((resolve) => {
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      resolve(typeof address === 'object' && address !== null ? address.port : 0);
+      probe.close();
+    });
+  });
+}
 
 const BT = String.fromCharCode(96);
 const DQ = String.fromCharCode(34);
@@ -1445,7 +1460,7 @@ test('python sql: the composed sql+remote io answers over HTTP (B108.8n)', async
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', () => resolve()));
   const address = upstream.address();
   const upstreamPort = typeof address === 'object' && address !== null ? address.port : 0;
-  const port = 40000 + Math.floor(Math.random() * 20000);
+  const port = await freePort();
   const dir = await mkdtemp(join(tmpdir(), 'arcod-pysql-relay-'));
   await writeFile(join(dir, 'main.arc'), sqlRemoteSpec('http://127.0.0.1:' + upstreamPort), 'utf8');
   await mkdir(join(dir, 'impl'), { recursive: true });
@@ -1633,7 +1648,7 @@ test('python sql: a kv body takes once over HTTP (B108.8l)', async () => {
   await mkdir(join(dir, 'fake'), { recursive: true });
   await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
 
-  const port = 40000 + Math.floor(Math.random() * 20000);
+  const port = await freePort();
   const child = spawn('python3', ['main.py'], {
     cwd: join(built.dir, 'service'),
     env: {
