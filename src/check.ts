@@ -1617,6 +1617,49 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       }
     }
 
+    // A131 — a stream guard is the body the websocket handshake asks before
+    // 101 (B210). It carries exactly one string topic and answers bool; it
+    // has no route, and it is meaningless unless the service can name an actor
+    // and has a stream to guard. One guard per service: two bodies would make
+    // the answer depend on declaration order.
+    const streamBound = svc.uses.some((use) => use.capability === 'stream' || use.capability.endsWith('.stream'));
+    const identityBound = svc.uses.some((use) => use.capability === 'identity' || use.capability.endsWith('.identity'));
+    const guards = svc.contract.filter((op) => op.kind === 'op' && op.streamGuard);
+    for (const [index, op] of guards.entries()) {
+      const where = 'services.' + svc.name + '.contract.' + op.name;
+      if (!streamBound) {
+        diags.push(diag('A131', 'error', mod.file, op.loc, where,
+          'stream guard ' + op.name + ' is declared but service ' + svc.name + ' does not use stream',
+          'add uses stream: stream, or drop the stream modifier'));
+      }
+      if (!identityBound) {
+        diags.push(diag('A131', 'error', mod.file, op.loc, where,
+          'stream guard ' + op.name + ' is declared but service ' + svc.name + ' cannot name an actor',
+          'add uses auth: identity; the handshake answers 401 before the guard'));
+      }
+      if (index > 0) {
+        diags.push(diag('A131', 'error', mod.file, op.loc, where,
+          'service ' + svc.name + ' declares more than one stream guard',
+          'keep one auth stream op: the handshake asks exactly one body'));
+      }
+      const param = op.params[0];
+      if (op.params.length !== 1 || !param || param.type.kind !== 'named' || param.type.name !== 'string') {
+        diags.push(diag('A131', 'error', mod.file, op.loc, where,
+          'stream guard ' + op.name + ' must take exactly one topic: string',
+          'write auth stream op ' + op.name + '(topic: string) -> bool'));
+      }
+      if (!op.returns || op.returns.kind !== 'named' || op.returns.name !== 'bool') {
+        diags.push(diag('A131', 'error', mod.file, op.loc, where,
+          'stream guard ' + op.name + ' must answer bool',
+          'write auth stream op ' + op.name + '(topic: string) -> bool; false refuses the join'));
+      }
+      if (routeOf(op)) {
+        diags.push(diag('A131', 'error', mod.file, op.loc, where,
+          'stream guard ' + op.name + ' cannot declare an http route',
+          'drop the route: the guard runs in the websocket handshake'));
+      }
+    }
+
     // A092 — /healthz and /metrics are answered by the runtime itself: the
     // probe and the scrape run before the router, so a declared route at that
     // path is never reached (the HEAD /healthz in the suite was answered by

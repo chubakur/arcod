@@ -7,6 +7,7 @@ import { connect } from 'node:net';
 import { startService } from './harness.ts';
 import { parse } from '../src/parser.ts';
 import { formatSource } from '../src/fmt.ts';
+import { check } from '../src/check.ts';
 
 const spec = [
   'module m @0.1.0 {}',
@@ -143,4 +144,64 @@ test('an auth stream op parses as an actor check and keeps its modifier', () => 
     /needs an actor/,
     'a stream guard without auth is refused',
   );
+});
+
+
+// B210: the guard body decides membership. ann may join room:1; bob is a
+// valid token but not a member, and learns 403 before the upgrade — a refusal,
+// not a silent drop.
+test('a stream guard answers 403 to a valid actor the body refuses', async () => {
+  const guarded = spec.replace(
+    '    auth op me() -> string {',
+    '    auth stream op canJoin(topic: string) -> bool {' + String.fromCharCode(10) + '    }' + String.fromCharCode(10) + '    auth op me() -> string {',
+  );
+  const canJoin = [
+    'export async function canJoin(input, io) {',
+    '  const actor = await io.actor();',
+    "  return { result: Boolean(actor && actor.id === 'ann' && input.topic === 'room:1') };",
+    '}',
+  ].join(String.fromCharCode(10));
+  const svc = await startService(guarded, { impl: { ...bodies, canJoin } });
+  try {
+    const allowed = await handshake(svc.base, '?topic=room:1', ['x-actor: ann']);
+    assert.match(allowed, /^HTTP\/1\.1 101 Switching Protocols/, 'the member is upgraded: ' + allowed.split('\r\n')[0]);
+    const refused = await handshake(svc.base, '?topic=room:1', ['x-actor: bob']);
+    assert.match(refused, /^HTTP\/1\.1 403 Forbidden/, 'a non-member is refused: ' + refused.split('\r\n')[0]);
+    assert.doesNotMatch(refused, /101 Switching Protocols/, 'no upgrade for the refused actor');
+  } finally {
+    await svc.stop();
+  }
+});
+
+
+// A131 keeps the guard honest: the handshake can only ask a body that takes
+// one topic and answers bool, and only a service with an actor and a stream.
+test('A131 refuses a malformed stream guard and the shape check passes the real one', () => {
+  const good = spec.replace(
+    '    auth op me() -> string {',
+    '    auth stream op canJoin(topic: string) -> bool {' + String.fromCharCode(10) + '    }' + String.fromCharCode(10) + '    auth op me() -> string {',
+  );
+  assert.deepEqual(
+    check(parse(good, 'main.arc')).filter((item) => item.code === 'A131'),
+    [],
+    'the declared guard satisfies A131',
+  );
+
+  const bad = [
+    'module bad @0.1.0 {}',
+    'service Bad : http {',
+    '  contract {',
+    '    auth stream op canJoin(id: int) -> string {',
+    '      route: "GET /v1/join"',
+    '    }',
+    '  }',
+    '}',
+  ].join(String.fromCharCode(10));
+  const found = check(parse(bad, 'main.arc')).filter((item) => item.code === 'A131');
+  const messages = found.map((item) => item.message).join(' | ');
+  assert.match(messages, /does not use stream/, messages);
+  assert.match(messages, /cannot name an actor/, messages);
+  assert.match(messages, /must take exactly one topic: string/, messages);
+  assert.match(messages, /must answer bool/, messages);
+  assert.match(messages, /cannot declare an http route/, messages);
 });

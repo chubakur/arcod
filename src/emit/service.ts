@@ -2414,8 +2414,16 @@ function streamSource(template: string, svc: ServiceNode): string {
   // the same actor as the http route; without one the stream has nothing to
   // check against and stays open.
   const hasIdentity = svc.uses.some((use) => use.capability === 'identity' || use.capability.endsWith('.identity'));
+  // A guard is only meaningful where the handshake has an actor to give it; a
+  // stream guard without identity is refused by check, and the runtime stays
+  // closed rather than guessing membership.
+  const guard = svc.contract.find((op) => op.kind === 'op' && op.streamGuard);
   return template.replace('__STREAM_SOURCE__', () =>
-    hasStream(svc) ? STREAM_SOURCE.replace('__WS_AUTH__', hasIdentity ? 'true' : 'false') : '');
+    hasStream(svc)
+      ? STREAM_SOURCE
+        .replace('__WS_AUTH__', hasIdentity ? 'true' : 'false')
+        .replace('__WS_CANJOIN__', guard && hasIdentity ? 'true' : 'false')
+      : '');
 }
 
 export function hasStream(svc: ServiceNode | null): boolean {
@@ -2666,7 +2674,8 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
     ?? svc.contract.find((op) => op.kind === 'op');
   const limits = bodyLimits(mod, bodyOp!);
   const routes = svc.contract
-    .filter((op) => op.kind === 'op')
+    // A stream guard answers the handshake, not an http route (B210).
+    .filter((op) => op.kind === 'op' && !op.streamGuard)
     .map((op) => {
       // The parse lives in the contract IR: matchRoute compares against the
       // uppercased request method, and check accepts "post /v1/x" (A070 looks
@@ -3801,6 +3810,24 @@ function implHandlers(
       roles: roles && roles.kind === 'roles' ? roles.names : [],
       owner: owner && owner.kind === 'owner' ? owner.param : null,
     };
+  }
+  // B210: the stream guard is a body, not a table. It runs with the request's
+  // io so io.actor() is the handshake actor; a missing body denies, never
+  // opens (typeof is safe for an undeclared binding).
+  const guardOp = svc.contract.find((op) => op.kind === 'op' && op.streamGuard);
+  if (guardOp) {
+    const fn = 'impl' + guardOp.name.charAt(0).toUpperCase() + guardOp.name.slice(1);
+    const param = guardOp.params[0]?.name ?? 'topic';
+    parts.push(
+      'async function streamCanJoin(topic, req) {',
+      '  if (typeof ' + fn + ' !== "function") return false;',
+      '  const io = makeIo(req);',
+      '  const out = await ' + fn + '({ ' + JSON.stringify(param) + ': String(topic) }, io);',
+      "  const value = out && typeof out === 'object' && Object.hasOwn(out, 'result') ? out.result : out;",
+      '  return value === true;',
+      '}',
+      '',
+    );
   }
   parts.push(
     'const AUTHZ = ' + JSON.stringify(authzTable, null, 2) + ';',

@@ -19,6 +19,10 @@ const WS_TOPICS = new Map();
 // the same private data as the http route next to it, and a topic name is not
 // a secret (B210). Without identity the stream stays open, as before.
 const WS_AUTH = __WS_AUTH__;
+// B210: when the model declares an auth stream op canJoin(topic) -> bool, the
+// handshake calls that body and refuses with 403 before 101. The guard runs
+// after the actor check, so the body sees io.actor() and decides membership.
+const WS_CANJOIN = __WS_CANJOIN__;
 const STREAM_CHANNEL = 'arcod:stream:';
 const STREAM_REDIS_URL = String(process.env.STREAM_REDIS_URL || '');
 
@@ -163,6 +167,12 @@ async function wsUpgrade(req, socket, head) {
   const topic = String(url.searchParams.get('topic') || '').slice(0, 200);
   if (!key || !topic) {
     socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    return;
+  }
+  // A topic name is not a secret: the model's guard decides whether this
+  // actor may join this topic, and a false answer is 403 before the upgrade.
+  if (WS_CANJOIN && !(await streamCanJoin(topic, req))) {
+    socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
     return;
   }
   const set = WS_TOPICS.get(topic) || new Set();

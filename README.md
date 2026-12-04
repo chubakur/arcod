@@ -2540,6 +2540,9 @@ Errors:
   woven into the statement becomes SQL. A literal statement and the same value
   passed in `params` stay clean (a value first stored in a local and only then
   glued in is beyond a line scan);
+- `A131` an `auth stream op` guard has the wrong shape: it must take exactly
+  one `topic: string`, answer `bool`, declare no route, and the service needs
+  both `uses stream` and an identity cap; one guard per service;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
