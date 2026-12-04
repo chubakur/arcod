@@ -184,7 +184,12 @@ test('python sql + kv: a row and a counter survive a restart (B203)', { skip: SK
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ title }),
       });
-      assert.equal(created.status, 201, (await created.text()) + '\n' + running.log());
+      // The third argument of assert.equal is evaluated eagerly, and reading
+      // the body there consumed it before json() (B203 CI). Read only on a
+      // failure, then parse the same response once.
+      if (created.status !== 201) {
+        assert.fail('POST answered ' + created.status + ': ' + (await created.text()) + '\n' + running.log());
+      }
       id = ((await created.json()) as { id: string }).id;
     }
     const read = await fetch(running.base + '/v1/tasks/' + id);
