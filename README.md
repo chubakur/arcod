@@ -609,7 +609,8 @@ and a multi-stage `Dockerfile`; the route pattern uses Go 1.22's `{id}` form.
 The kit is deliberately narrow: `store: kv` comes with the generated
 `arcodio` package, a postgres `store: sql` comes with `arcodio/pg.go`, and a
 bound `queue` comes with both halves; a service that uses a mysql `sql`
-store, `stream`, `graphql`, `olap`, `mail`,
+store, `stream`, `graphql`, `olap`, `mail`, an `llm`, a call to another
+service,
 a ui page, roles, a saga, a job that drives a saga, or `auth` is refused by
 name at build time. A Go body at `impl/<op>.go` (or
 `impl/<service>/<op>.go` beside other services) is spliced into `ops.go`

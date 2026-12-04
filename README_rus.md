@@ -550,7 +550,8 @@ healthcheck, томом и env; порты публикуются только �
 `StoreSet`, `StoreDel`, `StoreHas`, `StoreScan` поверх тех же строк
 `arcod_kv`, что пишут Node- и Python-рантаймы; клиент протокола написан
 руками, `go.mod` без зависимостей) и привязанная `queue` (обе половины)
-собираются, а сервис с mysql-стором, `stream`, `graphql`, `olap`, `mail`, `files`,
+собираются, а сервис с mysql-стором, `stream`, `graphql`, `olap`, `mail`, `llm`,
+вызовом другого сервиса, `files`,
 ui-страницей, ролями, сагой, job-с-saga или `auth` получает отказ по имени на
 сборке. Привязанная
 очередь добавляет `arcodio/queue.go`: `io.QueuePublish(topic, message)` кладёт
