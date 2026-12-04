@@ -171,8 +171,15 @@ test('authz: the runtime emits the guard before the body', () => {
   assert.ok(code.includes('"whoami": {\n    "auth": true'));
   assert.ok(code.includes('"adminOnly": {\n    "auth": true,\n    "roles": [\n      "admin"'));
   assert.ok(code.includes('"owner": "id"'));
-  assert.ok(code.includes('async function authorize(spec, io, input)'));
-  assert.ok(code.includes('const denied = await authorize(AUTHZ[opName], io, input);'));
+  // B216: identity and roles answer before the body is read, so an anonymous
+  // caller never gets a 400 that names a parameter; the owner check needs the
+  // record id, so it stays after readInput.
+  assert.ok(code.includes('async function authorizeIdentity(spec, io)'));
+  assert.ok(code.includes('async function authorizeOwner(spec, io, input)'));
+  assert.ok(code.includes('const unauthenticated = await authorizeIdentity(AUTHZ[opName], io);'));
+  assert.ok(code.indexOf('authorizeIdentity(AUTHZ[opName], io)') < code.indexOf('await readInput(req, params'), 'identity is checked before the body is read');
+  assert.ok(code.includes('const denied = await authorizeOwner(AUTHZ[opName], io, input);'));
+  assert.ok(code.indexOf('await readInput(req, params') < code.indexOf('authorizeOwner(AUTHZ[opName]'), 'the owner check runs once the record id is known');
 });
 
 test('authz: validateBody closes the native deny hole', () => {

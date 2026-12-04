@@ -1309,6 +1309,10 @@ dispatcher (`handleRequest`), so the per-operation wrappers carry the prefix —
 of declaring `handleRequest` twice.
 
 Standard checks (`401`/`403`/ownership) therefore never appear in bodies. The
+identity and role guards run before the body is read, so an anonymous caller
+gets the same `401` for an empty and a full body and never learns the schema
+from a `400` that names a parameter; the `owner:` check runs after the
+parameters are read, because it needs the record id. The
 visibility matrix is not a standard guard, so it stays in one place —
 `canRead` in the operation bodies:
 

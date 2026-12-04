@@ -3835,16 +3835,25 @@ function implHandlers(
     'const TX_OPS = new Set(' + JSON.stringify([...new Set([...outboxOps(svc), ...svc.contract.filter((op) => op.transactional).map((op) => op.name)])]) + ');',
     'const STORE_GATE = createTxGate();',
     '',
-    'async function authorize(spec, io, input) {',
+    // B216: identity and roles answer before the body is read, so an anonymous
+    // caller gets the same 401 for an empty and a full body and never learns
+    // the schema (a 400 used to name the first parameter). The owner check
+    // needs the record id, so it stays after readInput.
+    'async function authorizeIdentity(spec, io) {',
     '  if (!spec || (!spec.auth && spec.roles.length === 0 && !spec.owner)) return null;',
     '  const actor = await io.actor();',
     "  if (!actor) return 'Unauthorized';",
     '  if (spec.roles.length > 0 && !(actor.roles || []).some((role) => spec.roles.includes(role))) return ' + "'Forbidden';",
-    '  if (spec.owner) {',
-    '    const rec = await io.load(input[spec.owner]);',
-    '    if (!rec || !rec.b) return ' + "'NotFound';",
-    '    if (!actor.admin && rec.b.owner !== actor.id) return ' + "'Forbidden';",
-    '  }',
+    '  return null;',
+    '}',
+    '',
+    'async function authorizeOwner(spec, io, input) {',
+    '  if (!spec || !spec.owner) return null;',
+    '  const actor = await io.actor();',
+    "  if (!actor) return 'Unauthorized';",
+    '  const rec = await io.load(input[spec.owner]);',
+    '  if (!rec || !rec.b) return ' + "'NotFound';",
+    '  if (!actor.admin && rec.b.owner !== actor.id) return ' + "'Forbidden';",
     '  return null;',
     '}',
     '',
@@ -3930,6 +3939,12 @@ function implHandlers(
       .map((op) => JSON.stringify(op.name))
       .join(', ') + ']);',
     'async function callImpl(req, res, params, implFn, names, statuses, opName) {',
+    '  const io = makeIo(req);',
+    // B216: who is asking comes before what they sent. Identity and roles
+    // run on the headers alone; the body is read only for a caller who may
+    // send one, so an anonymous 401 cannot name a parameter.
+    '  const unauthenticated = await authorizeIdentity(AUTHZ[opName], io);',
+    '  if (unauthenticated) return sendError(res, unauthenticated);',
     '  const read = await readInput(req, params, names, REQUIRED[opName] || [], STRICT[opName] || [], DEFAULTS[opName] || {});',
     '  if (read.error) return sendError(res, read.error, read);',
     '  const input = read.input;',
@@ -3937,8 +3952,7 @@ function implHandlers(
     '  if (coerced) return send(res, 400, JSON.stringify({ error: \'Invalid\', message: coerced }));',
     '  const invalid = validateInput(opName, input, read.fromBody);',
     '  if (invalid) return send(res, 400, JSON.stringify({ error: \'Invalid\', message: invalid }));',
-    '  const io = makeIo(req);',
-    '  const denied = await authorize(AUTHZ[opName], io, input);',
+    '  const denied = await authorizeOwner(AUTHZ[opName], io, input);',
     '  if (denied) return sendError(res, denied);',
     '  const tx = TX_OPS.has(opName);',
     '  let out;',
