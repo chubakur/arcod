@@ -9,6 +9,60 @@ import { parse } from '../src/parser.ts';
 import { formatSource } from '../src/fmt.ts';
 import { check } from '../src/check.ts';
 
+
+
+// A socket that stays open past the handshake, so the test can prove what a
+// member's stream carries (B210: events still flow on an allowed topic).
+function wsListen(base: string, query: string, headers: string[] = []): Promise<{ frames: string[]; close: () => void; status: string }> {
+  const port = Number(new URL(base).port);
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1', () => {
+      socket.write([
+        'GET /ws' + query + ' HTTP/1.1',
+        'Host: 127.0.0.1:' + port,
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+        'Sec-WebSocket-Version: 13',
+        ...headers,
+        '',
+        '',
+      ].join('\r\n'));
+    });
+    let buf = Buffer.alloc(0);
+    let upgraded = false;
+    let status = '';
+    const frames: string[] = [];
+    socket.on('data', (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (!upgraded) {
+        const end = buf.indexOf('\r\n\r\n');
+        if (end < 0) return;
+        status = buf.subarray(0, end).toString('utf8').split('\r\n')[0] ?? '';
+        upgraded = true;
+        buf = buf.subarray(end + 4);
+        resolve({ frames, close: () => socket.destroy(), status });
+      }
+      while (buf.length >= 2) {
+        const opcode = buf[0]! & 0x0f;
+        let length = buf[1]! & 0x7f;
+        let offset = 2;
+        if (length === 126) {
+          if (buf.length < 4) return;
+          length = buf.readUInt16BE(2);
+          offset = 4;
+        }
+        if (buf.length < offset + length) return;
+        const payload = buf.subarray(offset, offset + length).toString('utf8');
+        buf = buf.subarray(offset + length);
+        if (opcode === 0x1) frames.push(payload);
+      }
+    });
+    socket.on('error', reject);
+    socket.setTimeout(5000, () => { socket.destroy(); reject(new Error('socket timed out')); });
+  });
+}
+
 const spec = [
   'module m @0.1.0 {}',
   'use capability arcod.std.kv @1',
@@ -44,7 +98,7 @@ const bodies = {
   ].join(String.fromCharCode(10)),
   ping: [
     'export async function ping(input, io) {',
-    '  await io.streamPublish(input.topic, JSON.stringify({ hello: 1 }));',
+    '  await io.publish(input.topic, { hello: 1 });',
     '  return { result: true };',
     '}',
   ].join(String.fromCharCode(10)),
@@ -204,4 +258,37 @@ test('A131 refuses a malformed stream guard and the shape check passes the real 
   assert.match(messages, /must take exactly one topic: string/, messages);
   assert.match(messages, /must answer bool/, messages);
   assert.match(messages, /cannot declare an http route/, messages);
+});
+
+
+test('an allowed member receives the events a topic carries', async () => {
+  const guarded = spec.replace(
+    '    auth op me() -> string {',
+    '    auth stream op canJoin(topic: string) -> bool {' + String.fromCharCode(10) + '    }' + String.fromCharCode(10) + '    auth op me() -> string {',
+  );
+  const canJoin = [
+    'export async function canJoin(input, io) {',
+    '  const actor = await io.actor();',
+    "  return { result: Boolean(actor && actor.id === 'ann' && input.topic === 'room:1') };",
+    '}',
+  ].join(String.fromCharCode(10));
+  const svc = await startService(guarded, { impl: { ...bodies, canJoin } });
+  let live: { frames: string[]; close: () => void; status: string } | null = null;
+  try {
+    live = await wsListen(svc.base, '?topic=room:1', ['x-actor: ann']);
+    assert.match(live.status, /^HTTP\/1\.1 101 Switching Protocols/, live.status);
+    const ping = await fetch(svc.base + '/v1/ping', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'room:1' }),
+    });
+    assert.ok(ping.status === 200 || ping.status === 201, 'the publish route answered ' + ping.status + ': ' + (await ping.text()));
+    for (let attempt = 0; attempt < 40 && !live.frames.some((frame) => frame.includes('"hello":1')); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(live.frames.some((frame) => frame.includes('"hello":1')), 'the member got the event: ' + live.frames.join(' | '));
+  } finally {
+    live?.close();
+    await svc.stop();
+  }
 });
