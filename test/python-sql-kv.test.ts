@@ -118,6 +118,7 @@ test('python sql + kv: a body with both doors builds (B203)', async () => {
   assert.ok(generated.includes('self.sql = sql'), 'io.sql is the sql client');
   assert.ok(generated.includes('self.kv = kv'), 'io.kv is the kv client');
   assert.ok(generated.includes('IO = Io(SQL, CLIENT)'), 'the kv client is arcodio');
+  assert.ok(generated.includes('self.kv.ping()'), 'the health probe pings both stores');
   assert.ok(generated.includes('import arcodio'));
   assert.ok(generated.includes('import arcodsql'));
   // The io.kv door is arcodio.py itself: a mixed service that carried the

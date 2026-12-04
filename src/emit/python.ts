@@ -429,6 +429,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
       lines.push('        self.sql = sql');
       lines.push('        self.kv = kv');
       lines.push('');
+      lines.push('    def ping(self):');
+      lines.push('        # /healthz pings the facade, and a mixed service has two stores:');
+      lines.push('        # both have to answer before the probe says ok.');
+      lines.push('        self.sql.ping()');
+      lines.push('        self.kv.ping()');
+      lines.push('        return True');
+      lines.push('');
       lines.push('    def __getattr__(self, name):');
       lines.push('        if name in Io._AMBIGUOUS:');
       lines.push('            raise AttributeError(\"io.\" + name + \" is ambiguous in a service with sql and kv; call io.sql.\" + name + \" or io.kv.\" + name)');

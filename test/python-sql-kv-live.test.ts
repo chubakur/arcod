@@ -116,21 +116,33 @@ async function start(dir: string, port: number): Promise<Running> {
   child.stdout?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
   child.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
   const base = 'http://127.0.0.1:' + port;
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + 20000;
+  let healthy = false;
+  let health = '';
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error('python service exited: ' + log.join('').slice(-2000));
     try {
       const response = await fetch(base + '/healthz');
-      if (response.ok) break;
+      health = response.status + ' ' + (await response.text());
+      if (response.ok) {
+        healthy = true;
+        break;
+      }
     } catch {
       // not listening yet
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+  if (!healthy) {
+    child.kill('SIGKILL');
+    throw new Error('the python service never became healthy: ' + health + String.fromCharCode(10) + log.join('').slice(-3000));
+  }
   return {
     base,
     child,
-    log: () => log.join('').slice(-4000),
+    // /healthz retries fill the buffer and would push the one traceback out of
+    // the slice; the test only needs what is not the probe.
+    log: () => log.join('').split(String.fromCharCode(10)).filter((line) => !line.includes('/healthz')).join(String.fromCharCode(10)).slice(-4000),
     stop: async () => {
       child.kill('SIGTERM');
       await new Promise((resolve) => setTimeout(resolve, 100));
