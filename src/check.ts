@@ -3056,9 +3056,22 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
           'keep the operation in a node service, or drop transactional until the kit opens one'));
         continue;
       }
+      // B218: the service block is the base list and the operation clause
+      // narrows it — an op that writes what the service already allows does
+      // not have to repeat the names. An explicit `effects: none` stays empty
+      // (it is an empty allow-list, not a missing clause), and a `deny` on the
+      // service keeps its veto over a name the op lists.
       const effects = op.clauses.find((clause) => clause.kind === 'effects');
-      const names = effects && effects.kind === 'effects' ? effects.names : [];
-      const writes = names.filter((name) => {
+      const own = effects && effects.kind === 'effects' ? effects.names : null;
+      const allowed = new Set<string>(
+        own === null
+          ? svc.effects?.allow ?? []
+          : own.length === 0
+            ? []
+            : [...(svc.effects?.allow ?? []), ...own],
+      );
+      for (const denied of svc.effects?.deny ?? []) allowed.delete(denied);
+      const writes = [...allowed].filter((name) => {
         const [alias, method] = name.split('.');
         return alias === store.alias && TX_WRITE_METHODS.has(method);
       });

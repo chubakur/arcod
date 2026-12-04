@@ -2534,7 +2534,9 @@ Errors:
   store: only a SQL connection opens a transaction, so the word would be a
   silent no-op; check names the op and the missing store;
 - `A126` (warning) a `transactional` operation declares no write to its store:
-  the transaction would wrap nothing while still keeping other requests out;
+  the transaction would wrap nothing while still keeping other requests out.
+  The service's `effects { allow ... }` is the base list, so a write the
+  service already allows counts; a service `deny` keeps its veto;
 - `A127` a `transactional` operation is compiled for `go` or `python`: those
   kits do not open a transaction yet, and ignoring the clause would run the
   body without one, so check names the runtime;
