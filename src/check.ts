@@ -2324,10 +2324,17 @@ export function checkGoUnsupported(mod: ModuleNode, diags: Diagnostic[]): void {
   for (const svc of mod.services) {
     if (svc.external || svc.language !== 'go') continue;
     for (const missing of goUnsupported(mod, svc).filter((name) => !name.startsWith('store: '))) {
+      // "wait for the next Go slice" is honest for a capability the kit is
+      // growing into. It is not for these two: the kit has no network call to
+      // another service and no model endpoint, and no slice would add half of
+      // one, so the hint sends the author to the only carried answer.
+      const permanent = missing.startsWith('remote call ') || missing === 'llm';
       diags.push(
         diag('A134', 'error', mod.file, svc.languageLoc ?? svc.loc, 'services.' + svc.name,
           'service ' + svc.name + ' is language: go, but the Go kit does not carry ' + missing + ' yet',
-          'keep the service in node or wait for the next Go slice'),
+          permanent
+            ? 'keep the service in node: the Go kit carries no remote call and no llm, and a body cannot make one'
+            : 'keep the service in node or wait for the next Go slice'),
       );
     }
   }

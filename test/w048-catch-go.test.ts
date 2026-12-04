@@ -111,6 +111,9 @@ test('A134: check names a refused go feature before a build starts', () => {
   assert.equal(diags.length, 1);
   assert.equal(diags[0].path, 'services.Api');
   assert.match(diags[0].message, /Go kit does not carry remote call Foreign\.look/);
+  // No slice would add a network call half-way: the hint says so.
+  assert.doesNotMatch(diags[0].hint ?? '', /next Go slice/);
+  assert.match(diags[0].hint ?? '', /carries no remote call and no llm/);
 });
 
 test('A134: an llm-bound go service is named at check time', () => {
