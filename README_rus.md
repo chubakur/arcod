@@ -1224,6 +1224,10 @@ await io.publish('room:' + session.code, { type: 'changed', index: session.index
   `?token=` или `Authorization: Bearer` до upgrade и отвечает `401`
   (с `WWW-Authenticate`) вместо `101` — приватную комнату больше не
   защищает одно её имя (B210);
+- **членство в топике — тело**: объявите
+  `auth stream op canJoin(topic: string) -> bool`, и рукопожатие вызовет его
+  с актором из `io.actor()` до `101`; `false` отвечает `403`, страж один на
+  сервис, форму проверяет `check` (`A131`);
 - **nginx** получает `location /ws` с `Upgrade` и часовым `proxy_read_timeout`;
 - **страница** слушает сокет и переподключается с backoff 1→10 с; пока сокета
   нет — опрос раз в 3 с. В презентации без `stream` — предупреждение `W028`.

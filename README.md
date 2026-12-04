@@ -1402,6 +1402,10 @@ What is generated:
   checks the token from `?token=` or `Authorization: Bearer` before the
   upgrade and answers `401` (with `WWW-Authenticate`) instead of `101`, so a
   private room is no longer protected by its name alone (B210);
+- **topic membership is a body**: declare
+  `auth stream op canJoin(topic: string) -> bool` and the handshake calls it
+  with the actor from `io.actor()` before `101`; `false` answers `403`, one
+  guard per service, and `check` keeps its shape (`A131`);
 - **nginx** gets `location /ws` with `Upgrade` and a one hour
   `proxy_read_timeout`;
 - **the page** listens, reconnects with a 1→10 s backoff and polls every 3 s
