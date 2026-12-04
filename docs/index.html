@@ -324,42 +324,41 @@
       <p class="sub">Each is covered by tests in the repository.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-03 &middot; TRANSACTION</span>
-          <h3>One operation, one transaction, declared</h3>
-          <p><code>public transactional op create</code> puts one transaction around
-          the whole body: every store write and every <code>publish</code> commits
-          together or rolls back together. It is a clause in the model, not a habit in
-          a body, so <code>check</code> names the versions that would be a silent no-op:
-          <code>A125</code> (error) without a <code>sql</code> store,
-          <code>A127</code> (error) for a <code>go</code> or <code>python</code> kit
-          that opens no transaction, <code>A126</code> (warning) for a body that
-          writes nothing.
-          <code>examples/orders</code> declares it on <code>create</code>; a test
-          throws <code>Conflict</code> mid-body and finds no row afterwards.</p>
+          <span class="num">2026-12-03 &middot; ERROR STATUS</span>
+          <h3>An error says its status once</h3>
+          <p><code>error InvalidCredentials status 401</code> is the declaration the
+          runtime and every emitter read. Before it, a module's own error answered
+          <code>500</code> while the body carried the right name. The number now
+          reaches the OpenAPI response, the GraphQL field description and the gRPC
+          code (<code>410</code> &rarr; <code>NOT_FOUND</code>, <code>423</code>
+          &rarr; <code>FAILED_PRECONDITION</code>), and the Go and Python kits answer
+          it too. A code outside <code>400..599</code> is a parse error, and a name
+          with no status keeps the documented <code>500</code>. One spec drives a live
+          login to <code>401</code>, <code>423</code> and <code>500</code> in the
+          suite.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-03 &middot; BLOB</span>
-          <h3>List, stat and presign — in three kits</h3>
-          <p><code>io.blobList</code> answers one page of <code>{ key, size, type }</code>
-          with a continuation cursor, <code>io.blobStat</code> reads size and type with
-          a <code>HEAD</code> and no bytes, and <code>io.blobSign</code> returns a
-          presigned URL a browser can upload to. Node, Go and Python speak all three
-          over the same S3 SigV4 wire, and the tests verify the presigned query, not
-          just the shape. One key means one object: <code>BLOB_PREFIX</code> is the
-          only namespace, so a file Node writes is listed by Go and stat-ed by Python.
-          A provider that cannot sign is <code>A124</code> at check time, not a
-          failure once a browser is already uploading.</p>
+          <span class="num">2026-12-03 &middot; REQUEST</span>
+          <h3>The body can see the request it serves</h3>
+          <p><code>request()</code> returns
+          <code>{ method, path, query, headers }</code> — header names lowercased, the
+          path without its query string — read from the same async context as the
+          request id, so a parallel request never swaps the headers. It is not an
+          effect: a job has no request and sees <code>null</code>, and
+          <code>check</code> has nothing to declare. A test service reads
+          <code>X-Api-Key</code> and <code>?source=</code> in a live handler.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-03 &middot; HASH</span>
-          <h3>A deterministic digest, without a crypto dependency</h3>
-          <p><code>io.digest</code> and <code>io.hmac</code> are effects on the
-          <code>hash</code> capability: sha256 or sha512, lowercase hex, computed by
-          the runtime rather than a library the body imports. A checksum, an audit
-          chain or a dedup key finally has a stable value next to the salted
-          <code>io.hash</code>. All three kits answer the published FIPS 180-4 and
-          RFC 4231 vectors, and <code>A123</code> refuses any other literal algorithm
-          when the spec is checked.</p>
+          <span class="num">2026-12-03 &middot; WILDCARD</span>
+          <h3>One route for the rest of the path</h3>
+          <p><code>route: "ANY /gateway/*"</code> answers every method and takes the
+          remainder of the path: <code>request().suffix</code> is
+          <code>orders/7</code>, while <code>request().path</code> stays whole. An
+          exact route declared next to it still wins, and a path outside the prefix is
+          a <code>404</code>. The wildcard belongs to the Node router: a
+          <code>go</code> or <code>python</code> service that declares one is refused
+          by <code>check</code> (<code>A129</code>) instead of building a matcher that
+          never matches.</p>
         </div>
       </div>
     </div>
@@ -526,6 +525,17 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <p><code>email</code>, <code>url</code> and declared enums carry
           <code>format</code> into OpenAPI and a validator into the generated service:
           a value that breaks the declaration never reaches the operation body.</p>
+        </div>
+        <div class="card">
+          <h3>An error names its status once</h3>
+          <p><code>error InvalidCredentials status 401</code> is written where the
+          error is declared, and nothing repeats it: the generated service answers that
+          code, <code>openapi</code> publishes it as a response, a GraphQL field
+          describes it and <code>grpc</code> maps it to a status code (<code>410</code>
+          &rarr; <code>NOT_FOUND</code>, <code>423</code> &rarr;
+          <code>FAILED_PRECONDITION</code>). A declared error with no status keeps the
+          documented <code>500</code> fallback instead of a guess, and a code outside
+          <code>400..599</code> fails the parse.</p>
         </div>
         <div class="card">
           <h3>Migrations from the model</h3>
@@ -910,6 +920,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-two demos are single-service, so a multi-service module has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
+            <li><b>A wildcard route is the Node router's.</b> <code>route: "ANY /gateway/*"</code> and <code>request()</code> are generated into the <code>node</code> runtime only; a <code>go</code> or <code>python</code> service that declares such a route is refused by name (<code>A129</code>) instead of building a matcher that would not match, and those kits expose no <code>request()</code> to read it from.</li>
             <li><b><code>transactional</code> is carried by the Node service.</b> A <code>go</code> or <code>python</code> build refuses the clause (<code>A127</code>) instead of running the body without a transaction; the rollback is proven on the in-memory SQL driver, and the live Postgres case is not in the suite yet.</li>
             <li><b>The ClickHouse store is append-and-read.</b> <code>io.olapAppend</code> is at-least-once — a retried job writes the row twice, so a metric that must not inflate asks for <code>distinct</code> — and there is no update or delete: a correction is another row. No demo binds <code>olap</code> yet; the store is covered by tests, not by an example to copy.</li>
             <li><b>Metrics and secrets</b> are provisioned in compose but have no effect signatures; <b>Kafka and RabbitMQ</b> provision a queue the adapter cannot speak — bind <code>queue</code> to Redis.</li>
