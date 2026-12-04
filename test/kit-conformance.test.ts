@@ -6,7 +6,7 @@
 // half of the conformance contract, and keeps the "no objects/ prefix" clause
 // from B197 visible in one place.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
@@ -18,6 +18,7 @@ import { parse } from '../src/parser.ts';
 import { startService } from './harness.ts';
 
 const NL = String.fromCharCode(10);
+const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
 
 const NODE_SPEC = [
   'module vault @0.1.0 {}',
@@ -317,16 +318,13 @@ const PY_KV_SPEC = [
   '',
 ].join(NL);
 
-// B214 (found by this slice): Node's kv entity ops write at `item:<id>` (the
-// record envelope { b, h } without the `msg:` namespace), while the Go kit's
+// B214, found by this slice: Node's kv entity ops used to write at `item:<id>`
+// (the envelope { b, h } without the `msg:` namespace), while the Go kit's
 // KV.Get and the Python facade read `msg:` + key. A row inserted by a Node
-// service is therefore invisible to a Python or Go reader of the same entity —
-// each runtime is consistent with itself, and the contract between them is not.
-// The case stays here, skipped, as the acceptance test for B214: drop the skip
-// and the red line names the key the row landed under.
-test('a Python service fetches the row a Node service inserted, on one kv envelope', {
-  skip: 'B214: Node entity rows live at item:<id>, Python and Go read msg:item:<id>',
-}, async () => {
+// service was therefore invisible to a Python or Go reader — each runtime was
+// consistent with itself, and the contract between them was not. Node now
+// writes under `msg:` like the other two, and this case keeps the line.
+test('a Python service fetches the row a Node service inserted, on one kv envelope', async () => {
   const store = await fakeKv();
   // startService defaults to KV_DRIVER=memory; an empty value sends the body to
   // the generated Redis client, which is the wire this test is about.
@@ -373,6 +371,111 @@ test('a Python service fetches the row a Node service inserted, on one kv envelo
     assert.deepEqual(await read.json(), { sku: 'A', qty: 3 });
   } finally {
     child?.kill('SIGKILL');
+    await node.stop();
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+const GO_KV_SPEC = [
+  'module ledgergo @0.1.0 {}',
+  '',
+  'use capability arcod.std.kv @1',
+  '',
+  'type Item = { id: string, sku: string, qty: int }',
+  '',
+  'service LedgerGo : http {',
+  '  language: go',
+  '  uses store: kv',
+  '',
+  '  effects {',
+  '    allow store.fetch',
+  '  }',
+  '',
+  '  contract {',
+  '    public op read(id: string) -> { sku: string, qty: int } {',
+  '      route: "GET /v1/items/:id"',
+  '      effects: store.fetch',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind store -> redis(host: "kv", port: 6379)',
+  '}',
+  '',
+].join(NL);
+
+// The Go half of B214: io.KV.GetValue adds the msg: namespace itself, so the
+// body names the row the way the entity key is written (item:<id>) and the two
+// runtimes meet on one key.
+const GO_KV_IMPL = [
+  'func opRead(io *arcodio.IO, in map[string]any) (any, error) {',
+  '  id, _ := in["id"].(string)',
+  '  value, ok, err := io.KV.GetValue("item:" + id)',
+  '  if err != nil {',
+  '    return nil, err',
+  '  }',
+  '  if !ok {',
+  '    return map[string]any{"sku": "", "qty": 0}, nil',
+  '  }',
+  '  rec, _ := value.(map[string]any)',
+  '  sku, _ := rec["sku"].(string)',
+  '  qty := 0',
+  '  if number, ok := rec["qty"].(float64); ok {',
+  '    qty = int(number)',
+  '  }',
+  '  return map[string]any{"sku": sku, "qty": qty}, nil',
+  '}',
+  '',
+].join(NL);
+
+test('a Go service fetches the row a Node service inserted, on one kv envelope', {
+  skip: hasGo ? false : 'no go toolchain on PATH',
+}, async () => {
+  const store = await fakeKv();
+  const env = { KV_DRIVER: '', KV_HOST: '127.0.0.1', KV_PORT: String(store.port) };
+  const node = await startService(NODE_KV_SPEC, {
+    impl: {
+      put: 'export async function put(input, io) { return { result: await io.insert("Item", { id: String(input.id), sku: String(input.sku), qty: Number(input.qty) }) }; }',
+    },
+    env,
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-conformance-go-'));
+  let service: ReturnType<typeof spawn> | null = null;
+  try {
+    const write = await fetch(node.base + '/v1/items', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'i-1', sku: 'A', qty: 3 }),
+    });
+    assert.equal(write.status, 201, 'insert answered ' + write.status + ': ' + (await write.text()));
+    assert.ok(store.data.has('msg:item:i-1'), 'the row lives under msg:item:i-1, saw: ' + [...store.data.keys()].join(','));
+
+    await mkdir(join(dir, 'impl', 'LedgerGo'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'LedgerGo', 'read.go'), GO_KV_IMPL, 'utf8');
+    await buildExample(parse(GO_KV_SPEC, 'main.arc'), dir);
+    const binary = join(dir, 'service');
+    const built = spawnSync('go', ['build', '-o', binary, '.'], {
+      cwd: join(dir, '.arcod', 'build', 'service'),
+      encoding: 'utf8',
+      env: { ...process.env, GOFLAGS: '-mod=mod' },
+    });
+    assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+
+    const port = await freePort();
+    const base = 'http://127.0.0.1:' + port;
+    service = spawn(binary, [], {
+      env: { ...process.env, ...env, PORT: String(port) },
+      stdio: 'ignore',
+    });
+    await waitForHealth(base);
+    const read = await fetch(base + '/v1/items/i-1');
+    assert.equal(read.status, 200, 'fetch answered ' + read.status);
+    assert.deepEqual(await read.json(), { sku: 'A', qty: 3 });
+  } finally {
+    service?.kill('SIGKILL');
     await node.stop();
     await store.close();
     await rm(dir, { recursive: true, force: true });

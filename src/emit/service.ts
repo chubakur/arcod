@@ -2939,8 +2939,10 @@ function guardedHandlers(svc: ServiceNode): string {
 // Entity methods for the sql driver: records live in typed tables, so the io
 // surface delegates to the store's typed operations. Unique is the table's
 // UNIQUE KEY (a duplicate is the declared Conflict), find is pushed into SQL.
-// Entity methods for the kv driver: records live under meta.prefix, so
-// count/find/aggregate scan that prefix and filter in memory. The scan applies
+// Entity methods for the kv driver: a record lives at `msg:` + meta.prefix +
+// id — one namespace with io.load/io.save and with the Go and Python kits
+// (B214: a row written by Node used to land at the bare `item:<id>` and was
+// invisible to them). count/find/aggregate scan that prefix and filter in memory. The scan applies
 // declared defaults first: a row that predates a field must match `where` on
 // that field and count in a sum, exactly as fetch and find present it.
 function kvEntityIoLines(): string[] {
@@ -2953,7 +2955,7 @@ function kvEntityIoLines(): string[] {
     "      if (!['int', 'float', 'number', 'decimal'].includes(column.base)) throw new ArcodError('Invalid', { message: 'incr ' + entity + ': ' + field + ' is not numeric' });",
     '      const step = by == null ? 1 : Number(by);',
     "      if (!Number.isFinite(step)) throw new ArcodError('Invalid', { message: 'incr ' + entity + ': step must be a number' });",
-    "      const answer = await store.counter(meta.prefix + String(id), field, step);",
+    "      const answer = await store.counter('msg:' + meta.prefix + String(id), field, step);",
     "      if (answer.state === 'missing') throw new ArcodError('NotFound');",
     "      if (answer.state === 'bad') throw new ArcodError('Invalid', { message: 'incr ' + entity + ': ' + field + ' is not a number' });",
     '      return answer.value;',
@@ -2963,7 +2965,7 @@ function kvEntityIoLines(): string[] {
     '      const meta = requestEntity(entity);',
     '      const opts = query || {};',
     '      if (opts.where) checkWhereFields(meta, opts.where);',
-    '      const rows = await store.scan(meta.prefix);',
+    '      const rows = await store.scan("msg:" + meta.prefix);',
     '      let items = rows.map((row) => withDefaults(meta, recordOf(row.value)));',
     '      if (opts.where) items = items.filter((item) => matchesWhere(item, opts.where));',
     '      return items.length;',
@@ -2985,7 +2987,7 @@ function kvEntityIoLines(): string[] {
     '      if (!["int", "float", "number", "decimal"].includes(column.base)) {',
     '        throw new ArcodError("Invalid", { message: "aggregate: field " + JSON.stringify(field) + " is not numeric" });',
     '      }',
-    '      const rows = await store.scan(meta.prefix);',
+    '      const rows = await store.scan("msg:" + meta.prefix);',
     '      let items = rows.map((row) => withDefaults(meta, recordOf(row.value)));',
     '      if (opts.where) items = items.filter((item) => matchesWhere(item, opts.where));',
     '      let total = 0; let seen = 0; let best = null;',
@@ -3005,7 +3007,7 @@ function kvEntityIoLines(): string[] {
     '    async fetch(entity, id) {',
     '      metricCapability("store.fetch");',
     '      const meta = requestEntity(entity);',
-    "      const raw = await store.get(meta.prefix + String(id));",
+    "      const raw = await store.get('msg:' + meta.prefix + String(id));",
     '      return raw == null ? null : fillDeclared(meta, withDefaults(meta, recordOf(raw)));',
     '    },',
     '    async insert(entity, record) {',
@@ -3015,7 +3017,7 @@ function kvEntityIoLines(): string[] {
     '      const value = withDefaults(meta, record);',
     "      if (value.id == null || value.id === '') throw new ArcodError('Invalid', { message: 'insert ' + entity + ': missing id' });",
     '      checkRecordFields(meta, value, "insert " + entity);',
-    "      const key = meta.prefix + String(value.id);",
+    "      const key = 'msg:' + meta.prefix + String(value.id);",
     "      if (await store.exists(key)) throw new ArcodError('Conflict');",
     '      const claimed = [];',
     '      for (const group of meta.uniqueGroups) {',
@@ -3038,7 +3040,7 @@ function kvEntityIoLines(): string[] {
     '      checkUpdateKey(entity, id, patch);',
     '      const expected = updateGuard(entity, guard);',
     '      if (expected) checkWhereFields(meta, expected);',
-    '      const key = meta.prefix + String(id);',
+    '      const key = "msg:" + meta.prefix + String(id);',
     '      const write = async () => {',
     '        const raw = await store.get(key);',
     "        if (raw == null) throw new ArcodError('NotFound');",
@@ -3094,12 +3096,12 @@ function kvEntityIoLines(): string[] {
     '      checkWhereFields(meta, where);',
     '      checkUpdateKey(entity, null, patch);',
     '      const changes = patchChanges(meta, entity, patch);',
-    '      const rows = await store.scan(meta.prefix);',
+    '      const rows = await store.scan("msg:" + meta.prefix);',
     '      let updated = 0;',
     '      let record = null;',
     '      const deadline = Date.now() + 10000;',
     '      for (const row of rows) {',
-    '        const id = row.key.slice(meta.prefix.length);',
+    '        const id = row.key.slice(("msg:" + meta.prefix).length);',
     '        if (!matchesWhere(withDefaults(meta, recordOf(row.value)), where)) continue;',
     '        const lockKey = "lock:" + meta.prefix + id;',
     '        const token = randomUUID();',
@@ -3108,7 +3110,7 @@ function kvEntityIoLines(): string[] {
     '          await new Promise((resolve) => setTimeout(resolve, 2));',
     '        }',
     '        try {',
-    '          const raw = await store.get(meta.prefix + String(id));',
+    '          const raw = await store.get("msg:" + meta.prefix + String(id));',
     '          if (raw == null) continue;',
     '          const base = withDefaults(meta, recordOf(raw));',
     '          if (!matchesWhere(base, where)) continue;',
@@ -3130,7 +3132,7 @@ function kvEntityIoLines(): string[] {
     '            }',
     '            claimed.push(claim);',
     '          }',
-    '          await store.set(meta.prefix + String(id), JSON.stringify({ b: value, h: null }), CONFIG.ttlMs);',
+    '          await store.set("msg:" + meta.prefix + String(id), JSON.stringify({ b: value, h: null }), CONFIG.ttlMs);',
     '          for (const item of released) await store.del(item);',
     '          updated += 1;',
     '          record = fillDeclared(meta, value);',
@@ -3143,7 +3145,7 @@ function kvEntityIoLines(): string[] {
     '    async remove(entity, id) {',
     '      metricCapability("store.remove");',
     '      const meta = requestEntity(entity);',
-    '      const key = meta.prefix + String(id);',
+    '      const key = "msg:" + meta.prefix + String(id);',
     '      const raw = await store.get(key);',
     '      if (raw == null) return false;',
     '      const current = recordOf(raw);',
@@ -3164,8 +3166,8 @@ function kvEntityIoLines(): string[] {
     '      const limit = Number.isFinite(requested) && requested > 0 ? Math.min(500, Math.floor(requested)) : 50;',
     '      const order = parseOrder(opts.order);',
     '      checkOrderFields(meta, order);',
-    '      const rows = await store.scan(meta.prefix);',
-    '      let items = rows.map((row) => ({ id: row.key.slice(meta.prefix.length), value: withDefaults(meta, recordOf(row.value)) }));',
+    '      const rows = await store.scan("msg:" + meta.prefix);',
+    '      let items = rows.map((row) => ({ id: row.key.slice(("msg:" + meta.prefix).length), value: withDefaults(meta, recordOf(row.value)) }));',
     '      if (opts.where) items = items.filter((item) => matchesWhere(item.value, opts.where));',
     '      items.sort((left, right) => {',
     '        for (const rule of order) {',

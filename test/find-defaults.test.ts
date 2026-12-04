@@ -157,8 +157,10 @@ const stored = (id: string, record: Record<string, unknown>) =>
 
 test('find fills a declared default for a record that predates the field', async () => {
   const redis = fakeRedis({
-    'note:legacy': stored('legacy', { title: 'old' }),
-    'note:taken': stored('taken', { title: 'new', done: true, score: 3, body: 'kept' }),
+    // The row namespace is shared with Go and Python (B214): msg: + entity
+    // prefix + id, not the bare note:<id>.
+    'msg:note:legacy': stored('legacy', { title: 'old' }),
+    'msg:note:taken': stored('taken', { title: 'new', done: true, score: 3, body: 'kept' }),
   });
   const port = await listen(redis.server);
   const svc = await startService(spec, {
@@ -174,9 +176,9 @@ test('find fills a declared default for a record that predates the field', async
     assert.equal(legacy.title, 'old');
     assert.equal(legacy.done, false, 'find answers the declared default, like fetch');
     assert.equal(legacy.body, null, 'and still names the optional field');
-    assert.equal(redis.data.has('note:legacy'), true);
+    assert.equal(redis.data.has('msg:note:legacy'), true);
     assert.equal(
-      JSON.parse(redis.data.get('note:legacy')!).b.done,
+      JSON.parse(redis.data.get('msg:note:legacy')!).b.done,
       undefined,
       'the read did not write the default back',
     );

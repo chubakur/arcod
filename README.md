@@ -491,7 +491,10 @@ runs without redis; a `PX`/`EX` deadline is kept beside the value and aged
 on read, as the go memory driver does, so a short-lived row expires there too.
 The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
-two languages share one redis. With `uses bus: queue` (any alias) the same
+two languages share one redis. An entity row is a record too: `io.insert`
+writes `msg:<entity>:<id>`, so a row a Node service inserted is what Go's
+`io.KV.Get("<entity>:<id>")` and a Python `fetch` read (B214; before it, Node
+kept entity rows at the bare `item:<id>` and no other runtime saw them). With `uses bus: queue` (any alias) the same
 facade also carries `publish(topic, message)`, `publishLater(topic, message,
 delaySeconds)`, `dead(topic)` and `drop(topic, payload)` on the broker:
 `RPUSH` on `arcod:q:<topic>` with the envelope `{ payload, attempts }`,
