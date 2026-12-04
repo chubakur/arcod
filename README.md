@@ -721,6 +721,12 @@ carry is refused by name — by `check` as A115 and by `build` with the same
 words — instead of emitting a runtime that answers half the contract. The Go
 kit answers the same way at check time (A134), so the editor shows the refusal
 before a build runs.
+A Python service may declare both `store: sql` and a kv alias (B203): the kit
+then has two doors — `io.sql.<method>` (the sql client) and `io.kv.<method>`
+(arcodio over the kv alias) — because `get`/`set`/`insert` exist on both
+stores. `check` blames a bare store word with A135 and names both spellings;
+the runtime raises AttributeError instead of picking a store. A service with
+one store keeps the bare `io.*` form unchanged.
 `language:` on an `external` service is an error.
 
 ### The model as a capability
@@ -2577,6 +2583,7 @@ Errors:
   is `go` or `python`: those kits carry no identity and never ask for an actor,
   so the guard would not exist and the route would answer everyone;
 - `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, a call to another service, `stream`, `graphql`, `olap`, `mail`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
+- `A135` a `language: python` body in a service that has both `sql` and `kv` calls a bare store word (`io.insert`, `io.get`, `io.counter`): the two stores disagree on what that name means, so the kit carries `io.sql.<method>` and `io.kv.<method>` and the call must pick a door. The diagnostic names both spellings for the method it caught; `io.new`/`io.publish` stay bare because one kit owns each;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
@@ -2717,7 +2724,7 @@ Errors:
 - `A114` a service names two `sql` stores and a record has no `store` rule: one store would take the record by default, two have no default, so the table would land in whichever base the build picked. The error names the record, the aliases and the rule to write (`store Doc -> main`); a service with one `sql` store is unchanged.
 - `A111` a `store` rule names something that is not a record type (`store Taskk -> main`): the binding has no table to point at, so it is a typo, not a default. The hint spells the rule out with a declared record.
 - `A112` a `store` rule names an alias that is not a `sql` store of this service (`store Log -> cold` where the service declares `main` and `archive`): the entity would be bound to a base the service does not open. The message lists the aliases that exist.
-- `A115` a `language: python` service declares a feature the Python kit does not carry (a `ui page`, a `saga`, a capability or a `sql` effect outside the facade): `build --impl` refused it, and `check` used to stay silent, so the gap surfaced only at the build. `check` now names the feature with the build's words before a build starts (a `job` is carried since B143.2; a job that drives a saga is refused through its `saga`). The one refusal with a supported alternative names it: `sql` and `kv` in one service point at the kv clause and say to split the service or keep the counters in the sql table, because one io facade cannot tell `io.get` from `io.fetch`.
+- `A115` a `language: python` service declares a feature the Python kit does not carry (a `ui page`, a `saga`, a capability or a `sql` effect outside the facade): `build --impl` refused it, and `check` used to stay silent, so the gap surfaced only at the build. `check` now names the feature with the build's words before a build starts (a `job` is carried since B143.2; a job that drives a saga is refused through its `saga`). `sql` and `kv` in one service are carried since B203: the kit exposes `io.sql.<method>` and `io.kv.<method>`, and a body that calls a bare store word is A135 instead of a refusal.
 - `A113` two `store` rules put one entity in two bases (`store Doc -> main` and `store Doc -> archive`): one record type becomes one table in one database, so a disagreement is refused instead of letting the last rule win.
 - `A089` a type or enum is declared with a builtin name (`type int = string`):
   OpenAPI listed the declaration under components while every use site resolved

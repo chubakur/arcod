@@ -11,7 +11,7 @@ import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, u
 import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
 import { runtimeTopLevelNames } from './emit/service.ts';
-import { PYTHON_KV_MISSING_METHODS, PYTHON_QUEUE_IO_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonQueueIoSurface, pythonUnsupported } from './emit/python.ts';
+import { PYTHON_KV_IO_METHODS, PYTHON_KV_MISSING_METHODS, PYTHON_QUEUE_IO_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonQueueIoSurface, pythonUnsupported } from './emit/python.ts';
 import { goUnsupported } from './emit/go.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
@@ -2218,6 +2218,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkPythonUnsupported(mod, diags);
   checkGoUnsupported(mod, diags);
   checkPythonKvBodies(mod, diags, options.implPython);
+  checkPythonMixedIoBodies(mod, diags, options.implPython);
   checkPythonQueueBodies(mod, diags, options.implPython);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
   checkStatusOutcomeLiterals(mod, diags, options.impl);
@@ -4358,6 +4359,44 @@ export function checkPythonKvBodies(
   }
 }
 
+// B203: with sql and kv in one service the kit has two doors — io.sql.<method>
+// and io.kv.<method> — because the same word (get/set/insert/fetch) exists on
+// both stores. A body that calls the bare name used to be the A115 refusal for
+// the whole service; the pair is carried now, so the blame moves to the calls
+// that actually are ambiguous, with the two spellings in the fix. Only store
+// words are blamed: io.new/io.publish belong to one kit each and stay bare.
+export function checkPythonMixedIoBodies(
+  mod: ModuleNode,
+  diags: Diagnostic[],
+  implPython: Record<string, string> | undefined,
+): void {
+  if (!implPython) return;
+  for (const svc of mod.services) {
+    if (svc.external || svc.language !== 'python') continue;
+    if (storageKind(svc) !== 'sql') continue;
+    const hasKv = svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv'));
+    if (!hasKv) continue;
+    for (const op of svc.contract) {
+      if (op.kind !== 'op' && op.kind !== 'job') continue;
+      const key = implBodyKeyFor(implPython, svc.name, op.name);
+      if (key === null) continue;
+      const source = implPython[key];
+      if (typeof source !== 'string') continue;
+      const blamed = new Set<string>();
+      for (const call of pythonBodyIoMethods(source)) {
+        if (!PYTHON_KV_IO_METHODS.includes(call.method) || blamed.has(call.method)) continue;
+        blamed.add(call.method);
+        diags.push(
+          diag('A135', 'error', implBodyPath(key, '.py'), { ...mod.loc, line: call.line, endLine: call.line },
+            'services.' + svc.name + '.contract.' + op.name + '.io.' + call.method,
+            'io.' + call.method + ' is ambiguous in a service with sql and kv; the Python kit carries io.sql.' + call.method + ' and io.kv.' + call.method,
+            'write io.sql.' + call.method + ' for the sql store or io.kv.' + call.method + ' for the kv alias, or split the service in two'),
+        );
+      }
+    }
+  }
+}
+
 // B198: a queue body that calls a name the Python facade does not define was
 // green in check and 500 (or an AttributeError into the dead letter) at run
 // time. The Python queue service has exactly one io surface, so any io call
@@ -4419,20 +4458,12 @@ export function checkPythonUnsupported(mod: ModuleNode, diags: Diagnostic[]): vo
       // since B143, so its line must not be blamed for another feature.
       const alias = missing.startsWith('uses ') ? missing.slice('uses '.length).split(':')[0]!.trim() : null;
       const use = alias === null ? undefined : svc.uses.find((item) => item.alias === alias);
-      // B203: the one refusal that has a supported alternative today. The kit
-      // exposes a single io facade, and get/set/incr exist on both the kv and
-      // the sql side, so the compiler cannot tell which store the body meant;
-      // two services (or one table) do not need that guess.
-      const mixed = missing === 'sql with kv in one service';
-      const kvUse = mixed
-        ? svc.uses.find((item) => item.capability === 'kv' || item.capability.endsWith('.kv'))
-        : undefined;
+      // B203: sql with kv is no longer a refusal — the kit carries io.sql and
+      // io.kv, and a bare store word in a body is A135, not a missing feature.
       diags.push(
-        diag('A115', 'error', mod.file, kvUse?.loc ?? use?.loc ?? loc, 'services.' + svc.name,
+        diag('A115', 'error', mod.file, use?.loc ?? loc, 'services.' + svc.name,
           'service ' + svc.name + ' is language: python, but the Python kit does not carry ' + missing + ' yet',
-          mixed
-            ? 'split them into two services (one holds the sql rows, one the kv counters) or keep the counters in the sql table; one io facade cannot tell io.get from io.fetch'
-            : 'keep the service in node or wait for the next Python slice'),
+          'keep the service in node or wait for the next Python slice'),
       );
     }
   }

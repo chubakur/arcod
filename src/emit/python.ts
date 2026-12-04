@@ -47,12 +47,11 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     // facades in one Io, so a body reaches sql through store: and the queue or
     // remote through the arcodio side. The remote table lives in arcodio.py and
     // is called only for a declared alias, so there is no half-contract here.
-    // A second key store would be ambiguous: `store:` already answers get/set
-    // through arcod_kv, so a separate kv alias is refused by name instead of
-    // quietly reading the sql table under the other alias.
-    if (svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv'))) {
-      names.push('sql with kv in one service');
-    }
+    //
+    // B203: a kv alias beside the sql store is carried too, through two named
+    // doors — `io.sql.<method>` and `io.kv.<method>` — because one bare io.get
+    // cannot say which store it meant. A bare store word in such a body is a
+    // check error (A135), not a silent choice of one of the two.
     const prefix = sqlAlias + '.';
     // Both spellings count: the service-level allow-list and a per-op clause.
     const claimed: string[] = [...(svc.effects?.allow ?? [])];
@@ -333,6 +332,9 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const ops = opEntries(mod, svc);
   const hasStore = storageKind(svc) === 'kv';
   const hasSql = storageKind(svc) === 'sql';
+  // B203: a kv alias beside the sql store. It is not `storageKind` (that is
+  // one store), it is a second door the kit carries under io.kv.
+  const hasMixedKv = hasSql && svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv'));
   const hasQueue = queueBound(svc);
   const jobs = pythonJobs(mod, svc);
   const hasRemote = mod.services.some((item) => item.external);
@@ -373,7 +375,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
   lines.push('from urllib.parse import parse_qs, unquote, urlparse');
-  if (hasStore || hasQueue || hasRemote || hasBlob) lines.push('import arcodio');
+  if (hasStore || hasQueue || hasRemote || hasBlob || hasMixedKv) lines.push('import arcodio');
   if (hasSql) lines.push('import arcodsql');
   if (hasIds) lines.push('import uuid');
   if (hasHash) {
@@ -405,7 +407,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        self.name = name');
   lines.push('');
   let base = 'None';
-  if (hasSql && (hasQueue || hasRemote)) {
+  if (hasSql && (hasQueue || hasRemote || hasMixedKv)) {
     // sql and the arcodio side are two facades, not one: `store:` is the sql
     // client, and the queue or the external services arrive through arcodio.
     // A body still sees one io, and a name both sides carry (get/set)
@@ -416,15 +418,32 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('');
     lines.push('');
     lines.push('class Io:');
-    lines.push('    def __init__(self, sql, client):');
-    lines.push('        self._sql = sql');
-    lines.push('        self._client = client');
-    lines.push('');
-    lines.push('    def __getattr__(self, name):');
-    lines.push('        try:');
-    lines.push('            return getattr(self._sql, name)');
-    lines.push('        except AttributeError:');
-    lines.push('            return getattr(self._client, name)');
+    if (hasMixedKv) {
+      // B203: sql and kv in one service get two named doors and no guess. A
+      // bare store word raises instead of reading the wrong store; check names
+      // it (A135) before a build, and this is the runtime backstop for a body
+      // that arrives without check (a substituted reference body, a rebuild).
+      lines.push('    _AMBIGUOUS = frozenset((' + PYTHON_KV_IO_METHODS.map((method) => pythonString(method)).join(', ') + '))');
+      lines.push('');
+      lines.push('    def __init__(self, sql, kv):');
+      lines.push('        self.sql = sql');
+      lines.push('        self.kv = kv');
+      lines.push('');
+      lines.push('    def __getattr__(self, name):');
+      lines.push('        if name in Io._AMBIGUOUS:');
+      lines.push('            raise AttributeError(\"io.\" + name + \" is ambiguous in a service with sql and kv; call io.sql.\" + name + \" or io.kv.\" + name)');
+      lines.push('        return getattr(self.kv, name)');
+    } else {
+      lines.push('    def __init__(self, sql, client):');
+      lines.push('        self._sql = sql');
+      lines.push('        self._client = client');
+      lines.push('');
+      lines.push('    def __getattr__(self, name):');
+      lines.push('        try:');
+      lines.push('            return getattr(self._sql, name)');
+      lines.push('        except AttributeError:');
+      lines.push('            return getattr(self._client, name)');
+    }
     lines.push('');
     lines.push('');
     base = 'Io(SQL, CLIENT)';
