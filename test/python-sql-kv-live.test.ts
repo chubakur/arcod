@@ -97,6 +97,7 @@ function freePort(): Promise<number> {
 interface Running {
   base: string;
   child: ChildProcess;
+  log: () => string;
   stop: () => Promise<void>;
 }
 
@@ -129,6 +130,7 @@ async function start(dir: string, port: number): Promise<Running> {
   return {
     base,
     child,
+    log: () => log.join('').slice(-4000),
     stop: async () => {
       child.kill('SIGTERM');
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -157,7 +159,7 @@ test('python sql + kv: a row and a counter survive a restart (B203)', { skip: SK
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ title }),
       });
-      assert.equal(created.status, 201, await created.text());
+      assert.equal(created.status, 201, (await created.text()) + '\n' + running.log());
       id = ((await created.json()) as { id: string }).id;
     }
     const read = await fetch(running.base + '/v1/tasks/' + id);
