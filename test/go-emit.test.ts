@@ -139,6 +139,24 @@ test('every feature the go kit cannot carry is named', () => {
     ['saga job fulfil'],
   );
   assert.deepEqual(named({ contract: [{ kind: 'op', auth: true, loc }] }), ['auth']);
+  // The facade has no chat/embed call, so an llm-bound service would answer
+  // without ever asking the model (B224).
+  assert.deepEqual(named({ uses: [{ alias: 'model', capability: 'arcod.std.llm', params: {}, loc }] }), ['llm']);
+  // Nor has it a remote method: an effects clause naming another service is
+  // work the emitted handler would silently skip, so it is refused by name.
+  const withForeign = {
+    uis: [],
+    services: [{ external: true, name: 'Foreign', loc }],
+  };
+  assert.deepEqual(
+    named({ contract: [{ kind: 'op', name: 'look', clauses: [{ kind: 'effects', names: ['Foreign.look'], loc }], loc }] }, withForeign),
+    ['remote call Foreign.look'],
+  );
+  // An effect on the service's own capability is not a remote call.
+  assert.deepEqual(
+    named({ uses: [{ alias: 'store', capability: 'arcod.std.kv', params: {}, loc }], contract: [{ kind: 'op', name: 'read', clauses: [{ kind: 'effects', names: ['store.get'], loc }], loc }] }, withForeign),
+    [],
+  );
 });
 
 // The queue's publish half (B107.5b): the message has to land in

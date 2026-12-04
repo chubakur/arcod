@@ -22,6 +22,10 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
       if (!carried) names.push('store: ' + capability);
       continue;
     }
+    // llm is the one capability with no Go counterpart at all: the kit has no
+    // chat/embed call, so a declared model endpoint would be a service that
+    // answers without ever asking.
+    if (capability === 'llm') names.push('llm');
     if (capability === 'stream') names.push('stream');
     // queue is carried whole (B107.5b publishes, B111.2 consumes): a job op
     // runs in the consumer loop of main.go.
@@ -41,6 +45,24 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
   for (const op of svc.contract) {
     if (op.kind !== 'job') continue;
     if ((op.clauses ?? []).some((clause) => clause.kind === 'saga')) names.push('saga job ' + op.name);
+  }
+  // A call to another service is the one effect the Go kit cannot carry: the
+  // facade has no remote method, so an effects clause naming an external
+  // service describes work the emitted handler would silently skip. Refuse it
+  // by name here, the way a missing capability is refused, instead of shipping
+  // a route that answers 200 without asking anyone (B224).
+  const externals = new Set(
+    (mod.services ?? []).filter((item) => item.external && item.name !== svc.name).map((item) => item.name),
+  );
+  for (const op of svc.contract) {
+    for (const clause of op.clauses ?? []) {
+      if (clause.kind !== 'effects') continue;
+      for (const entry of clause.names) {
+        const [alias, name] = entry.split('.');
+        if (!alias || !name || !externals.has(alias)) continue;
+        names.push('remote call ' + alias + '.' + name);
+      }
+    }
   }
   if (svc.contract.some((op) => op.auth)) names.push('auth');
   return [...new Set(names)];
