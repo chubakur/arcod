@@ -2565,6 +2565,9 @@ Errors:
   clause says the transport code is the result's own code, so there must be a
   code there; a relay on one concrete path would let the body invent a status
   the contract never published;
+- `A133` an operation is `auth`, carries `roles:` or `owner:`, but the service
+  is `go` or `python`: those kits carry no identity and never ask for an actor,
+  so the guard would not exist and the route would answer everyone;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

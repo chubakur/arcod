@@ -1680,6 +1680,24 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       }
     }
 
+    // A133 — the go and python kits carry no identity: their handlers never
+    // ask for an actor, so `auth op`, roles and owner would build a service
+    // that answers everyone while the model says otherwise (B223). Name the
+    // runtime instead of shipping a guard that is not there, as A129 does for
+    // a wildcard route.
+    const kitLanguage = (svc.language ?? 'node').toLowerCase();
+    if (kitLanguage !== 'node') {
+      for (const op of svc.contract) {
+        if (op.kind !== 'op') continue;
+        const roles = op.clauses.find((clause) => clause.kind === 'roles');
+        const owner = op.clauses.find((clause) => clause.kind === 'owner');
+        if (!op.auth && !roles && !owner) continue;
+        diags.push(diag('A133', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+          'operation ' + op.name + ' needs an actor or a role, but service ' + svc.name + ' is language: ' + kitLanguage + ' and that kit carries no identity',
+          'keep the guarded operation in a node service, or drop auth/roles/owner until the kit asks for an actor'));
+      }
+    }
+
     // A092 — /healthz and /metrics are answered by the runtime itself: the
     // probe and the scrape run before the router, so a declared route at that
     // path is never reached (the HEAD /healthz in the suite was answered by
