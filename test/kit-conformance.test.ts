@@ -191,7 +191,7 @@ type KvStore = { port: number; data: Map<string, string>; close: () => Promise<v
 function fakeKv(): Promise<KvStore> {
   const data = new Map<string, string>();
   const crlf = String.fromCharCode(13) + String.fromCharCode(10);
-  const bulk = (value: string): string => $ + String(value.length) + crlf + value + crlf;
+  const bulk = (value: string): string => '$' + String(value.length) + crlf + value + crlf;
   const take = (buf: Buffer): { args: string[]; used: number } | null => {
     if (buf.length === 0 || buf[0] !== 42) return null;
     let pos = buf.indexOf(crlf);
