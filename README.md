@@ -2831,8 +2831,9 @@ Warnings:
   reach the client, and the contract never said the call could fail. Add
   `Unavailable` (or `RateLimited`/`Forbidden`) to `errors:` with an
   `on error` handler, or catch the failure in the body. A warning: a body may
-  answer a result instead. The body counts: a call wrapped in `try/catch` (not
-  `finally`) is handled, and only a call the body leaves bare warns.
+  answer a result instead. The body counts: a call wrapped in `try/catch` (or
+  `try/except` in a python service, not `finally`) is handled, and only a call
+  the body leaves bare warns.
 - `W046` a cloud environment binds a stateful provider the plan cannot
   provision (`mysql`, `mariadb` have no yandex resource): the plan would look
   complete and create nothing for that bind. Bind `postgres` for a managed

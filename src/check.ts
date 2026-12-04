@@ -1383,7 +1383,8 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
           // The body may already handle the failure: the hint above offers
           // a catch as the alternative to declaring an error, so a call the
           // body wraps in try/catch is answered, not lost (B219).
-          if (bodyCatchesEffect(mod, svc, op, options.impl, alias, name)) continue;
+          const bodies = svc.language === 'python' ? options.implPython : options.impl;
+          if (bodyCatchesEffect(mod, svc, op, bodies, alias, name)) continue;
           reported.add(entry);
           diags.push(diag('W048', 'warning', mod.file, clause.loc, 'services.' + svc.name + '.contract.' + op.name + '.effects',
             op.name + ' calls ' + label + ', which can fail, and declares no error for it',
@@ -3841,6 +3842,40 @@ function matchingBrace(text: string, open: number): number {
   return -1;
 }
 
+// Python handles a failure with try/except at one indentation, and the block
+// ends where the indentation drops back. A `try:` that owns only a `finally`
+// lets the failure through, so it is not a handler.
+export function pythonTryBodyRanges(text: string): Array<[number, number]> {
+  const lines: Array<{ value: string; start: number; indent: number }> = [];
+  let offset = 0;
+  for (const value of text.split('\n')) {
+    const indent = value.length - value.trimStart().length;
+    lines.push({ value, start: offset, indent });
+    offset += value.length + 1;
+  }
+  const ranges: Array<[number, number]> = [];
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at]!;
+    if (!/^try\s*:\s*(#.*)?$/.test(line.value.trim())) continue;
+    let end = at + 1;
+    let last = at;
+    while (end < lines.length) {
+      const next = lines[end]!;
+      if (next.value.trim() === '') { end += 1; continue; }
+      if (next.indent <= line.indent) break;
+      last = end;
+      end += 1;
+    }
+    if (last === at) continue;
+    let after = end;
+    while (after < lines.length && lines[after]!.value.trim() === '') after += 1;
+    const handler = lines[after];
+    if (!handler || handler.indent !== line.indent || !/^except\b/.test(handler.value.trim())) continue;
+    ranges.push([line.start + line.value.length, handler.start]);
+  }
+  return ranges;
+}
+
 // The [start, end) spans of every `try { … } catch` block body. A `finally`
 // without a catch is not a handler: the failure still leaves the body. A call
 // inside the catch block is itself unguarded, so only the try body is a span.
@@ -3944,7 +3979,7 @@ function bodyCatchesEffect(mod: ModuleNode, svc: ServiceNode, op: OpNode, impl: 
   if (!body) return false;
   const sites = effectCallSites(mod, svc, alias, name, body);
   if (!sites || sites.length === 0) return false;
-  const ranges = tryCatchBodyRanges(body);
+  const ranges = svc.language === 'python' ? pythonTryBodyRanges(body) : tryCatchBodyRanges(body);
   if (ranges.length === 0) return false;
   return sites.every((at) => ranges.some(([start, end]) => at > start && at < end));
 }
