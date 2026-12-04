@@ -12,6 +12,7 @@ import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
 import { runtimeTopLevelNames } from './emit/service.ts';
 import { PYTHON_KV_MISSING_METHODS, PYTHON_QUEUE_IO_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonQueueIoSurface, pythonUnsupported } from './emit/python.ts';
+import { goUnsupported } from './emit/go.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -2215,6 +2216,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkMissingImplBodies(mod, diags, options.impl, options.implScanned, options.implGo, options.implPython);
   checkServiceLanguage(mod, diags);
   checkPythonUnsupported(mod, diags);
+  checkGoUnsupported(mod, diags);
   checkPythonKvBodies(mod, diags, options.implPython);
   checkPythonQueueBodies(mod, diags, options.implPython);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
@@ -2308,6 +2310,24 @@ export function checkServiceLanguage(mod: ModuleNode, diags: Diagnostic[]): void
         diag('A103', 'error', mod.file, loc, 'services.' + svc.name + '.language',
           'unknown language \"' + svc.language + '\" in service ' + svc.name,
           'supported languages: ' + LANGUAGES.join(', ')),
+      );
+    }
+  }
+}
+
+// The Go twin of A115 (B224): a feature the kit refuses at build time was
+// invisible to `check`, so the editor stayed silent until a build ran. The
+// mysql-vs-postgres store is left to the build: `check` sees no environment,
+// and goUnsupported's default dialect would refuse a postgres store that the
+// build carries. Every other refusal is a property of the kit, not the bind.
+export function checkGoUnsupported(mod: ModuleNode, diags: Diagnostic[]): void {
+  for (const svc of mod.services) {
+    if (svc.external || svc.language !== 'go') continue;
+    for (const missing of goUnsupported(mod, svc).filter((name) => !name.startsWith('store: '))) {
+      diags.push(
+        diag('A134', 'error', mod.file, svc.languageLoc ?? svc.loc, 'services.' + svc.name,
+          'service ' + svc.name + ' is language: go, but the Go kit does not carry ' + missing + ' yet',
+          'keep the service in node or wait for the next Go slice'),
       );
     }
   }

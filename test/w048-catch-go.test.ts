@@ -106,6 +106,52 @@ const foreignSpec = [
   '}',
 ].join(String.fromCharCode(10));
 
+test('A134: check names a refused go feature before a build starts', () => {
+  const mod = parse(spec, 'w048go.arc');
+  const diags = check(mod, {}).filter((item) => item.code === 'A134');
+  assert.equal(diags.length, 1);
+  assert.equal(diags[0].path, 'services.Api');
+  assert.match(diags[0].message, /Go kit does not carry remote call Foreign\.look/);
+});
+
+test('A134: an llm-bound go service is named at check time', () => {
+  const source = [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.llm @1',
+    '',
+    'service Api : http {',
+    '  language: go',
+    '  uses model: llm',
+    '  contract {',
+    '    public op ask(q: string) -> string {',
+    '      route: "POST /v1/ask"',
+    '    }',
+    '  }',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(source, 'ask.arc'), {}).filter((item) => item.code === 'A134');
+  assert.deepEqual(diags.map((item) => item.message), ['service Api is language: go, but the Go kit does not carry llm yet']);
+});
+
+test('A134: a sql store is left to the build, which knows the dialect', () => {
+  const source = [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    '',
+    'service Api : http {',
+    '  language: go',
+    '  uses store: sql',
+    '  contract {',
+    '    public op read(key: string) -> string {',
+    '      route: "GET /v1/:key"',
+    '    }',
+    '  }',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(source, 'sql.arc'), {}).filter((item) => item.code === 'A134');
+  assert.deepEqual(diags, []);
+});
+
 test('the build refuses a go remote effect and names the escape', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-go-remote-'));
   try {

@@ -718,7 +718,9 @@ author's body keeps that promise and `arcod test` is what checks it.
 `language: python` is a carried build target (B108 onward): `build --json`
 reports it and `build --impl` writes `main.py`. A feature the kit does not
 carry is refused by name — by `check` as A115 and by `build` with the same
-words — instead of emitting a runtime that answers half the contract.
+words — instead of emitting a runtime that answers half the contract. The Go
+kit answers the same way at check time (A134), so the editor shows the refusal
+before a build runs.
 `language:` on an `external` service is an error.
 
 ### The model as a capability
@@ -2574,6 +2576,7 @@ Errors:
 - `A133` an operation is `auth`, carries `roles:` or `owner:`, but the service
   is `go` or `python`: those kits carry no identity and never ask for an actor,
   so the guard would not exist and the route would answer everyone;
+- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, a call to another service, `stream`, `graphql`, `olap`, `mail`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
