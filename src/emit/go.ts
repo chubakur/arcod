@@ -628,6 +628,9 @@ const BODY_IMPORTS: Array<[string, string]> = [
   ['encoding/json', 'json'],
   ['errors', 'errors'],
   ['fmt', 'fmt'],
+  // B220: a body that validates a pattern needs regexp; it is stdlib and
+  // reaches no network, file or process, so it belongs next to strings.
+  ['regexp', 'regexp'],
   ['sort', 'sort'],
   ['strconv', 'strconv'],
   ['strings', 'strings'],
