@@ -735,6 +735,7 @@ class Printer {
       case 'file': this.raw(indent, 'file: ' + quoteStr(c.contentType) + ', ' + quoteStr(c.filename)); break;
       case 'schedule': this.raw(indent, 'schedule: ' + quoteStr(c.value)); break;
       case 'idempotent': this.raw(indent, 'idempotent'); break;
+      case 'relay': this.raw(indent, 'relay: ' + c.value); break;
       case 'since': this.raw(indent, 'since: ' + quoteStr(c.value)); break;
     }
   }

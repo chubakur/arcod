@@ -265,6 +265,12 @@ export type Clause =
   // one by name: `status: created 201, existed 200`. A lone code stays the
   // single unnamed outcome.
   | { kind: 'status'; outcomes: StatusOutcome[]; loc: Loc }
+  // A relay answers with the transport status itself: `relay: status` says
+  // the code is a field of the operation's own result, not a compile-time
+  // constant, and the runtime sends that code instead of a declared outcome
+  // (B207). A wildcard route is the only place it makes sense: the upstream
+  // chose the code, the gateway only repeats it.
+  | { kind: 'relay'; value: 'status'; loc: Loc }
   // The response is the file itself: `file: "text/csv", "report.csv"` sends
   // the body's bytes with this content type and a content-disposition name
   // instead of wrapping them in a JSON record (B92.2).

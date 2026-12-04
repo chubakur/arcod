@@ -398,6 +398,13 @@ function operationFor(mod: ModuleNode, svc: ServiceNode, op: OpNode): Record<str
   for (const outcome of outcomes) {
     responses[String(outcome.code)] = { description: outcome.name ?? 'ok', ...successFields };
   }
+  // B207: a relay answers with the code it got from upstream, so the document
+  // publishes a `default` for the codes the contract does not name. Without
+  // it a client generated from this document could not type the 502 a gateway
+  // is expected to pass through.
+  if (op.clauses.some((clause) => clause.kind === 'relay')) {
+    responses.default = { description: 'the status the upstream answered with', ...successFields };
+  }
   const successCodes = new Set(outcomes.map((outcome) => outcome.code));
 
   for (const name of errorNamesOf(op)) {

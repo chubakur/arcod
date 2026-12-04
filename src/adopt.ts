@@ -239,7 +239,16 @@ function buildOps(paths: Record<string, any>, documentSecurity: any[] | null): O
         auth: guarded,
         params,
         returns,
-        clauses: [{ kind: 'route', value: method.toUpperCase() + ' ' + (method.toUpperCase() === 'ANY' ? wildcardPath(path) : arcodPath(path)), loc: loc() }],
+        clauses: [
+          { kind: 'route', value: method.toUpperCase() + ' ' + (method.toUpperCase() === 'ANY' ? wildcardPath(path) : arcodPath(path)), loc: loc() },
+          // B207: a `default` response on a wildcard route is how the document
+          // says the transport code comes from the answer; reading it back as
+          // `relay: status` keeps the adopted service from fixing a code the
+          // original passed through.
+          ...(method.toUpperCase() === 'ANY' && spec.responses && spec.responses['default']
+            ? [{ kind: 'relay' as const, value: 'status' as const, loc: loc() }]
+            : []),
+        ],
         loc: loc(),
       });
     }

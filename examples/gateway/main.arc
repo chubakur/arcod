@@ -37,6 +37,9 @@ service Gateway : http {
       route: "ANY /gateway/*"
       effects: store.counter, upstream.call
       errors: Unauthorized, TooManyRequests, Unavailable
+      // The caller sees the upstream's status, not a local 200: a 502 from
+      // the host is a 502 here, and the receipt keeps the body verbatim.
+      relay: status
     }
   }
 

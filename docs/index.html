@@ -307,7 +307,7 @@
           <div class="card" style="padding:18px 22px">
             <div style="display:flex; gap:26px; flex-wrap:wrap; font:13px/1.5 var(--mono); color:var(--muted)">
               <span><b style="color:var(--text); font-size:18px">0</b><br>runtime deps</span>
-              <span><b style="color:var(--text); font-size:18px">156</b><br>diagnostics</span>
+              <span><b style="color:var(--text); font-size:18px">157</b><br>diagnostics</span>
               <span><b style="color:var(--text); font-size:18px">12</b><br>capabilities</span>
               <span><b style="color:var(--text); font-size:18px">2000+</b><br>tests</span>
             </div>
@@ -401,7 +401,7 @@
       <h2>One file in. A running system out.</h2>
       <p class="sub"><code>arcod make</code> runs the same steps the standalone commands do, so the pipeline cannot drift from the CLI.</p>
       <div class="steps">
-        <div class="step"><h3>Check</h3><p>Types, bindings, effects, rules, access, routes, examples. 156 codes, errors stop the build.</p></div>
+        <div class="step"><h3>Check</h3><p>Types, bindings, effects, rules, access, routes, examples. 157 codes, errors stop the build.</p></div>
         <div class="step"><h3>Plan</h3><p>A deterministic task DAG: files, dependencies, acceptance criteria, <code>--json</code>.</p></div>
         <div class="step"><h3>Prompts</h3><p>One prompt per operation with a token budget and a hash for caching.</p></div>
         <div class="step"><h3>Build &amp; test</h3><p>Service, UI, compose, manifests — then the model's own examples run against it.</p></div>
@@ -920,7 +920,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-two demos are single-service, so a multi-service module has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
-            <li><b>A wildcard route is the Node router's.</b> <code>route: "ANY /gateway/*"</code> and <code>request()</code> are generated into the <code>node</code> runtime only; a <code>go</code> or <code>python</code> service that declares such a route is refused by name (<code>A129</code>) instead of building a matcher that would not match, and those kits expose no <code>request()</code> to read it from.</li>
+            <li><b>A wildcard route is the Node router's.</b> <code>route: "ANY /gateway/*"</code> and <code>request()</code> are generated into the <code>node</code> runtime only; a <code>go</code> or <code>python</code> service that declares such a route is refused by name (<code>A129</code>) instead of building a matcher that would not match, and those kits expose no <code>request()</code> to read it from. A relay that passes the upstream's answer through declares <code>relay: status</code>: the numeric <code>status</code> of its own result becomes the transport code, and codes the contract does not name are published as a <code>default</code> response.</li>
             <li><b><code>transactional</code> is carried by the Node service.</b> A <code>go</code> or <code>python</code> build refuses the clause (<code>A127</code>) instead of running the body without a transaction; the rollback is proven on the in-memory SQL driver, and the live Postgres case is not in the suite yet.</li>
             <li><b>The ClickHouse store is append-and-read.</b> <code>io.olapAppend</code> is at-least-once — a retried job writes the row twice, so a metric that must not inflate asks for <code>distinct</code> — and there is no update or delete: a correction is another row. No demo binds <code>olap</code> yet; the store is covered by tests, not by an example to copy.</li>
             <li><b>Metrics and secrets</b> are provisioned in compose but have no effect signatures; <b>Kafka and RabbitMQ</b> provision a queue the adapter cannot speak — bind <code>queue</code> to Redis.</li>

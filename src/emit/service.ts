@@ -3921,6 +3921,14 @@ function implHandlers(
       .filter((item) => item.file)
       .map((item) => '[' + JSON.stringify(item.op.name) + ', { type: ' + JSON.stringify((item.file as { contentType: string }).contentType) + ', name: ' + JSON.stringify((item.file as { filename: string }).filename) + ' }]')
       .join(', ') + ']);',
+    // B207: a relay answers with the status it got from upstream, not one the
+    // contract fixed. The set is separate from the outcome table: the table
+    // names codes for OpenAPI and examples, the set says who reads a code at
+    // runtime.
+    'const RELAY_OPS = new Set([' + ops
+      .filter((op) => op.clauses.some((clause) => clause.kind === 'relay'))
+      .map((op) => JSON.stringify(op.name))
+      .join(', ') + ']);',
     'async function callImpl(req, res, params, implFn, names, statuses, opName) {',
     '  const read = await readInput(req, params, names, REQUIRED[opName] || [], STRICT[opName] || [], DEFAULTS[opName] || {});',
     '  if (read.error) return sendError(res, read.error, read);',
@@ -3980,6 +3988,20 @@ function implHandlers(
     '      return send(res, 500, JSON.stringify({ error: \"Internal\", message: \"operation \" + opName + \" answered outcome \" + JSON.stringify(chosen) + \", but the contract declares \" + declared }), \"application/json\");',
     '    }',
     '    status = hit.code;',
+    '  }',
+    // B207: a relay's transport code is the one its result carries — the
+    // gateway repeats the upstream's status instead of the code the contract
+    // fixed. A code outside the declared outcomes is still sent (the upstream
+    // owns the answer) but logged: the document now promises a `default`.
+    '  if (RELAY_OPS.has(opName)) {',
+    '    const code = result && typeof result === "object" && !Array.isArray(result) ? result.status : undefined;',
+    '    if (!Number.isInteger(code) || code < 100 || code > 599) {',
+    '      return send(res, 500, JSON.stringify({ error: "Internal", message: "relay operation " + opName + " answered no status" }), "application/json");',
+    '    }',
+    '    if (!statuses.some((item) => item.code === code)) {',
+    '      console.warn("relay " + opName + ": status " + code + " is outside the declared contract");',
+    '    }',
+    '    status = code;',
     '  }',
     // A file answer is the bytes with the contract's headers (B92.2); a plain
     // byte result keeps the octet-stream fallback (B92.1).

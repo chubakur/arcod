@@ -1615,6 +1615,26 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
           'declare one concrete METHOD /path per operation, or keep the gateway in node'));
         continue;
       }
+      // A132 — `relay: status` promises the transport code is the result's own
+      // status field (B207). Only a wildcard route can carry it: a concrete
+      // path means the compiler knows the answer, and a relay there would let
+      // the body invent a code the contract never published. The field must be
+      // numeric, or the runtime has no code to send.
+      if (op.clauses.some((clause) => clause.kind === 'relay')) {
+        const wildcard = parts[0].toUpperCase() === 'ANY' || parts[1].endsWith('/*');
+        if (!wildcard) {
+          diags.push(diag('A132', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+            'relay: status on ' + op.name + ' needs a wildcard route, but ' + JSON.stringify(route) + ' names one path',
+            'declare route: "ANY /prefix/*", or drop relay: status and declare status: <code>'));
+        } else {
+          const field = resolvedRecordFields(mod, op.returns)?.find((entry) => entry.name === 'status');
+          if (!field || !numericBaseName(mod, field.type)) {
+            diags.push(diag('A132', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+              'relay: status reads the result field status, but ' + op.name + ' does not return a record with a numeric status',
+              'return a record such as { status: int, body: string }'));
+          }
+        }
+      }
     }
 
     // A131 — a stream guard is the body the websocket handshake asks before
@@ -3524,6 +3544,29 @@ function containerShape(mod: ModuleNode, type: TypeExpr, depth = 0): string | nu
   if (CONTAINER_TYPES.has(type.name)) return type.name;
   const decl = mod.types.find((entry) => entry.name === type.name);
   return decl ? containerShape(mod, decl.type, depth + 1) : null;
+}
+
+// A relay reads `status` off its own result, so the checker has to see the
+// fields the body promised: the return type is usually an alias such as
+// `type Receipt = { status: int, body: string }`.
+function resolvedRecordFields(mod: ModuleNode, type: TypeExpr | null, depth = 0): Param[] | null {
+  if (!type || depth > 8) return null;
+  if (type.kind === 'optional') return resolvedRecordFields(mod, type.inner, depth + 1);
+  if (type.kind === 'record') return type.fields;
+  if (type.kind !== 'named') return null;
+  const decl = mod.types.find((entry) => entry.name === type.name);
+  return decl ? resolvedRecordFields(mod, decl.type, depth + 1) : null;
+}
+
+const NUMERIC_TYPE_NAMES = new Set(['int', 'number', 'float', 'decimal']);
+
+function numericBaseName(mod: ModuleNode, type: TypeExpr, depth = 0): string | null {
+  if (depth > 8) return null;
+  if (type.kind === 'optional') return numericBaseName(mod, type.inner, depth + 1);
+  if (type.kind !== 'named') return null;
+  if (NUMERIC_TYPE_NAMES.has(type.name)) return type.name;
+  const decl = mod.types.find((entry) => entry.name === type.name);
+  return decl ? numericBaseName(mod, decl.type, depth + 1) : null;
 }
 
 function walkTypeExpr(type: TypeExpr, fn: (type: TypeExpr) => void): void {

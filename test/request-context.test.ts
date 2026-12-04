@@ -190,8 +190,11 @@ test('the gateway demo answers 401, forwards, then refuses the quota', async () 
     assert.ok(health, 'the GET suffix is the upstream path');
     assert.equal(health.method, 'GET');
     const boom = await fetch(svc.base + '/gateway/boom', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'k-boom' }, body: '{}' });
+    // B207 `relay: status`: the transport code is the one the result carries,
+    // so an upstream 502 is answered as 502, not as a local 200 with a field.
+    assert.equal(boom.status, 502, 'the upstream status is the answer status');
     const failure = await boom.json();
-    assert.equal(failure.status, 502, 'the upstream status is the receipt');
+    assert.equal(failure.status, 502, 'the receipt still names the code');
     assert.equal(failure.body, JSON.stringify({ error: 'upstream down' }));
   } finally {
     await svc.stop();

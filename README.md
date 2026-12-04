@@ -1222,7 +1222,14 @@ effect: a job has no request and sees `null` (B207). A wildcard route says
 next to it always wins. A wildcard route answers 200 when the body names no
 outcome (a relay may be serving a read, so the write default 201 would be a
 lie), and `openapi` publishes it as `x-arcod-any` on `/prefix/{rest}` so
-`adopt` restores the same `ANY` route instead of dropping it.
+`adopt` restores the same `ANY` route instead of dropping it. A relay that
+passes the upstream's answer through adds `relay: status`: the transport code
+is then the `status` field of the operation's own result (it must be numeric),
+so a 502 from the host is answered as 502 rather than as a local 200, and a
+result without a code is a 500 that names the operation. Codes the contract
+does not declare are still sent but logged, and `openapi` publishes them as a
+`default` response. The clause needs a wildcard route — `check` refuses it
+elsewhere (`A132`).
 `io.blobPut/blobGet` store and read text objects under the key the body names
 (`BLOB_PREFIX`, empty by default, is the deployment namespace the adapter adds);
 `io.blobPutBytes/io.blobGetBytes`
@@ -2547,6 +2554,11 @@ Errors:
 - `A131` an `auth stream op` guard has the wrong shape: it must take exactly
   one `topic: string`, answer `bool`, declare no route, and the service needs
   both `uses stream` and an identity cap; one guard per service;
+- `A132` `relay: status` is used on a route that is neither `ANY` nor ends in
+  `/*`, or the operation's return type has no numeric `status` field: the
+  clause says the transport code is the result's own code, so there must be a
+  code there; a relay on one concrete path would let the body invent a status
+  the contract never published;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

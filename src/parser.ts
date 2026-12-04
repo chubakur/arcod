@@ -558,6 +558,18 @@ class Parser {
         clauses.push({ kind: 'status', outcomes, loc: locOf(start) });
         continue;
       }
+      // `relay: status` — the transport code is the result's own status field
+      // (B207). Only `status` is a value: a relay can repeat the code, not
+      // invent one, and any other word would promise behaviour no emitter has.
+      if (key === 'relay') {
+        this.expect(':');
+        const tok = this.next();
+        if (tok.kind !== 'ident' || String(tok.value) !== 'status') {
+          this.error('relay expects `status`: the transport code is the result field status, e.g. relay: status');
+        }
+        clauses.push({ kind: 'relay', value: 'status', loc: locOf(tok) });
+        continue;
+      }
       if (key === 'set') this.error('`set` on an operation is not supported in v0.1 — the change belongs in the operation body (impl/<op>.mjs) or in `post`');
       this.error('unknown op clause ' + JSON.stringify(key));
     }
