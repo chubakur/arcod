@@ -1216,7 +1216,10 @@ effect: a job has no request and sees `null` (B207). A wildcard route says
 `route: "ANY /gateway/*"`: it answers every method, takes the rest of the path
 (the route pattern must end in `/*`), and leaves that remainder in
 `request().suffix` while `request().path` stays whole; an exact route declared
-next to it always wins.
+next to it always wins. A wildcard route answers 200 when the body names no
+outcome (a relay may be serving a read, so the write default 201 would be a
+lie), and `openapi` publishes it as `x-arcod-any` on `/prefix/{rest}` so
+`adopt` restores the same `ANY` route instead of dropping it.
 `io.blobPut/blobGet` store and read text objects under the key the body names
 (`BLOB_PREFIX`, empty by default, is the deployment namespace the adapter adds);
 `io.blobPutBytes/io.blobGetBytes`
