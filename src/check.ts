@@ -2110,6 +2110,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkDigestCalls(mod, diags, options.impl, options.implPython);
   checkBlobSignCalls(mod, diags, options.impl, options.implPython, env, registry);
   checkOlapRawSql(mod, diags, options.impl);
+  checkSqlInterpolation(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
   const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
   checkImplSignatures(mod, diags, options.impl);
@@ -3104,6 +3105,7 @@ export function checkBlobSignCalls(
 }
 
 const OLAP_SQL_CALL = /\bio\.olapSql\s*\(/;
+const OLAP_SQL_CALL_ALL = /\bio\.olapSql\s*\(/g;
 
 export function checkOlapRawSql(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
   if (!impl) return;
@@ -3118,6 +3120,74 @@ export function checkOlapRawSql(mod: ModuleNode, diags: Diagnostic[], impl: Reco
     diags.push(diag('W054', 'warning', 'impl/' + op + '.mjs', { ...mod.loc, line, endLine: line }, 'impl.' + op,
       'io.olapSql sends raw SQL, which ties this body to ClickHouse',
       'use io.olapAppend/io.olapSelect for model-checked shapes; io.olapSql is for read-only ClickHouse-specific queries'));
+  }
+}
+
+// B213: io.olapSql(sql, params) is the raw-SQL door, and its second argument is
+// the binding: the adapter sends the values beside the statement, never inside
+// it. A statement glued together from untrusted text — `${input.id}` in a
+// template literal, `'...' + input.id`, a request header or the actor claim —
+// bypasses that binding, so check names the line before a reviewer has to spot
+// it. A literal statement, or a constant fragment in the text, stays clean.
+const SQL_UNTRUSTED = /(\binput\s*[.[]|\brequest\s*\(\s*\)|\bio\s*\.\s*actor\s*\()/;
+
+// The first argument of a call, with nested parentheses, strings and template
+// literals kept whole: a statement may hold commas inside a literal, and a
+// naive split would cut it at the first one.
+export function sqlCallFirstArgument(text: string, start: number): string | null {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let at = start; at < text.length; at += 1) {
+    const ch = text[at];
+    if (quote) {
+      if (ch === '\\') { at += 1; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; continue; }
+    if (ch === '(' || ch === '[' || ch === '{') { depth += 1; continue; }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0) return text.slice(start, at);
+      depth -= 1;
+      continue;
+    }
+    if (ch === ',' && depth === 0) return text.slice(start, at);
+  }
+  return null;
+}
+
+export function sqlInterpolatesUntrusted(argument: string): boolean {
+  // Only a template literal interpolates: the same characters inside a plain
+  // quoted string are text, and the adapter sends them as text.
+  let inTemplate = false;
+  for (let at = 0; at < argument.length; at += 1) {
+    const ch = argument[at];
+    if (ch === '\\') { at += 1; continue; }
+    if (ch === '`') { inTemplate = !inTemplate; continue; }
+    if (!inTemplate || ch !== '$' || argument[at + 1] !== '{') continue;
+    const end = argument.indexOf('}', at + 2);
+    const inner = end === -1 ? argument.slice(at + 2) : argument.slice(at + 2, end);
+    if (SQL_UNTRUSTED.test(inner)) return true;
+    at = end === -1 ? argument.length : end;
+  }
+  // A concatenation is the other way a value lands inside the text: every term
+  // is in the same argument, so naming an untrusted source beside a + is the
+  // evidence. Two literals joined with + stay clean.
+  return argument.includes('+') && SQL_UNTRUSTED.test(argument);
+}
+
+export function checkSqlInterpolation(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
+  if (!impl) return;
+  for (const op of Object.keys(impl).sort()) {
+    const text = impl[op];
+    for (const match of text.matchAll(OLAP_SQL_CALL_ALL)) {
+      const argument = sqlCallFirstArgument(text, match.index + match[0].length);
+      if (argument === null || !sqlInterpolatesUntrusted(argument)) continue;
+      const line = text.slice(0, match.index).split('\n').length;
+      diags.push(diag('A130', 'error', 'impl/' + op + '.mjs', { ...mod.loc, line, endLine: line }, 'impl.' + op + '.olapSql',
+        'io.olapSql builds its statement from untrusted input; the value becomes SQL',
+        "pass the value beside the statement: io.olapSql('SELECT … WHERE id = {id:String}', { id: input.id })"));
+    }
   }
 }
 

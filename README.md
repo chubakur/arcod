@@ -1943,7 +1943,8 @@ column, and a record without one is reported as a problem instead of guessed.
   `params`, with `readonly=1`, `max_execution_time=30` and `max_result_rows`
   (10k, `OLAP_MAX_RESULT_ROWS`); a write keyword is refused before the network.
   This is the escape hatch, and `W054` says so: the query is ClickHouse's, not
-  the model's.
+  the model's; `check` refuses a statement woven out of `input`, `request()` or
+  `io.actor()` (`A130`) and points at `params`.
 
 `arcod build` and `arcod migrate` write `.arcod/build/clickhouse/schema.sql`
 (`CREATE TABLE IF NOT EXISTS`, `ENGINE = MergeTree`, `ORDER BY` from the use
@@ -2530,6 +2531,12 @@ Errors:
 - `A129` a route uses `ANY` or ends in `/*`, but the service is not `node`: the
   wildcard is answered by the Node router only, and the Go/Python kits emit a
   literal pattern that never matches;
+- `A130` a body builds the first argument of `io.olapSql` out of untrusted
+  text — a template literal or a concatenation that names `input`, `request()`
+  or `io.actor()`: the adapter binds values in the second argument, so a value
+  woven into the statement becomes SQL. A literal statement and the same value
+  passed in `params` stay clean (a value first stored in a local and only then
+  glued in is beyond a line scan);
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
