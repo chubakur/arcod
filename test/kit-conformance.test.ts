@@ -183,3 +183,198 @@ test('a Python service reads the object a Node service wrote, on one S3 key', as
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+type KvStore = { port: number; data: Map<string, string>; close: () => Promise<void> };
+
+// GET/SET/EXISTS/DEL/INCRBY/PING: the commands an entity insert and fetch use.
+function fakeKv(): Promise<KvStore> {
+  const data = new Map<string, string>();
+  const crlf = String.fromCharCode(13) + String.fromCharCode(10);
+  const bulk = (value: string): string => $ + String(value.length) + crlf + value + crlf;
+  const take = (buf: Buffer): { args: string[]; used: number } | null => {
+    if (buf.length === 0 || buf[0] !== 42) return null;
+    let pos = buf.indexOf(crlf);
+    if (pos < 0) return null;
+    const count = Number(buf.subarray(1, pos).toString());
+    pos += 2;
+    const args: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      if (buf[pos] !== 36) return null;
+      const end = buf.indexOf(crlf, pos);
+      if (end < 0) return null;
+      const len = Number(buf.subarray(pos + 1, end).toString());
+      const start = end + 2;
+      if (buf.length < start + len + 2) return null;
+      args.push(buf.subarray(start, start + len).toString());
+      pos = start + len + 2;
+    }
+    return { args, used: pos };
+  };
+  const server = createNetServer((socket) => {
+    let buf = Buffer.alloc(0);
+    socket.on('error', () => {});
+    socket.on('data', (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      for (;;) {
+        const parsed = take(buf);
+        if (parsed === null) return;
+        buf = buf.subarray(parsed.used);
+        const [command, ...args] = parsed.args;
+        const name = (command ?? '').toUpperCase();
+        if (name === 'GET') {
+          const value = data.get(args[0]!);
+          socket.write(value === undefined ? '-1' + crlf : bulk(value));
+        } else if (name === 'SET') {
+          data.set(args[0]!, args[1]!);
+          socket.write('+OK' + crlf);
+        } else if (name === 'DEL') {
+          socket.write(':' + (data.delete(args[0]!) ? 1 : 0) + crlf);
+        } else if (name === 'EXISTS') {
+          socket.write(':' + (data.has(args[0]!) ? 1 : 0) + crlf);
+        } else if (name === 'INCRBY') {
+          const current = data.get(args[0]!);
+          if (current !== undefined && !/^-?[0-9]+$/.test(current)) {
+            socket.write('-ERR value is not an integer' + crlf);
+            continue;
+          }
+          const next = Number(current ?? '0') + Number(args[1]);
+          data.set(args[0]!, String(next));
+          socket.write(':' + next + crlf);
+        } else if (name === 'PING') {
+          socket.write('+PONG' + crlf);
+        } else {
+          socket.write('-ERR unknown command ' + name + crlf);
+        }
+      }
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      resolve({ port, data, close: () => new Promise<void>((done) => { server.close(() => done()); }) });
+    });
+  });
+}
+
+
+const NODE_KV_SPEC = [
+  'module ledger @0.1.0 {}',
+  '',
+  'use capability arcod.std.kv @1',
+  '',
+  'type Item = { id: string, sku: string, qty: int }',
+  '',
+  'service Ledger : http {',
+  '  uses store: kv',
+  '',
+  '  effects {',
+  '    allow store.insert',
+  '  }',
+  '',
+  '  contract {',
+  '    public op put(id: string, sku: string, qty: int) -> Item {',
+  '      route: "POST /v1/items"',
+  '      status: 201',
+  '      effects: store.insert',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind store -> redis(host: "kv", port: 6379)',
+  '}',
+  '',
+].join(NL);
+
+const PY_KV_SPEC = [
+  'module ledgerpy @0.1.0 {}',
+  '',
+  'use capability arcod.std.kv @1',
+  '',
+  'type Item = { id: string, sku: string, qty: int }',
+  '',
+  'service LedgerPy : http {',
+  '  language: python',
+  '  uses store: kv',
+  '',
+  '  effects {',
+  '    allow store.fetch',
+  '  }',
+  '',
+  '  contract {',
+  '    public op read(id: string) -> { sku: string, qty: int } {',
+  '      route: "GET /v1/items/:id"',
+  '      effects: store.fetch',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind store -> redis(host: "kv", port: 6379)',
+  '}',
+  '',
+].join(NL);
+
+// B214 (found by this slice): Node's kv entity ops write at `item:<id>` (the
+// record envelope { b, h } without the `msg:` namespace), while the Go kit's
+// KV.Get and the Python facade read `msg:` + key. A row inserted by a Node
+// service is therefore invisible to a Python or Go reader of the same entity —
+// each runtime is consistent with itself, and the contract between them is not.
+// The case stays here, skipped, as the acceptance test for B214: drop the skip
+// and the red line names the key the row landed under.
+test('a Python service fetches the row a Node service inserted, on one kv envelope', {
+  skip: 'B214: Node entity rows live at item:<id>, Python and Go read msg:item:<id>',
+}, async () => {
+  const store = await fakeKv();
+  // startService defaults to KV_DRIVER=memory; an empty value sends the body to
+  // the generated Redis client, which is the wire this test is about.
+  const env = { KV_DRIVER: '', KV_HOST: '127.0.0.1', KV_PORT: String(store.port) };
+  const node = await startService(NODE_KV_SPEC, {
+    impl: {
+      put: 'export async function put(input, io) { return { result: await io.insert("Item", { id: String(input.id), sku: String(input.sku), qty: Number(input.qty) }) }; }',
+    },
+    env,
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-conformance-kv-'));
+  let child: ReturnType<typeof spawn> | null = null;
+  const log: string[] = [];
+  try {
+    const write = await fetch(node.base + '/v1/items', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'i-1', sku: 'A', qty: 3 }),
+    });
+    assert.equal(write.status, 201, 'insert answered ' + write.status + ': ' + (await write.text()));
+    assert.ok(store.data.has('msg:item:i-1'), 'the row lives under msg:item:i-1, saw: ' + [...store.data.keys()].join(','));
+    assert.equal(store.data.has('item:i-1'), false, 'no raw key beside the envelope');
+
+    await mkdir(join(dir, 'impl', 'LedgerPy'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'LedgerPy', 'read.py'), [
+      'def read(input, io):',
+      '    item = io.fetch("Item", input.get("id")) or {}',
+      '    return {"sku": item.get("sku") or "", "qty": int(item.get("qty") or 0)}',
+    ].join(NL), 'utf8');
+    await buildExample(parse(PY_KV_SPEC, 'main.arc'), dir);
+
+    const port = await freePort();
+    const pyBase = 'http://127.0.0.1:' + port;
+    child = spawn('python3', [join(dir, '.arcod', 'build', 'service', 'main.py')], {
+      env: { ...process.env, ...env, PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+    child.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+    await waitForHealth(pyBase);
+
+    const read = await fetch(pyBase + '/v1/items/i-1');
+    assert.equal(read.status, 200, 'fetch answered ' + read.status + ': ' + log.join(''));
+    assert.deepEqual(await read.json(), { sku: 'A', qty: 3 });
+  } finally {
+    child?.kill('SIGKILL');
+    await node.stop();
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
