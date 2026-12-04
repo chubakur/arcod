@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { check } from '../src/check.ts';
 import { parse } from '../src/parser.ts';
 import { startService } from './harness.ts';
 
@@ -707,4 +708,137 @@ test('a Go job reads the blob a Node service wrote and publishes to the shared b
     await new Promise<void>((resolve) => bucket.server.close(() => resolve()));
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+
+// B208 slice 4: the Python half of the same crossing. The same object a Node
+// service wrote is read by a Python job through the Python blob kit, and the
+// result goes back to the broker with io.publish — no key layout or namespace
+// in the body, so a kit that drifts from the Node wire fails here.
+const PY_SCAN_SPEC = [
+  'module pyscanner @0.1.0 {}',
+  '',
+  'use capability arcod.std.blob @1',
+  'use capability arcod.std.queue @1',
+  '',
+  'service PyScanner : http {',
+  '  language: python',
+  '  uses files: blob',
+  '  uses events: queue',
+  '',
+  '  contract {',
+  '    job scan(key: string) -> { size: int } {',
+  '      on: events.scanpy',
+  '      retry: 0',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind files -> s3(host: "s3", port: 9000)',
+  '  bind events -> redis(host: "q", port: 6379)',
+  '  deploy docker',
+  '}',
+  '',
+].join(NL);
+
+const PY_SCAN_IMPL = [
+  'def scan(input, io):',
+  '    body = io.blobGet(input.get("key"))',
+  '    text = body or ""',
+  '    io.publish("scanpy.done", {"key": input.get("key"), "size": len(text)})',
+  '    return {"size": len(text)}',
+  '',
+].join(NL);
+
+test('a Python job reads the blob a Node service wrote and publishes to the shared broker', async () => {
+  const bucket = fakeBucket();
+  await new Promise<void>((resolve) => bucket.server.listen(0, '127.0.0.1', resolve));
+  const address = bucket.server.address();
+  assert.ok(address && typeof address === 'object');
+  const s3 = {
+    BLOB_DRIVER: '',
+    S3_ENDPOINT: 'http://127.0.0.1:' + address.port,
+    S3_BUCKET: 'files',
+    S3_ACCESS_KEY: 'minio',
+    S3_SECRET_KEY: 'minio123',
+    S3_REGION: 'us-east-1',
+  };
+  const broker = await fakeKv();
+  const node = await startService(NODE_SPEC, { impl: NODE_IMPL, env: s3 });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-conformance-py-job-'));
+  let child: ReturnType<typeof spawn> | null = null;
+  const log: string[] = [];
+  try {
+    const key = 'conformance/scan-py.csv';
+    const body = 'sku,qty' + NL + 'B,2' + NL;
+    const write = await fetch(node.base + '/v1/objects/' + encodeURIComponent(key), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key, body }),
+    });
+    assert.equal(write.status, 201, 'write answered ' + write.status + ': ' + (await write.text()));
+
+    await mkdir(join(dir, 'impl', 'PyScanner'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'PyScanner', 'scan.py'), PY_SCAN_IMPL, 'utf8');
+    await buildExample(parse(PY_SCAN_SPEC, 'main.arc'), dir);
+    const port = await freePort();
+    const base = 'http://127.0.0.1:' + port;
+    child = spawn('python3', [join(dir, '.arcod', 'build', 'service', 'main.py')], {
+      // The Python job reads the blob through S3_* and publishes through
+      // QUEUE_REDIS_URL: the env names the Python kit documents, not a copy of
+      // the Go one, so this leg exercises the kit's own wiring.
+      env: { ...process.env, ...s3, QUEUE_REDIS_URL: 'redis://127.0.0.1:' + broker.port, PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+    child.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+    await waitForHealth(base);
+
+    const trigger = JSON.stringify({ payload: { key }, attempts: 0 });
+    await respCommand(broker.port, ['RPUSH', 'arcod:q:scanpy', trigger]);
+    await waitFor('the Python job to publish scanpy.done', () => (broker.lists.get('arcod:q:scanpy.done') ?? []).length > 0);
+
+    const delivered = JSON.parse((broker.lists.get('arcod:q:scanpy.done') ?? [])[0]!) as {
+      payload: { key: string; size: number };
+    };
+    assert.deepEqual(delivered.payload, { key, size: body.length }, 'the message carries the bytes the Node service wrote: ' + log.join(''));
+    assert.equal((broker.lists.get('arcod:q:scanpy') ?? []).length, 0, 'the trigger was acked off the topic');
+  } finally {
+    child?.kill('SIGKILL');
+    await node.stop();
+    await broker.close();
+    await new Promise<void>((resolve) => bucket.server.close(() => resolve()));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+// B208's negative half: a service that asks its target kit for something the
+// kit does not carry is refused by name, before a build or a deploy. The
+// conformance module keeps this next to the live legs so a future kit change
+// that silently drops an effect has to delete an assertion, not just miss one.
+test('check names the runtime when the target kit does not carry the effect', () => {
+  const spec = [
+    'module mailer @0.1.0 {}',
+    '',
+    'use capability arcod.std.mail @1',
+    '',
+    'service Mailer : http {',
+    '  language: python',
+    '  uses mail: mail',
+    '',
+    '  contract {',
+    '    public op send(to: string) -> { ok: boolean } {',
+    '      route: "POST /v1/send"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {}',
+    '',
+  ].join(NL);
+  const found = check(parse(spec, 'main.arc')).filter((item) => item.code === 'A115');
+  assert.equal(found.length, 1, 'one A115 for the unsupported clause');
+  assert.match(found[0]!.message, /service Mailer is language: python, but the Python kit does not carry uses mail: mail yet/);
 });
