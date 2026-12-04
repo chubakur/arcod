@@ -672,7 +672,12 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('    def route(self, method):');
   lines.push('        parsed = urlparse(self.path)');
-  lines.push('        path = unquote(parsed.path)');
+  // B208: a route value may carry %2F — the body names an object key with a
+  // slash, and Node/Go read exactly that key. Unquoting the path before the
+  // match turned 'conformance%2Freport.csv' into two segments, so [^/]+ missed
+  // it and check-clean service answered 404 for an object both other kits
+  // served. Match the raw path, unquote the captured value.
+  lines.push('        path = parsed.path');
   lines.push('        if method == "GET" and path == "/healthz":');
   if (hasSql) {
     lines.push('            try:');
@@ -698,6 +703,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            if not match:');
   lines.push('                continue');
   lines.push('            values = match.groupdict()');
+  lines.push('            values = {key: unquote(found) for key, found in values.items()}');
   // parse_qs drops a blank value by default: '?q=' then looked like an absent
   // parameter and a required one answered 400. Presence and emptiness differ.
   lines.push('            for key, found in parse_qs(parsed.query, keep_blank_values=True).items():');
