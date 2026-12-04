@@ -5,7 +5,11 @@
 // out. The python and node halves keep reading bodies.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ModuleNode } from '../src/ast.ts';
+import { buildExample } from '../src/build.ts';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { goUnsupported } from '../src/emit/go.ts';
@@ -75,4 +79,46 @@ test('goUnsupported refuses an llm capability', () => {
   ].join(String.fromCharCode(10));
   const mod = parse(source, 'ask.arc');
   assert.deepEqual(goUnsupported(mod, mod.services[0]), ['llm']);
+});
+
+// The refusal is only useful if the build says it: a Go module whose op names
+// another service must fail with the effect and the way out, not build a
+// handler that skips the call.
+const foreignSpec = [
+  'module m @0.1.0 {}',
+  '',
+  'external service Foreign : http {',
+  '  contract {',
+  '    op look(id: string) -> { status: int } {',
+  '      route: "POST /v1/look"',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'service Api : http {',
+  '  language: go',
+  '  contract {',
+  '    public op guarded(id: string) -> { status: int } {',
+  '      route: "POST /v1/guarded"',
+  '      effects: Foreign.look',
+  '    }',
+  '  }',
+  '}',
+].join(String.fromCharCode(10));
+
+test('the build refuses a go remote effect and names the escape', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-go-remote-'));
+  try {
+    const mod = parse(foreignSpec, 'main.arc');
+    await assert.rejects(
+      () => buildExample(mod, dir, { reference: true, implDir: null }),
+      (error: Error) => {
+        assert.match(error.message, /does not carry remote call Foreign\.look/);
+        assert.match(error.message, /keep the service in node/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
