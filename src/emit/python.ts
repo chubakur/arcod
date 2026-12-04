@@ -893,7 +893,11 @@ function pythonKvTables(mod: ModuleNode, svc: ServiceNode): Record<string, unkno
 
 export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   const ttl = storageTtlMs(svc);
-  const hasKv = storageKind(svc) === 'kv';
+  // B203: a kv alias beside the sql store gets the same facade a kv service
+  // does — io.kv is this object. Without this the file was emitted with no
+  // _call/get/counter/ping at all, and io.kv answered AttributeError.
+  const hasKv = storageKind(svc) === 'kv'
+    || (storageKind(svc) === 'sql' && svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv')));
   const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
   const hasQueue = queueBound(svc);
   // An external service is a client, not a store: the facade carries
