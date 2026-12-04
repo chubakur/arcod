@@ -702,6 +702,7 @@ class Printer {
       const mods: string[] = [];
       if (op.isPublic) mods.push('public');
       if (op.auth) mods.push('auth');
+      if (op.streamGuard) mods.push('stream');
       if (op.transactional) mods.push('transactional');
       head = (mods.length > 0 ? mods.join(' ') + ' ' : '') + 'op ' + op.name;
     }

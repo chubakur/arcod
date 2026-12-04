@@ -234,6 +234,11 @@ export interface OpNode {
   // `auth op` requires an authenticated actor; anonymous callers get 401
   // before the body runs. Mutually exclusive with isPublic.
   auth: boolean;
+  // `auth stream op canJoin(topic: string) -> bool` guards a websocket topic:
+  // the runtime calls this body with the topic before answering 101 and
+  // refuses with 403 when it is not true (B210, owner decision 2026-12-04).
+  // The guard has no http route and is not in the route table.
+  streamGuard?: boolean;
   params: Param[];
   returns: TypeExpr | null;
   clauses: Clause[];

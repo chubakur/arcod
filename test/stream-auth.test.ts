@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
 import { startService } from './harness.ts';
+import { parse } from '../src/parser.ts';
+import { formatSource } from '../src/fmt.ts';
 
 const spec = [
   'module m @0.1.0 {}',
@@ -118,4 +120,27 @@ test('a service without identity keeps its stream open', async () => {
   } finally {
     await svc.stop();
   }
+});
+
+
+// B210 slice: the grammar half of the owner's decision (a). The guard is an
+// auth op with the stream modifier, carries no http route, and survives the
+// formatter; the runtime call itself lands in the next slice.
+test('an auth stream op parses as an actor check and keeps its modifier', () => {
+  const guarded = spec.replace(
+    '    auth op me() -> string {',
+    '    auth stream op canJoin(topic: string) -> bool {' + String.fromCharCode(10) + '    }' + String.fromCharCode(10) + '    auth op me() -> string {',
+  );
+  const mod = parse(guarded, 'main.arc');
+  const guard = mod.services[0]!.contract.find((op) => op.name === 'canJoin');
+  assert.equal(guard?.streamGuard, true, 'the parser records the stream modifier');
+  assert.equal(guard?.auth, true, 'a stream guard is an auth op');
+  const printed = formatSource(guarded, 'main.arc');
+  assert.match(printed, /auth stream op canJoin\(topic: string\) -> bool \{/);
+
+  assert.throws(
+    () => parse(guarded.replace('auth stream op', 'stream op'), 'main.arc'),
+    /needs an actor/,
+    'a stream guard without auth is refused',
+  );
 });

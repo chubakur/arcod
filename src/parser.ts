@@ -370,14 +370,19 @@ class Parser {
     while (!this.is('}')) {
       const isPublic = this.accept('public');
       const auth = this.accept('auth');
+      // A stream guard is an auth op that runs during the websocket handshake:
+      // it is not reachable over http, so it has no route and cannot be public.
+      const streamGuard = this.accept('stream');
+      if (streamGuard && !auth) this.error('`stream` guard needs an actor: write `auth stream op`');
       const transactional = this.accept('transactional');
       if (isPublic && auth) this.error('public and auth are mutually exclusive');
       if (this.is('op')) {
         this.next();
-        svc.contract.push(this.parseOp('op', isPublic, auth, transactional));
+        svc.contract.push(this.parseOp('op', isPublic, auth, transactional, streamGuard));
         continue;
       }
       if (this.is('job')) {
+        if (streamGuard) this.error('`stream` belongs on an op: a job body does not answer a handshake');
         if (transactional) this.error('`transactional` belongs on an op: a job body runs outside the store gate of a request');
         this.next();
         svc.contract.push(this.parseOp('job', false, false, false));
@@ -388,7 +393,7 @@ class Parser {
     this.expect('}');
   }
 
-  private parseOp(kind: 'op' | 'job', isPublic: boolean, auth: boolean, transactional: boolean): OpNode {
+  private parseOp(kind: 'op' | 'job', isPublic: boolean, auth: boolean, transactional: boolean, streamGuard = false): OpNode {
     const start = this.prev();
     const name = this.expectIdent('operation name').value;
     const params = this.parseParams();
@@ -557,7 +562,7 @@ class Parser {
       this.error('unknown op clause ' + JSON.stringify(key));
     }
     const end = this.expect('}');
-    return { kind, name, transactional, isPublic, auth, params, returns, clauses, loc: this.loc(start, end) };
+    return { kind, name, transactional, isPublic, auth, streamGuard, params, returns, clauses, loc: this.loc(start, end) };
   }
 
   private parseParams(): Param[] {
