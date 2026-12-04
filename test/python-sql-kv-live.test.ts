@@ -42,7 +42,7 @@ function spec(dialect: 'postgres' | 'mysql'): string {
     '  uses counters: kv',
     '  uses uuid: ids',
     '  effects {',
-    '    allow store.insert, store.fetch, counters.counter, counters.get, uuid.new',
+    '    allow store.insert, store.fetch, counters.counter, uuid.new',
     '  }',
     '  contract {',
     '    public op record(title: string) -> { id: string } {',
@@ -51,7 +51,7 @@ function spec(dialect: 'postgres' | 'mysql'): string {
     '    }',
     '    public op read(id: string) -> { id: string, title: string, count: int } {',
     '      route: "GET /v1/tasks/:id"',
-    '      effects: store.fetch, counters.get',
+    '      effects: store.fetch, counters.counter',
     '      errors: NotFound',
     '    }',
     '  }',
@@ -78,7 +78,9 @@ const READ_BODY = [
   '    row = io.sql.fetch("Task", input.get("id"))',
   '    if row is None:',
   '        raise ArcError("NotFound")',
-  '    counter = io.kv.get("tasks")',
+  // A counter lives at the raw key, not in the msg: record namespace (B174):
+  // INCRBY by 0 reads it back without moving it.
+  '    counter = io.kv.counter("tasks", 0)',
   '    return {"id": row["id"], "title": row["title"], "count": int(counter or 0)}',
 ].join(String.fromCharCode(10));
 
