@@ -101,6 +101,18 @@ interface Running {
   stop: () => Promise<void>;
 }
 
+// The generated service reports 503 "sql down" for any failure inside the
+// probe, so the live test asks each store first and the CI log names the one
+// that is actually ill.
+function preflight(serviceDir: string): void {
+  const script = "import sys\nsys.path.insert(0, sys.argv[1])\nimport arcodsql\nclient = arcodsql.connect()\nclient.ping()\nprint('sql ok')\nimport arcodio\nkv = arcodio.connect()\nkv.ping()\nprint('kv ok')";
+  const run = spawnSync('python3', ['-c', script, serviceDir], {
+    env: { ...process.env, DATABASE_URL: LIVE_DB, KV_URL: LIVE_REDIS },
+    encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, 'preflight failed: ' + (run.stdout || '') + (run.stderr || ''));
+}
+
 async function start(dir: string, port: number): Promise<Running> {
   const child = spawn('python3', ['main.py'], {
     cwd: dir,
@@ -159,6 +171,7 @@ test('python sql + kv: a row and a counter survive a restart (B203)', { skip: SK
   await writeFile(join(impl, 'read.py'), READ_BODY, 'utf8');
   const built = await buildExample(parse(spec(dialect), 'main.arc'), dir, { implDir: impl });
   const serviceDir = join(built.dir, 'service');
+  preflight(serviceDir);
   const port = await freePort();
 
   let running = await start(serviceDir, port);
