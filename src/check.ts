@@ -1380,6 +1380,10 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
           if (!name || reported.has(entry)) continue;
           const label = fallibleEffect(mod, svc, alias, name);
           if (!label) continue;
+          // The body may already handle the failure: the hint above offers
+          // a catch as the alternative to declaring an error, so a call the
+          // body wraps in try/catch is answered, not lost (B219).
+          if (bodyCatchesEffect(mod, svc, op, options.impl, alias, name)) continue;
           reported.add(entry);
           diags.push(diag('W048', 'warning', mod.file, clause.loc, 'services.' + svc.name + '.contract.' + op.name + '.effects',
             op.name + ' calls ' + label + ', which can fail, and declares no error for it',
@@ -3781,6 +3785,168 @@ function fallibleEffect(mod: ModuleNode, svc: ServiceNode, alias: string, op: st
   const capability = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
   if (capability === 'llm' && (op === 'chat' || op === 'embed')) return alias + '.' + op;
   return null;
+}
+
+// W048 reads a body, not only the clause, because "catch the failure in the
+// body" is its own hint: a body that wraps every call to the fallible effect
+// in try/catch answers the failure with a result, and the warning would be
+// asking for work already done. A bounded JS scanner is enough: bodies are
+// machine-written modules, not arbitrary programs, and a wrong read only keeps
+// a warning (never hides a real one): a call is covered only when the scanner
+// sees it inside a try block that owns a catch.
+
+function isJsWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
+}
+
+// A quoted string or template literal, from its opening quote to just past its
+// closing one. Escapes are skipped so an escaped quote does not end it early.
+function skipJsLiteral(text: string, at: number): number {
+  const quote = text[at];
+  let index = at + 1;
+  while (index < text.length) {
+    const ch = text[index];
+    if (ch === '\\') { index += 2; continue; }
+    if (ch === quote) return index + 1;
+    index += 1;
+  }
+  return text.length;
+}
+
+// The index of the brace that closes the one at `open`, or -1. Comments and
+// literals are skipped: a `}` inside a string does not close a block.
+function matchingBrace(text: string, open: number): number {
+  let depth = 0;
+  let at = open;
+  while (at < text.length) {
+    const ch = text[at]!;
+    if (ch === '/' && text[at + 1] === '/') {
+      const nl = text.indexOf('\n', at);
+      at = nl === -1 ? text.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && text[at + 1] === '*') {
+      const end = text.indexOf('*/', at + 2);
+      at = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { at = skipJsLiteral(text, at); continue; }
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return at;
+    }
+    at += 1;
+  }
+  return -1;
+}
+
+// The [start, end) spans of every `try { … } catch` block body. A `finally`
+// without a catch is not a handler: the failure still leaves the body. A call
+// inside the catch block is itself unguarded, so only the try body is a span.
+export function tryCatchBodyRanges(text: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let at = 0;
+  while (at < text.length) {
+    const ch = text[at]!;
+    if (ch === '/' && text[at + 1] === '/') {
+      const nl = text.indexOf('\n', at);
+      at = nl === -1 ? text.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && text[at + 1] === '*') {
+      const end = text.indexOf('*/', at + 2);
+      at = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { at = skipJsLiteral(text, at); continue; }
+    if (ch === 't' && text.startsWith('try', at) && !isJsWordChar(text[at - 1]) && !isJsWordChar(text[at + 3])) {
+      let brace = at + 3;
+      while (brace < text.length && /\s/.test(text[brace]!)) brace += 1;
+      if (text[brace] === '{') {
+        const end = matchingBrace(text, brace);
+        if (end !== -1) {
+          let after = end + 1;
+          while (after < text.length && /\s/.test(text[after]!)) after += 1;
+          if (text.startsWith('catch', after) && !isJsWordChar(text[after + 5])) ranges.push([brace + 1, end]);
+          at = end + 1;
+          continue;
+        }
+      }
+    }
+    at += 1;
+  }
+  return ranges;
+}
+
+// A quoted string literal at or after `at` (whitespace before it is skipped),
+// as its value and the index just past the closing quote. Null when the
+// argument is not a plain literal: a variable there means the scanner cannot
+// say which service or operation the call names.
+function readStringLiteral(text: string, at: number): { value: string; end: number } | null {
+  let index = at;
+  while (index < text.length && /\s/.test(text[index]!)) index += 1;
+  const quote = text[index];
+  if (quote !== "'" && quote !== '"') return null;
+  index += 1;
+  let value = '';
+  while (index < text.length) {
+    const ch = text[index]!;
+    if (ch === '\\') { value += text[index + 1] ?? ''; index += 2; continue; }
+    if (ch === quote) return { value, end: index + 1 };
+    value += ch;
+    index += 1;
+  }
+  return null;
+}
+
+const REMOTE_CALL = /\bio\.remote\s*\(/g;
+const LLM_CALL: Record<string, RegExp> = { chat: /\bio\.chat\s*\(/g, embed: /\bio\.embed\s*\(/g };
+
+// The body indexes where the effect is called. An external service is called
+// through io.remote('Service', 'op', …) with two literals; llm.chat and
+// llm.embed are plain io methods. Null when the shape is unknown, so the
+// warning stays: a guess could hide a failure the body never handles.
+function effectCallSites(mod: ModuleNode, svc: ServiceNode, alias: string, name: string, body: string): number[] | null {
+  const sites: number[] = [];
+  if (mod.services.some((item) => item.external && item.name === alias)) {
+    for (const match of body.matchAll(REMOTE_CALL)) {
+      const start = match.index! + match[0].length;
+      const first = readStringLiteral(body, start);
+      if (!first || first.value !== alias) continue;
+      let at = first.end;
+      while (at < body.length && /\s/.test(body[at]!)) at += 1;
+      if (body[at] !== ',') continue;
+      const second = readStringLiteral(body, at + 1);
+      if (!second || second.value !== name) continue;
+      sites.push(match.index!);
+    }
+    return sites;
+  }
+  const use = svc.uses.find((item) => item.alias === alias);
+  if (!use) return null;
+  const capability = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
+  const pattern = capability === 'llm' ? LLM_CALL[name] : undefined;
+  if (!pattern) return null;
+  pattern.lastIndex = 0;
+  for (const match of body.matchAll(pattern)) sites.push(match.index!);
+  return sites;
+}
+
+// True when the operation's body calls the effect at least once and every such
+// call sits inside a try that owns a catch. No call, no body, or a body the
+// scanner cannot read keeps the warning.
+function bodyCatchesEffect(mod: ModuleNode, svc: ServiceNode, op: OpNode, impl: Record<string, string> | undefined, alias: string, name: string): boolean {
+  if (!impl) return false;
+  const key = implBodyKeyFor(impl, svc.name, op.name);
+  if (key === null) return false;
+  const body = impl[key];
+  if (!body) return false;
+  const sites = effectCallSites(mod, svc, alias, name, body);
+  if (!sites || sites.length === 0) return false;
+  const ranges = tryCatchBodyRanges(body);
+  if (ranges.length === 0) return false;
+  return sites.every((at) => ranges.some(([start, end]) => at > start && at < end));
 }
 
 function requiredEffects(svc: ServiceNode, op: OpNode): Array<{ alias: string; op: string }> {
