@@ -92,7 +92,10 @@ export function successOutcomes(op: OpNode): SuccessOutcome[] {
   }
   const route = parseRoute(op);
   const method = route ? route.method : 'GET';
-  return [{ name: null, code: method === 'GET' || method === 'HEAD' ? 200 : 201 }];
+  // B207: `ANY` matches a read as well as a write, so the write default (201)
+  // would answer a proxied GET with "created". A wildcard route is a relay,
+  // and a relay's own status is the least it can say: 200.
+  return [{ name: null, code: method === 'GET' || method === 'HEAD' || method === 'ANY' ? 200 : 201 }];
 }
 
 // The answer a successful call gets. A declared `status` wins (an idempotent

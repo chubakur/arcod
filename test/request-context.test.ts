@@ -146,7 +146,9 @@ test('the gateway demo answers 401, forwards, then refuses the quota', async () 
   const top = new URL('..', import.meta.url);
   const source = await readFile(new URL('examples/gateway/main.arc', top), 'utf8');
   const body = await readFile(new URL('examples/gateway/impl/forward.mjs', top), 'utf8');
-  const api = await mockHttp((req) => ({ status: 200, body: { seen: req.method + ' ' + req.url, got: req.body } }));
+  const api = await mockHttp((req) =>
+    req.url === '/boom' ? { status: 502, body: { error: 'upstream down' } } : { status: 200, body: { seen: req.method + ' ' + req.url, got: req.body } },
+  );
   const svc = await startService(source, { impl: { forward: body }, env: { UPSTREAM_URL: api.base } });
   try {
     const denied = await fetch(svc.base + '/gateway/orders', {
@@ -163,6 +165,7 @@ test('the gateway demo answers 401, forwards, then refuses the quota', async () 
       headers: { 'content-type': 'application/json', 'x-api-key': 'k-live' },
       body: JSON.stringify({ payload: '{"orderId":7}' }),
     });
+    assert.equal(paid.status, 200, 'a wildcard relay answers 200, not a write 201');
     const receipt = await paid.json();
     assert.equal(receipt.status, 200, JSON.stringify(receipt));
     const call = api.requests.find((item) => item.url === '/orders/7');
@@ -172,12 +175,24 @@ test('the gateway demo answers 401, forwards, then refuses the quota', async () 
     assert.ok(receipt.body.includes('orders/7'), 'the upstream answer is returned unchanged: ' + receipt.body);
 
     const again = await fetch(svc.base + '/gateway/orders/8', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'k-live' }, body: '{}' });
-    assert.equal(again.status, 201, 'the second paid request still goes through');
+    assert.equal(again.status, 200, 'the second paid request still goes through');
     const before = api.requests.length;
     const refused = await fetch(svc.base + '/gateway/orders/9', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'k-live' }, body: '{}' });
     assert.equal(refused.status, 429);
     assert.equal((await refused.json()).error, 'TooManyRequests');
     assert.equal(api.requests.length, before, 'the refused request never reached the upstream');
+
+    // A relay reads as well as writes: the method stays GET and an upstream
+    // failure comes back as its own status and text, not as a local 500.
+    const read = await fetch(svc.base + '/gateway/health', { headers: { 'x-api-key': 'k-read' } });
+    assert.equal(read.status, 200);
+    const health = api.requests.find((item) => item.url === '/health');
+    assert.ok(health, 'the GET suffix is the upstream path');
+    assert.equal(health.method, 'GET');
+    const boom = await fetch(svc.base + '/gateway/boom', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'k-boom' }, body: '{}' });
+    const failure = await boom.json();
+    assert.equal(failure.status, 502, 'the upstream status is the receipt');
+    assert.equal(failure.body, JSON.stringify({ error: 'upstream down' }));
   } finally {
     await svc.stop();
     await api.stop();

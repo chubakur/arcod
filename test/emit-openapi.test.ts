@@ -8,6 +8,7 @@ import { buildPlan } from '../src/plan.ts';
 import { emitService, pickService, routeOf, statusForError } from '../src/emit/service.ts';
 import { checksumOf, migrationPlan } from '../src/migrate.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
+import { adoptOpenapi } from '../src/adopt.ts';
 import { emitWeb } from '../src/emit/web.ts';
 import { composeYaml, nginxConf } from '../src/emit/compose.ts';
 import { buildExample } from '../src/build.ts';
@@ -162,4 +163,20 @@ test('openapi: an external service contract can be exported on its own', async (
   assert.ok(body);
   // the local service is not part of the external contract
   assert.ok(!(doc.paths as Record<string, unknown>)['/v1/orders']);
+});
+
+// B207: OpenAPI has no ANY method, so the emitter publishes a wildcard route
+// as `x-arcod-any` on `/prefix/{rest}`. `adopt` must read it back as
+// `ANY /prefix/*` — dropping it silently turned a gateway into a 404 service.
+test('openapi: a wildcard route round-trips through x-arcod-any', async () => {
+  const mod = await loadExample('gateway');
+  const doc = emitOpenapi(mod, { service: 'Gateway' });
+  const item = (doc.paths as Record<string, Record<string, unknown>>)['/gateway/{rest}'];
+  assert.ok(item, 'the wildcard is published on a path');
+  assert.ok(item['x-arcod-any'], 'the extension carries the method-less route');
+  assert.equal(item.get, undefined, 'no concrete method is invented');
+  const adopted = adoptOpenapi(doc);
+  assert.match(adopted, /route: "ANY \/gateway\/\*"/);
+  const errors = check(parse(adopted, 'adopted.arc')).filter((d) => d.severity === 'error');
+  assert.deepEqual(errors.map((d) => d.code), []);
 });

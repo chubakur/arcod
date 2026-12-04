@@ -186,6 +186,14 @@ function buildTypes(components: any): { types: TypeDecl[]; enumDecls: { kind: st
 // OpenAPI spells a capture as `{id}`; Arcod spells it `:id`. Without this the
 // adopted route is a literal segment, so the service would answer a URL that
 // contains braces and ignore the parameter the contract declares.
+// B207: the emitter publishes an ANY route as `x-arcod-any` on a path whose
+// last segment is `{rest}` (OpenAPI has no wildcard method). Reading it back
+// must give `ANY /gateway/*`, or the adopted service would answer 404 where
+// the original answered every method.
+function wildcardPath(path: string): string {
+  return path.replace(/\{[^{}]+\}$/, '*');
+}
+
 function arcodPath(path: string): string {
   return path
     .split('/')
@@ -196,8 +204,9 @@ function arcodPath(path: string): string {
 function buildOps(paths: Record<string, any>, documentSecurity: any[] | null): OpNode[] {
   const ops: OpNode[] = [];
   for (const [path, item] of Object.entries<any>(paths ?? {})) {
-    for (const method of METHODS) {
-      const spec = item?.[method];
+    const specs: Array<[string, any]> = METHODS.map((method) => [method, item?.[method]]);
+    if (item?.['x-arcod-any']) specs.push(['ANY', item['x-arcod-any']]);
+    for (const [method, spec] of specs) {
       if (!spec) continue;
       const opName = ident(spec.operationId ?? (method + '_' + path));
       // An operation without its own `security` inherits the document default;
@@ -230,7 +239,7 @@ function buildOps(paths: Record<string, any>, documentSecurity: any[] | null): O
         auth: guarded,
         params,
         returns,
-        clauses: [{ kind: 'route', value: method.toUpperCase() + ' ' + arcodPath(path), loc: loc() }],
+        clauses: [{ kind: 'route', value: method.toUpperCase() + ' ' + (method.toUpperCase() === 'ANY' ? wildcardPath(path) : arcodPath(path)), loc: loc() }],
         loc: loc(),
       });
     }

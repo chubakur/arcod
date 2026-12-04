@@ -286,7 +286,7 @@ function toOpenapiPath(path: string): string {
   const segments = path
     .split('/')
     .filter(Boolean)
-    .map((segment) => (segment.startsWith(':') ? '{' + segment.slice(1) + '}' : segment));
+    .map((segment) => (segment.startsWith(':') ? '{' + segment.slice(1) + '}' : segment === '*' ? '{rest}' : segment));
   return '/' + segments.join('/');
 }
 
@@ -526,7 +526,11 @@ export function emitOpenapi(mod: ModuleNode, options: OpenapiOptions = {}): Open
       // without identity must not inherit a bearer requirement. The single
       // service case keeps the document-level default it always had.
       else if (guarded && targets.length > 1) operation.security = [{ bearerAuth: [] }];
-      pathItem[method.toLowerCase()] = operation;
+      // B207: OpenAPI has no ANY method. The operation stays on the path
+      // item as an extension, so the document is still valid 3.1 and `adopt`
+      // can restore the wildcard route instead of dropping it.
+      if (method.toUpperCase() === 'ANY') pathItem['x-arcod-any'] = operation;
+      else pathItem[method.toLowerCase()] = operation;
     }
   }
 
