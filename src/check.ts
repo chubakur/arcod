@@ -1369,12 +1369,15 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     const coverHint = covering.length > 0
       ? 'add ' + covering[0] + ' to errors: '
       : 'declare error Unavailable, then add it to errors: ';
-    // The Go kit carries no remote call (goUnsupported refuses one by name),
-    // so telling a Go author to catch the failure in the body promises a
-    // facade method the generated service does not have: that language gets
-    // the contract half of the hint only (B224).
-    const bodyHint = (svc.language ?? 'node') === 'go' ? '' : ', or catch the failure in the body';
+    // W048 is a warning about a failure the route would turn into a 500. In a
+    // Go service every effect it could name is already an error (A134: the
+    // kit has no remote method and no llm), so the warning would repeat the
+    // error with a hint the build refuses anyway (B224). The flag is read
+    // inside the loop, not `continue`d on: the checks below W048 still apply
+    // to a Go service.
+    const w048Applies = (svc.language ?? 'node') !== 'go';
     for (const op of svc.contract) {
+      if (!w048Applies) break;
       if (op.kind !== 'op') continue;
       const declared = new Set(errorNames(op));
       if (FALLIBLE_ERRORS.some((name) => declared.has(name))) continue;
@@ -1389,15 +1392,12 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
           // The body may already handle the failure: the hint above offers
           // a catch as the alternative to declaring an error, so a call the
           // body wraps in try/catch is answered, not lost (B219).
-          // A Go body is not read: the kit has no remote method to look for,
-          // and a flat <op> key from another service's *.mjs body must not
-          // answer for it (B224).
-          const bodies = svc.language === 'python' ? options.implPython : svc.language === 'go' ? undefined : options.impl;
+          const bodies = svc.language === 'python' ? options.implPython : options.impl;
           if (bodyCatchesEffect(mod, svc, op, bodies, alias, name)) continue;
           reported.add(entry);
           diags.push(diag('W048', 'warning', mod.file, clause.loc, 'services.' + svc.name + '.contract.' + op.name + '.effects',
             op.name + ' calls ' + label + ', which can fail, and declares no error for it',
-            coverHint + op.name + ' with an on error handler' + bodyHint));
+            coverHint + op.name + ' with an on error handler, or catch the failure in the body'));
         }
       }
     }

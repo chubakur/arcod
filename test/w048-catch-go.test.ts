@@ -41,12 +41,11 @@ function w048(mod: ModuleNode, options: Parameters<typeof check>[1]) {
   return check(mod, options).filter((diag) => diag.code === 'W048');
 }
 
-test('a go service is never told to catch the failure in a body', () => {
+test('a go service gets no W048: the effect is an A134 error instead', () => {
   const diags = w048(parse(spec, 'w048go.arc'), { impl: { guarded: 'export default async function () {}' } });
-  assert.equal(diags.length, 1);
-  assert.match(diags[0].message, /Foreign\.look/);
-  assert.match(diags[0].hint ?? '', /on error handler/);
-  assert.doesNotMatch(diags[0].hint ?? '', /catch the failure in the body/);
+  assert.deepEqual(diags, []);
+  const errors = check(parse(spec, 'w048go.arc'), {}).filter((item) => item.code === 'A134');
+  assert.match(errors[0].message, /remote call Foreign\.look/);
 });
 
 test('the node hint still offers the body catch', () => {

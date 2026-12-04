@@ -2837,7 +2837,9 @@ Warnings:
   `on error` handler, or catch the failure in the body. A warning: a body may
   answer a result instead. The body counts: a call wrapped in `try/catch` (or
   `try/except` in a python service, not `finally`) is handled, and only a call
-  the body leaves bare warns.
+  the body leaves bare warns. A Go service never gets W048: every effect it
+  could name is already an `A134` error, and the Go kit has no remote method to
+  catch.
 - `W046` a cloud environment binds a stateful provider the plan cannot
   provision (`mysql`, `mariadb` have no yandex resource): the plan would look
   complete and create nothing for that bind. Bind `postgres` for a managed
