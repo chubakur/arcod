@@ -115,6 +115,15 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=30
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -192,6 +201,17 @@ jobs:
           python-version: '3.12'
       - name: python deps
         run: pip install pymysql==1.1.1 "psycopg[binary]==3.2.3"
+      # B203: a Python service with sql AND kv in one process. The kit gives
+      # io.sql and io.kv; this step starts the generated service twice against
+      # the same Postgres database and the same Redis, so a memory driver
+      # cannot fake "it survived the restart".
+      - name: python sql + kv — live
+        env:
+          DB_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$DB_CONTAINER" psql -h 127.0.0.1 -U arcod -d arcod -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS arcod_pykv' -c 'CREATE DATABASE arcod_pykv'
+          ARCOD_LIVE_DB=postgres://arcod:arcod@127.0.0.1:5432/arcod_pykv ARCOD_LIVE_REDIS=redis://127.0.0.1:6379/0 node --test test/python-sql-kv-live.test.ts
       - name: python mysql — build, migrate, run, test
         env:
           DB_CONTAINER: ${{ job.services.mysql.id }}
