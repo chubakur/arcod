@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { createServer as createNetServer } from 'node:net';
+import { connect, createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -186,11 +186,36 @@ test('a Python service reads the object a Node service wrote, on one S3 key', as
 });
 
 
-type KvStore = { port: number; data: Map<string, string>; close: () => Promise<void> };
+type KvStore = {
+  port: number;
+  data: Map<string, string>;
+  lists: Map<string, string[]>;
+  zsets: Map<string, Map<string, number>>;
+  close: () => Promise<void>;
+};
 
 // GET/SET/EXISTS/DEL/INCRBY/PING: the commands an entity insert and fetch use.
+// The list and sorted-set verbs carry the queue half (B208 slice 3): a Go job
+// publishes with RPUSH, drains with LPOP and promotes delayed members with
+// ZRANGEBYSCORE/ZREM, the same wire and the same order the Node runtime uses.
 function fakeKv(): Promise<KvStore> {
   const data = new Map<string, string>();
+  const lists = new Map<string, string[]>();
+  const zsets = new Map<string, Map<string, number>>();
+  const list = (key: string): string[] => {
+    const found = lists.get(key);
+    if (found) return found;
+    const created: string[] = [];
+    lists.set(key, created);
+    return created;
+  };
+  const zset = (key: string): Map<string, number> => {
+    const found = zsets.get(key);
+    if (found) return found;
+    const created = new Map<string, number>();
+    zsets.set(key, created);
+    return created;
+  };
   const crlf = String.fromCharCode(13) + String.fromCharCode(10);
   const bulk = (value: string): string => '$' + String(value.length) + crlf + value + crlf;
   const take = (buf: Buffer): { args: string[]; used: number } | null => {
@@ -242,6 +267,39 @@ function fakeKv(): Promise<KvStore> {
           const next = Number(current ?? '0') + Number(args[1]);
           data.set(args[0]!, String(next));
           socket.write(':' + next + crlf);
+        } else if (name === 'RPUSH') {
+          const target = list(args[0]!);
+          for (const value of args.slice(1)) target.push(value);
+          socket.write(':' + target.length + crlf);
+        } else if (name === 'LPUSH') {
+          const target = list(args[0]!);
+          for (const value of args.slice(1)) target.unshift(value);
+          socket.write(':' + target.length + crlf);
+        } else if (name === 'LPOP') {
+          const target = lists.get(args[0]!);
+          const value = target && target.length > 0 ? target.shift()! : undefined;
+          socket.write(value === undefined ? '$-1' + crlf : bulk(value));
+        } else if (name === 'ZADD') {
+          const target = zset(args[0]!);
+          const added = target.has(args[2]!) ? 0 : 1;
+          target.set(args[2]!, Number(args[1]));
+          socket.write(':' + added + crlf);
+        } else if (name === 'ZRANGEBYSCORE') {
+          const target = zset(args[0]!);
+          const min = args[1] === '-inf' ? -Infinity : Number(args[1]);
+          const max = args[2] === '+inf' ? Infinity : Number(args[2]);
+          let members = [...target.entries()]
+            .filter(([, score]) => score >= min && score <= max)
+            .sort((a, b) => a[1] - b[1])
+            .map(([member]) => member);
+          if ((args[3] ?? '').toUpperCase() === 'LIMIT') {
+            const offset = Number(args[4] ?? 0);
+            const count = Number(args[5] ?? 0);
+            members = members.slice(offset, count > 0 ? offset + count : undefined);
+          }
+          socket.write('*' + members.length + crlf + members.map(bulk).join(''));
+        } else if (name === 'ZREM') {
+          socket.write(':' + (zset(args[0]!).delete(args[1]!) ? 1 : 0) + crlf);
         } else if (name === 'PING') {
           socket.write('+PONG' + crlf);
         } else {
@@ -254,7 +312,7 @@ function fakeKv(): Promise<KvStore> {
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       const port = typeof address === 'object' && address !== null ? address.port : 0;
-      resolve({ port, data, close: () => new Promise<void>((done) => { server.close(() => done()); }) });
+      resolve({ port, data, lists, zsets, close: () => new Promise<void>((done) => { server.close(() => done()); }) });
     });
   });
 }
@@ -478,6 +536,175 @@ test('a Go service fetches the row a Node service inserted, on one kv envelope',
     service?.kill('SIGKILL');
     await node.stop();
     await store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+// B208 slice 3: the queue crossing. The object comes from the Node service
+// above; a Go job drains a trigger from the same fake broker, reads that object
+// through the Go blob kit and publishes the result to 'scan.done'. Nothing in
+// the body names a key layout: io.BlobGet receives the key the Node service
+// wrote, and io.QueuePublish lands where a Node consumer would listen.
+const GO_SCAN_SPEC = [
+  'module scanner @0.1.0 {}',
+  '',
+  'use capability arcod.std.blob @1',
+  'use capability arcod.std.queue @1',
+  '',
+  'service Scanner : http {',
+  '  language: go',
+  '  uses files: blob',
+  '  uses events: queue',
+  '',
+  '  contract {',
+  '    job scan(key: string) -> { size: int } {',
+  '      on: events.scan',
+  '      retry: 0',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind files -> s3(host: "s3", port: 9000)',
+  '  bind events -> redis(host: "q", port: 6379)',
+  '  deploy docker',
+  '}',
+  '',
+].join(NL);
+
+const GO_SCAN_IMPL = [
+  'func opScan(io *arcodio.IO, in map[string]any) (any, error) {',
+  '\tkey, _ := in["key"].(string)',
+  '\tbody, found, err := io.BlobGet(key)',
+  '\tif err != nil {',
+  '\t\treturn nil, err',
+  '\t}',
+  '\tif !found {',
+  '\t\treturn nil, errors.New("missing object " + key)',
+  '\t}',
+  '\tif _, err := io.QueuePublish("scan.done", map[string]any{"key": key, "size": len(body)}); err != nil {',
+  '\t\treturn nil, err',
+  '\t}',
+  '\treturn map[string]any{"size": len(body)}, nil',
+  '}',
+  '',
+].join(NL);
+
+async function waitFor(what: string, check: () => boolean | Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 150; attempt += 1) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('timed out waiting for ' + what);
+}
+
+function respCommand(port: number, args: string[]): Promise<string | number | null> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(port, '127.0.0.1');
+    let buf = '';
+    socket.setEncoding('utf8');
+    const parts = ['*' + args.length + '\r\n'];
+    for (const arg of args) parts.push('$' + Buffer.byteLength(arg) + '\r\n' + arg + '\r\n');
+    socket.on('connect', () => socket.write(parts.join('')));
+    socket.on('data', (chunk: string) => {
+      buf += chunk;
+      const line = buf.split('\r\n')[0] ?? '';
+      if (line.length === 0) return;
+      const kind = line[0];
+      if (kind === '+') {
+        socket.end();
+        resolve(line.slice(1));
+      } else if (kind === ':') {
+        socket.end();
+        resolve(Number(line.slice(1)));
+      } else if (kind === '$') {
+        const size = Number(line.slice(1));
+        if (size < 0) {
+          socket.end();
+          resolve(null);
+          return;
+        }
+        const start = buf.indexOf('\r\n') + 2;
+        socket.end();
+        resolve(buf.slice(start, start + size));
+      } else {
+        socket.end();
+        reject(new Error('fake broker answered ' + line));
+      }
+    });
+    socket.on('error', reject);
+  });
+}
+
+test('a Go job reads the blob a Node service wrote and publishes to the shared broker', {
+  skip: hasGo ? false : 'no go toolchain on PATH',
+}, async () => {
+  const bucket = fakeBucket();
+  await new Promise<void>((resolve) => bucket.server.listen(0, '127.0.0.1', resolve));
+  const address = bucket.server.address();
+  assert.ok(address && typeof address === 'object');
+  const s3 = {
+    BLOB_DRIVER: '',
+    S3_ENDPOINT: 'http://127.0.0.1:' + address.port,
+    S3_BUCKET: 'files',
+    S3_ACCESS_KEY: 'minio',
+    S3_SECRET_KEY: 'minio123',
+    S3_REGION: 'us-east-1',
+  };
+  const broker = await fakeKv();
+  const node = await startService(NODE_SPEC, { impl: NODE_IMPL, env: s3 });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-conformance-go-job-'));
+  let service: ReturnType<typeof spawn> | null = null;
+  const log: string[] = [];
+  try {
+    const key = 'conformance/scan.csv';
+    const body = 'sku,qty' + NL + 'A,1' + NL;
+    const write = await fetch(node.base + '/v1/objects/' + encodeURIComponent(key), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ key, body }),
+    });
+    assert.equal(write.status, 201, 'write answered ' + write.status + ': ' + (await write.text()));
+    assert.equal(bucket.objects.get('/files/' + key), body, 'the object is under the key the body named');
+
+    await mkdir(join(dir, 'impl', 'Scanner'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'Scanner', 'scan.go'), GO_SCAN_IMPL, 'utf8');
+    await buildExample(parse(GO_SCAN_SPEC, 'main.arc'), dir);
+    const binary = join(dir, 'service');
+    const built = spawnSync('go', ['build', '-o', binary, '.'], {
+      cwd: join(dir, '.arcod', 'build', 'service'),
+      encoding: 'utf8',
+      env: { ...process.env, GOFLAGS: '-mod=mod' },
+    });
+    assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+
+    const port = await freePort();
+    const base = 'http://127.0.0.1:' + port;
+    service = spawn(binary, [], {
+      // The Go job reads the blob through S3_* and publishes through KV_*: the
+      // same two wires the Node runtime uses, so one fake broker serves both.
+      env: { ...process.env, ...s3, KV_HOST: '127.0.0.1', KV_PORT: String(broker.port), PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    service.stdout?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+    service.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+    await waitForHealth(base);
+
+    const trigger = JSON.stringify({ payload: { key }, attempts: 0 });
+    await respCommand(broker.port, ['RPUSH', 'arcod:q:scan', trigger]);
+    await waitFor('the Go job to publish scan.done', () => (broker.lists.get('arcod:q:scan.done') ?? []).length > 0);
+
+    const delivered = JSON.parse((broker.lists.get('arcod:q:scan.done') ?? [])[0]!) as {
+      payload: { key: string; size: number };
+    };
+    assert.deepEqual(delivered.payload, { key, size: body.length }, 'the message carries the bytes the Node service wrote: ' + log.join(''));
+    assert.equal((broker.lists.get('arcod:q:scan') ?? []).length, 0, 'the trigger was acked off the topic');
+  } finally {
+    service?.kill('SIGKILL');
+    await node.stop();
+    await broker.close();
+    await new Promise<void>((resolve) => bucket.server.close(() => resolve()));
     await rm(dir, { recursive: true, force: true });
   }
 });
