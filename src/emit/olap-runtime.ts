@@ -118,6 +118,17 @@ export function olapRuntime(tables: OlapTable[]): string {
     '  return row;',
     '}',
     '',
+    // B222: a loader that appends one row per round trip turns a 200-row batch
+    // into 200 requests. Every row is checked before anything is sent, so one
+    // bad column refuses the whole batch instead of landing it half-written.
+    'async function olapAppendMany(entity, records) {',
+    '  if (!Array.isArray(records)) throw olapError("Invalid", "olap: appendMany takes a list of records");',
+    '  if (records.length === 0) return;',
+    '  const rows = records.map((record) => olapRow(entity, record));',
+    '  const body = rows.map((row) => JSON.stringify(row)).join(String.fromCharCode(10)) + String.fromCharCode(10);',
+    '  await olapRequest("INSERT INTO " + olapQuote(entity) + " FORMAT JSONEachRow", body, {});',
+    '}',
+    '',
     'async function olapAppend(entity, record) {',
     '  const row = olapRow(entity, record);',
     '  await olapRequest("INSERT INTO " + olapQuote(entity) + " FORMAT JSONEachRow", JSON.stringify(row) + "\\n", {});',

@@ -228,15 +228,17 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
   olap: {
     effects: {
       append: 'olapAppend(entity: string, record: any) -> void',
+      appendMany: 'olapAppendMany(entity: string, records: list<any>) -> void',
       select: 'olapSelect(entity: string, query: { where?: any, groupBy?: list<string>, metrics?: list<{ name: string, op: string, field: string, distinct?: boolean }>, order?: string, limit?: int }) -> list<any>',
       sql: 'olapSql(sql: string, params?: any) -> list<any>',
     },
     short: {
       append: 'olapAppend(entity, record)',
+      appendMany: 'olapAppendMany(entity, records)',
       select: 'olapSelect(entity, {where,groupBy,metrics,order,limit})',
       sql: 'olapSql(sql, params) -> list',
     },
-    notes: 'append writes one row and is at-least-once: a retried job may write it twice, so a count that must not inflate uses distinct on the id. select is typed — groupBy, metrics (sum/count/avg/min/max) and order are checked against the declared columns. sql is the raw escape hatch: SELECT/WITH only, one statement, values through params, never string interpolation.',
+    notes: 'appendMany writes a list of rows in one INSERT, checking every row before the request, so a batch of 200 is one round trip and one bad column refuses the whole batch; append writes one row (the same call with a list of one) and is at-least-once: a retried job may write it twice, so a count that must not inflate uses distinct on the id. select is typed — groupBy, metrics (sum/count/avg/min/max) and order are checked against the declared columns. sql is the raw escape hatch: SELECT/WITH only, one statement, values through params, never string interpolation.',
   },
   // One letter per call. The provider owns the transport (a dev Mailpit or a
   // production SMTP relay), the body owns the letter itself; no templates,

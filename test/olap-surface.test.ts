@@ -43,11 +43,12 @@ test('clickhouse declares the olap capability and its environment', () => {
   assert.equal(provider.noRuntime, undefined);
 });
 
-test('the olap capability declares append, select and the raw escape hatch', () => {
+test('the olap capability declares append, appendMany, select and the raw escape hatch', () => {
   const olap = capabilityFor('olap');
   assert.ok(olap);
-  assert.deepEqual(Object.keys(olap!.effects).sort(), ['append', 'select', 'sql']);
+  assert.deepEqual(Object.keys(olap!.effects).sort(), ['append', 'appendMany', 'select', 'sql']);
   assert.match(olap!.effects.select, /groupBy/);
+  assert.match(olap!.effects.appendMany, /list<any>/);
   assert.match(olap!.notes ?? '', /distinct/);
 });
 

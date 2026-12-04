@@ -1954,7 +1954,9 @@ column, and a record without one is reported as a problem instead of guessed.
 
 - `io.olapAppend(entity, record)` is `INSERT … FORMAT JSONEachRow`. Append is
   at-least-once: a retried job writes the row twice, so a metric that must not
-  inflate asks for `distinct`.
+  inflate asks for `distinct`. `io.olapAppendMany(entity, records)` is the same
+  insert with a list: 200 rows are one round trip, every row is checked before
+  the request, and one bad column refuses the whole batch.
 - `io.olapSelect(entity, { where, groupBy, metrics, order, limit })` is the
   typed path: `sum`/`count`/`avg`/`min`/`max` (with `distinct`), the same
   `where` operators as `find`, values sent as `{pN:Type}` parameters and never
