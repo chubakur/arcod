@@ -783,7 +783,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       // B196: blob is carried by arcodio.py too, so a blob-only Python
       // service still gets the facade file.
       const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
-      const carries = hasKv || hasQueue || hasRemote || hasBlob;
+      // B203: a kv alias beside the sql store still needs the arcodio facade —
+      // it is the io.kv door — so the mixed pair counts as carried here too.
+      const hasMixedKv = hasSql
+        && svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv'));
+      const carries = hasKv || hasQueue || hasRemote || hasBlob || hasMixedKv;
       files.push(
         [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies, imports)],
         [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null)],

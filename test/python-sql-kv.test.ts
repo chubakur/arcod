@@ -120,6 +120,10 @@ test('python sql + kv: a body with both doors builds (B203)', async () => {
   assert.ok(generated.includes('IO = Io(SQL, CLIENT)'), 'the kv client is arcodio');
   assert.ok(generated.includes('import arcodio'));
   assert.ok(generated.includes('import arcodsql'));
+  // The io.kv door is arcodio.py itself: a mixed service that carried the
+  // class but not the file died with ModuleNotFoundError at start (B203).
+  const facade = await readFile(join(built.dir, 'service', 'arcodio.py'), 'utf8');
+  assert.ok(facade.includes('def connect('), 'the kv facade file is emitted');
 });
 
 test('python sql + kv: a bare store word is A135 and names both doors (B203)', async () => {
