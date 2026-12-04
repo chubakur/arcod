@@ -659,6 +659,12 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   // the report has to collect them too: a build that used them is an impl
   // build, not a scaffold (the CLI prints the mode from this list).
   const otherBodies = new Set<string>();
+  // B217: a python or go body is evidence of what the store touches just as
+  // a node body is. The changelog, TABLES and MIGRATIONS must be built from
+  // one entity set, or a DTO becomes a table in one of them and the second
+  // service dies on a checksum mismatch.
+  const declaredRecords = mod.types.filter((decl) => decl.type.kind === 'record').map((decl) => decl.name);
+  const serviceEntities = new Map<string, string[] | null>();
   // One operation, two bodies: the emitter keys bodies by operation name, so
   // choosing one by directory order would run a body nobody asked for. The
   // check names the same pair before a build starts (A107).
@@ -755,6 +761,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         ? { bodies: {} as Record<string, string>, imports: [] as string[] }
         : await readPythonBodies(implDir, [svc.name], ownServices.length === 1);
       for (const op of Object.keys(bodies)) otherBodies.add(op);
+      serviceEntities.set(svc.name, entitiesFromBodies(bodies, declaredRecords));
       const hasKv = storageKind(svc) === 'kv';
       // B182: a kv body that names io.load/save/takeIf/seen/scan or an entity
       // method would reach an attribute arcodio.py never defines and answer
@@ -788,7 +795,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null)],
       );
       if (carries) files.push([join(serviceDir, 'arcodio.py'), pythonArcodio(mod, svc)]);
-      if (hasSql) files.push([join(serviceDir, 'arcodsql.py'), pythonSqlModule(mod, svc, dialect)]);
+      if (hasSql) files.push([join(serviceDir, 'arcodsql.py'), pythonSqlModule(mod, svc, dialect, serviceEntities.get(svc.name) ?? null)]);
       continue;
     }
     if ((build.service?.language ?? 'node') === 'go') {
@@ -830,6 +837,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         }
       }
       for (const op of Object.keys(bodies)) otherBodies.add(op);
+      serviceEntities.set(svc.name, entitiesFromBodies(bodies, declaredRecords));
       files.push(
         [join(serviceDir, 'main.go'), goMain(mod, svc)],
         [join(serviceDir, 'ops.go'), goOps(mod, svc, bodies)],
@@ -920,7 +928,6 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   // A module may declare several services, each with its own store: the first
   // keeps the historical migrations/ directory, a later one gets
   // migrations-<key>/ beside it, the same key its build context uses.
-  const declaredRecords = mod.types.filter((decl) => decl.type.kind === 'record').map((decl) => decl.name);
   const entities = entitiesFromBodies(impl, declaredRecords);
   for (const [index, svcNode] of mod.services.filter((svc) => !svc.external).entries()) {
     // B141 (issue #75): only a service whose store is SQL has a changelog. A
@@ -931,7 +938,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     const migrationDir = join(dir, index === 0 ? 'migrations' : 'migrations-service-' + kebab(svcNode.name));
     // B100.2c: a service with two sql aliases gets a plan per base under
     // migrations/<alias>/; a single-store service keeps the flat directory.
-    for (const { alias, plan } of migrationPlans(mod, svcNode, { dialect: dialectNamed(dialect), entities })) {
+    // B217: the same entity set the service's own emitter used. A python or
+    // go service proves its tables from its own bodies; a node service keeps
+    // the module-wide set read from impl/*.mjs.
+    const svcEntities = serviceEntities.get(svcNode.name) ?? entities;
+    for (const { alias, plan } of migrationPlans(mod, svcNode, { dialect: dialectNamed(dialect), entities: svcEntities })) {
       if (plan.migrations.length === 0) continue;
       const target = alias === null ? migrationDir : join(migrationDir, alias);
       await mkdir(target, { recursive: true });

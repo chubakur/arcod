@@ -89,9 +89,12 @@ export function pythonSqlTables(mod: ModuleNode, svc: ServiceNode) {
   return tables;
 }
 
-export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 'mysql' | 'postgres'): string {
+export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 'mysql' | 'postgres', entities: string[] | null = null): string {
   const dialect = dialectName;
-  const plan = migrationPlan(mod, svc, { dialect: dialectNamed(dialect) });
+  // B217: the changelog is written from the service's own bodies, so the
+  // embedded MIGRATIONS must be the same plan: a DTO stays a DTO here too,
+  // or a second service on the same database dies on a checksum mismatch.
+  const plan = migrationPlan(mod, svc, { dialect: dialectNamed(dialect), entities });
   const tables = pythonSqlTables(mod, svc);
   const migrations = plan.migrations.map((item) => ({
     version: item.version,
