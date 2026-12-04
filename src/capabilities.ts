@@ -31,6 +31,7 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       aggregate: 'aggregate(entity: string, query: { field: string, op: string, where?: any }) -> number | null',
       incr: 'incr(entity: string, id: string, field: string, by: number) -> number',
       counter: 'counter(id: string, by?: number) -> number',
+      claim: 'claim(id: string, ttlSeconds?: int) -> boolean',
     },
     short: {
       get: 'load(id) -> {b,h}|null',
@@ -50,8 +51,9 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       aggregate: 'aggregate(entity, {field,op,where}) -> num|null',
       incr: 'incr(entity, id, field, by) -> num',
       counter: 'counter(id, by?) -> num',
+      claim: 'claim(id, ttlSeconds?) -> bool',
     },
-    notes: 'counter is one bare integer at the raw key, not a record: a single INCRBY — the key io.KV.Incr moves in Go and io.counter moves in Python, so two languages number one resource (B174). has tells whether the message still exists; seen tells whether it was already consumed. takeIf deletes only when the stored value equals expected. update(entity, id, patch, { if: { version: 3 } }) writes only while the stored record still holds the named values and answers Conflict (409) otherwise; without the fourth argument it is the unconditional read-modify-write. updateWhere is the same guard with arithmetic steps and a count instead of a 409. incr(entity, id, field, by) adds to one numeric field in a single store step, so two racing writers never lose a step; a missing record is NotFound and a non-numeric field or step is Invalid.',
+    notes: 'claim takes a raw key in one SET NX and answers whether this caller won: two replicas with one key get exactly one true, and the ttl frees the key again. counter is one bare integer at the raw key, not a record: a single INCRBY — the key io.KV.Incr moves in Go and io.counter moves in Python, so two languages number one resource (B174). has tells whether the message still exists; seen tells whether it was already consumed. takeIf deletes only when the stored value equals expected. update(entity, id, patch, { if: { version: 3 } }) writes only while the stored record still holds the named values and answers Conflict (409) otherwise; without the fourth argument it is the unconditional read-modify-write. updateWhere is the same guard with arithmetic steps and a count instead of a 409. incr(entity, id, field, by) adds to one numeric field in a single store step, so two racing writers never lose a step; a missing record is NotFound and a non-numeric field or step is Invalid.',
   },
   identity: {
     effects: {

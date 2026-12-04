@@ -91,7 +91,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'aggregate', 'updateWhere', 'incr', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'claim', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'aggregate', 'updateWhere', 'incr', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
@@ -1225,6 +1225,13 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('        # same namespace io.KV.Incr writes in Go, so a polyglot module');
   lines.push('        # numbers one resource.');
   lines.push('        return self._call("INCRBY", key, int(by))');
+  lines.push('');
+  lines.push('    def claim(self, key, ttl_seconds=0):');
+  lines.push('        "One SET NX at the raw key: the name io.KV.Claim takes in Go (B221)."');
+  lines.push('        args = ["SET", key, "1", "NX"]');
+  lines.push('        if int(ttl_seconds) > 0:');
+  lines.push('            args.extend(["PX", str(int(ttl_seconds) * 1000)])');
+  lines.push('        return self._call(*args) is not None');
   lines.push('');
   lines.push('    def seen(self, key):');
   lines.push('        # The marker io.takeIf leaves behind: the record is gone, but the');

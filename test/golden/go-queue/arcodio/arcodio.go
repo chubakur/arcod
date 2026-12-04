@@ -205,12 +205,28 @@ func (m *memStore) call(args ...string) (any, error) {
 			return nil, errors.New("arcodio: SET without a value")
 		}
 		ttl := time.Duration(0)
-		if len(args) >= 5 && strings.ToUpper(args[3]) == "PX" {
-			millis, err := strconv.ParseInt(args[4], 10, 64)
-			if err != nil {
-				return nil, err
+		nx := false
+		for at := 3; at < len(args); at += 1 {
+			switch strings.ToUpper(args[at]) {
+			case "NX":
+				nx = true
+			case "PX":
+				if at+1 < len(args) {
+					millis, err := strconv.ParseInt(args[at+1], 10, 64)
+					if err != nil {
+						return nil, err
+					}
+					ttl = time.Duration(millis) * time.Millisecond
+					at += 1
+				}
 			}
-			ttl = time.Duration(millis) * time.Millisecond
+		}
+		// B221: SET NX is the claim. A live key answers nil (no write), as
+		// redis does, so Claim's reply != nil says who won.
+		if nx {
+			if _, ok := m.read(args[1]); ok {
+				return nil, nil
+			}
 		}
 		m.write(args[1], args[2], ttl)
 		return "OK", nil
@@ -454,6 +470,22 @@ func (kv *KV) Incr(key string, by int64) (int64, error) {
 		return 0, errors.New("arcodio: INCRBY answered a non-integer")
 	}
 	return number, nil
+}
+
+// Claim takes a raw key for ttl when it is free, in one SET NX (B221): two
+// replicas asking for the same key get exactly one true. A zero ttl keeps the
+// claim forever, and the key is raw like Incr/GetRaw (B174/B199), so a Go body
+// and a Node or Python body guard one name.
+func (kv *KV) Claim(key string, ttl time.Duration) (bool, error) {
+	args := []string{"SET", key, "1", "NX"}
+	if ttl > 0 {
+		args = append(args, "PX", strconv.FormatInt(ttl.Milliseconds(), 10))
+	}
+	reply, err := kv.call(args...)
+	if err != nil {
+		return false, err
+	}
+	return reply != nil, nil
 }
 
 // GetRaw reads a key exactly as written, without the record prefix (B199):

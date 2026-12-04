@@ -2384,7 +2384,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
             // only the kv store has it. Without it here io.counter fell through
             // to the sql client and died with 'incrby is not a function' the
             // moment a service used sql and kv together.
-            "  const kvOnly = new Set(['get', 'set', 'del', 'exists', 'seen', 'scan', 'take', 'takeIf', 'markGone', 'incrby']);",
+            "  const kvOnly = new Set(['get', 'set', 'del', 'exists', 'seen', 'scan', 'take', 'takeIf', 'markGone', 'incrby', 'claim']);",
             '  return new Proxy(store, {',
             '    get(target, prop, receiver) {',
             '      const source = kvOnly.has(String(prop)) ? kvStore : target;',
@@ -3583,6 +3583,13 @@ function implHandlers(
     // polyglot module numbers one resource instead of two namespaces.
     '    async counter(id, by = 1) {',
     "      return await store.incrby(String(id), Number(by) || 0);",
+    '    },',
+    // B221: the atomic grab io.has + io.set cannot express. The key is raw,
+    // like counter/incr (B174): Go's KV.Claim and Python's claim take the
+    // same name, so a dedup guard holds across replicas and languages.
+    '    async claim(id, ttlSeconds) {',
+    '      const seconds = Number(ttlSeconds) || 0;',
+    "      return await store.claim(String(id), seconds > 0 ? seconds * 1000 : 0);",
     '    },',
     '    async del(id) {',
     "      await store.del('msg:' + id);",
