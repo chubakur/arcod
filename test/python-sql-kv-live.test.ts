@@ -6,7 +6,7 @@
 // ARCOD_LIVE_REDIS (redis://host:port/db) point at servers; the CI job
 // `live-db` supplies both, so a host without docker stays green.
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
