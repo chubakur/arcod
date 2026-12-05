@@ -15,6 +15,7 @@ type Receipt = { id: string, accepted: bool }
 
 error Invalid
 error Unavailable
+error Declined status 409
 
 // Somebody else's service. The Go twin of examples/payments: the same contract
 // reached through arcodio.Call instead of io.remote.
@@ -40,10 +41,11 @@ service Orders : http {
       route: "POST /v1/orders"
       status: 201
       effects: store.set, Ledger.record
-      errors: Invalid, Unavailable
+      errors: Invalid, Unavailable, Declined
       post: result != null
       on error Invalid: amount > 0
       on error Unavailable: amount > 0
+      on error Declined: amount > 0
     }
   }
 
