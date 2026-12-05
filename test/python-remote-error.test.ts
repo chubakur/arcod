@@ -65,12 +65,19 @@ function freePort(): Promise<number> {
   });
 }
 
-async function waitFor(what: string, check: () => Promise<boolean>): Promise<void> {
+// B237: the detail is what turns "the service did not listen" into a reason;
+// without it a CI timeout says nothing about the child at all.
+async function waitFor(
+  what: string,
+  check: () => Promise<boolean>,
+  detail?: () => string,
+): Promise<void> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     if (await check()) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error('timed out waiting for ' + what);
+  const extra = detail === undefined ? '' : detail();
+  throw new Error('timed out waiting for ' + what + (extra === '' ? '' : '; ' + extra));
 }
 
 test('language: python io.remote returns { status, body } for a JSON 4xx', async () => {
@@ -99,20 +106,33 @@ test('language: python io.remote returns { status, body } for a JSON 4xx', async
     env: { ...process.env, PORT: String(port), LEDGER_URL: 'http://127.0.0.1:' + upstreamPort },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // B237: a piped stderr nobody reads is a 64 KiB trap, and a timeout without
+  // it says nothing. Keep the tail and show it when the service never listens.
+  let stderr = '';
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString('utf8')).slice(-2000);
+  });
   try {
     const base = 'http://127.0.0.1:' + port;
-    await waitFor('the service to listen', async () => {
-      try {
-        return (await fetch(base + '/healthz')).ok;
-      } catch {
-        return false;
-      }
-    });
+    await waitFor(
+      'the service to listen',
+      async () => {
+        try {
+          // B237: fetch has no timeout of its own; a service wedged before it
+          // answers would hold the whole file to the 120 s test timeout.
+          return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
+        } catch {
+          return false;
+        }
+      },
+      () => 'service stderr: ' + (stderr.trim() || '(empty)'),
+    );
     const send = async (amount: number) => {
       const res = await fetch(base + '/v1/send', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ amount }),
+        signal: AbortSignal.timeout(5000),
       });
       return res.json();
     };
@@ -121,6 +141,15 @@ test('language: python io.remote returns { status, body } for a JSON 4xx', async
     assert.deepEqual(await send(500), { status: 500, error: 'Boom' });
   } finally {
     child.kill();
+    // B237: close() waits for open connections; a child that still holds the
+    // keep-alive socket it opened to the upstream would keep the file waiting
+    // until the 120 s test timeout (CI run 47575752210). Wait for the child to
+    // be gone, drop its sockets, then close.
+    await new Promise<void>((resolve) => {
+      if (child.exitCode !== null || child.signalCode !== null) resolve();
+      else child.once('exit', () => resolve());
+    });
+    upstream.closeAllConnections();
     await new Promise<void>((resolve) => upstream.close(() => resolve()));
   }
 });
