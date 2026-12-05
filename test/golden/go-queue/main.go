@@ -70,12 +70,15 @@ func handlePlace(w http.ResponseWriter, r *http.Request) {
 // one map, then coerces the scalars a URL carries as text.
 func input(r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any) (map[string]any, error) {
 	in := map[string]any{}
+	fromURL := map[string]bool{}
 	for _, name := range names {
 		if value := r.PathValue(name); value != "" {
 			in[name] = value
+			fromURL[name] = true
 		}
 		if values, ok := r.URL.Query()[name]; ok && len(values) > 0 {
 			in[name] = values[len(values)-1]
+			fromURL[name] = true
 		}
 	}
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
@@ -89,7 +92,7 @@ func input(r *http.Request, kinds map[string]string, names, required, strict []s
 			}
 		}
 	}
-	if err := coerce(in, kinds); err != nil {
+	if err := coerce(in, kinds, fromURL); err != nil {
 		return nil, err
 	}
 	for _, name := range required {
@@ -112,10 +115,32 @@ func input(r *http.Request, kinds map[string]string, names, required, strict []s
 	return in, nil
 }
 
-func coerce(in map[string]any, kinds map[string]string) error {
+func coerce(in map[string]any, kinds map[string]string, fromURL map[string]bool) error {
 	for name, kind := range kinds {
 		raw, ok := in[name]
-		if !ok {
+		if !ok || raw == nil {
+			continue
+		}
+		// A URL carries text, so its "3" is the int 3. A JSON body is
+		// already typed: a string there is wrong for an int and 3.7 is not
+		// 3, exactly as the Node runtime validates the body (B232).
+		if !fromURL[name] {
+			switch kind {
+			case "int":
+				number, isNumber := raw.(float64)
+				if !isNumber || number != float64(int64(number)) {
+					return &OpError{Name: "Invalid", Status: 400, Message: name + " must be an integer"}
+				}
+				in[name] = int64(number)
+			case "number", "decimal", "float":
+				if _, isNumber := raw.(float64); !isNumber {
+					return &OpError{Name: "Invalid", Status: 400, Message: name + " must be a number"}
+				}
+			case "bool":
+				if _, isBool := raw.(bool); !isBool {
+					return &OpError{Name: "Invalid", Status: 400, Message: name + " must be a bool"}
+				}
+			}
 			continue
 		}
 		switch kind {

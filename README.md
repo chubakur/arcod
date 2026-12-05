@@ -705,7 +705,11 @@ seconds, like the Node and Python kits. `examples/payments-go` is the runnable
 shape: the amount is checked before the call, a failed `io.Call` is
 answered with `return 502, nil`, which is what W048 reads (B228), and a JSON
 409 from the ledger becomes the declared `Declined` (B212) — a fixed route's
-own status comes from the contract, not from a number a body returns (B230). A body cannot add its own `import` line —
+own status comes from the contract, not from a number a body returns (B230).
+A parameter is typed by where it came from (B232): a JSON body keeps its JSON
+type, so `int` is `int64` and `{"n": 3.7}` or `{"n": "3"}` is the same 400 the
+Node runtime answers, while a path or query value is text and `?n=3` is the
+int 3. A body cannot add its own `import` line —
 Go imports are per file, and `main.go`'s imports are invisible in `ops.go`.
 The build instead adds the stdlib imports the body actually spells:
 `encoding/json`, `errors`, `fmt`, `regexp`, `sort`, `strconv`, `strings`, `time`;
