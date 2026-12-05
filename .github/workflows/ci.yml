@@ -297,6 +297,10 @@ jobs:
         env:
           ARCOD_PG_URL: postgres://arcod:arcod@127.0.0.1:5432/arcod
         run: node --test test/go-pg-live.test.ts
+      # B230: the shipped payments-go demo builds and its ledger hop is real —
+      # a stub upstream, KV_DRIVER=memory, so no redis is needed here.
+      - name: the payments-go demo calls its ledger
+        run: node --test test/payments-go-live.test.ts
 
   # B122.2: the live half of the mail contract. examples/mail is built and run
   # against a real Mailpit container: three letters through the HTTP API, one

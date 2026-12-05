@@ -22,7 +22,7 @@ and a renamed operation cannot leave the row behind.
 | `mail` | enqueue, peek, dead | kv + queue | Three letters to a real relay, one Cyrillic; a stopped relay retries twice and dead-letters instead of losing the row. |
 | `orders` | create | sql + queue | Atomic publish: the fact and the event land through one outbox transaction; prod deploys postgres to Yandex Cloud, prod_aws to AWS. |
 | `payments` | charge | kv | A foreign service (`external service Ledger`): the amount is checked before the remote call, and a decline is a declared error, not a 500. |
-| `payments-go` | charge | kv | The Go twin of `payments`: `answer, err := io.Call("Ledger", "record", …)` and `if err != nil` answer 502, so W048 stays quiet on a body that really handles the far side. |
+| `payments-go` | charge | kv | The Go twin of `payments`: `answer, err := io.Call("Ledger", "record", …)` and `if err != nil` answer 502, so W048 stays quiet on a body that really handles the far side; a JSON 409 becomes the declared `Declined`. |
 | `saga` | start, mark, unmark, boom, peek, recordFailure, failures, failuresOf | kv | A saga with compensation: a failing step undoes the ones that already committed, and `on failure` records the run. |
 | `quiz` | start, join, state, advance, vote, rate, comment | kv + stream | Live state over a stream, a host page with a QR code, and a UI built from the same ops. |
 | `chat` | start, send, history | sql + llm | Dialogue history and model answers; the page is `layout: chat`; the model is bound, not called from the body. |

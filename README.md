@@ -702,8 +702,10 @@ a query, the rest as a JSON body, and a refusal that carries JSON comes back
 as an answer with its status (B173); only an unreadable refusal, an unbound
 service and an unknown operation are errors. The call times out after five
 seconds, like the Node and Python kits. `examples/payments-go` is the runnable
-shape: the amount is checked before the call, and a failed `io.Call` is
-answered with `return 502, nil`, which is what W048 reads (B228). A body cannot add its own `import` line —
+shape: the amount is checked before the call, a failed `io.Call` is
+answered with `return 502, nil`, which is what W048 reads (B228), and a JSON
+409 from the ledger becomes the declared `Declined` (B212) — a fixed route's
+own status comes from the contract, not from a number a body returns (B230). A body cannot add its own `import` line —
 Go imports are per file, and `main.go`'s imports are invisible in `ops.go`.
 The build instead adds the stdlib imports the body actually spells:
 `encoding/json`, `errors`, `fmt`, `regexp`, `sort`, `strconv`, `strings`, `time`;
