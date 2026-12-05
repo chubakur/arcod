@@ -693,7 +693,15 @@ The URL is `DATABASE_URL` (or `PG_URL`). mysql is still refused by name: one
 dialect in the kit, not two without a test. `test/go-pg-live.test.ts` builds
 the service and drives it against an in-process postgres server that answers
 the four statements the facade writes. A service without a store gets `IO{}`
-and a store call returns `arcodio.ErrNoStore`. A body cannot add its own `import` line —
+and a store call returns `arcodio.ErrNoStore`. An `effects` clause naming an
+`external service` reaches the route table `main.go` builds (B227): a body
+calls `io.Call("Payments", "charge", map[string]any{"item": item})` and gets
+`arcodio.RemoteAnswer{Status, Body}`. The base URL is `PAYMENTS_URL` (the
+`endpointEnv` of the alias), captures fill the path, GET/DELETE/HEAD travel as
+a query, the rest as a JSON body, and a refusal that carries JSON comes back
+as an answer with its status (B173); only an unreadable refusal, an unbound
+service and an unknown operation are errors. The call times out after five
+seconds, like the Node and Python kits. A body cannot add its own `import` line —
 Go imports are per file, and `main.go`'s imports are invisible in `ops.go`.
 The build instead adds the stdlib imports the body actually spells:
 `encoding/json`, `errors`, `fmt`, `regexp`, `sort`, `strconv`, `strings`, `time`;
@@ -2584,7 +2592,7 @@ Errors:
 - `A133` an operation is `auth`, carries `roles:` or `owner:`, but the service
   is `go` or `python`: those kits carry no identity and never ask for an actor,
   so the guard would not exist and the route would answer everyone;
-- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, a call to another service, `stream`, `graphql`, `olap`, `mail`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
+- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `stream`, `graphql`, `olap`, `mail`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227) and no longer refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
 - `A135` a `language: python` body in a service that has both `sql` and `kv` calls a bare store word (`io.insert`, `io.get`, `io.counter`): the two stores disagree on what that name means, so the kit carries `io.sql.<method>` and `io.kv.<method>` and the call must pick a door. The diagnostic names both spellings for the method it caught; `io.new`/`io.publish` stay bare because one kit owns each;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
@@ -2846,9 +2854,9 @@ Warnings:
   `on error` handler, or catch the failure in the body. A warning: a body may
   answer a result instead. The body counts: a call wrapped in `try/catch` (or
   `try/except` in a python service, not `finally`) is handled, and only a call
-  the body leaves bare warns. A Go service never gets W048: every effect it
-  could name is already an `A134` error, and the Go kit has no remote method to
-  catch.
+  the body leaves bare warns. A Go service gets no W048 yet: the scan reads
+  `io.remote(` inside `try`/`catch`, while a Go body calls `io.Call` and handles
+  `if err != nil`, so the warning would fire on every correct body (B227).
 - `W046` a cloud environment binds a stateful provider the plan cannot
   provision (`mysql`, `mariadb` have no yandex resource): the plan would look
   complete and create nothing for that bind. Bind `postgres` for a managed
