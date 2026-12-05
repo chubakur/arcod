@@ -28,6 +28,7 @@ external service Ledger : http {
 
 service Orders : http {
   language: go
+
   uses store: kv
 
   effects {
