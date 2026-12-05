@@ -2,6 +2,7 @@ import type { CapUse, ModuleNode, OpNode, ServiceNode, TypeDecl, TypeExpr } from
 import { implBodyFor, implBodyKeyFor, implBodyPath, topLevelDeclarations } from '../impl.ts';
 import { dialectNamed } from '../dialects.ts';
 import { asOnce } from '../check.ts';
+import { hostLocalUrl } from '../providers.ts';
 import { HANDLER_TEMPLATES, templateFor } from '../templates.ts';
 import { referenceBodies } from '../reference.ts';
 import { SQL_STORE_SOURCE } from './sql-store.ts';
@@ -2236,7 +2237,9 @@ function ipv4FirstPreamble(mod: ModuleNode): string {
     if (bind.provider !== 'endpoint') return false;
     const url = bind.args.url;
     if (!url || url.kind !== 'literal' || typeof url.value !== 'string') return false;
-    return url.value.includes('localhost') || url.value.includes('127.0.0.1');
+    // The same matcher the compose rewrite uses: a path is not a host, and
+    // `[::1]` is rewritten to `host.docker.internal` just like `localhost`.
+    return hostLocalUrl(url.value);
   }));
   if (!byHost) return '';
   return "import dns from 'node:dns';\ndns.setDefaultResultOrder('ipv4first');\n";

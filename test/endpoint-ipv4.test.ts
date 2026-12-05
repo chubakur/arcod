@@ -12,6 +12,12 @@ import { parse } from '../src/parser.ts';
 const paymentsUrl = new URL('../examples/payments/main.arc', import.meta.url);
 const signupUrl = new URL('../examples/signup/main.arc', import.meta.url);
 
+async function paymentsWith(url: string): Promise<string> {
+  const source = (await readFile(paymentsUrl, 'utf8'))
+    .replace('bind Ledger -> endpoint(url: "http://localhost:9009")', 'bind Ledger -> endpoint(url: "' + url + '")');
+  return emitService(parse(source, 'main.arc'), { impl: {} });
+}
+
 test('a build with a localhost endpoint resolves names IPv4 first', async () => {
   const mod = parse(await readFile(paymentsUrl, 'utf8'), 'main.arc');
   const source = emitService(mod, { impl: {} });
@@ -28,5 +34,15 @@ test('a build without a host endpoint keeps the runtime order', async () => {
   const mod = parse(await readFile(signupUrl, 'utf8'), 'main.arc');
   const source = emitService(mod, { impl: {} });
   assert.doesNotMatch(source, /node:dns/);
+  assert.doesNotMatch(source, /ipv4first/);
+});
+
+test('the v6 loopback is rewritten too, so it asks for IPv4 first', async () => {
+  const source = await paymentsWith('http://[::1]:9009');
+  assert.match(source, /dns\.setDefaultResultOrder\('ipv4first'\)/);
+});
+
+test('a path that contains localhost is not a host and keeps the runtime order', async () => {
+  const source = await paymentsWith('https://api.example.com/localhost/health');
   assert.doesNotMatch(source, /ipv4first/);
 });
