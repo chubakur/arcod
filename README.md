@@ -2854,9 +2854,10 @@ Warnings:
   `on error` handler, or catch the failure in the body. A warning: a body may
   answer a result instead. The body counts: a call wrapped in `try/catch` (or
   `try/except` in a python service, not `finally`) is handled, and only a call
-  the body leaves bare warns. A Go service gets no W048 yet: the scan reads
-  `io.remote(` inside `try`/`catch`, while a Go body calls `io.Call` and handles
-  `if err != nil`, so the warning would fire on every correct body (B227).
+  the body leaves bare warns. A Go body counts too: `answer, err := io.Call(...)`
+  followed by `if err != nil` whose branch returns a result (`return 502, nil`)
+  is handled; `answer, _ := io.Call(...)` drops the failure, and
+  `return nil, err` passes it on unchanged, so both warn (B228).
 - `W046` a cloud environment binds a stateful provider the plan cannot
   provision (`mysql`, `mariadb` have no yandex resource): the plan would look
   complete and create nothing for that bind. Bind `postgres` for a managed

@@ -1369,15 +1369,16 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     const coverHint = covering.length > 0
       ? 'add ' + covering[0] + ' to errors: '
       : 'declare error Unavailable, then add it to errors: ';
-    // W048 is a warning about a failure the route would turn into a 500. The
-    // scan reads a body for `io.remote(` inside `try`/`catch`; a Go body calls
-    // `io.Call` and handles `if err != nil`, which the scanner does not read,
-    // so the warning would fire on every correct Go body. The flag is read
-    // inside the loop, not `continue`d on: the checks below W048 still apply
-    // to a Go service. Reading Go bodies is separate work (B227).
-    const w048Applies = (svc.language ?? 'node') !== 'go';
+    // A Go body answers the failure with `if err != nil`, not a try/catch, so
+    // the hint names the shape that language writes.
+    const bodyHint = svc.language === 'go'
+      ? 'answer the error in the body (if err != nil)'
+      : 'catch the failure in the body';
+    // W048 is a warning about a failure the route would turn into a 500. A Go
+    // body calls `io.Call` and answers the failure with `if err != nil`, so the
+    // scan reads that shape too (B228): the call's error is checked, and the
+    // branch returns a result instead of the error.
     for (const op of svc.contract) {
-      if (!w048Applies) break;
       if (op.kind !== 'op') continue;
       const declared = new Set(errorNames(op));
       if (FALLIBLE_ERRORS.some((name) => declared.has(name))) continue;
@@ -1397,7 +1398,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
           reported.add(entry);
           diags.push(diag('W048', 'warning', mod.file, clause.loc, 'services.' + svc.name + '.contract.' + op.name + '.effects',
             op.name + ' calls ' + label + ', which can fail, and declares no error for it',
-            coverHint + op.name + ' with an on error handler, or catch the failure in the body'));
+            coverHint + op.name + ' with an on error handler, or ' + bodyHint));
         }
       }
     }
@@ -3973,6 +3974,8 @@ function readStringLiteral(text: string, at: number): { value: string; end: numb
 }
 
 const REMOTE_CALL = /\bio\.remote\s*\(/g;
+// A Go body reaches another service through io.Call("Service", "op", in).
+const GO_CALL = /\bio\.Call\s*\(/g;
 const LLM_CALL: Record<string, RegExp> = { chat: /\bio\.chat\s*\(/g, embed: /\bio\.embed\s*\(/g };
 
 // The body indexes where the effect is called. An external service is called
@@ -3982,7 +3985,9 @@ const LLM_CALL: Record<string, RegExp> = { chat: /\bio\.chat\s*\(/g, embed: /\bi
 function effectCallSites(mod: ModuleNode, svc: ServiceNode, alias: string, name: string, body: string): number[] | null {
   const sites: number[] = [];
   if (mod.services.some((item) => item.external && item.name === alias)) {
-    for (const match of body.matchAll(REMOTE_CALL)) {
+    const pattern = svc.language === 'go' ? GO_CALL : REMOTE_CALL;
+    pattern.lastIndex = 0;
+    for (const match of body.matchAll(pattern)) {
       const start = match.index! + match[0].length;
       const first = readStringLiteral(body, start);
       if (!first || first.value !== alias) continue;
@@ -4005,6 +4010,88 @@ function effectCallSites(mod: ModuleNode, svc: ServiceNode, alias: string, name:
   return sites;
 }
 
+// The index of the paren that closes the one at `open`, or -1. Strings and
+// comments are skipped so a `)` inside a literal does not close the call.
+function matchingParen(text: string, open: number): number {
+  let depth = 0;
+  let at = open;
+  while (at < text.length) {
+    const ch = text[at]!;
+    if (ch === '/' && text[at + 1] === '/') {
+      const nl = text.indexOf('\n', at);
+      at = nl === -1 ? text.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && text[at + 1] === '*') {
+      const end = text.indexOf('*/', at + 2);
+      at = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { at = skipJsLiteral(text, at); continue; }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return at;
+    }
+    at += 1;
+  }
+  return -1;
+}
+
+// A handler that answers the failure with a result and a nil error:
+// `return 502, nil`, `return nil, nil`. `return nil, err` passes the failure
+// on unchanged — the same 500 W048 is about — so it does not count.
+function goReturnsResult(block: string): boolean {
+  return /\breturn\b[^\n]*,\s*nil\s*(?:\/\/[^\n]*)?$/m.test(block);
+}
+
+// A Go body raises a failure as a second result and answers it with
+// `if err != nil { … }`. The call counts as handled when its own error is
+// checked in that shape and the branch returns a result, not the error:
+// `answer, err := io.Call(...)` followed by `if err != nil { return 502, nil }`.
+// `answer, _ := io.Call(...)` throws the error away, and `return nil, err`
+// leaves the handler to answer 500, so neither is a handler.
+function goCallSiteHandled(body: string, callAt: number): boolean {
+  let headStart = callAt;
+  while (headStart > 0 && ';\n{}'.indexOf(body[headStart - 1]!) === -1) headStart -= 1;
+  const head = body.slice(headStart, callAt);
+  const init = /^\s*if\s+/.test(head);
+  const assign = /^\s*(?:if\s+|var\s+)?([A-Za-z_]\w*)\s*(?:,\s*([A-Za-z_]\w*))?\s*:?=\s*$/.exec(head);
+  if (!assign) return false;
+  const errName = assign[2];
+  if (!errName || errName === '_') return false;
+  const open = body.indexOf('(', callAt);
+  if (open === -1) return false;
+  const close = matchingParen(body, open);
+  if (close === -1) return false;
+  if (init) {
+    // `if answer, err := io.Call(...); err != nil { … }` checks the call's own
+    // error in the same statement.
+    const guarded = /^\s*;\s*([A-Za-z_]\w*)\s*!=\s*nil\s*\{/.exec(body.slice(close + 1));
+    if (!guarded || guarded[1] !== errName) return false;
+    const brace = close + 1 + guarded[0].lastIndexOf('{');
+    const end = matchingBrace(body, brace);
+    if (end === -1) return false;
+    return goReturnsResult(body.slice(brace + 1, end));
+  }
+  // Otherwise the check is the next statement; blank lines and line comments
+  // may sit between the call and it.
+  let at = close + 1;
+  while (at < body.length) {
+    const nl = body.indexOf('\n', at);
+    const line = body.slice(at, nl === -1 ? body.length : nl);
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('//')) { at = nl === -1 ? body.length : nl + 1; continue; }
+    const guarded = /^if\s+([A-Za-z_]\w*)\s*!=\s*nil\s*\{/.exec(trimmed);
+    if (!guarded || guarded[1] !== errName) return false;
+    const brace = at + line.indexOf('{', line.indexOf('if'));
+    const end = matchingBrace(body, brace);
+    if (end === -1) return false;
+    return goReturnsResult(body.slice(brace + 1, end));
+  }
+  return false;
+}
+
 // True when the operation's body calls the effect at least once and every such
 // call sits inside a try that owns a catch. No call, no body, or a body the
 // scanner cannot read keeps the warning.
@@ -4016,6 +4103,7 @@ function bodyCatchesEffect(mod: ModuleNode, svc: ServiceNode, op: OpNode, impl: 
   if (!body) return false;
   const sites = effectCallSites(mod, svc, alias, name, body);
   if (!sites || sites.length === 0) return false;
+  if (svc.language === 'go') return sites.every((at) => goCallSiteHandled(body, at));
   const ranges = svc.language === 'python' ? pythonTryBodyRanges(body) : tryCatchBodyRanges(body);
   if (ranges.length === 0) return false;
   return sites.every((at) => ranges.some(([start, end]) => at > start && at < end));

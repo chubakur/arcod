@@ -41,11 +41,51 @@ function w048(mod: ModuleNode, options: Parameters<typeof check>[1]) {
   return check(mod, options).filter((diag) => diag.code === 'W048');
 }
 
+// A Go body answers io.Call's error with `if err != nil` and a result, which
+// is the Go shape of the node try/catch the scanner already read (B228).
+function goBody(inner: string): string {
+  return 'func opGuarded(io *arcodio.IO, in map[string]any) (any, error) {\n' + inner + '\n}\n';
+}
+
+function goDiags(inner: string) {
+  return w048(parse(spec, 'w048go.arc'), { impl: { guarded: goBody(inner) } });
+}
+
 test('a go service gets no W048 and no A134 for a carried remote call', () => {
-  const diags = w048(parse(spec, 'w048go.arc'), { impl: { guarded: 'export default async function () {}' } });
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil');
   assert.deepEqual(diags, []);
   const errors = check(parse(spec, 'w048go.arc'), {}).filter((item) => item.code === 'A134');
   assert.deepEqual(errors, []);
+});
+
+test('a go body that checks the call\'s error answers W048', () => {
+  assert.deepEqual(goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil'), []);
+});
+
+test('a go body that drops the error keeps W048', () => {
+  const diags = goDiags('\tanswer, _ := io.Call("Foreign", "look", in)\n\treturn answer.Status, nil');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].hint ?? '', /if err != nil/);
+});
+
+test('a go body that passes the error on keeps W048', () => {
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn answer.Status, nil');
+  assert.equal(diags.length, 1);
+});
+
+test('a go body that checks another variable keeps W048', () => {
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\tif problem != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil');
+  assert.equal(diags.length, 1);
+});
+
+test('a go if-init check of the call\'s error answers W048', () => {
+  const diags = goDiags('\tif answer, err := io.Call("Foreign", "look", in); err != nil {\n\t\treturn 502, nil\n\t} else {\n\t\treturn answer.Status, nil\n\t}');
+  assert.deepEqual(diags, []);
+});
+
+test('a go body that calls another operation does not answer this one', () => {
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "other", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil');
+  assert.equal(diags.length, 1);
 });
 
 test('the node hint still offers the body catch', () => {
