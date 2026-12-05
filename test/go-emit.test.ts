@@ -142,15 +142,15 @@ test('every feature the go kit cannot carry is named', () => {
   // The facade has no chat/embed call, so an llm-bound service would answer
   // without ever asking the model (B224).
   assert.deepEqual(named({ uses: [{ alias: 'model', capability: 'arcod.std.llm', params: {}, loc }] }), ['llm']);
-  // Nor has it a remote method: an effects clause naming another service is
-  // work the emitted handler would silently skip, so it is refused by name.
+  // A call to another service is carried since B227: the emitter writes the
+  // route table and the body calls arcodio.Call, so the effect is no refusal.
   const withForeign = {
     uis: [],
     services: [{ external: true, name: 'Foreign', loc }],
   };
   assert.deepEqual(
     named({ contract: [{ kind: 'op', name: 'look', clauses: [{ kind: 'effects', names: ['Foreign.look'], loc }], loc }] }, withForeign),
-    ['remote call Foreign.look'],
+    [],
   );
   // An effect on the service's own capability is not a remote call.
   assert.deepEqual(

@@ -1,11 +1,11 @@
-// B224: the Go half of W048 is not a scanner but a refusal. The Go kit has no
-// remote method (src/emit/arcodio.ts carries KV and Queue only), so a Go body
-// cannot call an external service at all — the build refuses the effect by
-// name, and W048 must stop offering "catch the failure in the body" as the way
-// out. The python and node halves keep reading bodies.
+// B224 said the Go half of W048 is not a scanner: a Go body cannot call an
+// external service at all. B227 changed that — arcodio.Call carries the call —
+// but the scan still reads `io.remote(` inside try/catch, which no Go body
+// writes, so W048 stays off for Go instead of firing on every correct body.
+// The python and node halves keep reading bodies.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModuleNode } from '../src/ast.ts';
@@ -41,11 +41,11 @@ function w048(mod: ModuleNode, options: Parameters<typeof check>[1]) {
   return check(mod, options).filter((diag) => diag.code === 'W048');
 }
 
-test('a go service gets no W048: the effect is an A134 error instead', () => {
+test('a go service gets no W048 and no A134 for a carried remote call', () => {
   const diags = w048(parse(spec, 'w048go.arc'), { impl: { guarded: 'export default async function () {}' } });
   assert.deepEqual(diags, []);
   const errors = check(parse(spec, 'w048go.arc'), {}).filter((item) => item.code === 'A134');
-  assert.match(errors[0].message, /remote call Foreign\.look/);
+  assert.deepEqual(errors, []);
 });
 
 test('the node hint still offers the body catch', () => {
@@ -55,10 +55,10 @@ test('the node hint still offers the body catch', () => {
   assert.match(diags[0].hint ?? '', /catch the failure in the body/);
 });
 
-test('goUnsupported refuses a remote effect by name', () => {
+test('goUnsupported carries a remote effect (B227)', () => {
   const mod = parse(spec, 'w048go.arc');
   const svc = mod.services.find((item) => item.name === 'Api');
-  assert.deepEqual(goUnsupported(mod, svc!), ['remote call Foreign.look']);
+  assert.deepEqual(goUnsupported(mod, svc!), []);
 });
 
 test('goUnsupported refuses an llm capability', () => {
@@ -105,15 +105,10 @@ const foreignSpec = [
   '}',
 ].join(String.fromCharCode(10));
 
-test('A134: check names a refused go feature before a build starts', () => {
+test('A134 no longer names a remote effect: the kit carries io.Call', () => {
   const mod = parse(spec, 'w048go.arc');
   const diags = check(mod, {}).filter((item) => item.code === 'A134');
-  assert.equal(diags.length, 1);
-  assert.equal(diags[0].path, 'services.Api');
-  assert.match(diags[0].message, /Go kit does not carry remote call Foreign\.look/);
-  // No slice would add a network call half-way: the hint says so.
-  assert.doesNotMatch(diags[0].hint ?? '', /next Go slice/);
-  assert.match(diags[0].hint ?? '', /carries no remote call and no llm/);
+  assert.deepEqual(diags, []);
 });
 
 test('A134: an llm-bound go service is named at check time', () => {
@@ -154,18 +149,15 @@ test('A134: a sql store is left to the build, which knows the dialect', () => {
   assert.deepEqual(diags, []);
 });
 
-test('the build refuses a go remote effect and names the escape', async () => {
+test('the build writes the route table for a go remote effect', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-go-remote-'));
   try {
     const mod = parse(foreignSpec, 'main.arc');
-    await assert.rejects(
-      () => buildExample(mod, dir, { reference: true, implDir: null }),
-      (error: Error) => {
-        assert.match(error.message, /does not carry remote call Foreign\.look/);
-        assert.match(error.message, /keep the service in node/);
-        return true;
-      },
-    );
+    await buildExample(mod, dir, { reference: true, implDir: null });
+    const main = await readFile(join(dir, '.arcod', 'build', 'service', 'main.go'), 'utf8');
+    assert.match(main, /"Foreign[.]look"/);
+    assert.match(main, /Env: "FOREIGN_URL"/);
+    assert.match(main, /arcodio[.]Connect[(]remoteRoutes[)]/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

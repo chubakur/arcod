@@ -47,15 +47,19 @@ package arcodio
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
 	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -66,6 +70,11 @@ import (
 // IO is what a handler passes to an operation body.
 type IO struct {
 	KV *KV
+	// Routes is the external-service table (B227): key "Service.op", value
+	// the method, the path and the environment variable that holds the base
+	// URL. Connect takes it from the generated main.go; a service that calls
+	// nobody leaves it nil and Call says so.
+	Routes map[string]RemoteRoute
 }
 
 // ErrNoStore is returned by a store method on a service that declares no
@@ -77,22 +86,31 @@ var ErrNoStore = errors.New("arcodio: no kv store is bound to this service")
 // sets for every service it starts, and the one Node and Python already read);
 // otherwise KV_HOST/KV_PORT (compose writes both) or REDIS_URL point at redis.
 // The connection opens on the first command, so a service boots even while the
-// store is starting.
-func Connect() *IO {
+// store is starting. The optional routes are the external-service table a
+// generated main.go passes (B227).
+func Connect(routes ...map[string]RemoteRoute) *IO {
+	facade := &IO{}
+	if len(routes) > 0 {
+		facade.Routes = routes[0]
+	}
 	if os.Getenv("KV_DRIVER") == "memory" {
-		return &IO{KV: NewMemoryKV()}
+		facade.KV = NewMemoryKV()
+		return facade
 	}
 	if address := os.Getenv("KV_URL"); address != "" {
-		return &IO{KV: NewKV(address)}
+		facade.KV = NewKV(address)
+		return facade
 	}
 	host, port := os.Getenv("KV_HOST"), os.Getenv("KV_PORT")
 	if host != "" && port != "" {
-		return &IO{KV: NewKV(host + ":" + port)}
+		facade.KV = NewKV(host + ":" + port)
+		return facade
 	}
 	if url := os.Getenv("REDIS_URL"); url != "" {
-		return &IO{KV: NewKV(strings.TrimPrefix(strings.TrimPrefix(url, "redis://"), "tcp://"))}
+		facade.KV = NewKV(strings.TrimPrefix(strings.TrimPrefix(url, "redis://"), "tcp://"))
+		return facade
 	}
-	return &IO{}
+	return facade
 }
 
 // KV is the kv store of the service.
@@ -621,6 +639,168 @@ func (io *IO) Hmac(algo, key, text string) (string, error) {
 	}
 	mac.Write([]byte(text))
 	return hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// RemoteRoute is one operation of a service that is not ours (B227): the
+// contract gives the method and the path, endpointEnv gives the variable that
+// holds the base URL. The generated main.go builds the table from the .arc
+// model, so a body never spells a host name.
+type RemoteRoute struct {
+	Method string
+	Path   string
+	Env    string
+}
+
+// RemoteAnswer is what a call to another service returns: the status and the
+// decoded body, even when the status is a refusal that carries a JSON body
+// (B173), so the body maps the far side's answer itself.
+type RemoteAnswer struct {
+	Status int
+	Body   any
+}
+
+// remoteTimeout is the caller's ceiling: the Node runtime's default and
+// Python's REMOTE_TIMEOUT_S are five seconds, and a third kit must not wait
+// longer on a service that stopped answering.
+const remoteTimeout = 5 * time.Second
+
+// Call reaches another service through the route table: path captures are
+// filled from input, GET/DELETE/HEAD travel as a query and the rest as a JSON
+// body. A 2xx answer and a JSON refusal are answers; only an unreadable
+// refusal, an unbound service and an unknown operation are errors.
+func (facade *IO) Call(service, op string, input map[string]any) (RemoteAnswer, error) {
+	route, ok := facade.Routes[service+"."+op]
+	if !ok {
+		return RemoteAnswer{}, errors.New("arcodio: remote: unknown operation " + service + "." + op)
+	}
+	base := strings.TrimRight(os.Getenv(route.Env), "/")
+	if base == "" {
+		return RemoteAnswer{}, errors.New("arcodio: remote: " + service + " is not bound (" + route.Env + " is empty)")
+	}
+	values := input
+	if values == nil {
+		values = map[string]any{}
+	}
+	path := route.Path
+	query := url.Values{}
+	body := map[string]any{}
+	for key, value := range values {
+		if replaced, captured := replaceCapture(path, key, stringValue(value)); captured {
+			path = replaced
+			continue
+		}
+		if route.Method == "GET" || route.Method == "DELETE" || route.Method == "HEAD" {
+			query.Set(key, stringValue(value))
+			continue
+		}
+		body[key] = value
+	}
+	target := base + path
+	if encoded := query.Encode(); encoded != "" {
+		target += "?" + encoded
+	}
+	var payload io.Reader
+	if route.Method != "GET" && route.Method != "DELETE" && route.Method != "HEAD" {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return RemoteAnswer{}, err
+		}
+		payload = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequest(route.Method, target, payload)
+	if err != nil {
+		return RemoteAnswer{}, err
+	}
+	if payload != nil {
+		request.Header.Set("content-type", "application/json")
+	}
+	client := &http.Client{Timeout: remoteTimeout}
+	response, err := client.Do(request)
+	if err != nil {
+		return RemoteAnswer{}, err
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(response.Body)
+	if err != nil {
+		return RemoteAnswer{}, err
+	}
+	var parsed any
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 {
+		if err := json.Unmarshal(trimmed, &parsed); err != nil {
+			parsed = string(raw)
+		}
+	}
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		return RemoteAnswer{Status: response.StatusCode, Body: parsed}, nil
+	}
+	switch parsed.(type) {
+	case map[string]any, []any:
+		return RemoteAnswer{Status: response.StatusCode, Body: parsed}, nil
+	}
+	text := string(raw)
+	if len(text) > 200 {
+		text = text[:200]
+	}
+	return RemoteAnswer{}, fmt.Errorf("arcodio: remote: %s.%s failed: %d %s", service, op, response.StatusCode, text)
+}
+
+// replaceCapture fills one ':name' capture of a path and stops at a name
+// boundary, so ':id' does not rewrite the ':idSuffix' of another capture.
+func replaceCapture(path, key, value string) (string, bool) {
+	needle := ":" + key
+	if !strings.Contains(path, needle) {
+		return path, false
+	}
+	escaped := url.PathEscape(value)
+	var out strings.Builder
+	rest := path
+	found := false
+	for {
+		at := strings.Index(rest, needle)
+		if at < 0 {
+			out.WriteString(rest)
+			break
+		}
+		end := at + len(needle)
+		if end < len(rest) && isNameChar(rest[end]) {
+			out.WriteString(rest[:end])
+			rest = rest[end:]
+			continue
+		}
+		out.WriteString(rest[:at])
+		out.WriteString(escaped)
+		rest = rest[end:]
+		found = true
+	}
+	if !found {
+		return path, false
+	}
+	return out.String(), true
+}
+
+func isNameChar(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// stringValue is how a query parameter is spelled: the same words the other
+// kits write for a boolean or a missing value, and a number without a trailing
+// zero.
+func stringValue(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return "null"
+	case string:
+		return typed
+	case bool:
+		if typed {
+			return "true"
+		}
+		return "false"
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	default:
+		return fmt.Sprint(value)
+	}
 }
 `;
 }

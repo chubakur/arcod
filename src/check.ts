@@ -1369,12 +1369,12 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     const coverHint = covering.length > 0
       ? 'add ' + covering[0] + ' to errors: '
       : 'declare error Unavailable, then add it to errors: ';
-    // W048 is a warning about a failure the route would turn into a 500. In a
-    // Go service every effect it could name is already an error (A134: the
-    // kit has no remote method and no llm), so the warning would repeat the
-    // error with a hint the build refuses anyway (B224). The flag is read
+    // W048 is a warning about a failure the route would turn into a 500. The
+    // scan reads a body for `io.remote(` inside `try`/`catch`; a Go body calls
+    // `io.Call` and handles `if err != nil`, which the scanner does not read,
+    // so the warning would fire on every correct Go body. The flag is read
     // inside the loop, not `continue`d on: the checks below W048 still apply
-    // to a Go service.
+    // to a Go service. Reading Go bodies is separate work (B227).
     const w048Applies = (svc.language ?? 'node') !== 'go';
     for (const op of svc.contract) {
       if (!w048Applies) break;
@@ -2326,15 +2326,16 @@ export function checkGoUnsupported(mod: ModuleNode, diags: Diagnostic[]): void {
     if (svc.external || svc.language !== 'go') continue;
     for (const missing of goUnsupported(mod, svc).filter((name) => !name.startsWith('store: '))) {
       // "wait for the next Go slice" is honest for a capability the kit is
-      // growing into. It is not for these two: the kit has no network call to
-      // another service and no model endpoint, and no slice would add half of
-      // one, so the hint sends the author to the only carried answer.
-      const permanent = missing.startsWith('remote call ') || missing === 'llm';
+      // growing into. It is not for llm: the kit has no chat/embed call, and
+      // no slice would add half of one, so the hint sends the author to the
+      // only carried answer. A call to another service is no longer refused —
+      // arcodio.Call carries it since B227.
+      const permanent = missing === 'llm';
       diags.push(
         diag('A134', 'error', mod.file, svc.languageLoc ?? svc.loc, 'services.' + svc.name,
           'service ' + svc.name + ' is language: go, but the Go kit does not carry ' + missing + ' yet',
           permanent
-            ? 'keep the service in node: the Go kit carries no remote call and no llm, and a body cannot make one'
+            ? 'keep the service in node: the Go kit carries no llm, and a body cannot make one'
             : 'keep the service in node or wait for the next Go slice'),
       );
     }

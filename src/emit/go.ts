@@ -4,7 +4,8 @@
 // and the two emitters cannot drift into two contracts.
 import type { ModuleNode, ServiceNode } from '../ast.ts';
 import { contractOps, successOutcomes, successStatus, type ContractOp, type ParamDefault } from './contract.ts';
-import { messageForError, statusForError } from './service.ts';
+import { messageForError, routeOf, statusForError } from './service.ts';
+import { endpointEnv } from '../providers.ts';
 import { goModulePath } from './arcodio.ts';
 
 // Features the first Go kit does not carry. It refuses by name instead of
@@ -46,24 +47,10 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
     if (op.kind !== 'job') continue;
     if ((op.clauses ?? []).some((clause) => clause.kind === 'saga')) names.push('saga job ' + op.name);
   }
-  // A call to another service is the one effect the Go kit cannot carry: the
-  // facade has no remote method, so an effects clause naming an external
-  // service describes work the emitted handler would silently skip. Refuse it
-  // by name here, the way a missing capability is refused, instead of shipping
-  // a route that answers 200 without asking anyone (B224).
-  const externals = new Set(
-    (mod.services ?? []).filter((item) => item.external && item.name !== svc.name).map((item) => item.name),
-  );
-  for (const op of svc.contract) {
-    for (const clause of op.clauses ?? []) {
-      if (clause.kind !== 'effects') continue;
-      for (const entry of clause.names) {
-        const [alias, name] = entry.split('.');
-        if (!alias || !name || !externals.has(alias)) continue;
-        names.push('remote call ' + alias + '.' + name);
-      }
-    }
-  }
+  // A call to another service is carried by arcodio.Call since B227: the
+  // emitter writes the route table, the body names the service and the
+  // operation, and the answer keeps the far side's status (B173). A service
+  // that declares no external call leaves the table empty and pays nothing.
   if (svc.contract.some((op) => op.auth)) names.push('auth');
   return [...new Set(names)];
 }
@@ -237,6 +224,24 @@ function opOf(svc: ServiceNode, op: ContractOp) {
   return svc.contract.find((item) => item.kind === 'op' && item.name === op.name)!;
 }
 
+// An external service is a client to this one (B227): one entry per declared
+// route, with the base URL from endpointEnv the way Node and Python read it.
+// The generated main.go hands the table to arcodio.Connect, and a body calls
+// io.Call("Payments", "charge", …) instead of spelling a host.
+export function goRemoteTable(mod: ModuleNode, svc: ServiceNode): Record<string, { method: string; path: string; env: string }> {
+  const table: Record<string, { method: string; path: string; env: string }> = {};
+  for (const external of mod.services.filter((item) => item.external && item.name !== svc.name)) {
+    for (const op of external.contract) {
+      if (op.kind !== 'op') continue;
+      const route = routeOf(op) ?? '';
+      const method = (route.split(' ')[0] || 'GET').toUpperCase();
+      const path = route.split(' ').slice(1).join(' ') || '/' + op.name;
+      table[external.name + '.' + op.name] = { method, path, env: endpointEnv(external.name) };
+    }
+  }
+  return table;
+}
+
 // One success-status rule for every emitter: the IR decides, not a copy.
 function statusLiteral(op: ContractOp, svc: ServiceNode): string {
   return String(successStatus(opOf(svc, op)));
@@ -286,7 +291,23 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push(')');
     lines.push('');
   }
-  lines.push('var arc = arcodio.Connect()');
+  // B227: a service that calls another one carries the route table the kit's
+  // Call reads. A service with no external call emits neither the table nor
+  // the argument, so its main.go is unchanged.
+  const remote = goRemoteTable(mod, svc);
+  const remoteEntries = Object.entries(remote);
+  if (remoteEntries.length > 0) {
+    lines.push('// The external services this one calls: the base URL comes from the');
+    lines.push('// environment variable in Env (PAYMENTS_URL for Payments), never from the');
+    lines.push('// body. Generated from the .arc model, like the routes above.');
+    lines.push('var remoteRoutes = map[string]arcodio.RemoteRoute{');
+    for (const [key, route] of remoteEntries) {
+      lines.push('\t' + goString(key) + ': {Method: ' + goString(route.method) + ', Path: ' + goString(route.path) + ', Env: ' + goString(route.env) + '},');
+    }
+    lines.push('}');
+    lines.push('');
+  }
+  lines.push('var arc = arcodio.Connect(' + (remoteEntries.length > 0 ? 'remoteRoutes' : '') + ')');
   lines.push('');
   lines.push('func main() {');
   lines.push('\tmux := http.NewServeMux()');
