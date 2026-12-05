@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { loadRegistry } from '../src/registry.ts';
-import { buildExample, goBodyKeysFor, implBodiesFor, pythonBodiesFor } from '../src/build.ts';
+import { buildExample, goBodiesFor, goBodyKeysFor, implBodiesFor, pythonBodiesFor } from '../src/build.ts';
 import { runExamples } from '../src/test.ts';
 import { main } from '../src/cli.ts';
 
@@ -59,6 +59,7 @@ test('every example parses and checks with no errors and only documented warning
       impl: await implBodiesFor(dir),
       implPython: await pythonBodiesFor(dir, pythonServices),
       implGo: await goBodyKeysFor(dir, goServices),
+      implGoBodies: await goBodiesFor(dir, goServices),
     });
     const allowed = DOCUMENTED_WARNINGS[example.name] ?? {};
     for (const item of diags) {
