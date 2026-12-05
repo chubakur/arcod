@@ -36,6 +36,10 @@ const spec = [
   '    public op ask(n: int) -> int {',
   '      route: "GET /v1/ask"',
   '    }',
+  '',
+  '    public op pick(n: int) -> int {',
+  '      route: "GET /v1/pick/:n"',
+  '    }',
   '  }',
   '}',
   '',
@@ -48,6 +52,7 @@ const bodies: Record<string, string> = {
   rate: 'def rate(input, io):\n    return input["x"]\n',
   toggle: 'def toggle(input, io):\n    return input["flag"]\n',
   ask: 'def ask(input, io):\n    return input["n"]\n',
+  pick: 'def pick(input, io):\n    return input["n"]\n',
 };
 
 const hasPython = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -142,6 +147,18 @@ test(
       const bothText = await both.text();
       assert.equal(both.status, 201, 'a URL value wins over the body: ' + bothText);
       assert.equal(JSON.parse(bothText), 5);
+
+      // A path capture is text too: "7" is the int 7, and a capture that is
+      // not a number is the same 400 the Node runtime answers instead of the
+      // ValueError a bare int() raised (B233).
+      const pick = await fetch(url + '/v1/pick/7');
+      assert.equal(pick.status, 200, 'a path int is coerced');
+      assert.equal(JSON.parse(await pick.text()), 7);
+
+      const badPick = await fetch(url + '/v1/pick/x');
+      const badPickText = await badPick.text();
+      assert.equal(badPick.status, 400, 'a non-numeric path capture is Invalid: ' + badPickText);
+      assert.match(badPickText, /must be an integer/);
 
       // A URL still carries text: the query "4" is the int 4.
       const query = await fetch(url + '/v1/ask?n=4');
