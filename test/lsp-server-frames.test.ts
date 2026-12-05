@@ -33,20 +33,24 @@ async function session(): Promise<{
   const input = new PassThrough();
   const output = new PassThrough();
   const frames: Frame[] = [];
-  let buffer = '';
+  // B236: Content-Length counts bytes, so the reader keeps bytes. A frame
+  // whose body carries a non-ASCII method (an editor's workspace path, a
+  // Cyrillic name) is longer in bytes than in characters; a string buffer
+  // waits for characters it will never get and the frame disappears.
+  let buffer: Buffer = Buffer.alloc(0);
   output.on('data', (chunk: Buffer) => {
-    buffer += chunk.toString('utf8');
+    buffer = Buffer.concat([buffer, chunk]);
     for (;;) {
       const end = buffer.indexOf('\r\n\r\n');
       if (end === -1) return;
-      const header = buffer.slice(0, end);
+      const header = buffer.subarray(0, end).toString('ascii');
       const match = /Content-Length:\s*(\d+)/i.exec(header);
       assert.ok(match, 'every answer carries Content-Length: ' + header);
       const start = end + 4;
       const length = Number(match![1]);
       if (buffer.length < start + length) return;
-      frames.push(JSON.parse(buffer.slice(start, start + length)) as Frame);
-      buffer = buffer.slice(start + length);
+      frames.push(JSON.parse(buffer.subarray(start, start + length).toString('utf8')) as Frame);
+      buffer = buffer.subarray(start + length);
     }
   });
   serve({ input, output });
@@ -149,6 +153,20 @@ test('an unknown notification is silent, an unknown request answers -32601', asy
   assert.equal(s.frames[0].error.code, -32601);
   assert.match(s.frames[0].error.message, /workspace\/unknownThing/);
   assert.equal(s.frames[0].result, undefined, 'a refusal must not look like an empty result');
+});
+
+// B236: Content-Length on the wire is bytes, so a method name that is not
+// ASCII makes the body longer in bytes than in characters. A reader that
+// counts characters never reaches the declared length and drops the answer;
+// from the editor that looks like a server that does nothing.
+test('a non-ASCII method name is answered, not swallowed by the frame length', async () => {
+  const s = await session();
+
+  await s.send(frame({ jsonrpc: '2.0', id: 13, method: 'workspace/неизвестно' }));
+  assert.equal(s.frames.length, 1, 'the frame is readable although its body is multi-byte');
+  assert.equal(s.frames[0].id, 13);
+  assert.equal(s.frames[0].error.code, -32601);
+  assert.match(s.frames[0].error.message, /workspace\/неизвестно/);
 });
 
 // A notification has no id, so JSON-RPC forbids answering it. Every request
