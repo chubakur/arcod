@@ -84,6 +84,16 @@ test('a go if-init check of the call\'s error answers W048', () => {
   assert.deepEqual(diags, []);
 });
 
+test('two handled go calls keep W048 quiet', () => {
+  const diags = goDiags('\tfirst, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\tsecond, err2 := io.Call("Foreign", "look", in)\n\tif err2 != nil {\n\t\treturn 503, nil\n\t}\n\treturn []any{first.Status, second.Status}, nil');
+  assert.deepEqual(diags, []);
+});
+
+test('one unhandled go call among handled ones still warns', () => {
+  const diags = goDiags('\tfirst, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\tsecond, _ := io.Call("Foreign", "look", in)\n\treturn []any{first.Status, second.Status}, nil');
+  assert.equal(diags.length, 1);
+});
+
 test('a go body that calls another operation does not answer this one', () => {
   const diags = goDiags('\tanswer, err := io.Call("Foreign", "other", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil');
   assert.equal(diags.length, 1);
