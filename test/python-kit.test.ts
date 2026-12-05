@@ -146,15 +146,23 @@ test('language: python builds a stdlib service that answers the contract', async
     assert.equal(ping.status, 200);
     assert.deepEqual(await ping.json(), { ok: true });
 
-    // The path capture is unquoted and the declared int is coerced from the
-    // JSON string, exactly as the URL boundary does in the Node service.
+    // The path capture is unquoted; the declared int in the body is a JSON
+    // number, checked rather than parsed from text — a string is refused the
+    // way the Node service refuses it (B233).
     const echo = await fetch(base + '/v1/echo/%D0%BC%D0%B8%D1%80', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ count: 7 }),
+    });
+    assert.equal(echo.status, 201);
+    assert.deepEqual(await echo.json(), { hello: 'мир', count: 7 });
+
+    const quoted = await fetch(base + '/v1/echo/%D0%BC%D0%B8%D1%80', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ count: '7' }),
     });
-    assert.equal(echo.status, 201);
-    assert.deepEqual(await echo.json(), { hello: 'мир', count: 7 });
+    assert.equal(quoted.status, 400, 'a JSON string is not an int: ' + (await quoted.text()));
 
     // A declared op with no body is a 501 that names the stub, not a 404 that
     // pretends the route does not exist.

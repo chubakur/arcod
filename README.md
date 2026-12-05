@@ -521,7 +521,11 @@ ids` adds `new()`, a v4 uuid from the stdlib, and every other name still goes
 to the store facade underneath. Without a store, a queue or an external
 service `io` is `None`;
 a service that uses any other capability, a ui page, roles, a saga or `auth`
-is refused by name at build time rather than answering half the contract. `arcod test` starts `main.py` with `python3`
+is refused by name at build time rather than answering half the contract. A
+parameter is typed by where it came from, as in the Go kit (B233): a JSON body
+keeps its JSON type, so an `int` refuses `3.7` and `"3"` with the same 400 the
+Node runtime answers, while a path or a query value is text and `?n=3` is the
+int 3. `arcod test` starts `main.py` with `python3`
 and runs the declared `examples` over HTTP, like a Node service; `arcod test
 --url` holds an already running Python service to the same examples. `arcod
 impl` writes the body in the service's language: `impl/<op>.py` (`impl/
