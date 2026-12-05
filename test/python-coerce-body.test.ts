@@ -131,6 +131,18 @@ test(
       const quotedBool = await post('/v1/toggle', { flag: 'true' });
       assert.equal(quotedBool.status, 400, 'a JSON string is not a bool: ' + quotedBool.text);
 
+      // A URL wins over a body for the same name, as in the Node and Go
+      // runtimes: the query 5 is the value and the fraction in the body is
+      // never read (B234).
+      const both = await fetch(url + '/v1/score?n=5', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ n: 3.7 }),
+      });
+      const bothText = await both.text();
+      assert.equal(both.status, 201, 'a URL value wins over the body: ' + bothText);
+      assert.equal(JSON.parse(bothText), 5);
+
       // A URL still carries text: the query "4" is the int 4.
       const query = await fetch(url + '/v1/ask?n=4');
       assert.equal(query.status, 200, 'a query int is still coerced');

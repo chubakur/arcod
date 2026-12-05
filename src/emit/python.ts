@@ -784,10 +784,12 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                        return self.reply(400, {"error": "Invalid", "message": "body is not JSON"})');
   lines.push('                    if not isinstance(body, dict):');
   lines.push('                        return self.reply(400, {"error": "Invalid", "message": "body must be a JSON object"})');
-  lines.push('                    values.update(body)');
-  lines.push('                    # A JSON body keeps its JSON types even when it names a');
-  lines.push('                    # parameter the URL could also carry.');
-  lines.push('                    from_url.difference_update(body.keys())');
+  lines.push('                    # A path or query value wins over a body value, as in the');
+  lines.push('                    # Node and Go runtimes: only a name the URL did not carry');
+  lines.push('                    # is read from the JSON body (B234).');
+  lines.push('                    for key, value in body.items():');
+  lines.push('                        if key not in values:');
+  lines.push('                            values[key] = value');
   lines.push('            # A required parameter is a promise of presence, not of value:');
   lines.push('            # ?q= is an empty string, an absent q is Invalid (B167).');
   lines.push('            missing = [field for field in REQUIRED.get(name, []) if field not in values]');
