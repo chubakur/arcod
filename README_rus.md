@@ -2795,6 +2795,12 @@ npm test
 `examples/tasks-sql-py` на Python (`python3 main.py`, драйверы pymysql и
 psycopg) в отдельной базе и прогоняет те же пять примеров: контракт один, а
 тела — на Python. Хосту не нужны ни docker, ни системная база.
+
+Go-половина идёт там, где есть тулчейн: job `live-go` собирает
+`examples/payments-go` против подставного леджера (`test/payments-go-live.test.ts`)
+и прогоняет все примеры с `ARCOD_REQUIRE_GO=1`. С этой переменной
+незапустившийся go-пример валит job, а не проходит как skipped: обычный skip
+честен на ноутбуке без Go — из-за него `counter-go` и не собирался до B231.
 Тот же job доказывает и сам откат: `test/transactional-live.test.ts`
 (включается `ARCOD_LIVE_DB`) поднимает леджер, чьё `transactional`-тело пишет
 две строки и публикует событие, повторяет один id — уникальный индекс

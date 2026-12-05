@@ -3086,6 +3086,13 @@ wire clients. The same job builds and runs `examples/tasks-sql-py` on Python
 (`python3 main.py`, pymysql and psycopg) in its own database and runs the same
 five examples there: one contract, Python bodies. The host needs no docker and
 no system database.
+
+The go half runs where a Go toolchain exists: the `live-go` job builds
+`examples/payments-go` against a stub ledger (`test/payments-go-live.test.ts`)
+and runs every shipped example with `ARCOD_REQUIRE_GO=1`. With that variable a
+go demo that cannot start fails the job instead of passing as skipped — the
+default skip is honest on a laptop, where Go may be absent, and is why
+`counter-go` went unbuilt until B231.
 The same job proves the rollback itself: `test/transactional-live.test.ts`
 (env-gated by `ARCOD_LIVE_DB`) starts a ledger whose transactional body writes
 two rows and publishes an event, repeats one id so the unique index aborts the
