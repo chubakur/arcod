@@ -88,6 +88,26 @@ test('a go body that calls another operation does not answer this one', () => {
   assert.equal(diags.length, 1);
 });
 
+test('a comment between the call and its check keeps the answer', () => {
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\t// the far side may refuse\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil');
+  assert.deepEqual(diags, []);
+});
+
+test('a reversed check keeps W048', () => {
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err == nil {\n\t\treturn answer.Status, nil\n\t}\n\treturn nil, err');
+  assert.equal(diags.length, 1);
+});
+
+test('a check that only logs the failure keeps W048', () => {
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\tlog.Println(err)\n\t}\n\treturn answer.Status, nil');
+  assert.equal(diags.length, 1);
+});
+
+test('a handler that answers a map with a nil error answers W048', () => {
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn map[string]any{"error": err.Error()}, nil\n\t}\n\treturn answer.Status, nil');
+  assert.deepEqual(diags, []);
+});
+
 test('the node hint still offers the body catch', () => {
   const nodeSpec = spec.replace('language: go', 'language: node');
   const diags = w048(parse(nodeSpec, 'w048node.arc'), {});
