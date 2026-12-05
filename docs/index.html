@@ -771,7 +771,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
     <div class="wrap">
       <div class="kicker">examples that run</div>
       <h2>Twenty-three services, all in the repository.</h2>
-      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-three.</p>
+      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-four.</p>
       <div class="examples">
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage">
           <span class="path">examples/onetimemessage</span>
@@ -808,6 +808,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>Calling a foreign service</h3>
           <p>A ledger that exists already: contract and address only.</p>
           <div class="tags"><span class="tag">external</span><span class="tag">endpoint</span></div>
+        </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/payments-go">
+          <span class="path">examples/payments-go</span>
+          <h3>The same call from Go</h3>
+          <p><code>io.Call</code> and <code>if err != nil</code>: the Go twin answers 502 instead of a silent 500.</p>
+          <div class="tags"><span class="tag">external</span><span class="tag">go</span></div>
         </a>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/relay">
           <span class="path">examples/relay</span>
@@ -925,7 +931,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>What does not work yet</h3>
           <ul>
             <li><b>Scaffold without bodies</b> answers <code>501 NotImplemented</code> for every operation; a build is contracts, routes and adapters until bodies come from <code>--impl</code> or your own code.</li>
-            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-three demos are single-service, so a multi-service module has tests but no example to copy.</li>
+            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-four demos are single-service, so a multi-service module has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
             <li><b>A wildcard route is the Node router's.</b> <code>route: "ANY /gateway/*"</code> and <code>request()</code> are generated into the <code>node</code> runtime only; a <code>go</code> or <code>python</code> service that declares such a route is refused by name (<code>A129</code>) instead of building a matcher that would not match, and those kits expose no <code>request()</code> to read it from. A relay that passes the upstream's answer through declares <code>relay: status</code>: the numeric <code>status</code> of its own result becomes the transport code, and codes the contract does not name are published as a <code>default</code> response.</li>
