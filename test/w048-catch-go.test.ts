@@ -13,6 +13,7 @@ import { buildExample, goBodiesFor, goBodyKeysFor, implBodiesFor } from '../src/
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { goUnsupported } from '../src/emit/go.ts';
+import { main } from '../src/cli.ts';
 
 const spec = [
   'module m @0.1.0 {}',
@@ -241,6 +242,32 @@ test('check reads a go body that drops the error from the file', async () => {
     }).filter((item) => item.code === 'W048');
     assert.equal(diags.length, 1);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// The CLI, not only check(): the option has to be filled from impl/*.go, or a
+// correct service warns on every run.
+test('arcod check reads a go body from impl/ and stays quiet', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-w048-cli-'));
+  const out: string[] = [];
+  const err: string[] = [];
+  const realLog = console.log;
+  const realError = console.error;
+  const before = process.exitCode;
+  try {
+    await writeFile(join(dir, 'main.arc'), spec, 'utf8');
+    await mkdir(join(dir, 'impl', 'Api'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'Api', 'guarded.go'), goBody('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil'), 'utf8');
+    process.exitCode = 0;
+    console.log = (...args: unknown[]) => { out.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')); };
+    console.error = (...args: unknown[]) => { err.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')); };
+    await main(['check', join(dir, 'main.arc')]);
+    assert.doesNotMatch(out.join('\n') + err.join('\n'), /W048/);
+  } finally {
+    console.log = realLog;
+    console.error = realError;
+    process.exitCode = before;
     await rm(dir, { recursive: true, force: true });
   }
 });
