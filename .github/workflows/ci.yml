@@ -301,6 +301,13 @@ jobs:
       # a stub upstream, KV_DRIVER=memory, so no redis is needed here.
       - name: the payments-go demo calls its ledger
         run: node --test test/payments-go-live.test.ts
+      # B231: the test job has no Go toolchain, so its copy of examples.test
+      # skips every go demo (counter-go included) instead of running it. Here
+      # Go is installed: run the same test and refuse a skip.
+      - name: every shipped example runs with the go toolchain
+        env:
+          ARCOD_REQUIRE_GO: '1'
+        run: node --test --test-name-pattern='every shipped example runs the examples it declares' test/examples.test.ts
 
   # B122.2: the live half of the mail contract. examples/mail is built and run
   # against a real Mailpit container: three letters through the HTTP API, one

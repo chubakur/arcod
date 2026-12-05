@@ -120,6 +120,14 @@ test('every shipped example runs the examples it declares', async () => {
   const list = await examples();
   const failed: string[] = [];
   let ran = 0;
+  // A go service is skipped when the host has no Go toolchain (the CI test
+  // job does not install one). That skip is honest for a laptop, but it kept
+  // the shipped go demos out of every job that does run: the live-go job only
+  // ran two named files. ARCOD_REQUIRE_GO turns the skip into a failure there,
+  // so a go emission that stops compiling cannot pass unnoticed again (B231).
+  let goRan = 0;
+  let goSkipped = 0;
+  const goSkipDetails: string[] = [];
   for (const example of list) {
     const mod = parse(example.source, example.name + '/main.arc');
     // A python service is not run here: the node runExamples harness starts
@@ -129,6 +137,7 @@ test('every shipped example runs the examples it declares', async () => {
     if (mod.services.some((service) => (service.language ?? 'node') === 'python')) continue;
     const declared = mod.services.reduce((total, service) => total + service.examples.length, 0);
     if (declared === 0) continue;
+    const hasGo = mod.services.some((service) => service.language === 'go');
     const dir = await mkdtemp(join(tmpdir(), 'arcod-example-run-'));
     try {
       await cp(join(examplesDir, example.name), dir, { recursive: true });
@@ -136,6 +145,10 @@ test('every shipped example runs the examples it declares', async () => {
       const report = await runExamples(mod, built.dir);
       ran += report.examples.length;
       for (const item of report.examples) {
+        if (item.skipped) {
+          goSkipped += 1;
+          if (hasGo) goSkipDetails.push(example.name + ': ' + (item.detail ?? 'skipped'));
+        } else if (hasGo) goRan += 1;
         if (!item.ok) failed.push(example.name + ': ' + item.example + ' - ' + item.error);
       }
       if (report.examples.length !== declared) {
@@ -149,6 +162,10 @@ test('every shipped example runs the examples it declares', async () => {
   }
   assert.deepEqual(failed, [], failed.join('\n'));
   assert.ok(ran >= 15, 'the shipped examples still declare runnable examples: ' + ran);
+  if (process.env.ARCOD_REQUIRE_GO) {
+    assert.equal(goSkipped, 0, 'ARCOD_REQUIRE_GO is set but a go example was skipped: ' + goSkipDetails.join('; '));
+    assert.ok(goRan > 0, 'no go example ran although ARCOD_REQUIRE_GO is set');
+  }
 });
 
 // check() defaults to one environment. A cloud environment is where the new
