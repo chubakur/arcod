@@ -17,8 +17,39 @@ export function endpointEnv(alias: string): string {
 // own loopback inside the compose network, where nothing listens. endpoint has
 // rewritten it to the host gateway since #42; any OpenAI-compatible baseUrl
 // takes the same rule, or a proxy on the host answers ECONNREFUSED (issue #67).
+// The authority of a URL, split once so every caller agrees what the host is.
+function authorityOf(url: string): { scheme: string; prefix: string; host: string; tail: string } | null {
+  const schemeEnd = url.indexOf('://');
+  const scheme = schemeEnd > 0 && /^[A-Za-z][A-Za-z0-9+.-]*$/.test(url.slice(0, schemeEnd)) ? url.slice(0, schemeEnd + 3) : '';
+  const rest = url.slice(scheme.length);
+  if (!rest) return null;
+  const ends = [rest.indexOf('/'), rest.indexOf('?'), rest.indexOf('#')].filter((index) => index >= 0);
+  const end = ends.length > 0 ? Math.min(...ends) : rest.length;
+  const authority = rest.slice(0, end);
+  const at = authority.lastIndexOf('@');
+  const prefix = authority.slice(0, at + 1);
+  const hostport = authority.slice(at + 1);
+  const colon = hostport.startsWith('[') ? hostport.indexOf(']') + 1 : hostport.lastIndexOf(':');
+  const host = (colon === -1 ? hostport : hostport.slice(0, colon)).toLowerCase();
+  if (!host) return null;
+  return { scheme, prefix, host, tail: hostport.slice(host.length) + rest.slice(authority.length) };
+}
+
+// Only the host of the URL is rewritten. The old substring replace also hit a
+// path (`/localhost/health`) and a longer name (`notlocalhost`), turning an
+// address that already worked into a different one — the same class as #42.
 export function hostGatewayUrl(url: string): string {
-  return url.split('localhost').join('host.docker.internal').split('127.0.0.1').join('host.docker.internal');
+  const parts = authorityOf(url);
+  if (!parts || (parts.host !== 'localhost' && parts.host !== '127.0.0.1')) return url;
+  return parts.scheme + parts.prefix + 'host.docker.internal' + parts.tail;
+}
+
+// Whether the URL names this machine (or the gateway that stands for it).
+// compose asks the same question to decide on `extra_hosts`; a substring is
+// not a host, so both callers share one matcher.
+export function hostLocalUrl(url: string): boolean {
+  const parts = authorityOf(url);
+  return !!parts && (parts.host === 'localhost' || parts.host === '127.0.0.1' || parts.host === 'host.docker.internal');
 }
 
 export interface ProviderSpec {

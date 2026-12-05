@@ -806,7 +806,9 @@ if (out.body.accepted) { ... }
 `localhost` переписывается в `host.docker.internal`, и сервис объявляет
 `extra_hosts: host.docker.internal:host-gateway`, поэтому имя резолвится и на
 Linux-движке, не только на Docker Desktop; `gateway: true` всё ещё принимается,
-но больше ничего не решает. `network: "shared"` подключает контейнер к уже
+но больше ничего не решает. Переписывается именно хост, а не подстрока:
+`https://api.example.com/localhost/health` сохраняет путь и не просит шлюза, а
+`notlocalhost` остаётся другой машиной. `network: "shared"` подключает контейнер к уже
 существующей сети (`external: true`). Сборка, которая так
 называет хост, ещё и ставит `dns.setDefaultResultOrder('ipv4first')`: Docker
 Desktop отвечает на `host.docker.internal` в обоих семействах, и Node иначе

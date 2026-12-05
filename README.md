@@ -937,7 +937,9 @@ environment (`LEDGER_URL`), so the body never knows an address. In compose,
 `localhost` is rewritten to `host.docker.internal`, and the service declares
 `extra_hosts: host.docker.internal:host-gateway` for it, so the name resolves on
 a Linux engine as well as on Docker Desktop; `gateway: true` is still accepted
-but no longer decides anything. `network: "shared"` attaches the container to
+but no longer decides anything. The rewrite names the host, not a substring:
+`https://api.example.com/localhost/health` keeps its path and asks for no
+gateway, and `notlocalhost` stays another machine. `network: "shared"` attaches the container to
 an existing network (`external: true`). A build that names the host this
 way also sets `dns.setDefaultResultOrder('ipv4first')`: Docker Desktop answers
 `host.docker.internal` with both families, and Node would otherwise pick the

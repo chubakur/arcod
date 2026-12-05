@@ -1,6 +1,6 @@
 import { kebab } from '../plan.ts';
 import type { BindNode, EnvironmentNode, ModuleNode, ServiceNode } from '../ast.ts';
-import { providerFor, providerImplements, type ProviderSpec } from '../providers.ts';
+import { hostLocalUrl, providerFor, providerImplements, type ProviderSpec } from '../providers.ts';
 import { storageKind } from '../capabilities.ts';
 import { loadRegistry, type ProviderRegistry } from '../registry.ts';
 
@@ -417,10 +417,9 @@ export function composeYaml(mod: ModuleNode, port: number, hasUi = true, registr
   // it: an endpoint's url and an OpenAI-compatible baseUrl are the same kind of
   // promise, and the rewrite to host.docker.internal is worthless without the
   // declaration (issue #67).
-  const hostLocal = (value: unknown) => {
-    const url = String(value ?? '');
-    return url.includes('host.docker.internal') || url.includes('localhost') || url.includes('127.0.0.1');
-  };
+  // A host is not a substring: `example.com/localhost/x` names a path, and
+  // `notlocalhost` another machine (issue #42).
+  const hostLocal = (value: unknown) => hostLocalUrl(String(value ?? ''));
   const gateway = bound.some((item) => hostLocal(item.args.url) || hostLocal(item.args.baseUrl));
   // An external docker network is how a separately deployed service is joined.
   const networks = Array.from(new Set(
