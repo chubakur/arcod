@@ -320,45 +320,39 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-03.</h2>
-      <p class="sub">Each is covered by tests in the repository.</p>
+      <h2>Three things shipped on 2026-12-04.</h2>
+      <p class="sub">Each is covered by tests in the repository; two of them run against real servers in CI.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-03 &middot; ERROR STATUS</span>
-          <h3>An error says its status once</h3>
-          <p><code>error InvalidCredentials status 401</code> is the declaration the
-          runtime and every emitter read. Before it, a module's own error answered
-          <code>500</code> while the body carried the right name. The number now
-          reaches the OpenAPI response, the GraphQL field description and the gRPC
-          code (<code>410</code> &rarr; <code>NOT_FOUND</code>, <code>423</code>
-          &rarr; <code>FAILED_PRECONDITION</code>), and the Go and Python kits answer
-          it too. A code outside <code>400..599</code> is a parse error, and a name
-          with no status keeps the documented <code>500</code>. One spec drives a live
-          login to <code>401</code>, <code>423</code> and <code>500</code> in the
-          suite.</p>
+          <span class="num">2026-12-04 &middot; TRANSACTION</span>
+          <h3>A rollback proven on real servers</h3>
+          <p>The rollback of a <code>transactional</code> body used to be proven on
+          the in-memory driver alone. A new CI job runs a ledger against real <code>postgres:16</code>
+          and MySQL: two rows and an outbox event commit together or not at all. A
+          duplicate id is the declared <code>Conflict</code>, both rows are absent and
+          the event is never delivered; the committed pair reads back whole and the
+          event arrives. The scenario runs on a blank database per dialect, so the
+          rollback is shown, not described.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-03 &middot; REQUEST</span>
-          <h3>The body can see the request it serves</h3>
-          <p><code>request()</code> returns
-          <code>{ method, path, query, headers }</code> — header names lowercased, the
-          path without its query string — read from the same async context as the
-          request id, so a parallel request never swaps the headers. It is not an
-          effect: a job has no request and sees <code>null</code>, and
-          <code>check</code> has nothing to declare. A test service reads
-          <code>X-Api-Key</code> and <code>?source=</code> in a live handler.</p>
+          <span class="num">2026-12-04 &middot; TWO STORES</span>
+          <h3>One Python service, SQL and kv at once</h3>
+          <p><code>io.sql.*</code> is the typed SQL client and <code>io.kv.*</code> the
+          entity facade, both in one <code>language: python</code> service. The kit
+          used to refuse the pair; now a body picks a door, and a bare
+          <code>io.insert</code> in that service is <code>A135</code> with both
+          spellings named. A live test on <code>postgres:16</code> + <code>redis:7</code>
+          restarts the process and reads back both the row and the counter.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-03 &middot; WILDCARD</span>
-          <h3>One route for the rest of the path</h3>
-          <p><code>route: "ANY /gateway/*"</code> answers every method and takes the
-          remainder of the path: <code>request().suffix</code> is
-          <code>orders/7</code>, while <code>request().path</code> stays whole. An
-          exact route declared next to it still wins, and a path outside the prefix is
-          a <code>404</code>. The wildcard belongs to the Node router: a
-          <code>go</code> or <code>python</code> service that declares one is refused
-          by <code>check</code> (<code>A129</code>) instead of building a matcher that
-          never matches.</p>
+          <span class="num">2026-12-04 &middot; CLAIM</span>
+          <h3>One winner for a key</h3>
+          <p><code>io.claim(key, ttl)</code> is one <code>SET NX</code> at the raw key:
+          exactly one caller gets <code>true</code> and the rest <code>false</code>,
+          across replicas and in the Go and Python kits too. The ttl frees the key
+          again, so a crashed worker does not hold a name forever. A dedup guard that
+          was <code>has</code> + <code>set</code> — with a window between the two
+          commands — is now one command.</p>
         </div>
       </div>
     </div>
@@ -508,7 +502,9 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>go</code>/<code>python</code> build (<code>A127</code>) — and warns
           when the body writes nothing (<code>A126</code>). The in-memory
           SQL driver restores its snapshot on rollback, so the generated service is
-          tested without a database.</p>
+          tested without a database — and a live CI job runs the same rollback on
+          <code>postgres:16</code> and MySQL, where a duplicate id must leave no row
+          and no outbox event.</p>
         </div>
         <div class="card">
           <h3>Defaults that hold everywhere</h3>
@@ -558,7 +554,9 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>Rows appended, aggregates typed</h3>
           <p><code>uses events: olap(orderBy: "day", ttl: 30d)</code> adds an
           analytical store: <code>io.olapAppend</code> writes one row as
-          <code>JSONEachRow</code>, and <code>io.olapSelect</code> answers
+          <code>JSONEachRow</code>, <code>io.olapAppendMany</code> sends a list as one
+          insert (200 rows, one round trip, every row checked before the request), and
+          <code>io.olapSelect</code> answers
           <code>groupBy</code> and <code>metrics</code> with the values sent as
           parameters, never interpolated. The ClickHouse DDL is derived from the
           record types the bodies name, <code>arcod migrate --olap-url</code>
@@ -600,7 +598,11 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>updateWhere</code>, <code>incr</code>, <code>remove</code>,
           <code>find</code>, <code>count</code>, <code>aggregate</code>. A test binds
           <code>KV_DRIVER=memory</code>, so a Python kv service is tested without
-          Redis. In Go, a Postgres binding emits <code>arcodio/pg.go</code>
+          Redis. One Python service may hold a <code>sql</code> store and a
+          <code>kv</code> store at once: <code>io.sql.*</code> and
+          <code>io.kv.*</code> are separate doors, a bare store word is
+          <code>A135</code>, and a live test reads a row and a counter back after a
+          restart. In Go, a Postgres binding emits <code>arcodio/pg.go</code>
           over the hand-written wire protocol and the same <code>arcod_kv</code> rows
           as the other runtimes, <code>files: blob</code> an S3 client and a queue
           both publish and consume — with no dependency in <code>go.mod</code>, so
@@ -768,8 +770,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
   <section id="examples">
     <div class="wrap">
       <div class="kicker">examples that run</div>
-      <h2>Twenty-two services, all in the repository.</h2>
-      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-two.</p>
+      <h2>Twenty-three services, all in the repository.</h2>
+      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-three.</p>
       <div class="examples">
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage">
           <span class="path">examples/onetimemessage</span>
@@ -812,6 +814,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>Relay to another service</h3>
           <p>One outbound call per request: the body names the path, the binding owns the host.</p>
           <div class="tags"><span class="tag">endpoint</span><span class="tag">effects</span></div>
+        </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/gateway">
+          <span class="path">examples/gateway</span>
+          <h3>A gateway over any path</h3>
+          <p>One <code>ANY /gateway/*</code> route reads <code>X-Api-Key</code> through <code>request()</code>, counts the caller (the third request is a declared 429 before the upstream is called) and relays the host's own status.</p>
+          <div class="tags"><span class="tag">endpoint</span><span class="tag">kv</span><span class="tag">request()</span></div>
         </a>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/mail">
           <span class="path">examples/mail</span>
@@ -917,11 +925,11 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>What does not work yet</h3>
           <ul>
             <li><b>Scaffold without bodies</b> answers <code>501 NotImplemented</code> for every operation; a build is contracts, routes and adapters until bodies come from <code>--impl</code> or your own code.</li>
-            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-two demos are single-service, so a multi-service module has tests but no example to copy.</li>
+            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-three demos are single-service, so a multi-service module has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
             <li><b>A wildcard route is the Node router's.</b> <code>route: "ANY /gateway/*"</code> and <code>request()</code> are generated into the <code>node</code> runtime only; a <code>go</code> or <code>python</code> service that declares such a route is refused by name (<code>A129</code>) instead of building a matcher that would not match, and those kits expose no <code>request()</code> to read it from. A relay that passes the upstream's answer through declares <code>relay: status</code>: the numeric <code>status</code> of its own result becomes the transport code, and codes the contract does not name are published as a <code>default</code> response.</li>
-            <li><b><code>transactional</code> is carried by the Node service.</b> A <code>go</code> or <code>python</code> build refuses the clause (<code>A127</code>) instead of running the body without a transaction; the rollback is proven on the in-memory SQL driver, and the live Postgres case is not in the suite yet.</li>
+            <li><b><code>transactional</code> is carried by the Node service.</b> A <code>go</code> or <code>python</code> build refuses the clause (<code>A127</code>) instead of running the body without a transaction; the rollback is proven on the in-memory SQL driver and, since B215, by a live CI job on real Postgres and MySQL; a managed cloud instance is still outside CI.</li>
             <li><b>The ClickHouse store is append-and-read.</b> <code>io.olapAppend</code> is at-least-once — a retried job writes the row twice, so a metric that must not inflate asks for <code>distinct</code> — and there is no update or delete: a correction is another row. No demo binds <code>olap</code> yet; the store is covered by tests, not by an example to copy.</li>
             <li><b>Metrics and secrets</b> are provisioned in compose but have no effect signatures; <b>Kafka and RabbitMQ</b> provision a queue the adapter cannot speak — bind <code>queue</code> to Redis.</li>
             <li><b><code>find</code> on <code>kv</code> is a scan with a filter</b>, not a query planner: one entity namespace matched in memory. On <code>sql</code> the same <code>find</code> is pushed into <code>WHERE</code>/<code>ORDER BY</code>/<code>LIMIT</code>. Indexes are single-field (<code>index Task.dueAt</code>); composite and partial indexes are not generated.</li>
@@ -934,7 +942,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>Streams and queues are in-process</b> until you bind them to Redis; only then do replicas share events. OpenAPI publishes a <code>bearerAuth</code> scheme for a service that uses <code>auth: identity</code>, and the token requirement is listed only on operations that need it; a <code>public</code> operation opts out with <code>security: []</code>.</li>
             <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not.</li>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
-            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR, but Go refuses a mysql <code>sql</code> store (postgres is carried), <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, an <code>llm</code>, a call to another service (its facade has no remote method), a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; <code>store: sql</code> beside a separate <code>kv</code> alias in one service is refused too, because <code>store:</code> already answers <code>get</code>/<code>set</code> — by name at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
+            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR, but Go refuses a mysql <code>sql</code> store (postgres is carried), <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, an <code>llm</code>, a call to another service (its facade has no remote method), a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
           </ul>
         </div>
