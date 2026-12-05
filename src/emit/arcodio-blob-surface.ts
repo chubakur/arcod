@@ -57,10 +57,12 @@ func blobXMLValue(text, tag string) string {
 	return blocks[0]
 }
 
+// The reverse of escaping: amp goes last, or a key that really spells lt
+// (escaped once more) decodes to a bracket and names nothing.
 func blobDecodeXML(value string) string {
-	value = strings.ReplaceAll(value, "&amp;", "&")
 	value = strings.ReplaceAll(value, "&lt;", "<")
-	return strings.ReplaceAll(value, "&gt;", ">")
+	value = strings.ReplaceAll(value, "&gt;", ">")
+	return strings.ReplaceAll(value, "&amp;", "&")
 }
 
 // blobListRequest signs a ListObjectsV2 request. The canonical query string is

@@ -121,7 +121,8 @@ test('S3 driver lists with a continuation token and stats with HEAD', async () =
           '<Contents><Key>two.txt</Key><Size>6</Size></Contents></ListBucketResult>'
         : '<ListBucketResult><IsTruncated>true</IsTruncated>' +
           '<NextContinuationToken>tok-1</NextContinuationToken>' +
-          '<Contents><Key>one.txt</Key><Size>5</Size></Contents></ListBucketResult>';
+          '<Contents><Key>one.txt</Key><Size>5</Size></Contents>' +
+          '<Contents><Key>a&amp;lt;b</Key><Size>3</Size></Contents></ListBucketResult>';
       res.writeHead(200, { 'content-type': 'application/xml' }).end(body);
       return;
     }
@@ -148,7 +149,12 @@ test('S3 driver lists with a continuation token and stats with HEAD', async () =
   });
   try {
     const first = await driver.blobList('', 1);
-    assert.deepEqual(first.items, [{ key: 'one.txt', size: 5, type: null }]);
+    // A key that really spells `&lt;` is escaped twice; decoding `&amp;` first
+    // would turn it into `<` and name an object that is not there.
+    assert.deepEqual(first.items, [
+      { key: 'one.txt', size: 5, type: null },
+      { key: 'a&lt;b', size: 3, type: null },
+    ]);
     assert.equal(first.next, 'tok-1');
     const second = await driver.blobList('', 1, first.next);
     assert.deepEqual(second.items.map((item) => item.key), ['two.txt']);

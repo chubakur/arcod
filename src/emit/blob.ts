@@ -140,8 +140,12 @@ async function blobDelete(key) {
 // both constants in one file and function declarations hoist.
 export const BLOB_SURFACE_SOURCE = `// ---------- blob surface (B205) ----------
 
+// Entities are replaced in the reverse order of escaping: amp last, or a key
+// that really spells lt (escaped once more) would decode to a bracket and
+// name an object that is not there. No backticks here: this text lives in a
+// template literal.
 function decodeXml(value) {
-  return value.split('&amp;').join('&').split('&lt;').join('<').split('&gt;').join('>');
+  return value.split('&lt;').join('<').split('&gt;').join('>').split('&amp;').join('&');
 }
 
 // A listing document is small and fixed; indexOf parsing keeps the generated
