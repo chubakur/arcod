@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 import { parse } from '../src/parser.ts';
 import { respReader } from './resp.ts';
 
@@ -187,6 +188,7 @@ test('language: python + uses queue publishes on the Node runtime wire', async (
     env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
@@ -250,6 +252,7 @@ test('language: python dead() and drop() read the dead letter the runtime writes
     env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
@@ -312,6 +315,7 @@ test('a Python service may carry both kv and queue: one facade, one broker', asy
     env: { ...process.env, PORT: String(port), REDIS_URL: 'redis://127.0.0.1:' + redis.port },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
@@ -380,6 +384,7 @@ test('a python body calls io.queuePublish, the spelling the capability declares'
     env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: url, REDIS_URL: url },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {

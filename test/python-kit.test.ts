@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 import { check } from '../src/check.ts';
 import { runExamples } from '../src/test.ts';
 import { parse } from '../src/parser.ts';
@@ -131,6 +132,7 @@ test('language: python builds a stdlib service that answers the contract', async
     env: { ...process.env, PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('healthz', async () => {
@@ -324,6 +326,7 @@ test('arcod test --url holds a running python service to its examples', async ()
     env: { ...process.env, PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
@@ -370,6 +373,7 @@ test('language: python + uses store: kv gives bodies an arcodio facade over redi
     env: { ...process.env, PORT: String(port), REDIS_URL: 'redis://127.0.0.1:' + redis.port },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
@@ -448,6 +452,7 @@ test('python /healthz names the kv store it pinged', async () => {
     env: { ...process.env, PORT: String(port), REDIS_URL: 'redis://127.0.0.1:' + redis.port },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {

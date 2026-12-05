@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 import { parse } from '../src/parser.ts';
 
 const SPEC = [
@@ -126,6 +127,7 @@ test('language: python io.remote calls the declared external route', async () =>
     env: { ...process.env, PORT: String(port), LEDGER_URL: 'http://127.0.0.1:' + upstreamPort },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  drainStderr(child);
   try {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
