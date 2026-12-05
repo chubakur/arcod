@@ -15,7 +15,7 @@ type Entry = { order: OrderId, amount: Amount }
 type Receipt = { id: string, accepted: bool }
 
 error Invalid
-error Unavailable
+error Unavailable status 502
 
 // Somebody else's service. We describe only what we call: routes and types.
 // No container, no bodies, no tests are generated for it.

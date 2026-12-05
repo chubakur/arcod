@@ -14,7 +14,7 @@ type Entry = { order: OrderId, amount: Amount }
 type Receipt = { id: string, accepted: bool }
 
 error Invalid
-error Unavailable
+error Unavailable status 502
 error Declined status 409
 
 // Somebody else's service. The Go twin of examples/payments: the same contract
