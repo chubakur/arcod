@@ -13,10 +13,11 @@ export function endpointEnv(alias: string): string {
   return alias.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').toUpperCase() + '_URL';
 }
 
-// A loopback URL written on the developer machine points at the container's
-// own loopback inside the compose network, where nothing listens. endpoint has
-// rewritten it to the host gateway since #42; any OpenAI-compatible baseUrl
-// takes the same rule, or a proxy on the host answers ECONNREFUSED (issue #67).
+// A loopback URL written on the developer machine — `localhost`, `127.0.0.1`
+// or `[::1]` — points at the container's own loopback inside the compose
+// network, where nothing listens. endpoint has rewritten it to the host
+// gateway since #42; any OpenAI-compatible baseUrl takes the same rule, or a
+// proxy on the host answers ECONNREFUSED (issue #67).
 // The authority of a URL, split once so every caller agrees what the host is.
 function authorityOf(url: string): { scheme: string; prefix: string; host: string; tail: string } | null {
   const schemeEnd = url.indexOf('://');
@@ -40,7 +41,7 @@ function authorityOf(url: string): { scheme: string; prefix: string; host: strin
 // address that already worked into a different one — the same class as #42.
 export function hostGatewayUrl(url: string): string {
   const parts = authorityOf(url);
-  if (!parts || (parts.host !== 'localhost' && parts.host !== '127.0.0.1')) return url;
+  if (!parts || (parts.host !== 'localhost' && parts.host !== '127.0.0.1' && parts.host !== '[::1]')) return url;
   return parts.scheme + parts.prefix + 'host.docker.internal' + parts.tail;
 }
 
@@ -49,7 +50,7 @@ export function hostGatewayUrl(url: string): string {
 // not a host, so both callers share one matcher.
 export function hostLocalUrl(url: string): boolean {
   const parts = authorityOf(url);
-  return !!parts && (parts.host === 'localhost' || parts.host === '127.0.0.1' || parts.host === 'host.docker.internal');
+  return !!parts && (parts.host === 'localhost' || parts.host === '127.0.0.1' || parts.host === '[::1]' || parts.host === 'host.docker.internal');
 }
 
 export interface ProviderSpec {

@@ -17,6 +17,9 @@ test('the host itself is rewritten, with its port, userinfo and path intact', ()
   assert.equal(hostGatewayUrl('http://user:secret@localhost:5432/db'), 'http://user:secret@host.docker.internal:5432/db');
   // A bare authority is legal in a bind argument, not only a full URL.
   assert.equal(hostGatewayUrl('localhost:9009'), 'host.docker.internal:9009');
+  // The v6 loopback is the same machine; the gateway name is IPv4, which is
+  // what the host listener and dns ipv4first expect.
+  assert.equal(hostGatewayUrl('http://[::1]:9009/v1'), 'http://host.docker.internal:9009/v1');
 });
 
 test('a path or a longer name that contains localhost is not a host', () => {
@@ -30,6 +33,7 @@ test('hostLocalUrl answers about the host, and compose asks the same question', 
   assert.equal(hostLocalUrl('http://localhost:9009'), true);
   assert.equal(hostLocalUrl('http://host.docker.internal:11434/v1'), true);
   assert.equal(hostLocalUrl('https://api.example.com/localhost/health'), false);
+  assert.equal(hostLocalUrl('http://[::1]:9009'), true);
 
   const source = (await readFile(paymentsUrl, 'utf8'))
     .replace('bind Ledger -> endpoint(url: "http://localhost:9009")',
