@@ -812,7 +812,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/payments-go">
           <span class="path">examples/payments-go</span>
           <h3>The same call from Go</h3>
-          <p><code>io.Call</code> and <code>if err != nil</code>: the Go twin answers 502 instead of a silent 500.</p>
+          <p><code>io.Call</code> and <code>if err != nil</code>: the Go twin answers 502 instead of a silent 500, and a ledger 409 keeps its status as the declared <code>Declined</code>.</p>
           <div class="tags"><span class="tag">external</span><span class="tag">go</span></div>
         </a>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/relay">
