@@ -402,9 +402,12 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('');
   lines.push('class ArcError(Exception):');
-  lines.push('    def __init__(self, name):');
-  lines.push('        super().__init__(name)');
+  lines.push('    def __init__(self, name, message=None):');
+  lines.push('        super().__init__(message or name)');
   lines.push('        self.name = name');
+  lines.push('        # A declared error answers its name; a refused parameter says what');
+  lines.push('        # is wrong, as the Node and Go runtimes do (B233).');
+  lines.push('        self.message = message or name.lower()');
   lines.push('');
   let base = 'None';
   if (hasSql && (hasQueue || hasRemote || hasMixedKv)) {
@@ -606,13 +609,41 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('}');
   lines.push('');
   lines.push('');
-  lines.push('def coerce(kind, value):');
+  lines.push('def coerce(kind, value, from_url=True, name="parameter"):');
   lines.push('    if value is None:');
   lines.push('        return None');
+  lines.push('    if not from_url:');
+  lines.push('        # The body is typed by JSON itself: 3 is a number, "3" is a string,');
+  lines.push('        # and 3.7 is not 3. It is only checked here, never parsed, because');
+  lines.push('        # the Node and Go runtimes refuse it as Invalid (B233).');
+  lines.push('        if kind == "int":');
+  lines.push('            if not isinstance(value, int) or isinstance(value, bool):');
+  lines.push('                raise ArcError("Invalid", name + " must be an integer")');
+  lines.push('            return value');
+  lines.push('        if kind in ("number", "decimal", "float"):');
+  lines.push('            if isinstance(value, bool) or not isinstance(value, (int, float)):');
+  lines.push('                raise ArcError("Invalid", name + " must be a number")');
+  lines.push('            return value');
+  lines.push('        if kind == "bool":');
+  lines.push('            if not isinstance(value, bool):');
+  lines.push('                raise ArcError("Invalid", name + " must be a boolean")');
+  lines.push('            return value');
+  lines.push('        return value');
+  lines.push('    # A URL carries text, so its "3" is the int 3.');
   lines.push('    if kind == "int":');
-  lines.push('        return int(value)');
+  lines.push('        text = str(value).strip()');
+  lines.push('        try:');
+  lines.push('            number = float(text) if text else None');
+  lines.push('        except ValueError:');
+  lines.push('            number = None');
+  lines.push('        if number is None or not number.is_integer():');
+  lines.push('            raise ArcError("Invalid", name + " must be an integer")');
+  lines.push('        return int(number)');
   lines.push('    if kind in ("number", "decimal", "float"):');
-  lines.push('        return float(value)');
+  lines.push('        try:');
+  lines.push('            return float(str(value).strip())');
+  lines.push('        except ValueError:');
+  lines.push('            raise ArcError("Invalid", name + " must be a number")');
   lines.push('    if kind == "bool":');
   lines.push('        if isinstance(value, bool):');
   lines.push('            return value');
@@ -620,9 +651,9 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('    return value');
   lines.push('');
   lines.push('');
-  lines.push('def dispatch(name, values):');
+  lines.push('def dispatch(name, values, from_url):');
   lines.push('    for field, kind in INPUT_KINDS.get(name, {}).items():');
-  lines.push('        values[field] = coerce(kind, values.get(field))');
+  lines.push('        values[field] = coerce(kind, values.get(field), field in from_url, field)');
   lines.push('    return globals()[name](values, IO)');
   if (jobs.length > 0) {
     lines.push('');
@@ -730,10 +761,14 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                continue');
   lines.push('            values = match.groupdict()');
   lines.push('            values = {key: unquote(found) for key, found in values.items()}');
+  // A path capture and a query value are text: those are the names coerce
+  // parses. A JSON body arrives typed and is only checked (B233).
+  lines.push('            from_url = {key for key, found in values.items() if found is not None}');
   // parse_qs drops a blank value by default: '?q=' then looked like an absent
   // parameter and a required one answered 400. Presence and emptiness differ.
   lines.push('            for key, found in parse_qs(parsed.query, keep_blank_values=True).items():');
   lines.push('                values[key] = found[-1]');
+  lines.push('                from_url.add(key)');
   lines.push('            length = int(self.headers.get("content-length") or 0)');
   lines.push('            if length:');
   lines.push('                raw = self.rfile.read(length)');
@@ -750,6 +785,9 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                    if not isinstance(body, dict):');
   lines.push('                        return self.reply(400, {"error": "Invalid", "message": "body must be a JSON object"})');
   lines.push('                    values.update(body)');
+  lines.push('                    # A JSON body keeps its JSON types even when it names a');
+  lines.push('                    # parameter the URL could also carry.');
+  lines.push('                    from_url.difference_update(body.keys())');
   lines.push('            # A required parameter is a promise of presence, not of value:');
   lines.push('            # ?q= is an empty string, an absent q is Invalid (B167).');
   lines.push('            missing = [field for field in REQUIRED.get(name, []) if field not in values]');
@@ -764,10 +802,10 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                if key not in values:');
   lines.push('                    values[key] = fallback');
   lines.push('            try:');
-  lines.push('                result = dispatch(name, values)');
+  lines.push('                result = dispatch(name, values, from_url)');
   lines.push('            except ArcError as error:');
   lines.push('                name = error.name');
-  lines.push('                return self.reply(ERROR_STATUS.get(name, 500), {"error": name, "message": name.lower()})');
+  lines.push('                return self.reply(ERROR_STATUS.get(name, 500), {"error": name, "message": error.message})');
   if (hasStore) {
     // B185: an entity failure out of arcodio.py is the declared error the
     // contract names (a taken id is Conflict, a bad record Invalid), the same
