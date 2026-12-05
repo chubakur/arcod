@@ -308,6 +308,10 @@ jobs:
         env:
           ARCOD_REQUIRE_GO: '1'
         run: node --test --test-name-pattern='every shipped example runs the examples it declares' test/examples.test.ts
+      # B232: a body keeps its JSON type. The main test job has no Go, so this
+      # file skips there; here the toolchain exists and the run must happen.
+      - name: a go body keeps the JSON types it was sent
+        run: node --test test/go-coerce-body.test.ts
 
   # B122.2: the live half of the mail contract. examples/mail is built and run
   # against a real Mailpit container: three letters through the HTTP API, one
