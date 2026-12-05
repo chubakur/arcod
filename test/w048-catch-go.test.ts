@@ -5,11 +5,11 @@
 // The python and node halves keep reading bodies.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ModuleNode } from '../src/ast.ts';
-import { buildExample } from '../src/build.ts';
+import { buildExample, goBodiesFor, goBodyKeysFor, implBodiesFor } from '../src/build.ts';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { goUnsupported } from '../src/emit/go.ts';
@@ -207,6 +207,42 @@ test('A134: a sql store is left to the build, which knows the dialect', () => {
   ].join(String.fromCharCode(10));
   const diags = check(parse(source, 'sql.arc'), {}).filter((item) => item.code === 'A134');
   assert.deepEqual(diags, []);
+});
+
+// The CLI carries Go bodies as text, not only as keys: with keys alone W048
+// fired on every correct Go body, because the scanner never saw the file.
+test('check reads a go body from impl/<service>/<op>.go', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-w048-gobody-'));
+  try {
+    await mkdir(join(dir, 'impl', 'Api'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'Api', 'guarded.go'), goBody('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil'), 'utf8');
+    const diags = check(parse(spec, 'w048go.arc'), {
+      impl: await implBodiesFor(dir, ['Api']),
+      implGo: await goBodyKeysFor(dir, ['Api']),
+      implGoBodies: await goBodiesFor(dir, ['Api']),
+      implScanned: true,
+    }).filter((item) => item.code === 'W048');
+    assert.deepEqual(diags, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('check reads a go body that drops the error from the file', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-w048-gobody-'));
+  try {
+    await mkdir(join(dir, 'impl', 'Api'), { recursive: true });
+    await writeFile(join(dir, 'impl', 'Api', 'guarded.go'), goBody('\tanswer, _ := io.Call("Foreign", "look", in)\n\treturn answer.Status, nil'), 'utf8');
+    const diags = check(parse(spec, 'w048go.arc'), {
+      impl: await implBodiesFor(dir, ['Api']),
+      implGo: await goBodyKeysFor(dir, ['Api']),
+      implGoBodies: await goBodiesFor(dir, ['Api']),
+      implScanned: true,
+    }).filter((item) => item.code === 'W048');
+    assert.equal(diags.length, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('the build writes the route table for a go remote effect', async () => {

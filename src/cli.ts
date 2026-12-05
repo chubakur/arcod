@@ -6,7 +6,7 @@ import { probeDocker } from './docker.ts';
 import { parse, ParseError } from './parser.ts';
 import { check } from './check.ts';
 import { buildPlan, formatPlan, kebab } from './plan.ts';
-import { BuildError, buildExample, goBodyKeysFor, hasImplBodies, implBodiesFor, implDuplicatesFor, implFlatFor, implIgnoredDirs, implIgnoredFiles, implLibFor, implModulesFor, pythonBodiesFor, resolveDialect } from './build.ts';
+import { BuildError, buildExample, goBodiesFor, goBodyKeysFor, hasImplBodies, implBodiesFor, implDuplicatesFor, implFlatFor, implIgnoredDirs, implIgnoredFiles, implLibFor, implModulesFor, pythonBodiesFor, resolveDialect } from './build.ts';
 import { reachable, runExamples, type TestReport } from './test.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { ModuleNode } from './ast.ts';
@@ -412,6 +412,7 @@ async function checkOptions(dir: string, mod: ModuleNode, flags: Flags): Promise
     impl: await implBodiesFor(dir, bodyServices),
     implPython: await pythonBodiesFor(dir, pythonServices),
     implGo: await goBodyKeysFor(dir, bodyServices),
+    implGoBodies: await goBodiesFor(dir, bodyServices),
     implScanned: true,
     implIgnored: await implIgnoredFiles(dir, bodyServices),
     implIgnoredDirs: await implIgnoredDirs(dir, bodyServices),

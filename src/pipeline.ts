@@ -6,6 +6,7 @@ import { buildPrompts, promptManifest, promptPath, prunePromptFiles } from './pr
 import { implBodyKeyFor, runImpl } from './impl.ts';
 import {
   buildExample,
+  goBodiesFor,
   goBodyKeysFor,
   hasImplBodies,
   implBodiesFor,
@@ -81,6 +82,7 @@ export async function runPipeline(
     impl: await implBodiesFor(dir, bodyServices),
     implPython: await pythonBodiesFor(dir, bodyServices),
     implGo: await goBodyKeysFor(dir, bodyServices),
+    implGoBodies: await goBodiesFor(dir, bodyServices),
     implScanned: true,
     implIgnored: await implIgnoredFiles(dir, bodyServices),
     implIgnoredDirs: await implIgnoredDirs(dir, bodyServices),

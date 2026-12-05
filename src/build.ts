@@ -332,9 +332,14 @@ export function goOpSymbols(text: string): string[] {
   return names;
 }
 
-export async function goBodyKeysFor(exampleDir: string, serviceNames: string[] = []): Promise<Set<string>> {
+// The Go bodies themselves, keyed like the node bodies (<service>/<op>, flat
+// <op> for a one-service module). Check needs the text, not only the keys: W048
+// reads a body to see whether the io.Call failure is answered with `if err
+// != nil` (B228), and with keys alone the warning fired on every correct Go
+// body.
+export async function goBodiesFor(exampleDir: string, serviceNames: string[] = []): Promise<Record<string, string>> {
   const dir = await implDirFor(exampleDir);
-  const keys = new Set<string>();
+  const bodies: Record<string, string> = {};
   const visit = async (base: string, prefix: string): Promise<void> => {
     const entries = await readdir(base, { withFileTypes: true }).catch(() => null);
     if (!entries) return;
@@ -343,15 +348,21 @@ export async function goBodyKeysFor(exampleDir: string, serviceNames: string[] =
       const text = await readFile(join(base, entry.name), 'utf8').catch(() => '');
       const symbols = goOpSymbols(text);
       if (symbols.length === 0) {
-        keys.add(prefix + entry.name.slice(0, -'.go'.length));
+        bodies[prefix + entry.name.slice(0, -'.go'.length)] = text;
         continue;
       }
-      for (const op of symbols) keys.add(prefix + op);
+      for (const op of symbols) bodies[prefix + op] = text;
     }
   };
   if (serviceNames.length <= 1) await visit(dir, '');
   for (const name of serviceNames) await visit(join(dir, name), name + '/');
-  return keys;
+  return bodies;
+}
+
+// The keys W050 and the missing-body check read; the same walk as goBodiesFor,
+// so a body cannot be present for one check and missing for the other.
+export async function goBodyKeysFor(exampleDir: string, serviceNames: string[] = []): Promise<Set<string>> {
+  return new Set(Object.keys(await goBodiesFor(exampleDir, serviceNames)));
 }
 
 // The same operation filed twice is a build error and a check error, so both

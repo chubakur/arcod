@@ -129,8 +129,11 @@ export interface CheckOptions {
   implPython?: Record<string, string>;
   // The Go bodies the build will splice, as <service>/<op> keys: a Go service
   // owns its body in impl/<service>/<op>.go, so W050 must not call it missing
-  // because no *.mjs file carries that name (B147).
+  // because no *.mjs file carries that name (B147). The text travels too:
+  // W048 reads a Go body's `if err != nil` (B228), and keys alone made the
+  // warning fire on every correct body.
   implGo?: Set<string>;
+  implGoBodies?: Record<string, string>;
   // Files in impl/ that the build will not bundle (anything but *.mjs).
   implIgnored?: string[];
   // Directories in impl/ that hold bodies the build never reads: readImpl is
@@ -1393,7 +1396,11 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
           // The body may already handle the failure: the hint above offers
           // a catch as the alternative to declaring an error, so a call the
           // body wraps in try/catch is answered, not lost (B219).
-          const bodies = svc.language === 'python' ? options.implPython : options.impl;
+          const bodies = svc.language === 'python' ? options.implPython
+            // A Go body arrives as text (B228); a caller that hands Go
+            // source in `impl` — the check-only tests — still reads.
+            : svc.language === 'go' ? (options.implGoBodies ?? options.impl)
+            : options.impl;
           if (bodyCatchesEffect(mod, svc, op, bodies, alias, name)) continue;
           reported.add(entry);
           diags.push(diag('W048', 'warning', mod.file, clause.loc, 'services.' + svc.name + '.contract.' + op.name + '.effects',
