@@ -11,6 +11,7 @@ import { parse } from '../src/parser.ts';
 
 const paymentsUrl = new URL('../examples/payments/main.arc', import.meta.url);
 const signupUrl = new URL('../examples/signup/main.arc', import.meta.url);
+const chatUrl = new URL('../examples/chat/main.arc', import.meta.url);
 
 async function paymentsWith(url: string): Promise<string> {
   const source = (await readFile(paymentsUrl, 'utf8'))
@@ -45,4 +46,11 @@ test('the v6 loopback is rewritten too, so it asks for IPv4 first', async () => 
 test('a path that contains localhost is not a host and keeps the runtime order', async () => {
   const source = await paymentsWith('https://api.example.com/localhost/health');
   assert.doesNotMatch(source, /ipv4first/);
+});
+
+test('an OpenAI-compatible proxy on the host asks for IPv4 first as well', async () => {
+  const source = (await readFile(chatUrl, 'utf8'))
+    .replace('bind llm -> openai(model: "gpt-4o-mini")', 'bind llm -> openai(model: "gpt-4o-mini", baseUrl: "http://localhost:8100/v1")');
+  const emitted = emitService(parse(source, 'main.arc'), { impl: {} });
+  assert.match(emitted, /dns\.setDefaultResultOrder\('ipv4first'\)/);
 });

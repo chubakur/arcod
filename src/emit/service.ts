@@ -2233,13 +2233,16 @@ function postgresSources(): string {
 // answers (issue #42). The build asks for IPv4 first whenever it reaches the
 // host by name; every other name keeps the runtime default.
 function ipv4FirstPreamble(mod: ModuleNode): string {
+  // Both binds the compose rewrite touches: an endpoint `url` and an
+  // OpenAI-compatible `baseUrl` reach a proxy on the host by the same name.
   const byHost = mod.environments.some((env) => env.binds.some((bind) => {
-    if (bind.provider !== 'endpoint') return false;
-    const url = bind.args.url;
-    if (!url || url.kind !== 'literal' || typeof url.value !== 'string') return false;
+    const key = bind.provider === 'endpoint' ? 'url' : bind.provider === 'openai' ? 'baseUrl' : null;
+    if (!key) return false;
+    const value = bind.args[key];
+    if (!value || value.kind !== 'literal' || typeof value.value !== 'string') return false;
     // The same matcher the compose rewrite uses: a path is not a host, and
     // `[::1]` is rewritten to `host.docker.internal` just like `localhost`.
-    return hostLocalUrl(url.value);
+    return hostLocalUrl(value.value);
   }));
   if (!byHost) return '';
   return "import dns from 'node:dns';\ndns.setDefaultResultOrder('ipv4first');\n";
