@@ -204,6 +204,19 @@ test(
       assert.deepEqual(JSON.parse(chargeCall.body), { amount: 3, item: 'book' });
       const itemCall = seen.find((entry) => entry.url === '/v1/items/a%20b');
       assert.ok(itemCall, 'the upstream never saw the encoded capture: ' + JSON.stringify(seen));
+      // A service the environment never bound is an error io.Call raises; the
+      // body hands it up and the route answers 500, not a silent 200.
+      service.kill('SIGKILL');
+      const unboundPort = await freePort();
+      const unboundUrl = 'http://127.0.0.1:' + unboundPort;
+      service = spawn(binary, [], { env: { ...process.env, PORT: String(unboundPort) }, stdio: 'ignore' });
+      await waitForHealth(unboundUrl);
+      const unbound = await fetch(unboundUrl + '/v1/charge', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ item: 'book', amount: 1 }),
+      });
+      assert.equal(unbound.status, 500, 'an unbound service must not answer 200: ' + (await unbound.text()));
     } finally {
       service?.kill('SIGKILL');
       upstream.close();
