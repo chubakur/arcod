@@ -16,6 +16,7 @@ import { buildExample } from '../src/build.ts';
 import { check } from '../src/check.ts';
 import { runExamples } from '../src/test.ts';
 import { parse } from '../src/parser.ts';
+import { respReader } from './resp.ts';
 import { main } from '../src/cli.ts';
 
 const SPEC = [
@@ -195,39 +196,19 @@ function fakeRedis(): Promise<FakeRedis> {
   const data = new Map<string, string>();
   const commands: string[][] = [];
   const server = net.createServer((socket) => {
-    let buffer = '';
+    const reader = respReader();
     // The client is killed with SIGTERM at cleanup; its socket can reset while
     // this broker is still writing, and an unhandled 'error' would fail the
     // file with ECONNRESET (the same artifact CI hit on python-job.test.ts).
     socket.on('error', () => {});
     socket.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
-      for (;;) {
-        const args = readCommand();
-        if (args === null) return;
+      // B235: a bulk size is bytes, so the reader keeps bytes; a multi-byte
+      // character split across chunks must not shift the next frame.
+      for (const args of reader.feed(chunk)) {
         commands.push(args);
         socket.write(answer(args));
       }
     });
-    const readCommand = (): string[] | null => {
-      const end = buffer.indexOf('\r\n');
-      if (end === -1) return null;
-      if (!buffer.startsWith('*')) throw new Error('fake redis: expected an array');
-      const count = Number(buffer.slice(1, end));
-      let offset = end + 2;
-      const args: string[] = [];
-      for (let index = 0; index < count; index += 1) {
-        const head = buffer.indexOf('\r\n', offset);
-        if (head === -1) return null;
-        const size = Number(buffer.slice(offset + 1, head));
-        const start = head + 2;
-        if (buffer.length < start + size + 2) return null;
-        args.push(buffer.slice(start, start + size));
-        offset = start + size + 2;
-      }
-      buffer = buffer.slice(offset);
-      return args;
-    };
     const answer = (args: string[]): string => {
       const [verb, key, value] = args;
       if (verb === 'PING') return '+PONG\r\n';
