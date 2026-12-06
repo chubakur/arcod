@@ -53,6 +53,15 @@ test('a Python body filed flat and under its service is blamed once', { skip: ha
   assert.equal(found.length, 1, 'the same text is one body, not two');
 });
 
+test('the flat file names the body even when the service sorts first', { skip: hasPython ? false : 'no python3 on PATH' }, () => {
+  // A one-service module carries both keys; the file on disk is impl/ping.py,
+  // so that is the path the author has to open.
+  const body = 'def ping(input, io):\n  return (\n';
+  const found = codes(PY, { implPython: { 'AA/ping': body, ping: body } }, 'A137');
+  assert.equal(found.length, 1);
+  assert.equal(found[0]!.file, 'impl/ping.py');
+});
+
 test('a valid Python body is not blamed', { skip: hasPython ? false : 'no python3 on PATH' }, () => {
   const body = 'def ping(input, io):\n    return "ok"\n';
   assert.deepEqual(codes(PY, { implPython: { ping: body } }, 'A137'), []);

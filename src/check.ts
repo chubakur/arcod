@@ -2338,8 +2338,14 @@ export function checkImplSyntaxProbes(
   implPython?: Record<string, string>,
   implGo?: Record<string, string>,
 ): void {
+  // A one-service module files the same body flat (impl/ping.py) and under
+  // its service (impl/Py/ping.py). The flat key is the file that exists — the
+  // service alias is the loader's duplicate — so it is probed first and names
+  // the diagnostic, whatever the service is called.
+  const flatFirst = ([a]: [string, unknown], [b]: [string, unknown]) =>
+    Number(a.includes('/')) - Number(b.includes('/')) || a.localeCompare(b);
   const seen = new Set<string>();
-  for (const [key, source] of Object.entries(implPython ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [key, source] of Object.entries(implPython ?? {}).sort(flatFirst)) {
     if (typeof source !== 'string' || seen.has(source)) continue;
     seen.add(source);
     const file = implBodyPath(key, '.py');
@@ -2352,7 +2358,7 @@ export function checkImplSyntaxProbes(
     );
   }
   seen.clear();
-  for (const [key, source] of Object.entries(implGo ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [key, source] of Object.entries(implGo ?? {}).sort(flatFirst)) {
     if (typeof source !== 'string' || seen.has(source)) continue;
     seen.add(source);
     const file = implBodyPath(key, '.go');
