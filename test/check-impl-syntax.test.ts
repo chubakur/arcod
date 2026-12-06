@@ -71,6 +71,13 @@ test('a body that imports a module is left to the bundle', () => {
   assert.deepEqual(codes({ ping: body }), []);
 });
 
+test('a default export is left to A096, not reported twice', () => {
+  const body = ['export default async function ping(input, io) {', '  return "ok";', '}'].join(NL);
+  const found = check(parse(SPEC, 'main.arc'), { impl: { ping: body } });
+  assert.deepEqual(found.filter((item) => item.code === 'A136'), []);
+  assert.equal(found.filter((item) => item.code === 'A096').length, 1);
+});
+
 test('a top-level await body is left to the build', () => {
   const body = [
     'const ready = await Promise.resolve(1);',

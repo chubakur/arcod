@@ -2292,6 +2292,9 @@ export function checkImplBodySyntax(
     const source = impl[key];
     if (typeof source !== 'string') continue;
     if (/^[ \t]*import[ \t]/m.test(source)) continue;
+    // A096 already says a default export is dropped by the bundler; parsing it
+    // here would report the same line twice with a worse message.
+    if (/^[ \t]*export[ \t]+default\b/m.test(source)) continue;
     const text = source
       .replace(/^[ \t]*export[ \t]+(?=(?:async[ \t]+)?(?:function|class|const|let|var)[ \t])/gm, '')
       .replace(/^[ \t]*export[ \t]*\{[^}]*\}[ \t]*;?[ \t]*$/gm, '');
