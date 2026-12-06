@@ -96,6 +96,19 @@ function load(dir: string, ext: string, prefix = '', out: Record<string, string>
   })();
 }
 
+test('a host without the interpreter skips the probe, not the check', () => {
+  // build treats a missing python3/gofmt as "nothing to prove here"; check must
+  // do the same, or an editor on a node-only host would see a crash.
+  const before = process.env.PATH;
+  process.env.PATH = '/nonexistent';
+  try {
+    assert.equal(pythonSourceProblem('def f():\n  return (\n', 'x.py'), null);
+    assert.equal(goSourceProblem('func F() {\n', 'x.go'), null);
+  } finally {
+    process.env.PATH = before;
+  }
+});
+
 test('A137/A138 stay quiet on every demo body', { skip: hasPython && hasGo ? false : 'needs python3 and gofmt' }, async () => {
   const demos = (await readdir(join(root, 'examples'), { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
