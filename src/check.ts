@@ -2311,7 +2311,9 @@ export function checkImplBodySyntax(
       diags.push(
         diag('A136', 'error', file, { ...mod.loc, line, endLine: line }, 'impl.' + key,
           file + ' does not parse: ' + message,
-          'fix the JavaScript; build refuses the same text with node --check'),
+          /Unexpected end of input/.test(message)
+            ? 'close the brace: the file ends inside a block; build refuses the same text with node --check'
+            : 'fix the JavaScript; build refuses the same text with node --check'),
       );
     }
   }

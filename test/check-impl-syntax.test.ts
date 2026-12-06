@@ -46,6 +46,7 @@ test('an unclosed brace is A136', () => {
   const found = codes({ ping: 'export async function ping(input, io) {' + NL });
   assert.equal(found.length, 1);
   assert.match(found[0].message, /Unexpected end of input/);
+  assert.match(found[0].hint ?? '', /close the brace/, 'the hint names the missing brace');
 });
 
 test('a valid body is quiet, with or without the export keyword', () => {
