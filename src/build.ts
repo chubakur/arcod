@@ -634,20 +634,25 @@ function alive(pid: number): boolean {
   }
 }
 
-async function publishTree(staging: string, target: string): Promise<void> {
+// The move is injectable so the rollback path can be tested without racing the
+// filesystem: a rename that fails after the old tree has been moved away must
+// put the old tree back before the error escapes.
+export type TreeMove = (from: string, to: string) => Promise<void>;
+
+export async function publishTree(staging: string, target: string, move: TreeMove = rename): Promise<void> {
   const old = target + '.old-' + process.pid;
   await rm(old, { recursive: true, force: true });
   let moved = false;
   try {
-    await rename(target, old);
+    await move(target, old);
     moved = true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
   try {
-    await rename(staging, target);
+    await move(staging, target);
   } catch (error) {
-    if (moved) await rename(old, target).catch(() => {});
+    if (moved) await move(old, target).catch(() => {});
     throw error;
   }
   if (moved) await rm(old, { recursive: true, force: true });
