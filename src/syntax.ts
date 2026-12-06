@@ -25,7 +25,9 @@ function firstProblem(stderr: string): string[] {
 // source in memory with ast.parse and names the file itself.
 export function pythonSourceProblem(source: string, name: string): SyntaxProblem | null {
   const probe = 'import ast, sys; ast.parse(sys.stdin.read(), sys.argv[1])';
-  const check = spawnSync('python3', ['-c', probe, name], { input: source, encoding: 'utf8' });
+  // -I keeps PYTHONPATH/sitecustomize out of a syntax probe: a broken user
+  // site hook must not turn into a diagnostic about the body.
+  const check = spawnSync('python3', ['-I', '-c', probe, name], { input: source, encoding: 'utf8' });
   if (check.status === 0) return null;
   if (toolMissing(check.error)) return null;
   const stderr = check.stderr || (check.error && check.error.message) || 'syntax error';
