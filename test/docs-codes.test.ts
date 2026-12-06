@@ -27,6 +27,40 @@ async function documented(file: string): Promise<Set<string>> {
   return new Set([...text.matchAll(/\b([AW][0-9]{3})\b/g)].map((match) => match[1]));
 }
 
+// A catalogue entry is a list item, not any word in the prose: several codes
+// share one bullet (`- `A023` unknown provider; `A024` ...`), and a code named
+// in a paragraph is not listed anywhere a reader can find it. Collecting codes
+// per list item keeps a grouped bullet counted while a bare mention in prose
+// no longer silences a missing entry. This is how `W030` stayed out of the
+// Russian catalogue: the paragraph above the list named it, so the old scan
+// saw it documented.
+async function catalogued(file: string): Promise<Set<string>> {
+  const lines = (await readFile(join(root, file), 'utf8')).split('\n');
+  const codes = new Set<string>();
+  let item: string | null = null;
+  const flush = () => {
+    if (item === null) return;
+    for (const match of item.matchAll(/`([AW][0-9]{3})`/g)) codes.add(match[1]);
+    item = null;
+  };
+  for (const line of lines) {
+    if (/^[-*] /.test(line)) {
+      flush();
+      item = line;
+      continue;
+    }
+    // A wrapped bullet continues on an indented line; a blank line or a new
+    // heading ends the item.
+    if (item !== null && /^\s+\S/.test(line) && !/^\s*#/.test(line)) {
+      item += '\n' + line;
+      continue;
+    }
+    flush();
+  }
+  flush();
+  return codes;
+}
+
 // The landing page states the size of the surface ("112 diagnostics", "1200+
 // tests"). The diagnostic number is checkable against the compiler, so it is
 // checked: a code added without the site says something the compiler does not.
@@ -69,7 +103,8 @@ test('every emitted diagnostic is documented in both READMEs', async () => {
   assert.ok(codes.size > 60, 'the source scan found ' + codes.size + ' codes');
   for (const file of ['README.md', 'README_rus.md']) {
     const doc = await documented(file);
-    const missing = [...codes].filter((code) => !doc.has(code)).sort();
+    const listed = await catalogued(file);
+    const missing = [...codes].filter((code) => !listed.has(code)).sort();
     const stale = [...doc].filter((code) => !codes.has(code)).sort();
     assert.deepEqual(missing, [], file + ' does not list: ' + missing.join(', '));
     assert.deepEqual(stale, [], file + ' lists codes nothing emits: ' + stale.join(', '));
