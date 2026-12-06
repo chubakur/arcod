@@ -326,6 +326,10 @@ the container starts. A body's file name is its operation: `impl/totals.mjs`
 declares `export async function totals(input, io)`, and `check` reports the two
 ways that contract breaks (`W049` a file no operation is named after, `W050` an
 operation with no file) so a typo does not turn into a silent `501`.
+Every emitted `.mjs` — a service bundle and a copied plugin adapter alike — is
+parsed with `node --check` before the tree is published: a bundle that does not
+parse fails the build naming the file and the `SyntaxError`, and the previous
+good tree stays in place.
 
 What the `io` adapter offers depends on the stores the service declares. With
 `uses store: kv` a body gets `io.get(key)` and `io.set(key, value)`: the value

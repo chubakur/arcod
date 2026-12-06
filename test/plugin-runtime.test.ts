@@ -192,3 +192,20 @@ test('a plugin adapter whose capability has no signatures warns at the bind', as
   assert.equal(warning.severity, 'warning');
   assert.match(warning.message, /declares no signatures/);
 });
+
+// The adapter is copied into the image, so a file that does not parse would
+// ship a plugin no service can load; the build parses every emitted .mjs and
+// names the file, the same way it rejects a broken service bundle (B252).
+test('a plugin adapter that is not valid JavaScript fails the build', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-bad-adapter-'));
+  await mkdir(join(root, 'dist'), { recursive: true });
+  await writeFile(join(root, 'dist', 'fax.mjs'), 'export function createAdapter( {\n', 'utf8');
+  const registry = faxRegistry(root, []);
+  const exampleDir = join(root, 'example');
+  await mkdir(exampleDir, { recursive: true });
+  await writeFile(join(exampleDir, 'main.arc'), SPEC, 'utf8');
+  await assert.rejects(
+    () => buildExample(parse(SPEC, 'main.arc'), exampleDir, { registry, implDir: null }),
+    /plugins\/faxapi\.mjs is not valid JavaScript: SyntaxError:/,
+  );
+});

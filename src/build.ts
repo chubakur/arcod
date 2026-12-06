@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
@@ -475,6 +476,19 @@ export async function implLibFor(exampleDir: string): Promise<string | undefined
 // A usage-level build failure (bad impl bodies, conflicting names in them) is
 // the caller's fault: the CLI prints one line and exits 2, no stack trace.
 export class BuildError extends Error {}
+
+// A single line a build report can carry: `node --check` prints the file and
+// line, then the SyntaxError and a stack. The stack is noise here; the caller
+// already knows which build failed.
+function bundleSyntaxProblem(path: string): string | null {
+  const check = spawnSync(process.execPath, ['--check', path], { encoding: 'utf8' });
+  if (check.status === 0) return null;
+  const lines = (check.stderr || (check.error && check.error.message) || 'syntax error')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.find((line) => line.startsWith('SyntaxError:')) ?? lines[0] ?? 'syntax error';
+}
 
 // The dialect a build speaks follows the bound database: a spec that binds
 // `store -> postgres` cannot run on a MySQL client, and a build that silently
@@ -1091,6 +1105,17 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     if (!file || file.kind !== 'literal' || typeof file.value !== 'string') continue;
     const name = file.value.split('/').pop()!;
     await cp(join(exampleDir, file.value), join(dir, name));
+  }
+
+  // The build writes JavaScript it never parses. A bundle that is not valid
+  // JavaScript was published as a success and only died when the container
+  // started (B252): the alias export in B249 produced exactly that. `node
+  // --check` reads the staged file, so the bytes checked are the bytes the
+  // tree publishes; a failure leaves the previous good tree in place.
+  for (const path of [...files.map(([path]) => path), ...pluginEntries.map((entry) => join(dir, entry.target))]) {
+    if (!path.endsWith('.mjs')) continue;
+    const problem = bundleSyntaxProblem(path);
+    if (problem) throw new BuildError(relative(dir, path) + ' is not valid JavaScript: ' + problem);
   }
 
   return {
