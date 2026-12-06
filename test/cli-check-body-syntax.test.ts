@@ -48,11 +48,16 @@ async function run(argv: string[]): Promise<{ out: string; err: string; code: nu
   }
 }
 
-async function project(language: string, file: string, body: string): Promise<string> {
+async function project(language: string, file: string, body: string, extra?: Record<string, string>): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-cli-syntax-'));
   await mkdir(join(dir, 'impl'), { recursive: true });
   await writeFile(join(dir, 'main.arc'), spec(language), 'utf8');
   await writeFile(join(dir, 'impl', file), body, 'utf8');
+  for (const [rel, text] of Object.entries(extra ?? {})) {
+    const target = join(dir, 'impl', rel);
+    await mkdir(join(target, '..'), { recursive: true });
+    await writeFile(target, text, 'utf8');
+  }
   return dir;
 }
 
@@ -63,6 +68,29 @@ test('arcod check names a broken Python body before a build', { skip: hasPython 
     assert.equal(result.code, 1, result.out + result.err);
     assert.match(result.out + result.err, /A137/);
     assert.match(result.out + result.err, /impl[\\/]ping\.py/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('arcod check parses a body that imports a module', async () => {
+  const body = [
+    'import { tokenize } from "./lib/tokenize.mjs";',
+    'export async function ping(input, io) {',
+    '  return tokenize(String(input.x));',
+    '}',
+    'return "late";',
+    '',
+  ].join('\n');
+  const dir = await project('node', 'ping.mjs', body, {
+    'lib/tokenize.mjs': 'export function tokenize(x) { return x; }\n',
+  });
+  try {
+    const result = await run(['check', dir]);
+    assert.equal(result.code, 1, result.out + result.err);
+    assert.match(result.out + result.err, /A136/);
+    assert.match(result.out + result.err, /Illegal return statement/);
+    assert.match(result.out + result.err, /impl[\\/]ping\.mjs/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
