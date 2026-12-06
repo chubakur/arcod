@@ -127,9 +127,26 @@ test('impl/lib.mjs may not import: the build ships one module, not impl/', async
   }
 });
 
+test('A109 names the import line, not the top of the file', async () => {
+  const dir = await project({
+    'one.mjs': "const marker = 1;\n\nexport async function one(input) {\n  return { result: marker };\n}\nimport { tokenize } from './lib/missing.mjs';\n",
+  });
+  try {
+    const found = check(parse(SPEC, 'main.arc'), {
+      impl: await implBodiesFor(dir),
+      implLib: await implLibFor(dir),
+      implModules: await implModulesFor(dir),
+    }).filter((item) => item.code === 'A109');
+    assert.equal(found.length, 1);
+    assert.equal(found[0].range.line, 6, 'the sixth line holds the import');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('check names an import in impl/lib.mjs as A109 with its own hint', async () => {
   const dir = await project({
-    'lib.mjs': "import { tokenize } from './lib/tokenize.mjs';\nexport function helper(text) { return tokenize(text).length; }\n",
+    'lib.mjs': "// shared helpers\nimport { tokenize } from './lib/tokenize.mjs';\nexport function helper(text) { return tokenize(text).length; }\n",
     'lib/tokenize.mjs': TOKENIZE,
     'one.mjs': "export async function one(input) { return { result: helper(input.text) }; }\n",
   });
@@ -141,6 +158,7 @@ test('check names an import in impl/lib.mjs as A109 with its own hint', async ()
     }).filter((item) => item.code === 'A109');
     assert.equal(found.length, 1);
     assert.equal(found[0].file, 'impl/lib.mjs');
+    assert.equal(found[0].range.line, 2, 'the comment keeps the import on line 2');
     assert.match(found[0].message, /may not import/);
     assert.match(found[0].hint ?? '', /spliced into the service/);
   } finally {

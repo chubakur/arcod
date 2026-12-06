@@ -2638,8 +2638,9 @@ export function checkImplImports(
     const hint = problem.file === 'impl/lib.mjs'
       ? 'move the shared code into impl/lib.mjs itself: the file is spliced into the service and cannot import'
       : 'imports resolve inside impl/ and only .mjs files: fix the specifier or the imported module';
+    const line = problem.line ?? 1;
     diags.push(
-      diag('A109', 'error', problem.file, { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.',
+      diag('A109', 'error', problem.file, { ...mod.loc, line, col: 1, endLine: line, endCol: 1 }, 'impl.',
         problem.message,
         hint),
     );

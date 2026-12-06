@@ -143,6 +143,20 @@ export function sandboxViolation(code: string): string | null {
 export interface ImplImportProblem {
   file: string;
   message: string;
+  // The import statement that caused it, when there is one: a diagnostic that
+  // names line 1 of a body says "somewhere in this file", not where to look.
+  line?: number;
+}
+
+// Line of the first occurrence of a statement in its source, 1-based.
+function statementLine(source: string, statement: string): number {
+  const at = source.indexOf(statement);
+  if (at < 0) return 1;
+  let line = 1;
+  for (let index = 0; index < at; index += 1) {
+    if (source.charCodeAt(index) === 10) line += 1;
+  }
+  return line;
 }
 
 export interface ImplImportBundle {
@@ -274,16 +288,16 @@ export function implImportBundle(
   const exportedBy = new Map<string, ModuleExport[]>();
   const stack: string[] = [];
 
-  function load(relPath: string, from: string): string | null {
+  function load(relPath: string, from: string, line?: number): string | null {
     const cached = done.get(relPath);
     if (cached) return cached;
     if (stack.includes(relPath)) {
-      problems.push({ file: from, message: 'import cycle: ' + [...stack, relPath].join(' -> ') });
+      problems.push({ file: from, line, message: 'import cycle: ' + [...stack, relPath].join(' -> ') });
       return null;
     }
     const source = read(relPath);
     if (source === null) {
-      problems.push({ file: from, message: 'imported module ' + relPath + ' does not exist' });
+      problems.push({ file: from, line, message: 'imported module ' + relPath + ' does not exist' });
       return null;
     }
     const exported = moduleExports(source);
@@ -325,26 +339,27 @@ export function implImportBundle(
     for (const match of source.matchAll(SIDE_EFFECT_IMPORT)) bare.push({ statement: match[0], spec: match[2] });
     const lines = source.split('\n').filter((line) => /^[ \t]*import[ \t]/.test(line)).length;
     if (lines > named.length + bare.length) {
-      problems.push({ file, message: 'only named imports and side-effect imports of ./ files are supported' });
+      const unmatched = source.split('\n').findIndex((line) => /^[ \t]*import[ \t]/.test(line) && !named.some((item) => item.statement.startsWith(line)) && !bare.some((item) => item.statement.startsWith(line)));
+      problems.push({ file, line: unmatched < 0 ? 1 : unmatched + 1, message: 'only named imports and side-effect imports of ./ files are supported' });
       return out;
     }
     for (const item of bare) {
       const resolved = resolveImport(file, item.spec);
-      if (resolved.problem) { problems.push({ file, message: resolved.problem }); continue; }
-      load(resolved.path!, file);
+      if (resolved.problem) { problems.push({ file, line: statementLine(source, item.statement), message: resolved.problem }); continue; }
+      load(resolved.path!, file, statementLine(source, item.statement));
       out = out.replace(item.statement, '');
     }
     for (const item of named) {
       const resolved = resolveImport(file, item.spec);
-      if (resolved.problem) { problems.push({ file, message: resolved.problem }); continue; }
-      const chunk = load(resolved.path!, file);
+      if (resolved.problem) { problems.push({ file, line: statementLine(source, item.statement), message: resolved.problem }); continue; }
+      const chunk = load(resolved.path!, file, statementLine(source, item.statement));
       if (!chunk) continue;
       // The target's own export list is what decides a name -- not the
       // importer's, which is what the traversal was holding until B97.1.
       const exports = exportedBy.get(resolved.path!) ?? [];
       for (const name of item.names) {
         if (exports.length > 0 && !exports.some((item) => item.name === name.name)) {
-          problems.push({ file, message: resolved.path + ' does not export ' + name.name });
+          problems.push({ file, line: statementLine(source, item.statement), message: resolved.path + ' does not export ' + name.name });
         }
       }
       const pattern = item.names.map((name) => (name.name === name.local ? name.name : name.name + ': ' + name.local)).join(', ');
@@ -384,11 +399,15 @@ export function implImportBundle(
   // code lives, so refuse the statement instead of shipping a dead specifier.
   // Only a relative statement is refused here: a package import is already the
   // sandbox's refusal, and the shared file must not hide one behind this one.
-  if (typeof lib === 'string' && /^[ \t]*import[ \t][^'"]*['"]\.[^'"]*['"]/m.test(lib)) {
-    problems.push({
-      file: 'impl/lib.mjs',
-      message: 'may not import: it is spliced into the service as one module, so the shared code belongs in this file',
-    });
+  if (typeof lib === 'string') {
+    const libImport = /^[ \t]*import[ \t][^'"]*['"]\.[^'"]*['"]/m.exec(lib);
+    if (libImport) {
+      problems.push({
+        file: 'impl/lib.mjs',
+        line: statementLine(lib, libImport[0]),
+        message: 'may not import: it is spliced into the service as one module, so the shared code belongs in this file',
+      });
+    }
   }
   let bundledLib = lib;
   if (chunks.length > 0) {

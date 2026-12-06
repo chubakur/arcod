@@ -2758,7 +2758,7 @@ Errors:
 - `A109` a body's relative import cannot be resolved before a build: the
   module is missing, the specifier leaves `impl/`, the two modules import each
   other, or the form is not supported (`import * as`, default import,
-  `export default`). The error names the file that wrote the import.
+  `export default`). The error names the file that wrote the import and the import's own line, not the top of the file; the shared `impl/lib.mjs` may not import at all.
 - `A114` a service names two `sql` stores and a record has no `store` rule: one store would take the record by default, two have no default, so the table would land in whichever base the build picked. The error names the record, the aliases and the rule to write (`store Doc -> main`); a service with one `sql` store is unchanged.
 - `A111` a `store` rule names something that is not a record type (`store Taskk -> main`): the binding has no table to point at, so it is a typo, not a default. The hint spells the rule out with a declared record.
 - `A112` a `store` rule names an alias that is not a `sql` store of this service (`store Log -> cold` where the service declares `main` and `archive`): the entity would be bound to a base the service does not open. The message lists the aliases that exist.
