@@ -66,6 +66,34 @@ test('an explicit dialect that disagrees with the bind is refused with the bind 
   );
 });
 
+// The local environment decides only when it binds a database. A module whose
+// local env binds none takes the dialect from the other environments, and two
+// of those speaking different dialects cannot be one build: the refusal names
+// both binds instead of silently picking the first (B252).
+test('environments that bind different sql dialects are refused, naming both binds', () => {
+  const split = spec('  bind uuid -> local')
+    + `
+environment prod {
+  bind store -> postgres(host: "db", port: 5432)
+  bind uuid -> local
+  deploy docker
+}
+
+environment staging {
+  bind store -> mysql
+  bind uuid -> local
+  deploy docker
+}
+`;
+  assert.throws(
+    () => resolveDialect(parse(split, 'main.arc')),
+    (error: unknown) => error instanceof BuildError
+      && /sql binds disagree on the dialect/.test(error.message)
+      && /bind store -> postgres/.test(error.message)
+      && /bind store -> mysql/.test(error.message),
+  );
+});
+
 test('a postgres bind emits the postgres store, migrations and provider', async () => {
   const root = await mkdtemp(join(tmpdir(), 'arcod-dialect-'));
   try {
