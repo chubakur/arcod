@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { buildExample } from '../src/build.ts';
 import type { ProviderRegistry } from '../src/registry.ts';
 import { parse } from '../src/parser.ts';
+import { readBody } from './body.ts';
 
 export interface ServiceInstance {
   base: string;
@@ -156,16 +157,19 @@ export function mockHttp(
   const requests: MockRequest[] = [];
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
-      let body = '';
-      req.on('data', (chunk: Buffer) => {
-        body += chunk.toString();
-      });
-      req.on('end', () => {
-        requests.push({ method: req.method ?? 'GET', url: req.url ?? '/', headers: req.headers, body });
-        const reply = handler(requests[requests.length - 1]);
-        res.writeHead(reply.status, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(reply.body));
-      });
+      // B245: the body is bytes; readBody decodes once, after the last chunk.
+      readBody(req).then(
+        (body) => {
+          requests.push({ method: req.method ?? 'GET', url: req.url ?? '/', headers: req.headers, body });
+          const reply = handler(requests[requests.length - 1]);
+          res.writeHead(reply.status, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(reply.body));
+        },
+        (error) => {
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: String(error) }));
+        },
+      );
     });
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
