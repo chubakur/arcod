@@ -107,6 +107,47 @@ test('an imported file that does not exist is refused with both paths named', as
   }
 });
 
+test('impl/lib.mjs may not import: the build ships one module, not impl/', async () => {
+  const dir = await project({
+    'lib.mjs': "import { tokenize } from './lib/tokenize.mjs';\nexport function helper(text) { return tokenize(text).length; }\n",
+    'lib/tokenize.mjs': TOKENIZE,
+    'one.mjs': "export async function one(input) { return { result: helper(input.text) }; }\n",
+  });
+  try {
+    await assert.rejects(
+      () => buildExample(parse(SPEC, 'main.arc'), dir),
+      (error: any) => {
+        assert.match(String(error.message), /impl\/lib\.mjs/);
+        assert.match(String(error.message), /may not import/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('check names an import in impl/lib.mjs as A109 with its own hint', async () => {
+  const dir = await project({
+    'lib.mjs': "import { tokenize } from './lib/tokenize.mjs';\nexport function helper(text) { return tokenize(text).length; }\n",
+    'lib/tokenize.mjs': TOKENIZE,
+    'one.mjs': "export async function one(input) { return { result: helper(input.text) }; }\n",
+  });
+  try {
+    const found = check(parse(SPEC, 'main.arc'), {
+      impl: await implBodiesFor(dir),
+      implLib: await implLibFor(dir),
+      implModules: await implModulesFor(dir),
+    }).filter((item) => item.code === 'A109');
+    assert.equal(found.length, 1);
+    assert.equal(found[0].file, 'impl/lib.mjs');
+    assert.match(found[0].message, /may not import/);
+    assert.match(found[0].hint ?? '', /spliced into the service/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('a cycle between two modules is refused and both are named', async () => {
   const dir = await project({
     'lib/a.mjs': "import { b } from './b.mjs';\nexport function a(n) { return b(n); }\n",

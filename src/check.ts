@@ -2633,10 +2633,15 @@ export function checkImplImports(
   if (!impl || !modules) return [];
   const bundle = implImportBundle(impl, lib, (rel) => (Object.hasOwn(modules, rel) ? modules[rel] : null));
   for (const problem of bundle.problems) {
+    // The shared file is spliced as it is, so its import is not a resolution
+    // problem to fix but a statement that cannot live there at all.
+    const hint = problem.file === 'impl/lib.mjs'
+      ? 'move the shared code into impl/lib.mjs itself: the file is spliced into the service and cannot import'
+      : 'imports resolve inside impl/ and only .mjs files: fix the specifier or the imported module';
     diags.push(
       diag('A109', 'error', problem.file, { ...mod.loc, line: 1, col: 1, endLine: 1, endCol: 1 }, 'impl.',
         problem.message,
-        'imports resolve inside impl/ and only .mjs files: fix the specifier or the imported module'),
+        hint),
     );
   }
   // Directories the bundle actually read: impl/lib/tokenize.mjs makes impl/lib/

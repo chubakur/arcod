@@ -377,6 +377,19 @@ export function implImportBundle(
     }
     bodies[op] = rewriteImports(source, 'impl/' + op + '.mjs', true);
   }
+  // The shared file is spliced into the service as its own top-level code, not
+  // as a chunk: an import there would survive into service/index.mjs pointing
+  // at a file the build never writes (only index.mjs ships), and the container
+  // would die at start. A body imports; the shared file is where the shared
+  // code lives, so refuse the statement instead of shipping a dead specifier.
+  // Only a relative statement is refused here: a package import is already the
+  // sandbox's refusal, and the shared file must not hide one behind this one.
+  if (typeof lib === 'string' && /^[ \t]*import[ \t][^'"]*['"]\.[^'"]*['"]/m.test(lib)) {
+    problems.push({
+      file: 'impl/lib.mjs',
+      message: 'may not import: it is spliced into the service as one module, so the shared code belongs in this file',
+    });
+  }
   let bundledLib = lib;
   if (chunks.length > 0) {
     bundledLib = chunks.join('\n') + (lib ? '\n' + lib : '');

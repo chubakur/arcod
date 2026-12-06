@@ -2191,7 +2191,7 @@ once, before the bodies, and every body calls its functions as top-level names.
 Shared code with its own exports can also live in a module file,
 `impl/lib/tokenize.mjs`, and be imported by name from any body: each file keeps
 its own scope, the module is emitted once, and a module may import another one
-as long as nothing forms a cycle.
+as long as nothing forms a cycle. `impl/lib.mjs` itself cannot import: it is spliced into the service as it is, so a relative specifier would name a file the build never writes, and `check`/`build` refuse it with `A109`.
 The file is not the body of an operation called `lib`, and a body that declares
 the same name is refused as `A093` with both file names (issue #39). The lib is
 held to the same sandbox and appears in the provenance manifest.
