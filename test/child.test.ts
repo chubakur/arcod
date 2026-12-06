@@ -42,3 +42,16 @@ test('child: a tail split inside a Cyrillic letter is still the child\u2019s wor
   assert.equal(tail(), text, 'no replacement character where the chunk was cut');
   assert.ok(!tail().includes('\uFFFD'));
 });
+
+// B247: the limit is counted in characters, so a cut can also land between the
+// two halves of a surrogate pair; the tail starts on a whole character.
+test('child: a tail starting inside a surrogate pair drops the half', async () => {
+  const child = spawn(process.execPath, ['-e', "process.stderr.write('\uD83D\uDE00\uD83D\uDE00')"], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const tail = drainStderr(child, 3);
+  const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+  assert.equal(code, 0);
+  assert.equal(tail(), '\uD83D\uDE00');
+  assert.equal(tail().length, 2);
+});
