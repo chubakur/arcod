@@ -14,6 +14,7 @@ import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportB
 import { runtimeTopLevelNames } from './emit/service.ts';
 import { PYTHON_KV_IO_METHODS, PYTHON_KV_MISSING_METHODS, PYTHON_QUEUE_IO_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonQueueIoSurface, pythonUnsupported } from './emit/python.ts';
 import { goUnsupported } from './emit/go.ts';
+import { goSourceProblem, pythonSourceProblem } from './syntax.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -2217,6 +2218,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkSqlInterpolation(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
   checkImplBodySyntax(mod, diags, options.impl, options.implLib);
+  checkImplSyntaxProbes(mod, diags, options.implPython, options.implGoBodies);
   const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
   checkImplSignatures(mod, diags, options.impl);
   checkImplEffects(mod, diags, options.impl);
@@ -2320,6 +2322,47 @@ export function checkImplBodySyntax(
             : 'fix the JavaScript; build refuses the same text with node --check'),
       );
     }
+  }
+}
+
+// B257 covers a Node body; a Python or Go body is spliced into main.py/ops.go
+// the same way, and check used to read only its `def`/`func` signature, so a
+// body that does not parse surfaced at build (B255, B256) or, worse, at
+// container start. The host's parser is the judge, and both probes are
+// optional: a host without python3 or gofmt skips them, as build does. A body
+// is filed under its service and flat for a one-service module, so the same
+// text arrives twice; it is probed once and named by its first key.
+export function checkImplSyntaxProbes(
+  mod: ModuleNode,
+  diags: Diagnostic[],
+  implPython?: Record<string, string>,
+  implGo?: Record<string, string>,
+): void {
+  const seen = new Set<string>();
+  for (const [key, source] of Object.entries(implPython ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    if (typeof source !== 'string' || seen.has(source)) continue;
+    seen.add(source);
+    const file = implBodyPath(key, '.py');
+    const problem = pythonSourceProblem(source, file);
+    if (!problem) continue;
+    diags.push(
+      diag('A137', 'error', file, { ...mod.loc, line: problem.line, endLine: problem.line }, 'impl.' + key,
+        file + ' is not valid Python: ' + problem.message,
+        'fix the Python; build refuses the same text when it splices main.py'),
+    );
+  }
+  seen.clear();
+  for (const [key, source] of Object.entries(implGo ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    if (typeof source !== 'string' || seen.has(source)) continue;
+    seen.add(source);
+    const file = implBodyPath(key, '.go');
+    const problem = goSourceProblem(source, file);
+    if (!problem) continue;
+    diags.push(
+      diag('A138', 'error', file, { ...mod.loc, line: problem.line, endLine: problem.line }, 'impl.' + key,
+        file + ' is not valid Go: ' + problem.message,
+        'fix the Go; build refuses the same text when it splices ops.go'),
+    );
   }
 }
 
