@@ -12,6 +12,7 @@ import { composeYaml } from '../src/emit/compose.ts';
 import { emitService } from '../src/emit/service.ts';
 import { parse } from '../src/parser.ts';
 import { startService } from './harness.ts';
+import { readRespCommand } from './resp.ts';
 
 const spec = [
   'module cache @0.1.0 {}',
@@ -121,26 +122,8 @@ test('without a kv alias a sql service still carries no redis client', () => {
 });
 
 // The smallest redis a store needs here: SET with PX, GET, EXISTS, DEL, PING.
-function parseCommand(text: string): { args: string[]; next: number } | null {
-  if (!text.startsWith('*')) return null;
-  const head = text.indexOf('\r\n');
-  if (head < 0) return null;
-  const count = Number(text.slice(1, head));
-  let index = head + 2;
-  const args: string[] = [];
-  for (let i = 0; i < count; i++) {
-    if (text[index] !== '$') return null;
-    const line = text.indexOf('\r\n', index);
-    if (line < 0) return null;
-    const length = Number(text.slice(index + 1, line));
-    const start = line + 2;
-    const next = start + length + 2;
-    if (text.length < next) return null;
-    args.push(text.slice(start, start + length));
-    index = next;
-  }
-  return { args, next: index };
-}
+// B244: the bulk sizes are bytes, so a Cyrillic value cut by a TCP chunk used
+// to desync this string reader; the shared reader keeps the buffer as bytes.
 
 function bulk(value: string | null): string {
   if (value == null) return '$-1\r\n';
@@ -151,13 +134,13 @@ function fakeRedis() {
   const data = new Map<string, string>();
   const ttls = new Map<string, string>();
   const server = net.createServer((socket) => {
-    let buffer = '';
+    let buffer: Buffer = Buffer.alloc(0);
     socket.on('data', (chunk: Buffer) => {
-      buffer += chunk.toString();
+      buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
       for (;;) {
-        const command = parseCommand(buffer);
+        const command = readRespCommand(buffer);
         if (!command) break;
-        buffer = buffer.slice(command.next);
+        buffer = command.rest;
         const [name, ...args] = command.args;
         const verb = String(name || '').toUpperCase();
         if (verb === 'PING') socket.write('+PONG\r\n');
