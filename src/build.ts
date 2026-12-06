@@ -490,6 +490,23 @@ function bundleSyntaxProblem(path: string): string | null {
   return lines.find((line) => line.startsWith('SyntaxError:')) ?? lines[0] ?? 'syntax error';
 }
 
+// A Python body is spliced into main.py, and the build's own checks only read
+// its `def` signature; the interpreter is what decides the rest. py_compile
+// would write __pycache__ into the staging tree, so the probe parses the source
+// in memory. A host without python3 skips the probe: such a service could not
+// run there anyway, and a node-only build must keep working (B255).
+function pythonSyntaxProblem(path: string): string | null {
+  const probe = 'import ast, sys; ast.parse(open(sys.argv[1], "rb").read(), sys.argv[1])';
+  const check = spawnSync('python3', ['-c', probe, path], { encoding: 'utf8' });
+  if (check.status === 0) return null;
+  if (check.error && (check.error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+  const lines = (check.stderr || (check.error && check.error.message) || 'syntax error')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.find((line) => line.startsWith('SyntaxError:')) ?? lines[0] ?? 'syntax error';
+}
+
 // The dialect a build speaks follows the bound database: a spec that binds
 // `store -> postgres` cannot run on a MySQL client, and a build that silently
 // shipped one died on start with "this build speaks mysql but DATABASE_URL uses
@@ -1121,6 +1138,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     if (!path.endsWith('.mjs')) continue;
     const problem = bundleSyntaxProblem(path);
     if (problem) throw new BuildError(relative(dir, path) + ' is not valid JavaScript: ' + problem);
+  }
+  for (const [path] of files) {
+    if (!path.endsWith('.py')) continue;
+    const problem = pythonSyntaxProblem(path);
+    if (problem) throw new BuildError(relative(dir, path) + ' is not valid Python: ' + problem);
   }
 
   return {

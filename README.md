@@ -330,6 +330,10 @@ Every emitted `.mjs` — a service bundle and a copied plugin adapter alike — 
 parsed with `node --check` before the tree is published: a bundle that does not
 parse fails the build naming the file and the `SyntaxError`, and the previous
 good tree stays in place.
+A Python service is checked the same way: `main.py` and the `arcodio.py` /
+`arcodsql.py` beside it are parsed with the host's `python3` before the tree is
+published, with the same refusal and the same untouched previous tree. A host
+without `python3` skips that probe, so a node-only build is unaffected.
 
 What the `io` adapter offers depends on the stores the service declares. With
 `uses store: kv` a body gets `io.get(key)` and `io.set(key, value)`: the value
