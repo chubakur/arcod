@@ -314,7 +314,9 @@ operation and the reason. A body may import a relative module inside `impl/`
 (`import { tokenize } from './lib/tokenize.mjs'`): the module is inlined once as
 a scoped chunk, several bodies import it without duplicating it, and an import
 that leaves `impl/`, names a missing file, forms a cycle or names a package
-fails with the file that wrote it. Each body is hashed into
+fails with the file that wrote it. The module names its exports either on the
+declaration or in one list (`export { tokenize as split }`); the chunk returns
+the local binding behind the alias, so the importer gets the function. Each body is hashed into
 `.arcod/build/impl-manifest.json`, and generated bodies carry a
 `// @arcod generated:` header with the prompt hash and model, so provenance is
 never lost. All bodies land in one module, so a top-level name declared by two
