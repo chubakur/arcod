@@ -670,6 +670,17 @@ test('build refuses two impl bodies with one top-level name, exit 2', async () =
   assert.doesNotMatch(r.err, /\n\s+at /, 'no stack trace');
 });
 
+test('build reports an unparsable bundle as one line, exit 2', async () => {
+  const dir = await tempDir('arcod-cli-badjs-');
+  await cp(new URL('../examples/tasks-sql', import.meta.url), dir, { recursive: true });
+  const file = join(dir, 'impl', 'create.mjs');
+  await writeFile(file, (await readFile(file, 'utf8')) + '\nreturn 1;\n', 'utf8');
+  const r = await run(['build', join(dir, 'main.arc'), '--impl']);
+  assert.equal(r.code, 2);
+  assert.match(r.err, /service\/index\.mjs is not valid JavaScript: SyntaxError: Illegal return statement/);
+  assert.doesNotMatch(r.err, /\n\s+at /, 'no stack trace');
+});
+
 test('prompts writes tasks and refuses a budget nothing fits', async () => {
   const dir = await tempDir('arcod-cli-prompts-');
   await cp(new URL('../examples/tasks-sql', import.meta.url), dir, { recursive: true });
