@@ -123,7 +123,7 @@ async function freePort(): Promise<number> {
 async function waitForHealth(base: string): Promise<void> {
   for (let attempt = 0; attempt < 150; attempt += 1) {
     try {
-      if ((await fetch(base + '/healthz')).ok) return;
+      if ((await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok) return;
     } catch {
       // not listening yet
     }

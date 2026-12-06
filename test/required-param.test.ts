@@ -87,7 +87,7 @@ async function freePort(): Promise<number> {
 async function waitForHealth(base: string): Promise<void> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     try {
-      const response = await fetch(base + '/healthz');
+      const response = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) });
       if (response.ok) return;
     } catch {
       // the socket is not up yet

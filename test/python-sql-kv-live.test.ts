@@ -136,7 +136,7 @@ async function start(dir: string, port: number): Promise<Running> {
   while (Date.now() < deadline) {
     if (child.exitCode !== null) throw new Error('python service exited: ' + log.join('').slice(-2000));
     try {
-      const response = await fetch(base + '/healthz');
+      const response = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) });
       health = response.status + ' ' + (await response.text());
       if (response.ok) {
         healthy = true;

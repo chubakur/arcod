@@ -152,7 +152,7 @@ test('healthz probes ClickHouse with SELECT 1 and names it', async () => {
   const clickhouse = await fakeClickhouse();
   const svc = await startService(SPEC, { impl: IMPL, env: { CLICKHOUSE_URL: clickhouse.base } });
   try {
-    const res = await fetch(svc.base + '/healthz');
+    const res = await fetch(svc.base + '/healthz', { signal: AbortSignal.timeout(1000) });
     const body = await res.json();
     assert.equal(res.status, 200, JSON.stringify(body));
     assert.equal(body.olap, 'up');
@@ -172,7 +172,7 @@ test('a ClickHouse that goes down degrades healthz instead of answering 200', as
   const svc = await startService(SPEC, { impl: IMPL, env: { CLICKHOUSE_URL: clickhouse.base } });
   try {
     healthy = false;
-    const res = await fetch(svc.base + '/healthz');
+    const res = await fetch(svc.base + '/healthz', { signal: AbortSignal.timeout(1000) });
     const body = await res.json();
     assert.equal(res.status, 503, JSON.stringify(body));
     assert.equal(body.olap, 'down');

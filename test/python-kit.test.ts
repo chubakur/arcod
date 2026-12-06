@@ -137,12 +137,12 @@ test('language: python builds a stdlib service that answers the contract', async
     const base = 'http://127.0.0.1:' + port;
     await waitFor('healthz', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }
     });
-    const health = await (await fetch(base + '/healthz')).json();
+    const health = await (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).json();
     assert.deepEqual(health, { status: 'ok', service: 'Py' });
 
     const ping = await fetch(base + '/v1/ping');
@@ -331,7 +331,7 @@ test('arcod test --url holds a running python service to its examples', async ()
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }
@@ -378,7 +378,7 @@ test('language: python + uses store: kv gives bodies an arcodio facade over redi
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }
@@ -457,18 +457,18 @@ test('python /healthz names the kv store it pinged', async () => {
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }
     });
-    const healthy = await fetch(base + '/healthz');
+    const healthy = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) });
     assert.equal(healthy.status, 200);
     assert.deepEqual(await healthy.json(), { status: 'ok', service: 'Vault', kv: 'up' });
     assert.ok(redis.commands.some((args) => args[0] === 'PING'), 'the probe really pings');
 
     await redis.close();
-    const down = await fetch(base + '/healthz');
+    const down = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) });
     assert.equal(down.status, 503);
     assert.deepEqual(await down.json(), { status: 'degraded', kv: 'down' });
   } finally {

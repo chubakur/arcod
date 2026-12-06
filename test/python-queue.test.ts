@@ -193,7 +193,7 @@ test('language: python + uses queue publishes on the Node runtime wire', async (
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }
@@ -257,7 +257,7 @@ test('language: python dead() and drop() read the dead letter the runtime writes
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }
@@ -320,7 +320,7 @@ test('a Python service may carry both kv and queue: one facade, one broker', asy
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }
@@ -389,7 +389,7 @@ test('a python body calls io.queuePublish, the spelling the capability declares'
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }

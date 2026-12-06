@@ -104,7 +104,7 @@ test('a failed request becomes a Sentry envelope with its context', async () => 
     for (;;) {
       if (Date.now() > deadline) throw new Error('the service never answered /healthz');
       try {
-        const probe = await fetch(base + '/healthz');
+        const probe = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) });
         if (probe.status === 200) break;
       } catch {
         // not listening yet

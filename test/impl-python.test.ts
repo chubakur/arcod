@@ -203,7 +203,7 @@ test('a body written by impl is served by the generated python service', async (
     try {
       await waitFor('the generated service', async () => {
         try {
-          const probe = await fetch('http://127.0.0.1:' + port + '/healthz');
+          const probe = await fetch('http://127.0.0.1:' + port + '/healthz', { signal: AbortSignal.timeout(1000) });
           return probe.status === 200;
         } catch {
           return false;

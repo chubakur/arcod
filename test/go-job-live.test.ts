@@ -276,7 +276,7 @@ async function waitFor(what: string, check: () => Promise<boolean>): Promise<voi
 
 async function health(url: string): Promise<boolean> {
   try {
-    const response = await fetch(url + '/healthz');
+    const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) });
     return response.ok;
   } catch {
     return false;

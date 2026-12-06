@@ -155,7 +155,7 @@ test('the example sends three letters, Cyrillic included, and dead-letters when 
 
     await waitFor('the service to answer /healthz', async () => {
       try {
-        const response = await fetch(base + '/healthz');
+        const response = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) });
         return response.ok;
       } catch {
         return false;

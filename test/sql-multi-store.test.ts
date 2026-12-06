@@ -231,7 +231,7 @@ const BODIES: Record<string, string> = {
 test('B100.2b/2c live: two sql bases, writes do not cross, healthz names both', async () => {
   const svc = await startService(LIVE, { impl: BODIES });
   try {
-    const health = await fetch(svc.base + '/healthz');
+    const health = await fetch(svc.base + '/healthz', { signal: AbortSignal.timeout(1000) });
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), {
       status: 'ok',

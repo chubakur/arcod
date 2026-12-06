@@ -49,7 +49,7 @@ for (const store of ['kv', 'sql'] as const) {
   test(store + ': /healthz names the store it pinged', async () => {
     const svc = await startService(spec(store), { impl });
     try {
-      const res = await fetch(svc.base + '/healthz');
+      const res = await fetch(svc.base + '/healthz', { signal: AbortSignal.timeout(1000) });
       assert.equal(res.status, 200);
       const body = await res.json();
       assert.deepEqual(body, {
@@ -106,7 +106,7 @@ test('no store: /healthz names the kv driver it still pings', async () => {
     },
   });
   try {
-    const res = await fetch(svc.base + '/healthz');
+    const res = await fetch(svc.base + '/healthz', { signal: AbortSignal.timeout(1000) });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.deepEqual(body, { status: 'ok', service: 'HealthNone', kv: 'up' });

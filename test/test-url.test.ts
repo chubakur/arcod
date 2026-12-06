@@ -63,7 +63,7 @@ async function startService(buildRoot: string): Promise<{ url: string; stop: () 
   const url = 'http://127.0.0.1:' + port;
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
-      const response = await fetch(url + '/healthz');
+      const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) });
       if (response.ok) return { url, stop: () => child.kill('SIGTERM') };
     } catch {
       // not listening yet

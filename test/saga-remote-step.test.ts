@@ -83,7 +83,7 @@ const STOP = [
 async function upTo(base: string): Promise<void> {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     try {
-      if ((await fetch(base + '/healthz')).ok) return;
+      if ((await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok) return;
     } catch {
       // not listening yet
     }

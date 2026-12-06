@@ -236,7 +236,7 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
   try {
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch('http://127.0.0.1:' + port + '/healthz')).ok;
+        return (await fetch('http://127.0.0.1:' + port + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }

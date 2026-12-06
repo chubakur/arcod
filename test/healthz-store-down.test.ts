@@ -67,7 +67,7 @@ test('a broker that stops answering turns /healthz into a 503, not a hang', asyn
   try {
     silent = true;
     const started = Date.now();
-    const res = await fetch(svc.base + '/healthz');
+    const res = await fetch(svc.base + '/healthz', { signal: AbortSignal.timeout(1000) });
     const elapsed = Date.now() - started;
     assert.equal(res.status, 503);
     assert.deepEqual(await res.json(), { status: 'degraded', kv: 'down' });

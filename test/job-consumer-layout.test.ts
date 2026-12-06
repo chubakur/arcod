@@ -60,7 +60,7 @@ test('a job and a saga find bodies filed under impl/<Service>/', async () => {
     let up = false;
     for (let attempt = 0; attempt < 80 && !up; attempt += 1) {
       try {
-        up = (await fetch(base + '/healthz')).ok;
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }

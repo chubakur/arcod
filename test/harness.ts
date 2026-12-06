@@ -119,7 +119,7 @@ async function waitForHealth(base: string, child: ChildProcess, stderr: string[]
       throw new Error('port already in use: ' + stderr.join('').slice(-500));
     }
     try {
-      const response = await fetch(base + '/healthz');
+      const response = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) });
       healthy = response.ok ? healthy + 1 : 0;
       if (healthy >= 2) return;
     } catch {

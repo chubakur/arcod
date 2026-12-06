@@ -117,7 +117,7 @@ test('a Python service lists, stats and refuses to presign under the memory driv
     child.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
     for (let attempt = 0; attempt < 120; attempt += 1) {
       try {
-        if ((await fetch(base + '/healthz')).ok) break;
+        if ((await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok) break;
       } catch {
         // not up yet
       }
@@ -266,7 +266,7 @@ test('a Python service lists what the bucket holds, over a verified signature (B
     child.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
     for (let attempt = 0; attempt < 120; attempt += 1) {
       try {
-        if ((await fetch(base + '/healthz')).ok) break;
+        if ((await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok) break;
       } catch {
         // not up yet
       }

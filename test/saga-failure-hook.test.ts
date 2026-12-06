@@ -81,7 +81,7 @@ async function spawnService(builtDir: string, port: number) {
   const base = 'http://127.0.0.1:' + port;
   for (let attempt = 0; attempt < 80; attempt += 1) {
     try {
-      const res = await fetch(base + '/healthz');
+      const res = await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) });
       if (res.ok) return { child, base };
     } catch {
       await new Promise((resolve) => setTimeout(resolve, 100));

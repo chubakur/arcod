@@ -72,7 +72,7 @@ test('a Python body verifies the scrypt record Node writes', async () => {
     });
     for (let attempt = 0; attempt < 100; attempt += 1) {
       try {
-        if ((await fetch(base + '/healthz')).ok) break;
+        if ((await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok) break;
       } catch {
         // not up yet
       }

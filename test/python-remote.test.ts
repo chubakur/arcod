@@ -132,7 +132,7 @@ test('language: python io.remote calls the declared external route', async () =>
     const base = 'http://127.0.0.1:' + port;
     await waitFor('the service to listen', async () => {
       try {
-        return (await fetch(base + '/healthz')).ok;
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         return false;
       }
