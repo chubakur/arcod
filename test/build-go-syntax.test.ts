@@ -5,6 +5,7 @@
 // file and refuses by name before the tree is published.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -39,7 +40,9 @@ const BODY = [
   '',
 ].join('\n');
 
-test('a body that leaves ops.go uncompilable fails the build before publishing', async () => {
+const hasGofmt = !spawnSync('gofmt', ['-e', '-l'], { input: 'package p\n' }).error;
+
+test('a body that leaves ops.go uncompilable fails the build before publishing', { skip: hasGofmt ? false : 'no gofmt on PATH' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-go-syntax-'));
   try {
     await mkdir(join(dir, 'impl'), { recursive: true });

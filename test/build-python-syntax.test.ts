@@ -4,6 +4,7 @@
 // as a successful build and only failed when the container started (B255).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,7 +31,9 @@ const SPEC = [
   '',
 ].join('\n');
 
-test('a body that makes main.py uncompilable fails the build before publishing', async () => {
+const hasPython = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
+
+test('a body that makes main.py uncompilable fails the build before publishing', { skip: hasPython ? false : 'no python3 on PATH' }, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-py-syntax-'));
   try {
     await mkdir(join(dir, 'impl'), { recursive: true });
