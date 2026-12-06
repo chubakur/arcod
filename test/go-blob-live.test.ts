@@ -263,8 +263,8 @@ async function freePort(): Promise<number> {
   });
 }
 
-async function waitFor(what: string, check: () => Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+async function waitFor(what: string, check: () => Promise<boolean>, attempts = 100): Promise<void> {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     if (await check()) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -601,7 +601,10 @@ test(
         'arcod:q:import',
         JSON.stringify({ payload: { key: 'imports/orders.csv' }, attempts: 0 }),
       ]);
-      await waitFor('the job to leave its answer in the bucket', async () => bucket.objects.has('done/imports/orders.csv'));
+      // The job parses 100k rows; ten seconds is enough on an idle host but a
+      // loaded CI box (two test files per batch) can exceed it, so this one
+      // wait gets 30 s. A real hang still fails with the same message.
+      await waitFor('the job to leave its answer in the bucket', async () => bucket.objects.has('done/imports/orders.csv'), 300);
       // 'id,sku\n' (7 bytes) plus 100000 rows of '1,A\n' (4 each).
       assert.equal(bucket.objects.get('done/imports/orders.csv'), '400007');
       assert.equal((queue.lists.get('arcod:q:import') ?? []).length, 0, 'the message was acked');
