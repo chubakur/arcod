@@ -507,6 +507,23 @@ function pythonSyntaxProblem(path: string): string | null {
   return lines.find((line) => line.startsWith('SyntaxError:')) ?? lines[0] ?? 'syntax error';
 }
 
+// A Go body is spliced in verbatim and only its op signature is read by the
+// build, so `gofmt -e` parses every emitted .go file for the rest. The `-l`
+// list of merely unformatted files is ignored; a host without gofmt skips the
+// probe, like the python one (B256).
+function goSyntaxProblem(path: string): string | null {
+  const check = spawnSync('gofmt', ['-e', '-l', path], { encoding: 'utf8' });
+  if (check.status === 0) return null;
+  if (check.error && (check.error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+  const lines = (check.stderr || (check.error && check.error.message) || 'syntax error')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const first = lines[0] ?? 'syntax error';
+  // gofmt prefixes its own errors with the path the caller already names.
+  return first.startsWith(path + ':') ? first.slice(path.length + 1) : first;
+}
+
 // The dialect a build speaks follows the bound database: a spec that binds
 // `store -> postgres` cannot run on a MySQL client, and a build that silently
 // shipped one died on start with "this build speaks mysql but DATABASE_URL uses
@@ -1143,6 +1160,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     if (!path.endsWith('.py')) continue;
     const problem = pythonSyntaxProblem(path);
     if (problem) throw new BuildError(relative(dir, path) + ' is not valid Python: ' + problem);
+  }
+  for (const [path] of files) {
+    if (!path.endsWith('.go')) continue;
+    const problem = goSyntaxProblem(path);
+    if (problem) throw new BuildError(relative(dir, path) + ' is not valid Go: ' + problem);
   }
 
   return {

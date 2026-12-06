@@ -334,6 +334,9 @@ A Python service is checked the same way: `main.py` and the `arcodio.py` /
 `arcodsql.py` beside it are parsed with the host's `python3` before the tree is
 published, with the same refusal and the same untouched previous tree. A host
 without `python3` skips that probe, so a node-only build is unaffected.
+A Go service's emitted `.go` files are parsed with `gofmt -e` under the same
+rules; a body is spliced in verbatim, so the build's signature check alone would
+let a second broken declaration through. A host without `gofmt` skips the probe.
 
 What the `io` adapter offers depends on the stores the service declares. With
 `uses store: kv` a body gets `io.get(key)` and `io.set(key, value)`: the value
