@@ -12,6 +12,7 @@ import { buildExample } from '../src/build.ts';
 import { check } from '../src/check.ts';
 import { parse } from '../src/parser.ts';
 import { startService } from './harness.ts';
+import { drainStderr } from './child.ts';
 
 const SPEC = `module contents @0.1.0 {
   meta {
@@ -142,15 +143,28 @@ test('the Python kit answers the same vectors through HashIo (B204)', async () =
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const base = 'http://127.0.0.1:' + port;
+  // B239: the stderr pipe needs a reader (a full pipe blocks the child) and a
+  // dead child must fail the probe with its own words, not with a bare fetch
+  // error; every probe also gets a timeout so the file cannot hang.
+  const stderrTail = drainStderr(child);
   try {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    let up = false;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) {
+        throw new Error('the python kit exited before listening; stderr: ' + stderrTail());
+      }
       try {
-        if ((await fetch(base + '/healthz')).ok) break;
+        if ((await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok) {
+          up = true;
+          break;
+        }
       } catch {
         // not up yet
       }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    assert.ok(up, 'the python kit did not listen; stderr: ' + stderrTail());
     const digest = await post(base + '/v1/digest', { text: 'abc' });
     assert.ok(digest.status === 200 || digest.status === 201, 'python digest ' + digest.status);
     assert.equal(((await digest.json()) as { hex: string }).hex, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
@@ -210,15 +224,31 @@ test('the Go kit answers the same vectors through arcodio.IO (B204)', { skip: ha
       });
     });
     const base = 'http://127.0.0.1:' + port;
-    service = spawn(binary, [], { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    service = spawn(binary, [], {
+      env: { ...process.env, PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    // B239: same probe rules as the Python half — a dead child names its
+    // stderr tail instead of burning ten silent seconds, and a stuck fetch
+    // cannot outlive the shift.
+    const stderrTail = drainStderr(service);
+    let up = false;
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      if (service.exitCode !== null) {
+        throw new Error('the go kit exited before listening; stderr: ' + stderrTail());
+      }
       try {
-        if ((await fetch(base + '/healthz')).ok) break;
+        if ((await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok) {
+          up = true;
+          break;
+        }
       } catch {
         // not up yet
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    assert.ok(up, 'the go kit did not listen; stderr: ' + stderrTail());
     const digest = await post(base + '/v1/digest', { text: 'abc' });
     assert.ok(digest.status === 200 || digest.status === 201, 'go digest ' + digest.status);
     assert.equal(((await digest.json()) as { hex: string }).hex, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
