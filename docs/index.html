@@ -320,41 +320,44 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-04.</h2>
-      <p class="sub">Each is covered by tests in the repository; two of them run against real servers in CI.</p>
+      <h2>Three things shipped on 2026-12-05.</h2>
+      <p class="sub">Each one has a test behind it in the repository, not only a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-04 &middot; TRANSACTION</span>
-          <h3>A rollback proven on real servers</h3>
-          <p>The rollback of a <code>transactional</code> body used to be proven on
-          the in-memory driver alone. A new CI job runs a ledger against real <code>postgres:16</code>
-          and MySQL: two rows and an outbox event commit together or not at all. A
-          duplicate id is the declared <code>Conflict</code>, both rows are absent and
-          the event is never delivered; the committed pair reads back whole and the
-          event arrives. The scenario runs on a blank database per dialect, so the
-          rollback is shown, not described.</p>
+          <span class="num">2026-12-05 &middot; ONE CONTRACT</span>
+          <h3>One request, one answer in three runtimes</h3>
+          <p>A JSON body is typed and a path or query value is text — the same rule in
+          the Node, Go and Python kits. Before, Go and Python coerced the body like a
+          URL string, so <code>{"n": 3.7}</code> for an <code>int</code> silently became
+          <code>3</code> and <code>"3"</code> was accepted, while Node answered
+          <code>400</code>. Now all three answer <code>400 Invalid</code>, and
+          <code>?n=5</code> still reads as <code>5</code>: a body value no longer
+          overrides the URL value with the same name.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-04 &middot; TWO STORES</span>
-          <h3>One Python service, SQL and kv at once</h3>
-          <p><code>io.sql.*</code> is the typed SQL client and <code>io.kv.*</code> the
-          entity facade, both in one <code>language: python</code> service. The kit
-          used to refuse the pair; now a body picks a door, and a bare
-          <code>io.insert</code> in that service is <code>A135</code> with both
-          spellings named. A live test on <code>postgres:16</code> + <code>redis:7</code>
-          restarts the process and reads back both the row and the counter.</p>
+          <span class="num">2026-12-05 &middot; GO CALL</span>
+          <h3>A Go body calls another service</h3>
+          <p><code>io.Call("Ledger", "record", …)</code> reaches a foreign service from
+          a Go body, and <code>check</code> reads that body through the same
+          <code>W048</code> that guards a Node one; an unbound service answers an
+          error naming the binding, not a silent <code>200</code>. <code>examples/payments-go</code> is the Go twin
+          of <code>payments</code>: a zero amount is <code>400</code> before the call, a
+          ledger <code>409</code> stays <code>409</code> as the declared
+          <code>Declined</code>, an unreadable ledger is <code>502 Unavailable</code>, and
+          a live CI job drives the route against a fake ledger.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-04 &middot; CLAIM</span>
-          <h3>One winner for a key</h3>
-          <p><code>io.claim(key, ttl)</code> is one <code>SET NX</code> at the raw key:
-          exactly one caller gets <code>true</code> and the rest <code>false</code>,
-          across replicas and in the Go and Python kits too. The ttl frees the key
-          again, so a crashed worker does not hold a name forever. A dedup guard that
-          was <code>has</code> + <code>set</code> — with a window between the two
-          commands — is now one command.</p>
+          <span class="num">2026-12-05 &middot; HONEST REPORT</span>
+          <h3>A skipped demo is not a pass</h3>
+          <p><code>arcod test</code> prints a skipped operation on its own line and counts
+          it separately — <code>0 passed, 0 failed, 1 skipped</code>, never
+          <code>1 passed</code>. In CI <code>ARCOD_REQUIRE_GO=1</code> turns a skipped Go
+          demo into a failure that names it, so a broken Go build can no longer pass a job
+          where Go is not installed; <code>examples/counter-go</code> now builds in the
+          <code>live-go</code> job.</p>
         </div>
       </div>
+      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-04: a rollback proven on Postgres and MySQL, one Python service with SQL and kv at once, one winner for a key.</p>
     </div>
   </section>
 
@@ -590,7 +593,10 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>language: python</code> builds <code>main.py</code>; both read
           routes, path captures, input kinds and success statuses from the same
           contract IR the Node service uses, so one spec cannot describe two
-          different services. In Python, <code>uses store: sql</code> emits
+          different services. A body value keeps its JSON type and a path or query value
+          is read as text in all three kits, so <code>{"n": 3.7}</code> for an
+          <code>int</code> is <code>400</code> in Node, Go and Python, while
+          <code>?n=5</code> is <code>5</code>. In Python, <code>uses store: sql</code> emits
           <code>arcodsql.py</code> with migrations and a record facade, and
           <code>kv</code>, a queue, <code>blob</code> and an external service compose into one
           <code>io</code>, and the kv facade answers the same entity family:
@@ -770,7 +776,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
   <section id="examples">
     <div class="wrap">
       <div class="kicker">examples that run</div>
-      <h2>Twenty-three services, all in the repository.</h2>
+      <h2>Twenty-four services, all in the repository.</h2>
       <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-four.</p>
       <div class="examples">
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage">
