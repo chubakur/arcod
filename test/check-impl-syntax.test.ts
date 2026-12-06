@@ -60,9 +60,9 @@ test('a valid body is quiet, with or without the export keyword', () => {
   assert.deepEqual(codes({ ping: plain }), []);
 });
 
-test('a body that imports a module is left to the bundle', () => {
-  // implImportBundle rewrites the import into a chunk; the bare text is not the
-  // module that runs, so parsing it here would blame the import statement.
+test('a body that imports a module still parses under the stripped form', () => {
+  // B261: implImportBundle removes exactly these statements before splicing,
+  // so the import is not a reason to skip the body's own syntax.
   const body = [
     'import { tokenize } from "./lib/tokenize.mjs";',
     'export async function ping(input, io) {',
@@ -70,6 +70,70 @@ test('a body that imports a module is left to the bundle', () => {
     '}',
   ].join(NL);
   assert.deepEqual(codes({ ping: body }), []);
+});
+
+test('a top-level return under an import is A136 with the body line', () => {
+  const body = [
+    'import { tokenize } from "./lib/tokenize.mjs";',
+    'export async function ping(input, io) {',
+    '  if (input.x) return tokenize(input.x);',
+    '}',
+    'return "late";',
+    '',
+  ].join(NL);
+  const found = codes({ ping: body });
+  assert.equal(found.length, 1);
+  assert.match(found[0].message, /Illegal return statement/);
+  assert.equal(found[0].range.line, 5, 'the import line stays in place');
+});
+
+test('an unclosed brace under a multi-line import is A136 on its own line', () => {
+  const body = [
+    'import {',
+    '  tokenize,',
+    '  split,',
+    '} from "./lib/tokenize.mjs";',
+    'export async function ping(input, io) {',
+    '  return tokenize(input.x);',
+    '',
+  ].join(NL);
+  const found = codes({ ping: body });
+  assert.equal(found.length, 1);
+  assert.match(found[0].message, /Unexpected end of input/);
+  assert.equal(found[0].range.line, 7, 'a three-line import keeps its lines');
+});
+
+test('a side-effect import does not hide a broken body', () => {
+  const body = [
+    'import "./lib/register.mjs";',
+    'export async function ping(input, io) {',
+    '  return "ok";',
+    '}',
+    'const broken = {',
+    '',
+  ].join(NL);
+  const found = codes({ ping: body });
+  assert.equal(found.length, 1);
+  assert.equal(found[0].range.line, 6);
+});
+
+test('an import shape the bundler refuses stays with A109', () => {
+  // A namespace import is not rewritten by implImportBundle; the build refuses
+  // it with A109, so the probe must not blame the import as a syntax error too.
+  const body = [
+    'import * as lib from "./lib/tokenize.mjs";',
+    'export async function ping(input, io) {',
+    '  return lib.tokenize(input.x);',
+    '}',
+    'return "late";',
+    '',
+  ].join(NL);
+  const found = check(parse(SPEC, 'main.arc'), {
+    impl: { ping: body },
+    implModules: { 'lib/tokenize.mjs': 'export function tokenize(x) { return x; }' + NL },
+  });
+  assert.deepEqual(found.filter((item) => item.code === 'A136'), []);
+  assert.equal(found.filter((item) => item.code === 'A109').length, 1);
 });
 
 test('a default export is left to A096, not reported twice', () => {

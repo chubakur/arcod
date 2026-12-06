@@ -193,6 +193,29 @@ function resolveImport(fromFile: string, spec: string): { path?: string; problem
   return { path: joined };
 }
 
+// A136 parses the same text the bundler rewrites, so a body that imports a
+// module is not opaque: implImportBundle removes exactly these statements
+// before the body is spliced, and a bare `import` is illegal in the script the
+// probe parses. Strip what the bundler strips, keep every line where it was
+// (the rewrite is line-neutral, so a reported line still names the body), and
+// return null for a shape the bundler itself refuses -- A109 already names that
+// one, and a parse of the raw text would blame the import instead.
+export function stripBodyImports(source: string): string | null {
+  if (!ANY_IMPORT.test(source)) return source;
+  const statements = [
+    ...source.matchAll(NAMED_IMPORT),
+    ...source.matchAll(SIDE_EFFECT_IMPORT),
+  ].map((match) => match[0]);
+  const importLines = source.split('\n').filter((line) => /^[ \t]*import[ \t]/.test(line)).length;
+  if (importLines > statements.length) return null;
+  let out = source;
+  for (const statement of statements) {
+    const breaks = (statement.match(/\n/g) ?? []).length;
+    out = out.replace(statement, '\n'.repeat(breaks));
+  }
+  return out;
+}
+
 function importedNames(statement: string): Array<{ name: string; local: string }> {
   const names: Array<{ name: string; local: string }> = [];
   for (const item of statement.split(',')) {

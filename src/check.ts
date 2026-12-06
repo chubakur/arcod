@@ -10,7 +10,7 @@ import { CLOUD_PROVIDERS, MANAGED_PROVIDERS, managedEndpoint, managedResource } 
 import { baseType, defaultValue } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
-import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, topLevelDeclarationSites } from './impl.ts';
+import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, stripBodyImports, topLevelDeclarationSites } from './impl.ts';
 import { runtimeTopLevelNames } from './emit/service.ts';
 import { PYTHON_KV_IO_METHODS, PYTHON_KV_MISSING_METHODS, PYTHON_QUEUE_IO_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonQueueIoSurface, pythonUnsupported } from './emit/python.ts';
 import { goUnsupported } from './emit/go.ts';
@@ -2280,10 +2280,12 @@ export function checkImplCollisions(mod: ModuleNode, diags: Diagnostic[], impl: 
 // so a top-level `return` or an unclosed brace is a SyntaxError the container
 // reports after a build (and build refuses it since B252 with a `node --check`).
 // check has the same text in hand, so it parses it as a script after the
-// emitter's own export rewrite and names the file and line before a build. A
-// body that imports a module is left to the bundle: implImportBundle rewrites
-// its imports into a chunk, so the bare text is not the module that runs, and
-// its syntax errors surface there (A109 covers the import graph itself).
+// emitter's own export rewrite and names the file and line before a build.
+// A body that imports a module used to be skipped whole -- implImportBundle
+// rewrites its imports into a chunk -- but the rewrite is only line-neutral
+// statement removal, so stripBodyImports removes exactly those statements and
+// parses the rest (B261): a broken brace under an import no longer waits for
+// the build. A shape the bundler refuses stays with A109.
 export function checkImplBodySyntax(
   mod: ModuleNode,
   diags: Diagnostic[],
@@ -2297,11 +2299,14 @@ export function checkImplBodySyntax(
   for (const key of Object.keys(bodies).sort()) {
     const source = bodies[key];
     if (typeof source !== 'string') continue;
-    if (/^[ \t]*import[ \t]/m.test(source)) continue;
+    // An import statement is illegal in a script; strip exactly what the
+    // bundler strips. null means a shape the bundler refuses, already A109.
+    const prepared = stripBodyImports(source);
+    if (prepared === null) continue;
     // A096 already says a default export is dropped by the bundler; parsing it
     // here would report the same line twice with a worse message.
-    if (/^[ \t]*export[ \t]+default\b/m.test(source)) continue;
-    const text = source
+    if (/^[ \t]*export[ \t]+default\b/m.test(prepared)) continue;
+    const text = prepared
       .replace(/^[ \t]*export[ \t]+(?=(?:async[ \t]+)?(?:function|class|const|let|var)[ \t])/gm, '')
       .replace(/^[ \t]*export[ \t]*\{[^}]*\}[ \t]*;?[ \t]*$/gm, '');
     const file = implBodyPath(key);
