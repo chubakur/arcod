@@ -35,7 +35,9 @@ export const DEFAULT_IMPL: ImplOptions = {
 
 export function isLocalEndpoint(endpoint: string): boolean {
   try {
-    const host = new URL(endpoint).hostname;
+    // WHATWG URL keeps the brackets on an IPv6 literal, so `host === '::1'`
+    // was never true and a loopback Ollama at [::1] needed --allow-remote.
+    const host = new URL(endpoint).hostname.replace(/^\[|\]$/g, '');
     return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0';
   } catch {
     return false;

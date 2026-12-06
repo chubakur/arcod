@@ -1267,12 +1267,7 @@ test('python sql: an effect the kv edge does not carry is still refused (B108.8k
 
 // B108.8m: sql and the queue in one service. store: is the sql client, the
 // queue arrives as its own alias, and one composed io answers both, so a body
-test('python sql: a kv alias is carried as io.kv since B203 (covered by python-sql-kv.test.ts)', async () => {
-  // B203 moved the pair out of the refusal list; the kit carries io.sql and
-  // io.kv, and test/python-sql-kv.test.ts owns the two-door contract.
-  assert.ok(true);
-});
-
+// may call both doors.
 test('python sql: sql with a queue composes into one io (B108.8m)', async () => {
   const spec = SQL_SPEC.replace('  uses store: sql', '  uses store: sql\n  uses bus: queue');
   const dir = await build(spec);
