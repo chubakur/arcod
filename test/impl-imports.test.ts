@@ -182,3 +182,78 @@ test('a folder an import reads is not reported as ignored (no W051)', async () =
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+// B248: an alias export is a pair, not a name. \`export { tokenize as split }\`
+// used to return an undefined \`split\` and leave \`export { ... };\` inside the
+// IIFE -- the bundle was a syntax error the moment the service started.
+test('a module exported under another name binds the local function', async () => {
+  const dir = await project({
+    'lib/words.mjs': 'function tokenize(text) { return String(text).split(/\\s+/).filter(Boolean); }\nexport { tokenize as split };\n',
+    'one.mjs': "import { split } from './lib/words.mjs';\nexport async function one(input) { return { result: split(input.text).join('|') }; }\n",
+  });
+  try {
+    const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+    const js = await readFile(join(built.dir, 'service', 'index.mjs'), 'utf8');
+    assert.match(js, /return \{ split: tokenize \};/);
+    assert.doesNotMatch(js, /export \{/);
+    await run(process.execPath, ['--check', join(built.dir, 'service', 'index.mjs')]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an import must name a .mjs file', async () => {
+  const dir = await project({ 'one.mjs': "import { tokenize } from './lib/tokenize.js';\nexport async function one(input) { return { result: 'x' }; }\n" });
+  try {
+    await assert.rejects(() => buildExample(parse(SPEC, 'main.arc'), dir), /must name a \.mjs file/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('export default in an imported module is refused', async () => {
+  const dir = await project({
+    'lib/tokenize.mjs': 'export default function tokenize() { return []; }\n',
+    'one.mjs': "import { tokenize } from './lib/tokenize.mjs';\nexport async function one(input) { return { result: 'x' }; }\n",
+  });
+  try {
+    await assert.rejects(() => buildExample(parse(SPEC, 'main.arc'), dir), /export default is not supported in an impl module/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('importing a name the module does not export is refused', async () => {
+  const dir = await project({
+    'lib/tokenize.mjs': TOKENIZE,
+    'one.mjs': "import { missing } from './lib/tokenize.mjs';\nexport async function one(input) { return { result: missing(input.text) }; }\n",
+  });
+  try {
+    await assert.rejects(() => buildExample(parse(SPEC, 'main.arc'), dir), /impl\/lib\/tokenize\.mjs does not export missing/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a namespace import is not a named import and is refused', async () => {
+  const dir = await project({
+    'lib/tokenize.mjs': TOKENIZE,
+    'one.mjs': "import * as words from './lib/tokenize.mjs';\nexport async function one(input) { return { result: 'x' }; }\n",
+  });
+  try {
+    await assert.rejects(() => buildExample(parse(SPEC, 'main.arc'), dir), /only named imports and side-effect imports/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a body that names io first is told to swap the parameters', async () => {
+  const dir = await project({ 'one.mjs': "export async function one(io, input) { return { result: String(input.text) }; }\n" });
+  try {
+    await assert.rejects(() => buildExample(parse(SPEC, 'main.arc'), dir), /swap the parameters/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+

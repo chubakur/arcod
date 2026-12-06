@@ -207,25 +207,31 @@ function importedNames(statement: string): Array<{ name: string; local: string }
   return names;
 }
 
-function moduleExports(code: string): { names: string[]; problem?: string } {
+// Every export is a pair: the name the importer asks for and the name the
+// chunk defines. `export { tokenize as split }` used to be recorded as the
+// bare name `split`, so the chunk returned an undefined binding while the
+// export statement itself stayed in the IIFE body -- a syntax error at start.
+export interface ModuleExport { name: string; local: string }
+
+function moduleExports(code: string): { names: ModuleExport[]; problem?: string } {
   if (/^[ \t]*export[ \t]+default[ \t]/m.test(code)) {
     return { names: [], problem: 'export default is not supported in an impl module' };
   }
-  const names = new Set<string>();
+  const names = new Map<string, string>();
   for (const match of code.matchAll(/^[ \t]*export[ \t]+(?:async[ \t]+)?(?:function|class|const|let|var)[ \t]+([A-Za-z_$][\w$]*)/gm)) {
-    names.add(match[1]);
+    names.set(match[1], match[1]);
   }
   for (const match of code.matchAll(/^[ \t]*export[ \t]*\{([^}]*)\}/gm)) {
     for (const item of match[1].split(',')) {
-      const alias = /^\s*[A-Za-z_$][\w$]*\s+as\s+([A-Za-z_$][\w$]*)\s*$/.exec(item);
-      if (alias) names.add(alias[1]);
+      const alias = /^\s*([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)\s*$/.exec(item);
+      if (alias) names.set(alias[2], alias[1]);
       else {
         const plain = /^\s*([A-Za-z_$][\w$]*)\s*$/.exec(item);
-        if (plain) names.add(plain[1]);
+        if (plain) names.set(plain[1], plain[1]);
       }
     }
   }
-  return { names: [...names] };
+  return { names: [...names].map(([name, local]) => ({ name, local })) };
 }
 
 // Bodies and modules are rewritten in one pass: a module's own imports become
@@ -240,7 +246,7 @@ export function implImportBundle(
   const modules: string[] = [];
   const chunks: string[] = [];
   const done = new Map<string, string>();
-  const exportedBy = new Map<string, string[]>();
+  const exportedBy = new Map<string, ModuleExport[]>();
   const stack: string[] = [];
 
   function load(relPath: string, from: string): string | null {
@@ -265,10 +271,15 @@ export function implImportBundle(
     const rewritten = rewriteImports(source, relPath, false);
     stack.pop();
     const chunk = '__arcodImplModule' + chunks.length;
-    const inner = rewritten.replace(/^[ \t]*export[ \t]+(?=(?:async[ \t]+)?(?:function|class|const|let|var)[ \t])/gm, '');
+    const inner = rewritten
+      .replace(/^[ \t]*export[ \t]+(?=(?:async[ \t]+)?(?:function|class|const|let|var)[ \t])/gm, '')
+      .replace(/^[ \t]*export[ \t]*\{[^}]*\}[ \t]*;?[ \t]*$/gm, '');
+    const returned = exported.names
+      .map((item) => (item.name === item.local ? item.name : item.name + ': ' + item.local))
+      .join(', ');
     chunks.push(
       '// ' + relPath + '\n' +
-      'const ' + chunk + ' = (() => {\n' + inner + '\nreturn { ' + exported.names.join(', ') + ' };\n})();',
+      'const ' + chunk + ' = (() => {\n' + inner + '\nreturn { ' + returned + ' };\n})();',
     );
     done.set(relPath, chunk);
     modules.push(relPath);
@@ -307,7 +318,7 @@ export function implImportBundle(
       // importer's, which is what the traversal was holding until B97.1.
       const exports = exportedBy.get(resolved.path!) ?? [];
       for (const name of item.names) {
-        if (exports.length > 0 && !exports.includes(name.name)) {
+        if (exports.length > 0 && !exports.some((item) => item.name === name.name)) {
           problems.push({ file, message: resolved.path + ' does not export ' + name.name });
         }
       }
