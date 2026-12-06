@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { freePort } from './harness.ts';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -282,7 +283,7 @@ test('queue: memory driver consumes, and a failing body retries then dead-letter
     '}',
     '',
   ].join('\n'));
-  const port = 19000 + Math.floor(Math.random() * 500);
+  const port = await freePort();
   const { child, base } = await spawnService(built.dir, port, {});
   try {
     const ok = await fetch(base + '/v1/submit', {
@@ -305,7 +306,7 @@ test('queue: memory driver consumes, and a failing body retries then dead-letter
   // failing body: retried once (retry: 1), then moved to the dead letter
   const dir2 = await mkdtemp(join(tmpdir(), 'arcod-queue-dead-'));
   const built2 = await buildQueueService(dir2, 'export async function audit(input, io) { return { error: "Invalid" }; }\n');
-  const port2 = 19500 + Math.floor(Math.random() * 500);
+  const port2 = await freePort();
   const second = await spawnService(built2.dir, port2, {});
   try {
     await fetch(second.base + '/v1/submit', {
@@ -327,7 +328,7 @@ test('queue: memory driver consumes, and a failing body retries then dead-letter
 });
 
 test('queue: the redis driver carries messages over the wire', async () => {
-  const redisPort = 20000 + Math.floor(Math.random() * 5000);
+  const redisPort = await freePort();
   const stopRedis = await startFakeRedis(redisPort);
   try {
     const dir = await mkdtemp(join(tmpdir(), 'arcod-queue-redis-'));
@@ -339,7 +340,7 @@ test('queue: the redis driver carries messages over the wire', async () => {
       '}',
       '',
     ].join('\n'));
-    const port = 19000 + Math.floor(Math.random() * 500);
+    const port = await freePort();
     const { child, base } = await spawnService(built.dir, port, { QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redisPort });
     try {
       await fetch(base + '/v1/submit', {
@@ -393,7 +394,7 @@ environment dev {
 `;
 
 test('stream: two replicas see the same websocket events through redis pub/sub', async () => {
-  const redisPort = 20000 + Math.floor(Math.random() * 5000);
+  const redisPort = await freePort();
   const stopRedis = await startFakeRedis(redisPort);
   try {
     const dir = await mkdtemp(join(tmpdir(), 'arcod-stream-'));
@@ -402,8 +403,8 @@ test('stream: two replicas see the same websocket events through redis pub/sub',
     await writeFile(join(implDir, 'poke.mjs'), 'export async function poke(input, io) { return { result: await io.publish(input.topic, input.message) }; }\n');
     const built = await buildExample(parse(STREAM_SPEC, 'main.arc'), dir, { implDir });
 
-    const portA = 19000 + Math.floor(Math.random() * 400);
-    const portB = 19400 + Math.floor(Math.random() * 400);
+    const portA = await freePort();
+    const portB = await freePort();
     const replicaA = await spawnService(built.dir, portA, { STREAM_REDIS_URL: 'redis://127.0.0.1:' + redisPort });
     const replicaB = await spawnService(built.dir, portB, { STREAM_REDIS_URL: 'redis://127.0.0.1:' + redisPort });
     let socket: WebSocket | null = null;
@@ -477,7 +478,7 @@ test('the entity store enforces unique, filters, sorts and pages by cursor', asy
   assert.ok(code.includes('"prefix": "task:"'), 'the entity owns a key namespace');
   assert.ok(code.includes('"title"'), 'the unique field is part of the generated store table');
 
-  const port = 19900 + Math.floor(Math.random() * 400);
+  const port = await freePort();
   const service = await spawnService(built.dir, port, {});
   const post = async (path: string, body: unknown) => {
     const res = await fetch(service.base + path, {
@@ -526,7 +527,7 @@ test('the service exposes /metrics, request ids and a structured access log', as
   const dir = await mkdtemp(join(tmpdir(), 'arcod-obs-'));
   const implDir = fileURLToPath(new URL('../examples/tasks/impl', import.meta.url));
   const built = await buildExample(tasksAst, dir, { implDir });
-  const port = 19500 + Math.floor(Math.random() * 500);
+  const port = await freePort();
   const service = await spawnService(built.dir, port, {});
 
   let logs = '';
@@ -722,7 +723,7 @@ test('a failed saga step compensates completed steps in reverse', async () => {
   const sagaAst = parse(await readFile(sagaUrl, 'utf8'), 'main.arc');
   const implDir = fileURLToPath(new URL('../examples/saga/impl', import.meta.url));
   const built = await buildExample(sagaAst, dir, { implDir });
-  const port = 19500 + Math.floor(Math.random() * 400);
+  const port = await freePort();
   const { child, base } = await spawnService(built.dir, port, {});
   try {
     const res = await fetch(base + '/v1/start', {
