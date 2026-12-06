@@ -11,8 +11,21 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const dir = fileURLToPath(new URL('.', import.meta.url));
-const PIPED = "stdio: ['ignore', 'pipe', 'pipe']";
-const READER = /\.stderr\??\.on\(|drainStderr\(/;
+// B247: the first version only recognised the array it had seen; lsp-server
+// (['pipe','pipe','pipe']) and test-url (['ignore','ignore','pipe']) piped
+// stderr in other shapes. Parse every stdio spec and look at the third entry.
+const SPEC = /stdio:\s*(\[[^\]]*\]|'[^']*')/g;
+const READER = /\.stderr\??\.(on|pipe)\(|drainStderr\(/;
+
+function pipesStderr(code: string): boolean {
+  for (const match of code.matchAll(SPEC)) {
+    const raw = match[1];
+    const value = (part: string) => part.trim().replace(/^['\"]|['\"]$/g, '');
+    const third = raw.startsWith('[') ? value(raw.slice(1, -1).split(',')[2] ?? '') : value(raw);
+    if (third === 'pipe') return true;
+  }
+  return false;
+}
 
 test('every test spawn with a piped stderr has a reader', async () => {
   const files = (await readdir(dir)).filter((name) => name.endsWith('.ts')).sort();
@@ -21,7 +34,7 @@ test('every test spawn with a piped stderr has a reader', async () => {
     // This audit names the pattern it looks for; skip its own source.
     if (file === 'stdio-audit.test.ts') continue;
     const code = await readFile(join(dir, file), 'utf8');
-    if (!code.includes(PIPED)) continue;
+    if (!pipesStderr(code)) continue;
     if (!READER.test(code)) offenders.push(file);
   }
   assert.deepEqual(offenders, [], 'stderr is piped and never read in: ' + offenders.join(', '));

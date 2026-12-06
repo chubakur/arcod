@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
 import { main } from '../src/cli.ts';
+import { drainStderr } from './child.ts';
 
 // `arcod test --url` turns the contract into an executable spec for a service
 // that is already running: no build, no spawn, no .arcod/build. A Go or
@@ -60,6 +61,9 @@ async function startService(buildRoot: string): Promise<{ url: string; stop: () 
     },
     stdio: ['ignore', 'ignore', 'pipe'],
   });
+  // B247: the emitted service talks on stderr; without a reader a chatty one
+  // blocks in write() and the failure reads "did not answer /healthz".
+  const stderrTail = drainStderr(child);
   const url = 'http://127.0.0.1:' + port;
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
@@ -71,7 +75,7 @@ async function startService(buildRoot: string): Promise<{ url: string; stop: () 
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   child.kill('SIGKILL');
-  throw new Error('service did not answer /healthz');
+  throw new Error('service did not answer /healthz\n' + stderrTail());
 }
 
 test('test --url: an already running service passes the examples and leaves no build', async () => {

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { drainStderr } from './child.ts';
 
 // `arcod lsp` is what every editor talks to, and nothing tested it: a broken
 // Content-Length frame or a swallowed request would look like "the plugin does
@@ -50,6 +51,8 @@ class Client {
   constructor() {
     this.child = spawn(process.execPath, ['bin/arcod.mjs', 'lsp'], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
     this.exit = new Promise((resolve) => this.child.once('exit', (code) => resolve(code)));
+    // B247: stderr is a pipe too; a server that logs enough of it would block.
+    drainStderr(this.child);
     this.child.stdout.on('data', (chunk: Buffer) => this.feed(chunk));
     this.child.stdin.on('error', () => {});
   }
