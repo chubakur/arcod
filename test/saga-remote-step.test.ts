@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { freePort } from './harness.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -126,7 +127,7 @@ test('a saga step naming Service.op answers through remoteCall', async () => {
   await new Promise<void>((resolve) => vault.listen(0, '127.0.0.1', resolve));
   const vaultUrl = 'http://127.0.0.1:' + (vault.address() as AddressInfo).port;
 
-  const port = 20300 + Math.floor(Math.random() * 60);
+  const port = await freePort();
   const child = spawn(process.execPath, [join(built.dir, 'service', 'index.mjs')], {
     env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory', VAULT_URL: vaultUrl },
     stdio: ['ignore', 'pipe', 'pipe'],

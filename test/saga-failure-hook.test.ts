@@ -123,7 +123,7 @@ test('a compensated saga calls its failure hook exactly once, and the row stays'
   const ast = parse(source, 'main.arc');
   assert.equal(check(ast).filter((d) => d.severity === 'error').length, 0, 'the example is clean');
   const built = await buildExample(ast, dir, { implDir });
-  const port = 19900 + Math.floor(Math.random() * 60);
+  const port = await freePort();
   const { child, base } = await spawnService(built.dir, port);
   try {
     await startSaga(base, 'hook-1');
@@ -170,7 +170,7 @@ test('a retried step calls the hook once, after its last attempt', async () => {
   const ast = parse(retried, 'main.arc');
   assert.equal(check(ast).filter((d) => d.severity === 'error').length, 0, 'the retried spec is clean');
   const built = await buildExample(ast, dir, { implDir });
-  const port = 20100 + Math.floor(Math.random() * 60);
+  const port = await freePort();
   const { child, base } = await spawnService(built.dir, port);
   try {
     await startSaga(base, 'retry-1');

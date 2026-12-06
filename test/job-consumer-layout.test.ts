@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { freePort } from './harness.ts';
 import assert from 'node:assert/strict';
 import { readFile, mkdtemp, mkdir, copyFile, readdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -51,7 +52,7 @@ test('a job and a saga find bodies filed under impl/<Service>/', async () => {
   assert.doesNotMatch(ownOps, /"[^"]+\/[^"]+":/, 'keys are operation names, not <Service>/<op> keys');
 
   // And it runs: the message drives the saga, which fails and compensates.
-  const port = 20100 + Math.floor(Math.random() * 60);
+  const port = await freePort();
   const child = spawn(process.execPath, [join(built.dir, 'service', 'index.mjs')], {
     env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' },
     stdio: ['ignore', 'pipe', 'pipe'],
