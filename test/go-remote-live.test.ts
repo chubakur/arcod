@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { StringDecoder } from 'node:string_decoder';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as probeServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -123,8 +124,12 @@ test(
     const seen: Array<{ method: string; url: string; body: string }> = [];
     const upstream = createServer((request: IncomingMessage, response: ServerResponse) => {
       let body = '';
-      request.on('data', (chunk) => { body += String(chunk); });
+      // B246: decode the bytes once — a Cyrillic letter cut by a chunk must
+      // not become U+FFFD in the body these tests assert on.
+      const decoder = new StringDecoder('utf8');
+      request.on('data', (chunk) => { body += decoder.write(chunk); });
       request.on('end', () => {
+        body += decoder.end();
         seen.push({ method: request.method ?? '', url: request.url ?? '', body });
         if (request.url === '/v1/charge') {
           response.writeHead(201, { 'content-type': 'application/json' });

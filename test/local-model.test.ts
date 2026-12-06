@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 
 // scripts/e2e-local-model.mjs is the documented "from zero to a service with a
@@ -17,13 +18,17 @@ function runScript(env: Record<string, string>, file = script): Promise<{ code: 
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
-    child.stdout.on('data', (chunk) => {
-      out += chunk;
+    // B246: decode each stream once; a character cut by a chunk boundary was
+    // becoming U+FFFD in the SKIP lines these tests match.
+    const outDecoder = new StringDecoder('utf8');
+    const errDecoder = new StringDecoder('utf8');
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += outDecoder.write(chunk);
     });
-    child.stderr.on('data', (chunk) => {
-      out += chunk;
+    child.stderr.on('data', (chunk: Buffer) => {
+      out += errDecoder.write(chunk);
     });
-    child.on('close', (code) => resolve({ code, out }));
+    child.on('close', (code) => resolve({ code, out: out + outDecoder.end() + errDecoder.end() }));
   });
 }
 

@@ -12,6 +12,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { StringDecoder } from 'node:string_decoder';
 import { buildExample } from '../src/build.ts';
 import { readBody } from './body.ts';
 import { parse } from '../src/parser.ts';
@@ -1426,8 +1427,11 @@ test('python sql: sql and an external service share one io (B108.8n)', async () 
     });
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
-    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    // B246: one decoder per stream; the report is JSON and must parse intact.
+    const outDecoder = new StringDecoder('utf8');
+    const errDecoder = new StringDecoder('utf8');
+    child.stdout.on('data', (chunk: Buffer) => { stdout += outDecoder.write(chunk); });
+    child.stderr.on('data', (chunk: Buffer) => { stderr += errDecoder.write(chunk); });
     const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
     assert.equal(code, 0, stdout + stderr);
     const out = JSON.parse(stdout.trim().split(String.fromCharCode(10)).pop()!);
