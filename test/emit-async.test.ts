@@ -11,6 +11,7 @@ import { emitOpenapi } from '../src/emit/openapi.ts';
 import { emitWeb } from '../src/emit/web.ts';
 import { composeYaml, nginxConf } from '../src/emit/compose.ts';
 import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 import { deployManifest } from '../src/deploy.ts';
 import { providersForCapability } from '../src/providers.ts';
 import { runExamples } from '../src/test.ts';
@@ -249,6 +250,7 @@ async function spawnService(builtDir: string, port: number, extraEnv: Record<str
     env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory', ...extraEnv },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const stderrTail = drainStderr(child);
   const base = 'http://127.0.0.1:' + port;
   for (let attempt = 0; attempt < 50; attempt += 1) {
     try {
@@ -258,7 +260,7 @@ async function spawnService(builtDir: string, port: number, extraEnv: Record<str
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
-  throw new Error('service did not start on ' + port);
+  throw new Error('service did not start on ' + port + '\n' + stderrTail());
 }
 
 async function waitFor<T>(probe: () => Promise<T | null>, attempts = 50): Promise<T> {

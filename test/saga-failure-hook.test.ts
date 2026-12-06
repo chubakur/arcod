@@ -10,6 +10,7 @@ import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { printModule } from '../src/fmt.ts';
 import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 
 const specUrl = new URL('../examples/saga/main.arc', import.meta.url);
 const implDir = fileURLToPath(new URL('../examples/saga/impl', import.meta.url));
@@ -78,6 +79,7 @@ async function spawnService(builtDir: string, port: number) {
     env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const stderrTail = drainStderr(child);
   const base = 'http://127.0.0.1:' + port;
   for (let attempt = 0; attempt < 80; attempt += 1) {
     try {
@@ -88,7 +90,7 @@ async function spawnService(builtDir: string, port: number) {
     }
   }
   child.kill('SIGTERM');
-  throw new Error('service did not start on ' + port);
+  throw new Error('service did not start on ' + port + '\n' + stderrTail());
 }
 
 async function waitFor<T>(probe: () => Promise<T | null>, attempts = 80): Promise<T> {

@@ -12,6 +12,7 @@ import { emitOpenapi } from '../src/emit/openapi.ts';
 import { emitWeb } from '../src/emit/web.ts';
 import { composeYaml, nginxConf } from '../src/emit/compose.ts';
 import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 import { deployManifest } from '../src/deploy.ts';
 import { providersForCapability } from '../src/providers.ts';
 import { runExamples } from '../src/test.ts';
@@ -1816,17 +1817,20 @@ test('file visibility: restricted list, authenticated, public and admin bypass',
     env: { ...process.env, PORT: String(port), SQL_DRIVER: 'memory', AUTH_DRIVER: 'memory', BLOB_DRIVER: 'memory' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const stderrTail = drainStderr(child);
   const base = 'http://127.0.0.1:' + port;
   const as = (id: string, admin = false) => ({ 'x-actor': id, 'x-actor-name': id, 'x-admin': String(admin) });
   try {
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    let up = false;
+    for (let attempt = 0; attempt < 50 && !up; attempt += 1) {
       try {
-        await fetch(base + '/v1/files');
-        break;
+        await fetch(base + '/v1/files', { signal: AbortSignal.timeout(1000) });
+        up = true;
       } catch {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
+    assert.ok(up, 'the service answered on ' + port + '\n' + stderrTail());
     const upload = await fetch(base + '/v1/files', {
       method: 'POST',
       headers: { ...as('u-andrey', true), 'content-type': 'application/json' },

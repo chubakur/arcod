@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
 import { parse } from '../src/parser.ts';
+import { drainStderr } from './child.ts';
 
 const SPEC = `module pyhash @0.1.0 {}
 
@@ -70,14 +71,17 @@ test('a Python body verifies the scrypt record Node writes', async () => {
       env: { ...process.env, PORT: String(port) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    for (let attempt = 0; attempt < 100; attempt += 1) {
+    const stderrTail = drainStderr(child);
+    let up = false;
+    for (let attempt = 0; attempt < 100 && !up; attempt += 1) {
       try {
-        if ((await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok) break;
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
       } catch {
         // not up yet
       }
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!up) await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    assert.ok(up, 'the python service started on ' + port + '\n' + stderrTail());
 
     const sealed = await post(base + '/v1/seal', { secret: 'a|b' });
     assert.ok(sealed.status === 200 || sealed.status === 201, 'seal ' + sealed.status);

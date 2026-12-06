@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 
 // B169, the half B149 needed: a service that files its bodies under
 // impl/<Service>/ was invisible to the consumer table and to OWN_OPS, because
@@ -55,6 +56,7 @@ test('a job and a saga find bodies filed under impl/<Service>/', async () => {
     env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  const stderrTail = drainStderr(child);
   const base = 'http://127.0.0.1:' + port;
   try {
     let up = false;
@@ -65,7 +67,7 @@ test('a job and a saga find bodies filed under impl/<Service>/', async () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     }
-    assert.ok(up, 'the service started');
+    assert.ok(up, 'the service started\n' + stderrTail());
     const started = await fetch(base + '/v1/start', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
