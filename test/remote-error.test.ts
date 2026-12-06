@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { startService } from './harness.ts';
+import { readBody } from './body.ts';
 
 const spec = [
   'module remoteerror @0.1.0 {',
@@ -51,24 +52,21 @@ const bodies = {
 };
 
 test('io.remote returns { status, body } for a JSON 4xx/5xx and throws otherwise', async () => {
-  const upstream = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk) => { raw += chunk.toString('utf8'); });
-    req.on('end', () => {
-      const amount = Number(JSON.parse(raw || '{}').amount);
-      if (amount === 418) {
-        res.writeHead(418, { 'content-type': 'text/plain' });
-        res.end('nope');
-        return;
-      }
-      const replies = {
-        400: 'Invalid',
-        409: 'Duplicate',
-        500: 'Boom',
-      } as Record<number, string>;
-      res.writeHead(amount, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: replies[amount] || 'Ok' }));
-    });
+  const upstream = http.createServer(async (req, res) => {
+    const raw = await readBody(req);
+    const amount = Number(JSON.parse(raw || '{}').amount);
+    if (amount === 418) {
+      res.writeHead(418, { 'content-type': 'text/plain' });
+      res.end('nope');
+      return;
+    }
+    const replies = {
+      400: 'Invalid',
+      409: 'Duplicate',
+      500: 'Boom',
+    } as Record<number, string>;
+    res.writeHead(amount, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: replies[amount] || 'Ok' }));
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   const address = upstream.address();

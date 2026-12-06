@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { readBody } from './body.ts';
 import { parse } from '../src/parser.ts';
 
 // A fixed random port raced another file's listener under the batch runner
@@ -1355,14 +1356,11 @@ function sqlRemoteSpec(baseUrl: string): string {
 
 test('python sql: sql and an external service share one io (B108.8n)', async () => {
   const seen: Array<{ method: string; url: string; body: string }> = [];
-  const upstream = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk.toString('utf8'); });
-    req.on('end', () => {
-      seen.push({ method: req.method ?? '', url: req.url ?? '', body });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ id: 'entry-1' }));
-    });
+  const upstream = http.createServer(async (req, res) => {
+    const body = await readBody(req);
+    seen.push({ method: req.method ?? '', url: req.url ?? '', body });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'entry-1' }));
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', () => resolve()));
   const address = upstream.address();
@@ -1446,14 +1444,11 @@ test('python sql: sql and an external service share one io (B108.8n)', async () 
 
 test('python sql: the composed sql+remote io answers over HTTP (B108.8n)', async () => {
   const seen: Array<{ method: string; url: string; body: string }> = [];
-  const upstream = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk.toString('utf8'); });
-    req.on('end', () => {
-      seen.push({ method: req.method ?? '', url: req.url ?? '', body });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ id: 'entry-2' }));
-    });
+  const upstream = http.createServer(async (req, res) => {
+    const body = await readBody(req);
+    seen.push({ method: req.method ?? '', url: req.url ?? '', body });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'entry-2' }));
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', () => resolve()));
   const address = upstream.address();

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { readBody } from './body.ts';
 import { parse } from '../src/parser.ts';
 
 const SPEC = [
@@ -87,15 +88,12 @@ test('language: python io.remote returns { status, body } for a JSON 4xx', async
   await writeFile(join(dir, 'impl', 'send.py'), BODY, 'utf8');
   const built = await buildExample(parse(SPEC, 'main.arc'), dir);
 
-  const upstream = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (chunk) => { raw += chunk.toString('utf8'); });
-    req.on('end', () => {
-      const amount = Number(JSON.parse(raw || '{}').amount);
-      const replies: Record<number, string> = { 400: 'Invalid', 409: 'Duplicate', 500: 'Boom' };
-      res.writeHead(amount, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: replies[amount] || 'Ok' }));
-    });
+  const upstream = http.createServer(async (req, res) => {
+    const raw = await readBody(req);
+    const amount = Number(JSON.parse(raw || '{}').amount);
+    const replies: Record<number, string> = { 400: 'Invalid', 409: 'Duplicate', 500: 'Boom' };
+    res.writeHead(amount, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: replies[amount] || 'Ok' }));
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', () => resolve()));
   const address = upstream.address();

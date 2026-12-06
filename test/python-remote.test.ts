@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
 import { drainStderr } from './child.ts';
+import { readBody } from './body.ts';
 import { parse } from '../src/parser.ts';
 
 const SPEC = [
@@ -109,14 +110,11 @@ test('language: python io.remote calls the declared external route', async () =>
   assert.match(dockerfile, /COPY main\.py arcodio\.py \.\//, 'a client-only service still ships the facade');
 
   const seen: Seen[] = [];
-  const upstream = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk.toString('utf8'); });
-    req.on('end', () => {
-      seen.push({ method: req.method ?? '', url: req.url ?? '', body, contentType: String(req.headers['content-type'] ?? '') });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ id: req.method === 'POST' ? 'entry-1' : 'from-get' }));
-    });
+  const upstream = http.createServer(async (req, res) => {
+    const body = await readBody(req);
+    seen.push({ method: req.method ?? '', url: req.url ?? '', body, contentType: String(req.headers['content-type'] ?? '') });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: req.method === 'POST' ? 'entry-1' : 'from-get' }));
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', () => resolve()));
   const address = upstream.address();
