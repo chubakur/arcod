@@ -11,6 +11,7 @@ import { check } from '../src/check.ts';
 import { printModule } from '../src/fmt.ts';
 import { buildExample } from '../src/build.ts';
 import { drainStderr } from './child.ts';
+import { freePort } from './harness.ts';
 
 const specUrl = new URL('../examples/saga/main.arc', import.meta.url);
 const implDir = fileURLToPath(new URL('../examples/saga/impl', import.meta.url));
@@ -190,7 +191,9 @@ test('without the clause a compensated saga leaves no row', async () => {
   const job = ast.services[0].contract.find((op) => op.name === 'run_checkout');
   assert.ok(job && !job.clauses.some((c) => c.kind === 'failure'), 'the clause is gone');
   const built = await buildExample(ast, dir, { implDir });
-  const port = 20000 + Math.floor(Math.random() * 60);
+  // A 60-port window collided with another file's listener under the batch
+  // runner; ask the kernel for a free port instead.
+  const port = await freePort();
   const { child, base } = await spawnService(built.dir, port);
   try {
     await startSaga(base, 'nohook-1');

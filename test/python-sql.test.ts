@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { StringDecoder } from 'node:string_decoder';
 import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 import { readBody } from './body.ts';
 import { parse } from '../src/parser.ts';
 
@@ -688,7 +689,10 @@ test('python sql: a body inserted through io is served over HTTP', async () => {
   await mkdir(join(dir, 'fake'), { recursive: true });
   await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
 
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  // A guessed port raced another file's listener under the batch runner and
+  // the service died on bind, so the 15 s wait ended in ECONNREFUSED (CI run
+  // 47703138572). Ask the kernel, as freePort above already does.
+  const port = await freePort();
   const child = spawn('python3', ['main.py'], {
     cwd: join(built.dir, 'service'),
     env: {
@@ -699,6 +703,9 @@ test('python sql: a body inserted through io is served over HTTP', async () => {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // A child that fails to start wrote its reason to stderr; the deadline error
+  // alone said only ECONNREFUSED.
+  const stderrTail = drainStderr(child);
   try {
     const answer = await new Promise<{ status: number; body: any }>((resolve, reject) => {
       const deadline = Date.now() + 15000;
@@ -710,7 +717,11 @@ test('python sql: a body inserted through io is served over HTTP', async () => {
           response.on('end', () => resolve({ status: response.statusCode ?? 0, body: JSON.parse(raw) }));
         });
         request.on('error', (error) => {
-          if (Date.now() > deadline) reject(error);
+          if (Date.now() > deadline) {
+            const tail = stderrTail();
+            reject(new Error(error.message + (tail ? '; child stderr: ' + tail : '')));
+            return;
+          }
           else setTimeout(attempt, 200);
         });
         request.end();
