@@ -24,3 +24,21 @@ test('child: draining a noisy stderr keeps the child moving and the tail', async
   assert.equal(tail().length, 4000, 'the tail is capped, not unbounded');
   assert.match(tail(), /^x+$/);
 });
+
+// B242: the tail is read only when a test fails, and it must quote the child
+// exactly. A chunk boundary inside a Cyrillic letter used to put U+FFFD in the
+// one message that explains the failure.
+test('child: a tail split inside a Cyrillic letter is still the child\u2019s words', async () => {
+  const text = 'причина: счёт не сходится';
+  const script = [
+    "const b = Buffer.from('" + text + "', 'utf8');",
+    'process.stderr.write(b.subarray(0, 9));',
+    "setTimeout(() => { process.stderr.write(b.subarray(9)); process.stdout.write('done'); }, 30);",
+  ].join(' ');
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const tail = drainStderr(child);
+  const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+  assert.equal(code, 0);
+  assert.equal(tail(), text, 'no replacement character where the chunk was cut');
+  assert.ok(!tail().includes('\uFFFD'));
+});
