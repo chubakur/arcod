@@ -1,3 +1,4 @@
+import { Script } from 'node:vm';
 import type { Diagnostic } from './diagnostics.ts';
 import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode, TypeArg, TypeExpr, UiNode } from './ast.ts';
 import { templateFor } from './templates.ts';
@@ -2215,6 +2216,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkOlapRawSql(mod, diags, options.impl);
   checkSqlInterpolation(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
+  checkImplBodySyntax(mod, diags, options.impl);
   const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
   checkImplSignatures(mod, diags, options.impl);
   checkImplEffects(mod, diags, options.impl);
@@ -2267,6 +2269,46 @@ export function checkImplCollisions(mod: ModuleNode, diags: Diagnostic[], impl: 
         diag('A093', 'error', file, { ...mod.loc, line: site.line, endLine: site.line }, 'impl.' + op,
           'top-level name "' + site.name + '" is already bound by the generated runtime',
           'rename it; the runtime owns ' + effective + ' at module scope'),
+      );
+    }
+  }
+}
+
+// B257: a Node body is spliced into the generated service as module top level,
+// so a top-level `return` or an unclosed brace is a SyntaxError the container
+// reports after a build (and build refuses it since B252 with a `node --check`).
+// check has the same text in hand, so it parses it as a script after the
+// emitter's own export rewrite and names the file and line before a build. A
+// body that imports a module is left to the bundle: implImportBundle rewrites
+// its imports into a chunk, so the bare text is not the module that runs, and
+// its syntax errors surface there (A109 covers the import graph itself).
+export function checkImplBodySyntax(
+  mod: ModuleNode,
+  diags: Diagnostic[],
+  impl: Record<string, string> | undefined,
+): void {
+  if (!impl) return;
+  for (const key of Object.keys(impl).sort()) {
+    const source = impl[key];
+    if (typeof source !== 'string') continue;
+    if (/^[ \t]*import[ \t]/m.test(source)) continue;
+    const text = source
+      .replace(/^[ \t]*export[ \t]+(?=(?:async[ \t]+)?(?:function|class|const|let|var)[ \t])/gm, '')
+      .replace(/^[ \t]*export[ \t]*\{[^}]*\}[ \t]*;?[ \t]*$/gm, '');
+    const file = implBodyPath(key);
+    try {
+      new Script(text, { filename: file });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      // A body may legitimately read `await` at top level, which a script
+      // rejects; that shape is left to the build, which parses a module.
+      if (/await is only valid/.test(message)) continue;
+      const at = /^.*?:(\d+)$/m.exec(String(error instanceof Error ? error.stack : ''));
+      const line = at ? Number(at[1]) : 1;
+      diags.push(
+        diag('A136', 'error', file, { ...mod.loc, line, endLine: line }, 'impl.' + key,
+          file + ' does not parse: ' + message,
+          'fix the JavaScript; build refuses the same text with node --check'),
       );
     }
   }
