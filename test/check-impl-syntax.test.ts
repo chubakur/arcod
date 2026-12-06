@@ -79,6 +79,21 @@ test('a default export is left to A096, not reported twice', () => {
   assert.equal(found.filter((item) => item.code === 'A096').length, 1);
 });
 
+test('impl/lib.mjs parses under the same rules', () => {
+  const body = ['export async function ping(input, io) {', '  return helper();', '}'].join(NL);
+  const found = check(parse(SPEC, 'main.arc'), {
+    impl: { ping: body },
+    implLib: ['export function helper() {', '  return "ok";', '}'].join(NL),
+  }).filter((item) => item.code === 'A136');
+  assert.deepEqual(found, []);
+  const broken = check(parse(SPEC, 'main.arc'), {
+    impl: { ping: body },
+    implLib: 'export function helper() {' + NL,
+  }).filter((item) => item.code === 'A136');
+  assert.equal(broken.length, 1);
+  assert.equal(broken[0].file, 'impl/lib.mjs');
+});
+
 test('a top-level await body is left to the build', () => {
   const body = [
     'const ready = await Promise.resolve(1);',

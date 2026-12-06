@@ -2216,7 +2216,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkOlapRawSql(mod, diags, options.impl);
   checkSqlInterpolation(mod, diags, options.impl);
   checkImplCollisions(mod, diags, options.impl, options.implLib);
-  checkImplBodySyntax(mod, diags, options.impl);
+  checkImplBodySyntax(mod, diags, options.impl, options.implLib);
   const importedDirs = new Set(checkImplImports(mod, diags, options.impl, options.implLib, options.implModules));
   checkImplSignatures(mod, diags, options.impl);
   checkImplEffects(mod, diags, options.impl);
@@ -2286,10 +2286,14 @@ export function checkImplBodySyntax(
   mod: ModuleNode,
   diags: Diagnostic[],
   impl: Record<string, string> | undefined,
+  lib?: string,
 ): void {
-  if (!impl) return;
-  for (const key of Object.keys(impl).sort()) {
-    const source = impl[key];
+  // impl/lib.mjs is spliced beside the bodies and shares their top-level
+  // namespace, so it parses under the same rules.
+  const bodies: Record<string, string> = { ...(impl ?? {}) };
+  if (typeof lib === 'string') bodies.lib = lib;
+  for (const key of Object.keys(bodies).sort()) {
+    const source = bodies[key];
     if (typeof source !== 'string') continue;
     if (/^[ \t]*import[ \t]/m.test(source)) continue;
     // A096 already says a default export is dropped by the bundler; parsing it
