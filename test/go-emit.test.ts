@@ -124,7 +124,8 @@ test('every feature the go kit cannot carry is named', () => {
   assert.deepEqual(named({ uses: [{ alias: 'api', capability: 'arcod.std.graphql', params: {}, loc }] }), ['graphql']);
   // olap is carried by arcodio/olap.go (B275): the ClickHouse append.
   assert.deepEqual(named({ uses: [{ alias: 'reports', capability: 'arcod.std.olap', params: {}, loc }] }), []);
-  assert.deepEqual(named({ uses: [{ alias: 'mailer', capability: 'arcod.std.mail', params: {}, loc }] }), ['mail']);
+  // mail is carried by arcodio/mail.go (B275): the SMTP letter.
+  assert.deepEqual(named({ uses: [{ alias: 'mailer', capability: 'arcod.std.mail', params: {}, loc }] }), []);
   // files/blob is carried by arcodio/blob.go (B144).
   assert.deepEqual(named({ uses: [{ alias: 'files', capability: 'arcod.std.files', params: {}, loc }] }), []);
   assert.deepEqual(named({ uses: [{ alias: 'files', capability: 'arcod.std.blob', params: {}, loc }] }), []);

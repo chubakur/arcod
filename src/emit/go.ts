@@ -31,7 +31,7 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
     // queue is carried whole (B107.5b publishes, B111.2 consumes): a job op
     // runs in the consumer loop of main.go.
     if (capability === 'graphql') names.push('graphql');
-    if (capability === 'mail' || use.alias === 'mail') names.push('mail');
+
     // files/blob is carried by arcodio/blob.go (B144): a body reads an
     // object by key, and a job no longer needs the file inside the message.
   }
@@ -81,6 +81,16 @@ export function goSqlBound(svc: ServiceNode): boolean {
   return svc.uses.some((use) => {
     const capability = use.capability.replace(/^arcod\.std\./, '');
     return capability === 'sql';
+  });
+}
+
+// A mail-bound Go service gets the SMTP client in its own file
+// (arcodio/mail.go, B275): the same letter shape and the same relay settings
+// as the Node runtime.
+export function goMailBound(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => {
+    const capability = use.capability.replace(/^arcod\.std\./, '');
+    return capability === 'mail' || use.alias === 'mail';
   });
 }
 

@@ -6,13 +6,14 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
-import { goBlobBound, goDockerfile, goMain, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goMain, goMailBound, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
 import { PYTHON_KV_MISSING_METHODS, PYTHON_STDLIB_IMPORTS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonImportSplit, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { arcodioBlobSource } from './emit/arcodio-blob.ts';
 import { arcodioPgSource } from './emit/arcodio-pg.ts';
 import { arcodioOlapSource } from './emit/arcodio-olap.ts';
+import { arcodioMailSource } from './emit/arcodio-mail.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
@@ -942,6 +943,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // is checked against the same columns the generated DDL creates.
         ...(goOlapBound(svc)
           ? [[join(serviceDir, 'arcodio', 'olap.go'), arcodioOlapSource(goOlapTables)] as [string, string]]
+          : []),
+        // The mail client is a sixth file, emitted only for a service bound
+        // to mail (B275): the same SMTP letter the Node runtime writes.
+        ...(goMailBound(svc)
+          ? [[join(serviceDir, 'arcodio', 'mail.go'), arcodioMailSource()] as [string, string]]
           : []),
         [join(serviceDir, 'go.mod'), goMod(svc)],
         [join(serviceDir, 'Dockerfile'), goDockerfile()],

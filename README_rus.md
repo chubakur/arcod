@@ -572,7 +572,7 @@ healthcheck, томом и env; порты публикуются только �
 типы колонок (bool, int, float, text, nil для NULL), а дубль и пропажу
 называют через `*PGError.Conflict()`/`NotFound()`, как Node-стор превращает
 23505 в `Conflict`) и привязанная `queue` (обе половины)
-собираются, а сервис с mysql-стором, `stream`, `graphql`, `mail`, `llm`,
+собираются, а сервис с mysql-стором, `stream`, `graphql`, `llm`,
 вызовом другого сервиса,
 ui-страницей, ролями, сагой, job-с-saga или `auth` получает отказ по имени на
 сборке. Сервис с `uses events: olap` получает `arcodio/olap.go`:
@@ -580,7 +580,31 @@ ui-страницей, ролями, сагой, job-с-saga или `auth` по�
 `io.OlapAppendMany` шлют тот же запрос, что Node-адаптер — `INSERT INTO
 "Table" FORMAT JSONEachRow` по HTTP ClickHouse — с теми же
 `CLICKHOUSE_URL`/`CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` и парой
-`insert_deduplicate`/`insert_deduplication_token`. Список таблиц и типы
+`insert_deduplicate`/`insert_deduplication_token`. Сервис с `uses mail: mail`
+получает `arcodio/mail.go`: `io.MailSend(arcodio.MailMessage{To, Subject,
+Text})` говорит SMTP с релеем из `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/
+`SMTP_STARTTLS`/`SMTP_USER`/`SMTP_PASSWORD`/`SMTP_FROM`/`SMTP_TIMEOUT_MS`
+(EHLO, STARTTLS, AUTH PLAIN/LOGIN) и пишет то же письмо, что Node: base64-тело
+строками по 76, Subject в RFC 2047 для не-ASCII, `Date`, `Message-ID: <…@arcod>`,
+`Content-Transfer-Encoding: base64`. Пустой `SMTP_HOST` — `Unavailable`, адрес
+с пробелом, перевод строки в теме или пустой `to` — `Invalid` до первой
+команды. `test/go-mail-live.test.ts` собирает сервис и гоняет его против
+SMTP-релея в процессе, который хранит транскрипт, AUTH-токен и письмо.
+
+| эффект | Go-файл | живой тест |
+| --- | --- | --- |
+| `store: kv` | `arcodio/arcodio.go` | `kv-wire-live` |
+| `store: sql` (postgres) | `arcodio/pg.go` | `go-pg-live` |
+| `olap` | `arcodio/olap.go` | `go-olap-live` |
+| `mail` | `arcodio/mail.go` | `go-mail-live` |
+| `queue` | `arcodio/queue.go` | `go-job-live`, `mixed-queue-live` |
+| `files: blob` | `arcodio/blob.go` | `go-blob-live` |
+
+Эффект из таблицы несёт свой файл и доказан против стора в этом же процессе,
+поэтому Go-сервис пишет то, что читает Node. Эффекты вне таблицы (`stream`,
+`graphql`, `llm`, сага, `auth`, ui-страница, роли) отклоняются по имени на
+сборке (A134).
+Список таблиц и типы
 колонок — из модели (все record-типы: Go-тело сканер Node-вызовов не читает),
 поэтому неизвестная таблица или колонка отбивается до запроса, а `datetime`
 пишется как `2026-11-27 10:00:00`, не ISO 8601. `test/go-olap-live.test.ts`
@@ -2392,7 +2416,7 @@ record-тип), потому что отличить сущность от DTO �
   `go` или `python`: в этих китах нет identity, актор не запрашивается, стража
   нет и маршрут отвечает всем;
 - `A134` сервис `language: go` объявляет то, чего Go-кит не несёт (`llm`,
-  `stream`, `graphql`, `mail`, ui-страница, роли, сага, job с сагой):
+  `stream`, `graphql`, ui-страница, роли, сага, job с сагой):
   `build` это отклонял, а `check` молчал, и редактор не показывал ничего до
   сборки. Вызов другого сервиса несёт `io.Call` (B227) и больше не
   отклоняется. `store: sql` (mysql против postgres) остаётся решением

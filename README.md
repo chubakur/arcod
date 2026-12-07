@@ -635,9 +635,10 @@ contract IR as Node, `/healthz`, one `ops.go` stub per operation, a `go.mod`
 and a multi-stage `Dockerfile`; the route pattern uses Go 1.22's `{id}` form.
 The kit is deliberately narrow: `store: kv` comes with the generated
 `arcodio` package, a postgres `store: sql` comes with `arcodio/pg.go`, a
-bound `queue` comes with both halves, and an `olap` uses comes with
-`arcodio/olap.go`; a service that uses a mysql `sql`
-store, `stream`, `graphql`, `mail`, an `llm`, a call to another
+bound `queue` comes with both halves, an `olap` uses comes with
+`arcodio/olap.go`, and a `mail` uses comes with `arcodio/mail.go`; a service
+that uses a mysql `sql`
+store, `stream`, `graphql`, an `llm`, a call to another
 service,
 a ui page, roles, a saga, a job that drives a saga, or `auth` is refused by
 name at build time. A Go body at `impl/<op>.go` (or
@@ -743,6 +744,33 @@ refusal, and a `datetime` is written `2026-11-27 10:00:00` rather than ISO
 8601 (B139). The generated `clickhouse/schema.sql` covers the same list.
 `test/go-olap-live.test.ts` builds the service and drives it against an
 in-process ClickHouse that keeps the statement, the settings and the row.
+A service that declares `uses mail: mail` carries `arcodio/mail.go`:
+`io.MailSend(arcodio.MailMessage{To: …, Subject: …, Text: …})` speaks SMTP to
+the relay the binding names — `SMTP_HOST`, `SMTP_PORT` (25), `SMTP_SECURE`,
+`SMTP_STARTTLS` (on unless `0`), `SMTP_USER`/`SMTP_PASSWORD` (AUTH PLAIN or
+LOGIN), `SMTP_FROM`, `SMTP_TIMEOUT_MS` (10s) — with EHLO, STARTTLS and the
+same letter the Node runtime writes: a base64 body in 76-character lines, an
+RFC 2047 subject for non-ASCII text, `Date`, `Message-ID: <…@arcod>` and
+`Content-Transfer-Encoding: base64`. A `from` in the message wins over
+`SMTP_FROM`; a missing `SMTP_HOST` is `Unavailable`, an address with a space,
+a line break in the subject or a missing `to` is `Invalid` before any command
+leaves the process. `test/go-mail-live.test.ts` builds the service and drives
+it against an in-process SMTP relay that keeps the transcript, the AUTH token
+and the letter.
+
+| effect | Go file | live test |
+| --- | --- | --- |
+| `store: kv` | `arcodio/arcodio.go` | `kv-wire-live` |
+| `store: sql` (postgres) | `arcodio/pg.go` | `go-pg-live` |
+| `olap` | `arcodio/olap.go` | `go-olap-live` |
+| `mail` | `arcodio/mail.go` | `go-mail-live` |
+| `queue` | `arcodio/queue.go` | `go-job-live`, `mixed-queue-live` |
+| `files: blob` | `arcodio/blob.go` | `go-blob-live` |
+
+The row is the parity answer: an effect the table names is carried by its own
+file and proven against a store in this process, so a Go service writes what a
+Node service reads. The effects not in the table — `stream`, `graphql`, `llm`,
+`saga`, `auth`, a ui page, roles — are refused by name at build time (A134).
 The URL is `DATABASE_URL` (or `PG_URL`). mysql is still refused by name: one
 dialect in the kit, not two without a test. `test/go-pg-live.test.ts` builds
 the service and drives it against an in-process postgres server that answers
@@ -2683,7 +2711,7 @@ Errors:
 - `A133` an operation is `auth`, carries `roles:` or `owner:`, but the service
   is `go` or `python`: those kits carry no identity and never ask for an actor,
   so the guard would not exist and the route would answer everyone;
-- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `stream`, `graphql`, `mail`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227) and no longer refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
+- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `stream`, `graphql`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227) and no longer refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
 - `A135` a `language: python` body in a service that has both `sql` and `kv` calls a bare store word (`io.insert`, `io.get`, `io.counter`): the two stores disagree on what that name means, so the kit carries `io.sql.<method>` and `io.kv.<method>` and the call must pick a door. The diagnostic names both spellings for the method it caught; `io.new`/`io.publish` stay bare because one kit owns each;
 - `A136` a Node body (`impl/<op>.mjs`, and the shared `impl/lib.mjs`) does not parse as JavaScript (`return` at the top level, an unclosed brace): the emitter splices the body into the generated module, so the error used to surface only when the container started (and since B252 only at `build`). `check` parses the body after the same `export` rewrite the emitter applies and names the file and line; the import statements the bundler removes are stripped first (line-neutral), so a body that imports a module is parsed too and a broken brace under an import no longer waits for `build` (a shape the bundler refuses stays with A109);
 - `A137` a Python body (`impl/<op>.py`) does not parse: `check` read only its `def` signature, so a body the interpreter rejects surfaced at build (B255) or at container start. The probe parses the body in memory with the host's `python3` (`ast.parse`, no `__pycache__`) and names the file and line; a host without `python3` skips it, as `build` does;
