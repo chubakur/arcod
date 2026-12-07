@@ -3786,13 +3786,22 @@ function implHandlers(
       "  if (name !== 'sha256' && name !== 'sha512') throw new ArcodError('Invalid', { message: 'digest: unknown algorithm \"' + algo + '\"; use sha256 or sha512' });",
       '  return name;',
       '}',
+      // B267: a body may hand io.digest a Buffer (a signature over raw bytes).
+      // String(buffer) decoded it as UTF-8 and replaced every byte outside a
+      // valid sequence with U+FFFD, so 0xFF 0xFE hashed two replacement
+      // characters while Go and Python hashed the two bytes.
+      'function digestBytes(value) {',
+      '  if (Buffer.isBuffer(value)) return value;',
+      '  if (ArrayBuffer.isView(value)) return Buffer.from(value.buffer, value.byteOffset, value.byteLength);',
+      "  return Buffer.from(String(value == null ? '' : value), 'utf8');",
+      '}',
       'function digestText(algo, text) {',
-      "  return createHash(digestAlgo(algo)).update(String(text == null ? '' : text)).digest('hex');",
+      "  return createHash(digestAlgo(algo)).update(digestBytes(text)).digest('hex');",
       '}',
       'function hmacText(algo, key, text) {',
       '  const name = String(algo == null ? "" : algo).toLowerCase();',
       "  if (name !== 'sha256' && name !== 'sha512') throw new ArcodError('Invalid', { message: 'hmac: unknown algorithm \"' + algo + '\"; use sha256 or sha512' });",
-      "  return createHmac(name, String(key == null ? '' : key)).update(String(text == null ? '' : text)).digest('hex');",
+      "  return createHmac(name, digestBytes(key)).update(digestBytes(text)).digest('hex');",
       '}',
       '',
     );

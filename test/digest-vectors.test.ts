@@ -278,3 +278,37 @@ test('an unknown algorithm is Invalid, not a silent sha256', async () => {
     await svc.stop();
   }
 });
+
+
+// B267: a Buffer is bytes, not text. String(Buffer.from([0xff, 0xfe])) is two
+// U+FFFD replacement characters, so the Node runtime hashed bytes the caller
+// never sent while Go and Python hashed the buffer exactly — a signature over
+// raw bytes verified in one kit and failed in Node.
+test('digest and hmac hash a Buffer by its bytes, not by String(buffer)', async () => {
+  const impl = {
+    hashOf: 'export async function hashOf(input, io) { return { result: { hex: await io.digest("sha256", Buffer.from([0xff, 0xfe])) } }; }\n',
+    sign: 'export async function sign(input, io) { return { result: { hex: await io.hmac("sha256", Buffer.from([0xff]), Buffer.from([0xfe])) } }; }\n',
+  };
+  const svc = await startService(SPEC, { impl });
+  try {
+    const digest = await post(svc.base + '/v1/digest', { text: 'ignored' });
+    assert.ok(digest.status === 200 || digest.status === 201, 'digest answers ' + digest.status);
+    assert.equal(
+      ((await digest.json()) as { hex: string }).hex,
+      // printf '\xff\xfe' | shasum -a 256
+      'b3d510ef04275ca8e698e5b3cbb0ece3949ef9252f0cdc839e9ee347409a2209',
+      'the two bytes are hashed as bytes, as shasum does',
+    );
+
+    const signed = await post(svc.base + '/v1/sign', { key: 'ignored', text: 'ignored' });
+    assert.ok(signed.status === 200 || signed.status === 201, 'sign answers ' + signed.status);
+    assert.equal(
+      ((await signed.json()) as { hex: string }).hex,
+      // python3 -c "import hmac; print(hmac.new(b'\xff', b'\xfe', 'sha256').hexdigest())"
+      '357ea152cf91a4cc125f382f5499283133ffcb98cc0270c3d2fb635d2afc27fe',
+      'the key and the message are hashed as bytes',
+    );
+  } finally {
+    await svc.stop();
+  }
+});

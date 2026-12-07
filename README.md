@@ -415,7 +415,10 @@ consume, retry, dead letter) and `ids`/`hash`, which bind to
 only those two: binding `kv`, `sql` or `queue` to it is `A068`. `hash` answers
 `io.hash`/`io.verify` (scrypt, a fresh salt per call) and the deterministic
 `io.digest`/`io.hmac` (sha256 or sha512, lowercase hex) as soon as it is used,
-not only when an operation takes a `password`.
+not only when an operation takes a `password`. `io.digest` and `io.hmac` take
+a `Buffer` as bytes: `io.digest('sha256', Buffer.from([0xff, 0xfe]))` is
+`shasum -a 256` over those two bytes in Node, Go and Python alike, where Node
+used to hash `String(buffer)` — two U+FFFD replacement characters (B267).
 
 `rabbitmq` and `kafka` also declare `queue` and are provisioned, but the
 emitted adapter speaks only the Redis list protocol. Binding a service's
