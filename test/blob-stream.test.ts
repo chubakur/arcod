@@ -250,3 +250,49 @@ test('a failed part aborts the multipart upload and surfaces the error', async (
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('an empty stream stores an empty object instead of an empty upload', async () => {
+  const calls: string[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://x');
+      const body = Buffer.concat(chunks);
+      calls.push(req.method + ' ' + url.pathname + (url.search || '') + ' ' + body.length);
+      if (req.method === 'POST' && url.searchParams.has('uploads')) {
+        res.writeHead(200, { 'content-type': 'application/xml' });
+        res.end('<InitiateMultipartUploadResult><UploadId>up-3</UploadId></InitiateMultipartUploadResult>');
+        return;
+      }
+      if (req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' });
+        res.end();
+        return;
+      }
+      res.writeHead(200).end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  try {
+    const driver = loadDriver({
+      S3_ENDPOINT: 'http://127.0.0.1:' + address.port,
+      S3_BUCKET: 'files',
+      S3_ACCESS_KEY: 'minio',
+      S3_SECRET_KEY: 'minio123',
+      S3_REGION: 'us-east-1',
+    });
+    await driver.blobPutStream('empty', (async function* () {})(), 'text/plain');
+    const aborted = calls.find((call) => call.startsWith('DELETE') && call.includes('uploadId=up-3'));
+    assert.ok(aborted, 'the empty multipart was aborted: ' + calls.join(', '));
+    // The object still exists: a plain zero-length PUT, not a dangling upload.
+    assert.ok(calls.some((call) => call.startsWith('PUT /files/empty') && call.endsWith(' 0')), calls.join(', '));
+    const stream = await driver.blobReadStream('empty');
+    assert.ok(stream);
+    assert.equal((await collect(stream!)).length, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
