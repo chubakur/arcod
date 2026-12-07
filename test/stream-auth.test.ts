@@ -4,6 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
+import { createServer } from 'node:http';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { startService } from './harness.ts';
 import { parse } from '../src/parser.ts';
 import { formatSource } from '../src/fmt.ts';
@@ -290,5 +292,60 @@ test('an allowed member receives the events a topic carries', async () => {
   } finally {
     live?.close();
     await svc.stop();
+  }
+});
+
+
+// B265: a browser cannot send an Authorization header, so the handshake token
+// rides ?token=. The 401 check copied it into the header, but the guard body
+// used to be called with the original request: io.actor() inside canJoin was
+// null, and the owner of a topic was answered 403. The guard must see the same
+// actor the handshake resolved. A real RS256 token proves it: the memory
+// driver has no tokens, so the 401 path itself needs verification too.
+test('a query token is the actor the stream guard sees', async () => {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const kid = 'stream-auth-1';
+  const jwk = Object.assign(publicKey.export({ format: 'jwk' }), { kid, alg: 'RS256', use: 'sig' });
+  const jwks = createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ keys: [jwk] }));
+  });
+  await new Promise<void>((resolve) => jwks.listen(0, '127.0.0.1', resolve));
+  const address = jwks.address();
+  if (!address || typeof address === 'string') throw new Error('the fake JWKS did not bind a port');
+  const mint = (sub: string): string => {
+    const head = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })).toString('base64url');
+    const claims = Buffer.from(JSON.stringify({ sub, preferred_username: sub, exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+    const signature = sign('RSA-SHA256', Buffer.from(head + '.' + claims), privateKey).toString('base64url');
+    return head + '.' + claims + '.' + signature;
+  };
+  const guarded = spec.replace(
+    '    auth op me() -> string {',
+    '    auth stream op canJoin(topic: string) -> bool {' + String.fromCharCode(10) + '    }' + String.fromCharCode(10) + '    auth op me() -> string {',
+  );
+  const canJoin = [
+    'export async function canJoin(input, io) {',
+    '  const actor = await io.actor();',
+    "  return { result: Boolean(actor && actor.id === 'ann' && input.topic === 'room:1') };",
+    '}',
+  ].join(String.fromCharCode(10));
+  const svc = await startService(guarded, {
+    impl: { ...bodies, canJoin },
+    env: {
+      AUTH_DRIVER: 'jwt',
+      KEYCLOAK_URL: 'http://127.0.0.1:' + address.port,
+      KEYCLOAK_REALM: 'arcod',
+    },
+  });
+  try {
+    const owner = await handshake(svc.base, '?topic=room:1&token=' + mint('ann'));
+    assert.match(owner, /^HTTP\/1\.1 101 Switching Protocols/, 'the guard saw the owner from ?token=: ' + owner.split('\r\n')[0]);
+    const other = await handshake(svc.base, '?topic=room:1&token=' + mint('bob'));
+    assert.match(other, /^HTTP\/1\.1 403 Forbidden/, 'a valid token for a non-member is refused: ' + other.split('\r\n')[0]);
+    const anon = await handshake(svc.base, '?topic=room:1');
+    assert.match(anon, /^HTTP\/1\.1 401 Unauthorized/, 'no token is still 401: ' + anon.split('\r\n')[0]);
+  } finally {
+    await svc.stop();
+    await new Promise<void>((resolve) => jwks.close(() => resolve()));
   }
 });

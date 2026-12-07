@@ -1463,7 +1463,10 @@ What is generated:
 - **topic membership is a body**: declare
   `auth stream op canJoin(topic: string) -> bool` and the handshake calls it
   with the actor from `io.actor()` before `101`; `false` answers `403`, one
-  guard per service, and `check` keeps its shape (`A131`);
+  guard per service, and `check` keeps its shape (`A131`). The guard reads the
+  same request the `401` check did, so a browser that can only carry
+  `?token=` is a member by that token — the owner is no longer answered `403`
+  (B265);
 - **nginx** gets `location /ws` with `Upgrade` and a one hour
   `proxy_read_timeout`;
 - **the page** listens, reconnects with a 1→10 s backoff and polls every 3 s

@@ -299,7 +299,8 @@
             <p>A stream in a service with <code>identity</code> checks the handshake:
             the token rides <code>?token=</code>, and an anonymous client gets
             <code>401</code> before the upgrade — a private room is not protected by
-            its name (<code>B210</code>).</p>
+            its name (<code>B210</code>). The membership guard reads that same
+            actor, so the room's owner joins with a browser token (<code>B265</code>).</p>
             <p>The service publishes an event after every mutation and the page reads
             <code>state</code>. A slide reaches the phones in <b>13–17 ms</b>, and an idle room
             sends nothing at all; polling every 3 s would keep every phone talking all session.</p>

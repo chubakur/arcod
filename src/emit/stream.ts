@@ -148,10 +148,15 @@ async function wsUpgrade(req, socket, head) {
   }
   // The refusal is an http answer before 101, not a silent close: a client
   // that only sees the socket drop cannot tell a bad token from an outage.
+  // B265: the actor is resolved from one request for the whole handshake. A
+  // browser can only carry ?token=, so the 401 check copies it into the
+  // header; the guard must read that same request, or io.actor() inside
+  // canJoin is null and the owner of a topic is answered 403.
+  const token = wsToken(url, req);
+  const headers = Object.assign({}, req.headers);
+  if (token) headers.authorization = 'Bearer ' + token;
+  const authedReq = token ? Object.assign({}, req, { headers }) : req;
   if (WS_AUTH) {
-    const token = wsToken(url, req);
-    const headers = Object.assign({}, req.headers);
-    if (token) headers.authorization = 'Bearer ' + token;
     const actor = await actorFrom({ headers });
     if (!actor) {
       socket.end(
@@ -171,7 +176,7 @@ async function wsUpgrade(req, socket, head) {
   }
   // A topic name is not a secret: the model's guard decides whether this
   // actor may join this topic, and a false answer is 403 before the upgrade.
-  if (WS_CANJOIN && !(await streamCanJoin(topic, req))) {
+  if (WS_CANJOIN && !(await streamCanJoin(topic, authedReq))) {
     socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
     return;
   }
