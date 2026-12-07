@@ -698,7 +698,9 @@ service. A service without a queue carries no queue code and a call says
 `arcodio.ErrNoQueue`. A service that declares `uses files: blob` carries
 `arcodio/blob.go`: `io.BlobGet(key)` (string, found, error), `io.BlobGetBytes`,
 `io.BlobPut`, `io.BlobPutBytes` and `io.BlobDelete`, spoken over S3 with the
-same hand-written SigV4 canonical request as the Node runtime, so a Go job
+same hand-written SigV4 canonical request as the Node runtime (B274 adds
+`io.BlobPutStream(key, reader, type)` — an S3 multipart upload in 8 MiB parts —
+and `io.BlobOpen(key)` returning an `io.ReadCloser`), so a Go job
 reads an object a Node service wrote instead of carrying the file inside a
 queue message. B205 adds `BlobList(prefix, limit, cursor)` (one page plus
 `Next`), `BlobStat(key)` (size and type without the bytes) and

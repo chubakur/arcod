@@ -5,6 +5,7 @@
 // instead of carrying the file inside a queue message; BLOB_DRIVER=memory
 // backs the store with maps, as the Node runtime does for tests.
 import { arcodioBlobSurfaceSource } from './arcodio-blob-surface.ts';
+import { ARCODIO_BLOB_STREAM_SOURCE } from './arcodio-blob-stream.ts';
 
 export function arcodioBlobSource(): string {
   return [
@@ -108,7 +109,11 @@ export function arcodioBlobSource(): string {
     '// send signs and performs one request. The canonical request is the one the',
     '// Node client builds: the path carries the bucket and the key unescaped, so',
     '// the same key signs identically in both languages.',
-    'func (b *blobClient) send(method, key string, body []byte, contentType string) (*http.Response, error) {',
+    'func (b *blobClient) send(method, key string, body []byte, contentType string, query ...string) (*http.Response, error) {',
+    '\tq := ""',
+    '\tif len(query) > 0 {',
+    '\t\tq = query[0]',
+    '\t}',
     '\ttarget, err := url.Parse(b.endpoint)',
     '\tif err != nil {',
     '\t\treturn nil, err',
@@ -121,7 +126,7 @@ export function arcodioBlobSource(): string {
     '\t\t"x-amz-content-sha256:" + digest + "\\n" +',
     '\t\t"x-amz-date:" + stamp + "\\n"',
     '\tsignedHeaders := "host;x-amz-content-sha256;x-amz-date"',
-    '\tcanonical := method + "\\n" + path + "\\n\\n" + canonicalHeaders + "\\n" + signedHeaders + "\\n" + digest',
+    '\tcanonical := method + "\\n" + path + "\\n" + q + "\\n" + canonicalHeaders + "\\n" + signedHeaders + "\\n" + digest',
     '\tscope := date + "/" + b.region + "/s3/aws4_request"',
     '\ttoSign := "AWS4-HMAC-SHA256\\n" + stamp + "\\n" + scope + "\\n" + blobDigest([]byte(canonical))',
     '\tsigning := blobMac(blobMac(blobMac(blobMac([]byte("AWS4"+b.secret), date), b.region), "s3"), "aws4_request")',
@@ -130,7 +135,11 @@ export function arcodioBlobSource(): string {
     '\tif method == "PUT" || method == "POST" {',
     '\t\treader = bytes.NewReader(body)',
     '\t}',
-    '\trequest, err := http.NewRequest(method, b.endpoint+path, reader)',
+    '\taddress := b.endpoint + path',
+    '\tif q != "" {',
+    '\t\taddress += "?" + q',
+    '\t}',
+    '\trequest, err := http.NewRequest(method, address, reader)',
     '\tif err != nil {',
     '\t\treturn nil, err',
     '\t}',
@@ -302,5 +311,5 @@ export function arcodioBlobSource(): string {
     '\treturn nil',
     '}',
     '',
-  ].join('\n') + arcodioBlobSurfaceSource();
+  ].join('\n') + arcodioBlobSurfaceSource() + ARCODIO_BLOB_STREAM_SOURCE;
 }
