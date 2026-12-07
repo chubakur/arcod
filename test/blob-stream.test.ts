@@ -208,3 +208,45 @@ test('a service body writes and reads a blob as a stream (B274)', async () => {
     await svc.stop();
   }
 });
+
+test('a failed part aborts the multipart upload and surfaces the error', async () => {
+  const calls: string[] = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://x');
+      calls.push(req.method + ' ' + url.pathname + (url.search || ''));
+      if (req.method === 'POST' && url.searchParams.has('uploads')) {
+        res.writeHead(200, { 'content-type': 'application/xml' });
+        res.end('<InitiateMultipartUploadResult><UploadId>up-2</UploadId></InitiateMultipartUploadResult>');
+        return;
+      }
+      if (req.method === 'PUT' && url.searchParams.has('partNumber')) {
+        res.writeHead(500).end('part failed');
+        return;
+      }
+      res.writeHead(200).end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  try {
+    const driver = loadDriver({
+      S3_ENDPOINT: 'http://127.0.0.1:' + address.port,
+      S3_BUCKET: 'files',
+      S3_ACCESS_KEY: 'minio',
+      S3_SECRET_KEY: 'minio123',
+      S3_REGION: 'us-east-1',
+    });
+    const source = (async function* () {
+      yield Buffer.alloc(9 * 1024 * 1024, 0x61);
+    })();
+    await assert.rejects(driver.blobPutStream('broken', source), /blob: part 500/);
+    const aborted = calls.find((call) => call.startsWith('DELETE') && call.includes('uploadId=up-2'));
+    assert.ok(aborted, 'the upload was aborted: ' + calls.join(', '));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
