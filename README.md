@@ -739,7 +739,9 @@ Node runtime answers, while a path or query value is text and `?n=3` is the
 int 3. A body cannot add its own `import` line —
 Go imports are per file, and `main.go`'s imports are invisible in `ops.go`.
 The build instead adds the stdlib imports the body actually spells:
-`encoding/json`, `errors`, `fmt`, `regexp`, `sort`, `strconv`, `strings`, `time`;
+`crypto/subtle`, `encoding/json`, `errors`, `fmt`, `regexp`, `sort`, `strconv`,
+`strings`, `time` (`crypto/subtle` is there for a constant-time signature
+compare, B269);
 an identifier the body never mentions pulls nothing in, because an unused
 import is a compile error in Go, and `net`/`os`/`os/exec` are off the list
 (the contract denies those effects). A body that opens with its own

@@ -91,3 +91,18 @@ test('a body that declares its own import is refused by name', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+
+// B269: a signature compare must not be ==. crypto/subtle is stdlib, reaches
+// no network/file/process, and is added only when the body spells it.
+test('a body that compares a signature gets crypto/subtle', () => {
+  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+	got, _ := in["sig"].(string)
+	if subtle.ConstantTimeCompare([]byte(got), []byte("secret")) != 1 {
+		return nil, errors.New("unauthorized")
+	}
+	return got, nil
+}`);
+  assert.match(text, /import \(\n\t"crypto\/subtle"\n\t"errors"\n\n\tarcodio /);
+  assert.doesNotMatch(text, /"time"/, 'an import the body never spells stays out');
+});

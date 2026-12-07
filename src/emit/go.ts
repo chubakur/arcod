@@ -693,6 +693,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
 // compile error in Go, so guessing would break the service. net/fs/exec are
 // not on the list: the contract denies those effects.
 const BODY_IMPORTS: Array<[string, string]> = [
+  // B269: crypto/subtle compares a signature in constant time; it is stdlib
+  // and reaches no network, file or process, so a body that verifies an
+  // HMAC need not fall back to ==.
+  ['crypto/subtle', 'subtle'],
   ['encoding/json', 'json'],
   ['errors', 'errors'],
   ['fmt', 'fmt'],
