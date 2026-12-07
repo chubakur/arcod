@@ -320,44 +320,44 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-05.</h2>
+      <h2>Three things shipped on 2026-12-06.</h2>
       <p class="sub">Each one has a test behind it in the repository, not only a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-05 &middot; ONE CONTRACT</span>
-          <h3>One request, one answer in three runtimes</h3>
-          <p>A JSON body is typed and a path or query value is text — the same rule in
-          the Node, Go and Python kits. Before, Go and Python coerced the body like a
-          URL string, so <code>{"n": 3.7}</code> for an <code>int</code> silently became
-          <code>3</code> and <code>"3"</code> was accepted, while Node answered
-          <code>400</code>. Now all three answer <code>400 Invalid</code>, and
-          <code>?n=5</code> still reads as <code>5</code>: a body value no longer
-          overrides the URL value with the same name.</p>
+          <span class="num">2026-12-06 &middot; BODY PARSED</span>
+          <h3>check reads the body, not only its signature</h3>
+          <p>A body is spliced into the generated service, so a syntax error in it used
+          to surface when the container started: <code>return</code> at the top level of
+          a <code>.mjs</code>, an unclosed parenthesis in a <code>.py</code>, a second
+          broken declaration in a <code>.go</code>.
+          Now each body is parsed in its own language — <code>A136</code> for Node,
+          <code>A137</code> through the host's <code>python3</code>, <code>A138</code>
+          through <code>gofmt -e</code> for Go — and the diagnostic names the file and the
+          line. A Node body that imports a module is parsed too: the import lines are
+          stripped first, without shifting the reported line.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-05 &middot; GO CALL</span>
-          <h3>A Go body calls another service</h3>
-          <p><code>io.Call("Ledger", "record", …)</code> reaches a foreign service from
-          a Go body, and <code>check</code> reads that body through the same
-          <code>W048</code> that guards a Node one; an unbound service answers an
-          error naming the binding, not a silent <code>200</code>. <code>examples/payments-go</code> is the Go twin
-          of <code>payments</code>: a zero amount is <code>400</code> before the call, a
-          ledger <code>409</code> stays <code>409</code> as the declared
-          <code>Declined</code>, an unreadable ledger is <code>502 Unavailable</code>, and
-          a live CI job drives the route against a fake ledger.</p>
+          <span class="num">2026-12-06 &middot; NO BROKEN TREE</span>
+          <h3>A build never publishes a file it cannot read</h3>
+          <p>Before the staging tree is swapped in, <code>build</code> runs
+          <code>node --check</code> on every emitted <code>.mjs</code>, parses
+          <code>main.py</code>, <code>arcodio.py</code> and <code>arcodsql.py</code> with
+          <code>python3</code>, and every emitted <code>.go</code> with
+          <code>gofmt -e</code>. A failure names the file and the syntax error, and the
+          previous good build stays exactly where it was — a broken bundle used to be
+          reported as a successful build and died on container start.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-05 &middot; HONEST REPORT</span>
-          <h3>A skipped demo is not a pass</h3>
-          <p><code>arcod test</code> prints a skipped operation on its own line and counts
-          it separately — <code>0 passed, 0 failed, 1 skipped</code>, never
-          <code>1 passed</code>. In CI <code>ARCOD_REQUIRE_GO=1</code> turns a skipped Go
-          demo into a failure that names it, so a broken Go build can no longer pass a job
-          where Go is not installed; <code>examples/counter-go</code> now builds in the
-          <code>live-go</code> job.</p>
+          <span class="num">2026-12-06 &middot; IMPORTS</span>
+          <h3>A body may import; the shared lib may not</h3>
+          <p>A Node body can <code>import</code> a helper and still pass <code>check</code>.
+          The shared <code>impl/lib.mjs</code> is inlined into the service as it is, so a
+          relative import there would name a file the build never writes:
+          <code>check</code> refuses it with <code>A109</code> on the line of the import,
+          and a specifier that leaves the sandbox is refused by name as well.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-04: a rollback proven on Postgres and MySQL, one Python service with SQL and kv at once, one winner for a key.</p>
+      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-05: one typed body contract in Node, Go and Python, a Go body calling another service, and a skipped demo counted as skipped. 2026-12-04: a rollback proven on Postgres and MySQL, one Python service with SQL and kv at once, one winner for a key.</p>
     </div>
   </section>
 
@@ -398,7 +398,7 @@
       <h2>One file in. A running system out.</h2>
       <p class="sub"><code>arcod make</code> runs the same steps the standalone commands do, so the pipeline cannot drift from the CLI.</p>
       <div class="steps">
-        <div class="step"><h3>Check</h3><p>Types, bindings, effects, rules, access, routes, examples. 163 codes, errors stop the build.</p></div>
+        <div class="step"><h3>Check</h3><p>Types, bindings, effects, rules, access, routes, examples, and every body parsed in its own language. 163 codes, errors stop the build.</p></div>
         <div class="step"><h3>Plan</h3><p>A deterministic task DAG: files, dependencies, acceptance criteria, <code>--json</code>.</p></div>
         <div class="step"><h3>Prompts</h3><p>One prompt per operation with a token budget and a hash for caching.</p></div>
         <div class="step"><h3>Build &amp; test</h3><p>Service, UI, compose, manifests — then the model's own examples run against it.</p></div>
@@ -613,8 +613,11 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           as the other runtimes, <code>files: blob</code> an S3 client and a queue
           both publish and consume — with no dependency in <code>go.mod</code>, so
           the build stays offline. A parity test builds one spec as Go and as Python
-          and compares every operation. A capability the kit does not carry is
-          refused by name at build time, not answered at runtime.</p>
+          and compares every operation. <code>check</code> parses each body in its own
+          language, so a broken <code>.py</code> or <code>.go</code> body is a
+          diagnostic with a file and a line, and <code>build</code> re-parses every file
+          it emits: a failed build leaves the previous tree in place. A capability the
+          kit does not carry is refused by name at build time, not answered at runtime.</p>
         </div>
         <div class="card">
           <h3>Several services, one module</h3>
@@ -956,6 +959,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
             <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), but refuses a mysql <code>sql</code> store (postgres is carried), <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, an <code>llm</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
+            <li><b>A body syntax probe needs the toolchain on the host.</b> <code>check</code> and <code>build</code> parse a Python file with the host's <code>python3</code> and a Go one with <code>gofmt -e</code>; a host without either skips that probe instead of failing, so there a broken body still waits for the container. The Node probe needs nothing beyond <code>node</code>.</li>
           </ul>
         </div>
         <div class="card">
