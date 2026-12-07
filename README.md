@@ -634,9 +634,10 @@ routes, the input-kind coercion and the success statuses read from the same
 contract IR as Node, `/healthz`, one `ops.go` stub per operation, a `go.mod`
 and a multi-stage `Dockerfile`; the route pattern uses Go 1.22's `{id}` form.
 The kit is deliberately narrow: `store: kv` comes with the generated
-`arcodio` package, a postgres `store: sql` comes with `arcodio/pg.go`, and a
-bound `queue` comes with both halves; a service that uses a mysql `sql`
-store, `stream`, `graphql`, `olap`, `mail`, an `llm`, a call to another
+`arcodio` package, a postgres `store: sql` comes with `arcodio/pg.go`, a
+bound `queue` comes with both halves, and an `olap` uses comes with
+`arcodio/olap.go`; a service that uses a mysql `sql`
+store, `stream`, `graphql`, `mail`, an `llm`, a call to another
 service,
 a ui page, roles, a saga, a job that drives a saga, or `auth` is refused by
 name at build time. A Go body at `impl/<op>.go` (or
@@ -728,6 +729,20 @@ and answer a duplicate as `*PGError` with `Conflict()` and a missing row with
 `NotFound()`, so the body maps them to its declared errors exactly as the
 Node store turns 23505 into `Conflict`. `test/go-pg-live.test.ts` holds both
 halves: the kv facade and the record verbs.
+A service that declares `uses events: olap` carries `arcodio/olap.go`:
+`io.OlapAppend(table, map[string]any{…}, arcodio.OlapOptions{…})` and
+`io.OlapAppendMany(table, rows, options)` send the Node statement — `INSERT
+INTO "Table" FORMAT JSONEachRow` over the ClickHouse HTTP interface — with the
+same `CLICKHOUSE_URL`/`CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` settings and the
+same `insert_deduplicate`/`insert_deduplication_token` pair, so a Go service
+and a Node rollup write and read one table. The table list and column types
+are the model's (every record type, the safe answer when the Node body scan
+cannot read a Go file), so an unknown table or column is refused before a
+statement leaves the process, a non-nullable column with no value is the same
+refusal, and a `datetime` is written `2026-11-27 10:00:00` rather than ISO
+8601 (B139). The generated `clickhouse/schema.sql` covers the same list.
+`test/go-olap-live.test.ts` builds the service and drives it against an
+in-process ClickHouse that keeps the statement, the settings and the row.
 The URL is `DATABASE_URL` (or `PG_URL`). mysql is still refused by name: one
 dialect in the kit, not two without a test. `test/go-pg-live.test.ts` builds
 the service and drives it against an in-process postgres server that answers
@@ -2668,7 +2683,7 @@ Errors:
 - `A133` an operation is `auth`, carries `roles:` or `owner:`, but the service
   is `go` or `python`: those kits carry no identity and never ask for an actor,
   so the guard would not exist and the route would answer everyone;
-- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `stream`, `graphql`, `olap`, `mail`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227) and no longer refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
+- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `stream`, `graphql`, `mail`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227) and no longer refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
 - `A135` a `language: python` body in a service that has both `sql` and `kv` calls a bare store word (`io.insert`, `io.get`, `io.counter`): the two stores disagree on what that name means, so the kit carries `io.sql.<method>` and `io.kv.<method>` and the call must pick a door. The diagnostic names both spellings for the method it caught; `io.new`/`io.publish` stay bare because one kit owns each;
 - `A136` a Node body (`impl/<op>.mjs`, and the shared `impl/lib.mjs`) does not parse as JavaScript (`return` at the top level, an unclosed brace): the emitter splices the body into the generated module, so the error used to surface only when the container started (and since B252 only at `build`). `check` parses the body after the same `export` rewrite the emitter applies and names the file and line; the import statements the bundler removes are stripped first (line-neutral), so a body that imports a module is parsed too and a broken brace under an import no longer waits for `build` (a shape the bundler refuses stays with A109);
 - `A137` a Python body (`impl/<op>.py`) does not parse: `check` read only its `def` signature, so a body the interpreter rejects surfaced at build (B255) or at container start. The probe parses the body in memory with the host's `python3` (`ast.parse`, no `__pycache__`) and names the file and line; a host without `python3` skips it, as `build` does;

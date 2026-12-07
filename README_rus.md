@@ -572,10 +572,19 @@ healthcheck, томом и env; порты публикуются только �
 типы колонок (bool, int, float, text, nil для NULL), а дубль и пропажу
 называют через `*PGError.Conflict()`/`NotFound()`, как Node-стор превращает
 23505 в `Conflict`) и привязанная `queue` (обе половины)
-собираются, а сервис с mysql-стором, `stream`, `graphql`, `olap`, `mail`, `llm`,
-вызовом другого сервиса, `files`,
+собираются, а сервис с mysql-стором, `stream`, `graphql`, `mail`, `llm`,
+вызовом другого сервиса,
 ui-страницей, ролями, сагой, job-с-saga или `auth` получает отказ по имени на
-сборке. Привязанная
+сборке. Сервис с `uses events: olap` получает `arcodio/olap.go`:
+`io.OlapAppend(table, map[string]any{…}, arcodio.OlapOptions{…})` и
+`io.OlapAppendMany` шлют тот же запрос, что Node-адаптер — `INSERT INTO
+"Table" FORMAT JSONEachRow` по HTTP ClickHouse — с теми же
+`CLICKHOUSE_URL`/`CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` и парой
+`insert_deduplicate`/`insert_deduplication_token`. Список таблиц и типы
+колонок — из модели (все record-типы: Go-тело сканер Node-вызовов не читает),
+поэтому неизвестная таблица или колонка отбивается до запроса, а `datetime`
+пишется как `2026-11-27 10:00:00`, не ISO 8601. `test/go-olap-live.test.ts`
+собирает сервис и гоняет его против ClickHouse в процессе. Привязанная
 очередь добавляет `arcodio/queue.go`: `io.QueuePublish(topic, message)` кладёт
 сообщение в `arcod:q:<topic>` в конверте Node-рантайма
 (`{"payload":…,"attempts":0}`), поэтому Go-издатель и Node-консьюмер делят
@@ -2383,7 +2392,7 @@ record-тип), потому что отличить сущность от DTO �
   `go` или `python`: в этих китах нет identity, актор не запрашивается, стража
   нет и маршрут отвечает всем;
 - `A134` сервис `language: go` объявляет то, чего Go-кит не несёт (`llm`,
-  `stream`, `graphql`, `olap`, `mail`, ui-страница, роли, сага, job с сагой):
+  `stream`, `graphql`, `mail`, ui-страница, роли, сага, job с сагой):
   `build` это отклонял, а `check` молчал, и редактор не показывал ничего до
   сборки. Вызов другого сервиса несёт `io.Call` (B227) и больше не
   отклоняется. `store: sql` (mysql против postgres) остаётся решением
