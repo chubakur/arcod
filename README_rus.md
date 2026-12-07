@@ -566,7 +566,12 @@ healthcheck, томом и env; порты публикуются только �
 `store: kv`, postgres-стор `sql` (`arcodio/pg.go`: `io.StoreGet`,
 `StoreSet`, `StoreDel`, `StoreHas`, `StoreScan` поверх тех же строк
 `arcod_kv`, что пишут Node- и Python-рантаймы; клиент протокола написан
-руками, `go.mod` без зависимостей) и привязанная `queue` (обе половины)
+руками, `go.mod` без зависимостей; типизированные таблицы — глаголы записей
+(B275): `io.StoreInsert(table, arcodio.StoreRecord{...})`, `StoreFetch`,
+`StoreUpdate`, `StoreRemove` пишут колонки объявленного `type`, отдают телу
+типы колонок (bool, int, float, text, nil для NULL), а дубль и пропажу
+называют через `*PGError.Conflict()`/`NotFound()`, как Node-стор превращает
+23505 в `Conflict`) и привязанная `queue` (обе половины)
 собираются, а сервис с mysql-стором, `stream`, `graphql`, `olap`, `mail`, `llm`,
 вызовом другого сервиса, `files`,
 ui-страницей, ролями, сагой, job-с-saga или `auth` получает отказ по имени на

@@ -720,6 +720,14 @@ build has no network. `io.StoreSet(key, value, ttl)`, `StoreGet(key)`,
 same `arcod_kv` rows as the Node and Python runtimes (bytea cells, `ON
 CONFLICT` upsert, the no-expiry stamp), so one database serves a writer of one
 language and a reader of another; `PG.Query(sql)` is the raw escape hatch.
+The typed tables are the record verbs (B275): `io.StoreInsert(table,
+arcodio.StoreRecord{...})`, `StoreFetch(table, id)`, `StoreUpdate(table, id,
+patch)` and `StoreRemove(table, id)` write the columns a `type` declares, hand
+a body the value kinds the column has (bool, int, float, text, nil for NULL)
+and answer a duplicate as `*PGError` with `Conflict()` and a missing row with
+`NotFound()`, so the body maps them to its declared errors exactly as the
+Node store turns 23505 into `Conflict`. `test/go-pg-live.test.ts` holds both
+halves: the kv facade and the record verbs.
 The URL is `DATABASE_URL` (or `PG_URL`). mysql is still refused by name: one
 dialect in the kit, not two without a test. `test/go-pg-live.test.ts` builds
 the service and drives it against an in-process postgres server that answers

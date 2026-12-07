@@ -34,6 +34,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,7 +61,13 @@ func (e *PGError) NotFound() bool { return e.Code == "P0002" || e.Code == "02000
 // for NULL) and the command tag count (INSERT 0 3 -> 3).
 type PGResult struct {
 	Fields   []string
+	// Types is the type OID of each column, in Fields order: the record verbs
+	// turn a text cell back into the value the column declares (bool, int,
+	// float), so a Go body reads the type a Node body reads.
+	Types    []uint32
 	Rows     [][]string
+	// Nulls marks the NULL cells of each row, which a text cell cannot say.
+	Nulls    [][]bool
 	Affected int
 }
 
@@ -160,12 +167,14 @@ func (pg *PG) Query(sql string) (*PGResult, error) {
 		switch kind {
 		case 'T':
 			result.Fields = pgFields(payload)
+			result.Types = pgFieldTypes(payload)
 		case 'D':
-			row, err := pgRow(payload)
+			cells, nulls, err := pgRow(payload)
 			if err != nil {
 				return nil, err
 			}
-			result.Rows = append(result.Rows, row)
+			result.Rows = append(result.Rows, cells)
+			result.Nulls = append(result.Nulls, nulls)
 		case 'C':
 			result.Affected = pgTagCount(payload)
 		case 'E':
@@ -366,30 +375,59 @@ func pgFields(payload []byte) []string {
 	return fields
 }
 
-func pgRow(payload []byte) ([]string, error) {
+func pgRow(payload []byte) ([]string, []bool, error) {
 	if len(payload) < 2 {
-		return nil, errors.New("postgres: short data row")
+		return nil, nil, errors.New("postgres: short data row")
 	}
 	count := int(binary.BigEndian.Uint16(payload[:2]))
 	row := make([]string, 0, count)
+	nulls := make([]bool, 0, count)
 	at := 2
 	for i := 0; i < count; i++ {
 		if at+4 > len(payload) {
-			return nil, errors.New("postgres: short data row")
+			return nil, nil, errors.New("postgres: short data row")
 		}
 		length := int(int32(binary.BigEndian.Uint32(payload[at : at+4])))
 		at += 4
 		if length < 0 {
 			row = append(row, "")
+			nulls = append(nulls, true)
 			continue
 		}
 		if at+length > len(payload) {
-			return nil, errors.New("postgres: short data row")
+			return nil, nil, errors.New("postgres: short data row")
 		}
 		row = append(row, string(payload[at:at+length]))
+		nulls = append(nulls, false)
 		at += length
 	}
-	return row, nil
+	return row, nulls, nil
+}
+
+// pgFieldTypes reads the type OID of each RowDescription column. The record
+// verbs use it to hand a body the same value kinds a Node body sees: a bool
+// column answers a bool, not the text "t".
+func pgFieldTypes(payload []byte) []uint32 {
+	if len(payload) < 2 {
+		return nil
+	}
+	count := int(binary.BigEndian.Uint16(payload[:2]))
+	types := make([]uint32, 0, count)
+	at := 2
+	for i := 0; i < count; i++ {
+		end := bytes.IndexByte(payload[at:], 0)
+		if end < 0 {
+			break
+		}
+		// name c-string, table oid, column number, then the type oid.
+		at += end + 1 + 4 + 2
+		if at+4 > len(payload) {
+			break
+		}
+		types = append(types, binary.BigEndian.Uint32(payload[at:at+4]))
+		at += 4 + 2 + 4 + 2
+	}
+	return types
 }
 
 // pgTagCount reads the row count of a command tag: INSERT 0 3, UPDATE 2,
@@ -605,6 +643,193 @@ func (s *IO) StoreScan(prefix string) ([]StoreItem, error) {
 		items = append(items, StoreItem{Key: key, Value: pgTextOf(row[1])})
 	}
 	return items, nil
+}
+
+// StoreRecord is one row of a declared table: column name to value. A nil
+// value is SQL NULL; every other value travels as a quoted literal and
+// postgres casts it to the type the table declares, so a Go writer and a Node
+// writer store the same rows in the same columns.
+type StoreRecord map[string]any
+
+// pgIdent quotes a table or column name the way postgres does.
+func pgIdent(name string) string {
+	return "\\\"" + strings.ReplaceAll(name, "\\\"", "\\\"\\\"") + "\\\""
+}
+
+// pgLiteral renders one record value for a simple-query statement. The column
+// type does the cast: '2026-11-12T00:00:00Z' lands in a timestamptz column,
+// '3' in an int one. Nothing is ever spliced from a body as bare text.
+func pgLiteral(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return "NULL"
+	case bool:
+		if typed {
+			return "TRUE"
+		}
+		return "FALSE"
+	case []byte:
+		return pgBytes(string(typed))
+	case string:
+		return pgQuote(typed)
+	case int:
+		return strconv.FormatInt(int64(typed), 10)
+	case int32:
+		return strconv.FormatInt(int64(typed), 10)
+	case int64:
+		return strconv.FormatInt(typed, 10)
+	case float32:
+		return strconv.FormatFloat(float64(typed), 'g', -1, 32)
+	case float64:
+		return strconv.FormatFloat(typed, 'g', -1, 64)
+	case time.Time:
+		return pgQuote(typed.UTC().Format(time.RFC3339Nano))
+	}
+	return pgQuote(fmt.Sprint(value))
+}
+
+func pgRecordNames(record StoreRecord) []string {
+	names := make([]string, 0, len(record))
+	for name := range record {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// pgCellValue turns one text cell back into the value its column declares:
+// bool (OID 16), int8/int4 (20/21/23), float (700/701), everything else text.
+func pgCellValue(oid uint32, cell string) any {
+	switch oid {
+	case 16:
+		return cell == "t" || cell == "true"
+	case 20, 21, 23, 26:
+		value, err := strconv.ParseInt(cell, 10, 64)
+		if err != nil {
+			return cell
+		}
+		return value
+	case 700, 701, 1700:
+		value, err := strconv.ParseFloat(cell, 64)
+		if err != nil {
+			return cell
+		}
+		return value
+	}
+	return cell
+}
+
+// pgRecordOf turns the first row of a result into a record by its column
+// names. A NULL cell answers nil, a bool cell answers a bool.
+func pgRecordOf(result *PGResult) StoreRecord {
+	if result == nil || len(result.Rows) == 0 {
+		return nil
+	}
+	row := result.Rows[0]
+	record := make(StoreRecord, len(result.Fields))
+	for index, name := range result.Fields {
+		if index >= len(row) {
+			break
+		}
+		if len(result.Nulls) > 0 && index < len(result.Nulls[0]) && result.Nulls[0][index] {
+			record[name] = nil
+			continue
+		}
+		oid := uint32(0)
+		if index < len(result.Types) {
+			oid = result.Types[index]
+		}
+		record[name] = pgCellValue(oid, row[index])
+	}
+	return record
+}
+
+// StoreInsert writes one row of a declared table. A unique violation comes
+// back as *PGError with Conflict() true; the body maps it to its declared
+// error, exactly as the Node runtime turns 23505 into Conflict.
+func (s *IO) StoreInsert(table string, record StoreRecord) (StoreRecord, error) {
+	client, err := pgFor()
+	if err != nil {
+		return nil, err
+	}
+	names := pgRecordNames(record)
+	if len(names) == 0 {
+		_, err := client.Query("INSERT INTO " + pgIdent(table) + " DEFAULT VALUES")
+		return StoreRecord{}, err
+	}
+	columns := make([]string, 0, len(names))
+	values := make([]string, 0, len(names))
+	for _, name := range names {
+		columns = append(columns, pgIdent(name))
+		values = append(values, pgLiteral(record[name]))
+	}
+	if _, err := client.Query("INSERT INTO " + pgIdent(table) + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(values, ", ") + ")"); err != nil {
+		return nil, err
+	}
+	return record, nil
+}
+
+// StoreFetch reads one row by id; found is false when the row is missing.
+func (s *IO) StoreFetch(table, id string) (StoreRecord, bool, error) {
+	client, err := pgFor()
+	if err != nil {
+		return nil, false, err
+	}
+	result, err := client.Query("SELECT * FROM " + pgIdent(table) + " WHERE " + pgIdent("id") + " = " + pgQuote(id) + " LIMIT 1")
+	if err != nil {
+		return nil, false, err
+	}
+	if len(result.Rows) == 0 {
+		return nil, false, nil
+	}
+	return pgRecordOf(result), true, nil
+}
+
+// StoreUpdate merges patch into the current row and writes every column, the
+// same read-merge-write the Node store makes; a missing row is *PGError with
+// NotFound() true, so the body can answer its declared NotFound.
+func (s *IO) StoreUpdate(table, id string, patch StoreRecord) (StoreRecord, error) {
+	current, found, err := s.StoreFetch(table, id)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, &PGError{Code: "P0002", Message: "no row " + id + " in " + table, Severity: "ERROR"}
+	}
+	next := make(StoreRecord, len(current))
+	for name, value := range current {
+		next[name] = value
+	}
+	for name, value := range patch {
+		next[name] = value
+	}
+	client, err := pgFor()
+	if err != nil {
+		return nil, err
+	}
+	names := pgRecordNames(next)
+	sets := make([]string, 0, len(names))
+	for _, name := range names {
+		sets = append(sets, pgIdent(name)+" = "+pgLiteral(next[name]))
+	}
+	if _, err := client.Query("UPDATE " + pgIdent(table) + " SET " + strings.Join(sets, ", ") + " WHERE " + pgIdent("id") + " = " + pgQuote(id)); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
+// StoreRemove deletes one row; removed is false when there was nothing to
+// delete, the same answer the Node remove gives.
+func (s *IO) StoreRemove(table, id string) (bool, error) {
+	client, err := pgFor()
+	if err != nil {
+		return false, err
+	}
+	result, err := client.Query("DELETE FROM " + pgIdent(table) + " WHERE " + pgIdent("id") + " = " + pgQuote(id))
+	if err != nil {
+		return false, err
+	}
+	return result.Affected > 0, nil
 }
 `;
 }

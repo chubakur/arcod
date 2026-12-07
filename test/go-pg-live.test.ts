@@ -114,6 +114,8 @@ const listBody = `func opList(io *arcodio.IO, in map[string]any) (any, error) {
 type FakePg = {
   port: number;
   rows: Map<string, { value: string; expires: number }>;
+  // The typed table the record verbs write: id, title and the bool done.
+  tasks: Map<string, { id: string; title: string; done: string }>;
   queries: string[];
   close: () => Promise<void>;
 };
@@ -125,6 +127,7 @@ type FakePg = {
 // that wrote a key can read it back only if the SQL matches the Node dialect.
 function fakePg(auth: 'trust' | 'scram' = 'trust'): Promise<FakePg> {
   const rows = new Map<string, { value: string; expires: number }>();
+  const tasks = new Map<string, { id: string; title: string; done: string }>();
   const queries: string[] = [];
   const cstr = (value: string): Buffer => Buffer.concat([Buffer.from(value, 'utf8'), Buffer.from([0])]);
   const message = (type: string, payload: Buffer): Buffer => {
@@ -298,6 +301,52 @@ function fakePg(auth: 'trust' | 'scram' = 'trust'): Promise<FakePg> {
           socket.write(ready());
           continue;
         }
+        // The typed table: INSERT carries the three columns in the sorted
+        // order the kit writes; a duplicate id is SQLSTATE 23505, the
+        // conflict the body maps to its declared error.
+        const recordInsert = /^INSERT INTO "tasks" \("done", "id", "title"\) VALUES \((TRUE|FALSE), '((?:[^']|'')*)', '((?:[^']|'')*)'\)$/.exec(sql);
+        if (recordInsert) {
+          const id = unquote(recordInsert[2]!);
+          if (tasks.has(id)) {
+            socket.write(message('E', Buffer.concat([
+              Buffer.from('SERROR\x00'),
+              Buffer.from('C23505\x00'),
+              Buffer.from('Mduplicate key value violates unique constraint\x00'),
+              Buffer.from('\x00'),
+            ])));
+            socket.write(ready());
+            continue;
+          }
+          tasks.set(id, { id, title: unquote(recordInsert[3]!), done: recordInsert[1] === 'TRUE' ? 't' : 'f' });
+          socket.write(complete('INSERT 0 1'));
+          socket.write(ready());
+          continue;
+        }
+        const recordFetch = /^SELECT \* FROM "tasks" WHERE "id" = '((?:[^']|'')*)' LIMIT 1$/.exec(sql);
+        if (recordFetch) {
+          const row = tasks.get(unquote(recordFetch[1]!));
+          socket.write(rowDescription(['id', 'title', 'done'], [25, 25, 16]));
+          if (row) socket.write(dataRow([row.id, row.title, row.done]));
+          socket.write(complete('SELECT ' + (row ? 1 : 0)));
+          socket.write(ready());
+          continue;
+        }
+        const recordUpdate = /^UPDATE "tasks" SET "done" = (TRUE|FALSE), "id" = '((?:[^']|'')*)', "title" = '((?:[^']|'')*)' WHERE "id" = '((?:[^']|'')*)'$/.exec(sql);
+        if (recordUpdate) {
+          const id = unquote(recordUpdate[4]!);
+          const exists = tasks.has(id);
+          if (exists) tasks.set(id, { id, title: unquote(recordUpdate[3]!), done: recordUpdate[1] === 'TRUE' ? 't' : 'f' });
+          socket.write(complete('UPDATE ' + (exists ? 1 : 0)));
+          socket.write(ready());
+          continue;
+        }
+        const recordDelete = /^DELETE FROM "tasks" WHERE "id" = '((?:[^']|'')*)'$/.exec(sql);
+        if (recordDelete) {
+          const removed = tasks.delete(unquote(recordDelete[1]!));
+          socket.write(complete('DELETE ' + (removed ? 1 : 0)));
+          socket.write(ready());
+          continue;
+        }
         const scan = /^SELECT k, v FROM arcod_kv WHERE expires_at > (\d+)$/.exec(sql);
         if (scan) {
           const now = Number(scan[1]!);
@@ -323,6 +372,7 @@ function fakePg(auth: 'trust' | 'scram' = 'trust'): Promise<FakePg> {
       resolve({
         port,
         rows,
+        tasks,
         queries,
         close: () => new Promise((done) => server.close(() => done())),
       });
@@ -501,6 +551,184 @@ test(
       assert.equal(gone.status, 404);
     } finally {
       service?.kill('SIGKILL');
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+
+// B275: the record verbs of the Go kit. The fake holds a typed table now, so
+// the test proves what a Go body gets from store: sql — insert, fetch, update
+// and remove answer like the Node store, a duplicate id is Conflict and a
+// missing row is NotFound.
+const recordSpec = `module ledger @0.1.0 {}
+
+use capability arcod.std.sql @1
+
+error NotFound
+error Conflict
+
+service Ledger : http {
+  language: go
+  uses store: sql
+
+  contract {
+    public op create(id: string, title: string) -> { created: bool } {
+      route: "POST /v1/tasks"
+      status: 201
+      errors: Conflict
+    }
+
+    public op read(id: string) -> { id: string, title: string, done: bool } {
+      route: "GET /v1/tasks/:id"
+      errors: NotFound
+    }
+
+    public op finish(id: string) -> { id: string, title: string, done: bool } {
+      route: "PUT /v1/tasks/:id/finish"
+      errors: Conflict, NotFound
+    }
+
+    public op remove(id: string) -> { removed: bool } {
+      route: "DELETE /v1/tasks/:id"
+      errors: none
+    }
+  }
+}
+
+environment dev {
+  bind store -> postgres(host: "db", port: 5432)
+  deploy docker
+}
+`;
+
+const createRecordBody = `func opCreate(io *arcodio.IO, in map[string]any) (any, error) {
+	id, _ := in["id"].(string)
+	title, _ := in["title"].(string)
+	_, err := io.StoreInsert("tasks", arcodio.StoreRecord{"id": id, "title": title, "done": false})
+	if err != nil {
+		if pgErr, ok := err.(*arcodio.PGError); ok && pgErr.Conflict() {
+			return nil, ErrConflict
+		}
+		return nil, err
+	}
+	return map[string]any{"created": true}, nil
+}
+`;
+
+const readRecordBody = `func opRead(io *arcodio.IO, in map[string]any) (any, error) {
+	id, _ := in["id"].(string)
+	task, found, err := io.StoreFetch("tasks", id)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, ErrNotFound
+	}
+	return task, nil
+}
+`;
+
+const finishRecordBody = `func opFinish(io *arcodio.IO, in map[string]any) (any, error) {
+	id, _ := in["id"].(string)
+	task, err := io.StoreUpdate("tasks", id, arcodio.StoreRecord{"done": true})
+	if err != nil {
+		if pgErr, ok := err.(*arcodio.PGError); ok {
+			if pgErr.NotFound() {
+				return nil, ErrNotFound
+			}
+			if pgErr.Conflict() {
+				return nil, ErrConflict
+			}
+		}
+		return nil, err
+	}
+	return task, nil
+}
+`;
+
+const removeRecordBody = `func opRemove(io *arcodio.IO, in map[string]any) (any, error) {
+	id, _ := in["id"].(string)
+	removed, err := io.StoreRemove("tasks", id)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"removed": removed}, nil
+}
+`;
+
+test(
+  'the go record verbs write and read a typed table',
+  { skip: hasGo ? false : 'no go toolchain on PATH' },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-gosql-'));
+    const pg = await fakePg('trust');
+    let service: ReturnType<typeof spawn> | null = null;
+    try {
+      await mkdir(join(dir, 'impl'), { recursive: true });
+      await writeFile(join(dir, 'impl', 'create.go'), createRecordBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'read.go'), readRecordBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'finish.go'), finishRecordBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'remove.go'), removeRecordBody, 'utf8');
+      const result = await buildExample(parse(recordSpec, 'main.arc'), dir, { reference: true });
+      assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'pg.go'))), 'pg.go is emitted');
+
+      const serviceDir = join(dir, '.arcod', 'build', 'service');
+      const binary = join(dir, 'service');
+      const built = spawnSync('go', ['build', '-o', binary, '.'], {
+        cwd: serviceDir,
+        encoding: 'utf8',
+        env: { ...process.env, GOFLAGS: '-mod=mod' },
+      });
+      assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+
+      const port = await freePort();
+      const url = 'http://127.0.0.1:' + port;
+      service = spawn(binary, [], {
+        env: { ...process.env, PORT: String(port), DATABASE_URL: 'postgres://arcod:arcod@127.0.0.1:' + pg.port + '/arcod' },
+        stdio: 'ignore',
+      });
+      await waitFor('the service to answer /healthz', () => health(url));
+
+      const created = await fetch(url + '/v1/tasks', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 't1', title: 'Write the test' }),
+      });
+      assert.equal(created.status, 201, 'create answered ' + created.status + ': ' + (await created.text()));
+      assert.deepEqual(pg.tasks.get('t1'), { id: 't1', title: 'Write the test', done: 'f' });
+
+      const duplicate = await fetch(url + '/v1/tasks', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 't1', title: 'Again' }),
+      });
+      assert.equal(duplicate.status, 409, 'a duplicate id is the declared Conflict');
+
+      const read = await fetch(url + '/v1/tasks/t1');
+      assert.equal(read.status, 200, 'read answered ' + read.status);
+      assert.deepEqual(await read.json(), { id: 't1', title: 'Write the test', done: false });
+
+      const missing = await fetch(url + '/v1/tasks/none');
+      assert.equal(missing.status, 404, 'a missing row is the declared NotFound');
+
+      const finished = await fetch(url + '/v1/tasks/t1/finish', { method: 'PUT' });
+      // PUT answers 201 by the contract default, as the Node runtime does.
+      assert.equal(finished.status, 201, 'finish answered ' + finished.status);
+      assert.deepEqual(await finished.json(), { id: 't1', title: 'Write the test', done: true });
+
+      const remove = await fetch(url + '/v1/tasks/t1', { method: 'DELETE' });
+      assert.deepEqual(await remove.json(), { removed: true });
+      const after = await fetch(url + '/v1/tasks/t1', { method: 'DELETE' });
+      assert.deepEqual(await after.json(), { removed: false });
+
+      // The statements name the columns the table declares, quoted, with the
+      // value as a literal postgres casts: the Node dialect, not a driver.
+      assert.ok(pg.queries.some((sql) => sql.includes('INSERT INTO "tasks" ("done", "id", "title")')));
+      assert.ok(pg.queries.some((sql) => sql.includes('SELECT * FROM "tasks" WHERE "id" = ')));
+    } finally {
+      service?.kill('SIGKILL');
+      await pg.close();
       await rm(dir, { recursive: true, force: true });
     }
   },
