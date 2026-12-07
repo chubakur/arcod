@@ -3677,10 +3677,11 @@ function implHandlers(
   }
 
   if (olapTables) {
-    // The three effects of the capability; the adapter owns the checks, so a
+    // The four effects of the capability; the adapter owns the checks, so a
     // body sees Invalid/Unavailable the same way whichever store it used.
     parts.push(
-      '    async olapAppend(entity, record) { return olapAppend(entity, record); },',
+      '    async olapAppend(entity, record, options) { return olapAppend(entity, record, options); },',
+      '    async olapAppendMany(entity, records, options) { return olapAppendMany(entity, records, options); },',
       '    async olapSelect(entity, query) { return olapSelect(entity, query); },',
       '    async olapSql(sql, params) { return olapSql(sql, params); },',
     );

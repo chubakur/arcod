@@ -114,7 +114,9 @@ export function clickhouseSchemaSql(tables: OlapTable[]): string {
 
 // A typed append: the adapter posts one JSON object per line under this
 // prefix, so a retried job writes the same row twice (at-least-once) and a
-// count that must not inflate asks for distinct.
+// count that must not inflate asks for distinct or names the batch with an
+// idempotency key (B272), which the adapter sends as
+// insert_deduplication_token so ClickHouse drops the repeat.
 export function insertSql(table: string): string {
   return 'INSERT INTO ' + quoteName(table) + ' FORMAT JSONEachRow';
 }

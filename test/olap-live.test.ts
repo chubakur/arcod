@@ -74,9 +74,16 @@ const IMPL = {
 // and this answers with the shape ClickHouse would.
 function fakeClickhouse() {
   const rows: Array<{ day: string; bytes: number }> = [];
+  // B272: the engine drops an insert whose insert_deduplication_token it has
+  // already seen inside the window; the stand-in answers the same way.
+  const tokens = new Set<string>();
   return mockHttp((req) => {
-    const query = new URL(req.url ?? '/', 'http://localhost').searchParams.get('query') ?? '';
+    const params = new URL(req.url ?? '/', 'http://localhost').searchParams;
+    const query = params.get('query') ?? '';
     if (query.startsWith('INSERT')) {
+      const token = params.get('insert_deduplication_token');
+      if (token && tokens.has(token)) return { status: 200, body: {} };
+      if (token) tokens.add(token);
       for (const line of req.body.split('\n')) {
         if (!line.trim()) continue;
         rows.push(JSON.parse(line));
@@ -97,8 +104,44 @@ test('check accepts olap on clickhouse and the emitted service carries the adapt
   assert.match(source, /const OLAP_TABLES = \{/);
   assert.match(source, /"DeliveryEvent": \[\["id", "String"\], \["day", "String"\], \["bytes", "Int64"\], \["at", "DateTime64\(3\)"\]\]/);
   assert.match(source, /async function olapAppend\(/);
-  assert.match(source, /async olapAppend\(entity, record\)/);
+  assert.match(source, /async olapAppend\(entity, record, options\)/);
   assert.match(source, /olapProbe = olapPing;/);
+});
+
+test('a retried rebuild with the same idempotency key does not double the sum', async () => {
+  const clickhouse = await fakeClickhouse();
+  const spec = SPEC.replace('public op record(id: string, day: string, bytes: int)', 'public op record(id: string, day: string, bytes: int, key: string)');
+  const impl = {
+    ...IMPL,
+    record: [
+      'export async function record(input, io) {',
+      '  await io.olapAppendMany("DeliveryEvent", [{ id: input.id, day: input.day, bytes: input.bytes, at: new Date().toISOString() }], { idempotencyKey: input.key });',
+      '  return { result: { ok: true } };',
+      '}',
+    ].join('\n'),
+  };
+  const svc = await startService(spec, { impl, env: { CLICKHOUSE_URL: clickhouse.base } });
+  try {
+    // The same job runs twice: the second insert carries the same token, so
+    // the engine answers 200 and writes nothing. The metric counts 7, not 14.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(svc.base + '/v1/record', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'e1', day: '2026-12-05', bytes: 7, key: 'rollup-2026-12-05' }),
+      });
+      assert.equal(res.status, 201, JSON.stringify(await res.json()));
+    }
+    const inserts = clickhouse.requests.filter((req) => (new URL(req.url, 'http://localhost').searchParams.get('query') ?? '').startsWith('INSERT'));
+    assert.equal(inserts.length, 2, 'the retry still asks');
+    const res = await fetch(svc.base + '/v1/daily');
+    const body = await res.json();
+    assert.equal(res.status, 200, JSON.stringify(body));
+    assert.deepEqual(body.data, [{ day: '2026-12-05', total: 7 }], 'one effect, not two');
+  } finally {
+    await svc.stop();
+    await clickhouse.stop();
+  }
 });
 
 test('two appends reach ClickHouse and the select answers the aggregate', async () => {

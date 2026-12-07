@@ -8,8 +8,9 @@
 //  - an entity the model does not declare, or a column outside its record, is
 //    an Invalid error before a byte leaves the service — a ClickHouse 400 in
 //    its own words is not something a body author can act on;
-//  - append is at-least-once (a retried job writes the row twice), which is
-//    why a metric that must not inflate asks for distinct.
+//  - append is at-least-once (a retried job writes the row twice) unless the
+//    caller names the batch: { idempotencyKey } rides ClickHouse's own
+//    insert_deduplication_token, so a retried rebuild lands once.
 import type { OlapTable } from './olap.ts';
 
 function tableLiteral(tables: OlapTable[]): string {
@@ -121,17 +122,33 @@ export function olapRuntime(tables: OlapTable[]): string {
     // B222: a loader that appends one row per round trip turns a 200-row batch
     // into 200 requests. Every row is checked before anything is sent, so one
     // bad column refuses the whole batch instead of landing it half-written.
-    'async function olapAppendMany(entity, records) {',
+    'function olapAppendSettings(options) {',
+    '  if (options === undefined || options === null) return {};',
+    '  if (typeof options !== "object" || Array.isArray(options)) throw olapError("Invalid", "olap: append options must be an object");',
+    '  for (const key of Object.keys(options)) {',
+    '    if (key !== "idempotencyKey") throw olapError("Invalid", "olap: append option " + JSON.stringify(key) + " does not exist; declared: idempotencyKey");',
+    '  }',
+    '  const token = options.idempotencyKey;',
+    '  if (token === undefined || token === null) return {};',
+    '  if (typeof token !== "string" || token.length === 0) throw olapError("Invalid", "olap: idempotencyKey must be a non-empty string");',
+    '  return { insert_deduplicate: 1, insert_deduplication_token: token };',
+    '}',
+    '',
+    '// B272: a retried job writes the same batch twice, and ClickHouse drops the',
+    '// second insert itself when the caller names the batch: insert_deduplication_token',
+    '// is the engine\'s own dedup, so the effect is once per token without a marker',
+    '// table and without a cross-store transaction the model does not have.',
+    'async function olapAppendMany(entity, records, options) {',
     '  if (!Array.isArray(records)) throw olapError("Invalid", "olap: appendMany takes a list of records");',
     '  if (records.length === 0) return;',
     '  const rows = records.map((record) => olapRow(entity, record));',
     '  const body = rows.map((row) => JSON.stringify(row)).join(String.fromCharCode(10)) + String.fromCharCode(10);',
-    '  await olapRequest("INSERT INTO " + olapQuote(entity) + " FORMAT JSONEachRow", body, {});',
+    '  await olapRequest("INSERT INTO " + olapQuote(entity) + " FORMAT JSONEachRow", body, {}, olapAppendSettings(options));',
     '}',
     '',
-    'async function olapAppend(entity, record) {',
+    'async function olapAppend(entity, record, options) {',
     '  const row = olapRow(entity, record);',
-    '  await olapRequest("INSERT INTO " + olapQuote(entity) + " FORMAT JSONEachRow", JSON.stringify(row) + "\\n", {});',
+    '  await olapRequest("INSERT INTO " + olapQuote(entity) + " FORMAT JSONEachRow", JSON.stringify(row) + "\\n", {}, olapAppendSettings(options));',
     '}',
     '',
     'const OLAP_METRICS = new Set(["sum", "count", "avg", "min", "max"]);',

@@ -1718,11 +1718,16 @@ record-типы получают DDL и место в карте адаптер�
 сортировки; `ttl: <duration>` истекает строки через `<duration>` после `datetime`-колонки записи, а
 запись без такой колонки — problem, не догадка.
 
-- `io.olapAppend(entity, record)` — `INSERT … FORMAT JSONEachRow`. Append
-  at-least-once: повторный job пишет строку дважды, поэтому метрика, которая не
-  должна раздуваться, просит `distinct`. `io.olapAppendMany(entity, records)` —
-  тот же INSERT списком: 200 строк это один round trip, каждая строка
-  проверяется до запроса, и одна плохая колонка отвергает всю пачку.
+- `io.olapAppend(entity, record, { idempotencyKey })` — `INSERT … FORMAT JSONEachRow`.
+  Append at-least-once: повторный job пишет строку дважды, поэтому метрика,
+  которая не должна раздуваться, просит `distinct` — или тело называет пачку,
+  и повтор ложится один раз: ключ становится `insert_deduplication_token`
+  ClickHouse, и движок отбрасывает второй одинаковый insert (без таблицы-маркера
+  и без транзакции между хранилищами). Ключ, который не непустая строка, —
+  `Invalid`; без ключа поведение прежнее. `io.olapAppendMany(entity, records,
+  { idempotencyKey })` — тот же INSERT списком: 200 строк это один round trip,
+  каждая строка проверяется до запроса, и одна плохая колонка отвергает всю
+  пачку.
 - `io.olapSelect(entity, { where, groupBy, metrics, order, limit })` —
   типизированный путь: `sum`/`count`/`avg`/`min`/`max` (с `distinct`), те же
   операторы `where`, что у `find`, значения — параметры `{pN:Type}`, без
