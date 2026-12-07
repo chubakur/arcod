@@ -1303,6 +1303,12 @@ with `next` for the following page, so a body never keeps its own manifest;
 uploads or downloads without the service in the path. A listing carries no
 content type (S3 ListObjectsV2 has none), so `type` is `null` there and
 `blobStat` is the call that names it.
+An object bigger than the process takes a stream instead (B274):
+`io.blobPutStream(key, source, type)` consumes any async iterable of bytes (a
+`Readable` included) and `io.blobReadStream(key)` answers one, or `null` when
+the key is absent. The S3 driver uploads through a multipart upload in 8 MiB
+parts, so memory is one part whatever the object size; the memory driver keeps
+the chunks, and `io.blobGetBytes` still sees what a stream wrote.
 A body that returns bytes (a Buffer or Uint8Array) answers them as the
 response body with `application/octet-stream`, not as JSON of a Buffer.
 An operation that *is* a download says so in the contract, so the client never

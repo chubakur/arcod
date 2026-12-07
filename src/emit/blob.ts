@@ -37,7 +37,7 @@ function amzStamp() {
   return new Date().toISOString().replace(/[-:]/g, '').replace(/[.][0-9]{3}/, '');
 }
 
-async function s3Request(method, key, body, type) {
+async function s3Request(method, key, body, type, query) {
   const url = new URL(S3_ENDPOINT);
   const path = '/' + S3_BUCKET + (key ? '/' + key : '');
   // SigV4 covers the bytes that travel: String(body) turned Uint8Array
@@ -50,7 +50,7 @@ async function s3Request(method, key, body, type) {
     + 'x-amz-content-sha256:' + payloadHash + '\\n'
     + 'x-amz-date:' + stamp + '\\n';
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date';
-  const canonicalRequest = method + '\\n' + path + '\\n\\n' + canonicalHeaders + '\\n' + signedHeaders + '\\n' + payloadHash;
+  const canonicalRequest = method + '\\n' + path + '\\n' + (query || '') + '\\n' + canonicalHeaders + '\\n' + signedHeaders + '\\n' + payloadHash;
   const scope = date + '/' + S3_REGION + '/s3/aws4_request';
   const stringToSign = 'AWS4-HMAC-SHA256\\n' + stamp + '\\n' + scope + '\\n' + sha256(canonicalRequest);
   const signingKey = hmac(hmac(hmac(hmac('AWS4' + S3_SECRET, date), S3_REGION), 's3'), 'aws4_request');
@@ -62,7 +62,7 @@ async function s3Request(method, key, body, type) {
       + ', SignedHeaders=' + signedHeaders + ', Signature=' + signature,
   };
   if (type) headers['content-type'] = type;
-  return fetch(S3_ENDPOINT + path, {
+  return fetch(S3_ENDPOINT + path + (query ? '?' + query : ''), {
     method,
     headers,
     body: method === 'PUT' || method === 'POST' ? payload : undefined,
@@ -116,7 +116,9 @@ async function blobGetBytes(key) {
   key = BLOB_PREFIX + String(key);
   if (BLOB_MEMORY) {
     const item = blobMemoryBytes.get(key);
-    return item ? Buffer.from(item.value) : null;
+    if (item) return Buffer.from(item.value);
+    const streamed = blobMemoryStream.get(key);
+    return streamed ? Buffer.concat(streamed) : null;
   }
   const response = await s3Request('GET', key, null, '');
   if (response.status === 404) return null;
@@ -129,9 +131,127 @@ async function blobDelete(key) {
   if (BLOB_MEMORY) {
     blobMemory.delete(key);
     blobMemoryBytes.delete(key);
+    blobMemoryStream.delete(key);
     return;
   }
   await s3Request('DELETE', key, null, '');
+}
+
+// B274: an object too large to hold is written through an S3 multipart upload,
+// one part at a time. 8 MiB is the minimum for every part but the last, so the
+// process keeps at most one part in memory whatever the object size is.
+const BLOB_PART = 8 * 1024 * 1024;
+const blobMemoryStream = new Map();
+
+function partQuery(pairs) {
+  return pairs.map((pair) => encodeURIComponent(pair[0]) + '=' + encodeURIComponent(pair[1])).join('&');
+}
+
+async function* streamChunks(source) {
+  if (Buffer.isBuffer(source) || source instanceof Uint8Array) {
+    yield source;
+    return;
+  }
+  for await (const chunk of source) yield chunk;
+}
+
+function streamBytes(chunk) {
+  if (Buffer.isBuffer(chunk)) return chunk;
+  if (chunk instanceof Uint8Array) return Buffer.from(chunk);
+  return Buffer.from(String(chunk), 'utf8');
+}
+
+async function blobPutStream(key, source, type) {
+  key = BLOB_PREFIX + String(key);
+  const contentType = type || 'application/octet-stream';
+  if (BLOB_MEMORY) {
+    const chunks = [];
+    for await (const chunk of streamChunks(source)) chunks.push(Buffer.from(streamBytes(chunk)));
+    blobMemoryStream.set(key, chunks);
+    return;
+  }
+  await ensureBucket();
+  const initiated = await s3Request('POST', key, '', contentType, partQuery([['uploads', '']]));
+  if (!initiated.ok) throw new Error('blob: multipart ' + initiated.status);
+  const document = await initiated.text();
+  const start = document.indexOf('<UploadId>');
+  const end = document.indexOf('</UploadId>');
+  if (start < 0 || end < 0) throw new Error('blob: multipart upload id missing');
+  const uploadId = document.slice(start + 10, end);
+  const parts = [];
+  let pending = [];
+  let pendingSize = 0;
+  let total = 0;
+  const flush = async () => {
+    const body = Buffer.concat(pending, pendingSize);
+    pending = [];
+    pendingSize = 0;
+    const number = parts.length + 1;
+    const response = await s3Request('PUT', key, body, contentType, partQuery([['partNumber', String(number)], ['uploadId', uploadId]]));
+    if (!response.ok) throw new Error('blob: part ' + response.status);
+    parts.push({ number, etag: response.headers.get('etag') || '' });
+  };
+  try {
+    for await (const chunk of streamChunks(source)) {
+      const bytes = streamBytes(chunk);
+      total += bytes.length;
+      let at = 0;
+      while (at < bytes.length) {
+        const room = BLOB_PART - pendingSize;
+        const piece = bytes.subarray(at, at + room);
+        pending.push(piece);
+        pendingSize += piece.length;
+        at += piece.length;
+        if (pendingSize === BLOB_PART) await flush();
+      }
+    }
+    if (pendingSize > 0) await flush();
+  } catch (error) {
+    await s3Request('DELETE', key, null, '', partQuery([['uploadId', uploadId]])).catch(() => {});
+    throw error;
+  }
+  // An empty source has no part to upload: abort the multipart and store the
+  // empty object the way the byte put does, so the key still exists.
+  if (parts.length === 0) {
+    await s3Request('DELETE', key, null, '', partQuery([['uploadId', uploadId]])).catch(() => {});
+    await s3Request('PUT', key, Buffer.alloc(0), contentType);
+    return;
+  }
+  let xml = '<CompleteMultipartUpload>';
+  for (const part of parts) xml += '<Part><PartNumber>' + part.number + '</PartNumber><ETag>' + part.etag + '</ETag></Part>';
+  xml += '</CompleteMultipartUpload>';
+  const done = await s3Request('POST', key, xml, 'application/xml', partQuery([['uploadId', uploadId]]));
+  if (!done.ok) throw new Error('blob: complete ' + done.status);
+  void total;
+}
+
+// A reader is an async iterable of Buffers: the caller pulls one chunk at a
+// time and no step of the path holds the object. null means the key is absent.
+async function blobReadStream(key) {
+  key = BLOB_PREFIX + String(key);
+  if (BLOB_MEMORY) {
+    const chunks = blobMemoryStream.get(key);
+    if (chunks) return (async function* () { for (const chunk of chunks) yield Buffer.from(chunk); })();
+    const item = blobMemoryBytes.get(key);
+    if (item) return (async function* () { yield Buffer.from(item.value); })();
+    return null;
+  }
+  const response = await s3Request('GET', key, null, '');
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('blob: get ' + response.status);
+  return (async function* () {
+    if (!response.body) return;
+    const reader = response.body.getReader();
+    try {
+      for (;;) {
+        const step = await reader.read();
+        if (step.done) break;
+        if (step.value && step.value.length > 0) yield Buffer.from(step.value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  })();
 }
 `;
 

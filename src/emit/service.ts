@@ -91,7 +91,7 @@ function pluginCapabilityName(capability: string): string {
 const RESERVED_IO_METHODS = new Set([
   'load', 'save', 'get', 'set', 'scan', 'del', 'seen', 'takeIf', 'new', 'actor', 'users', 'chat', 'model',
   'updateWhere', 'call', 'olapAppend', 'olapSelect', 'olapSql',
-  'publish', 'queuePublish', 'queuePublishLater', 'queueDead', 'queueDeadDrop', 'cancelJob', 'remote', 'blobPut', 'blobGet', 'blobPutBytes', 'blobGetBytes', 'blobDelete', 'blobList', 'blobStat', 'blobSign', 'hash', 'verify', 'count', 'aggregate', 'embed',
+  'publish', 'queuePublish', 'queuePublishLater', 'queueDead', 'queueDeadDrop', 'cancelJob', 'remote', 'blobPut', 'blobGet', 'blobPutBytes', 'blobGetBytes', 'blobPutStream', 'blobReadStream', 'blobDelete', 'blobList', 'blobStat', 'blobSign', 'hash', 'verify', 'count', 'aggregate', 'embed',
 ]);
 
 export function pluginBindings(mod: ModuleNode, registry?: ProviderRegistry): PluginBinding[] {
@@ -3770,6 +3770,9 @@ function implHandlers(
       '    async blobGet(id) { return blobGet(id); },',
       '    async blobPutBytes(id, value, type) { return blobPutBytes(id, value, type); },',
       '    async blobGetBytes(id) { return blobGetBytes(id); },',
+      // B274: a stream in, a stream out — neither side buffers the object.
+      '    async blobPutStream(id, source, type) { return blobPutStream(id, source, type); },',
+      '    async blobReadStream(id) { return blobReadStream(id); },' +
       '    async blobDelete(id) { return blobDelete(id); },' +
       // B205: a listing is a page plus a cursor, a stat is metadata without the
       // bytes, and a signed URL lets a browser upload without the service.

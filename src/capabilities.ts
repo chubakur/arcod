@@ -74,6 +74,10 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       // and every consumer decoded it again. The string pair stays for text.
       putBytes: 'blobPutBytes(id: string, value: bytes, type: string?) -> void',
       getBytes: 'blobGetBytes(id: string) -> bytes | null',
+      // B274: an object larger than memory goes through a stream: the source is
+      // an async iterable of bytes and the read side is one too.
+      putStream: 'blobPutStream(id: string, source: stream, type: string?) -> void',
+      getStream: 'blobReadStream(id: string) -> stream | null',
       del: 'blobDelete(id: string) -> void',
       // B205: a tree of objects needs a page, not a name per call; a stat is
       // metadata without bytes; a signed URL lets a client move bytes without
@@ -88,6 +92,8 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       get: 'blobGet(id) -> string|null',
       putBytes: 'blobPutBytes(id, bytes)',
       getBytes: 'blobGetBytes(id) -> bytes|null',
+      putStream: 'blobPutStream(id, source)',
+      getStream: 'blobReadStream(id) -> stream|null',
       del: 'blobDelete(id)',
       list: 'blobList(prefix, limit?, cursor?) -> {items, next}',
       stat: 'blobStat(id) -> {size,type}|null',
