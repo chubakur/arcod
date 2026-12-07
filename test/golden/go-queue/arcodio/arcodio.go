@@ -279,6 +279,22 @@ func (m *memStore) call(args ...string) (any, error) {
 		// INCRBY keeps the ttl of an existing key, as redis does.
 		m.data[args[1]] = memEntry{value: strconv.FormatInt(next, 10), expires: expires}
 		return next, nil
+	case "PEXPIRE":
+		// B270: the ttl half of a counter with a deadline. A missing key
+		// answers 0 and is not created, as on redis.
+		if len(args) < 3 {
+			return nil, errors.New("arcodio: PEXPIRE without a ttl")
+		}
+		value, ok := m.read(args[1])
+		if !ok {
+			return int64(0), nil
+		}
+		millis, err := strconv.ParseInt(args[2], 10, 64)
+		if err != nil || millis <= 0 {
+			return nil, errors.New("arcodio: PEXPIRE expects a positive ttl")
+		}
+		m.data[args[1]] = memEntry{value: value, expires: time.Now().Add(time.Duration(millis) * time.Millisecond)}
+		return int64(1), nil
 	case "EVAL":
 		if len(args) < 6 || args[1] != luaRead {
 			return nil, errors.New("arcodio: the memory driver carries only the one-step read script")
@@ -486,6 +502,23 @@ func (kv *KV) Incr(key string, by int64) (int64, error) {
 	number, ok := reply.(int64)
 	if !ok {
 		return 0, errors.New("arcodio: INCRBY answered a non-integer")
+	}
+	return number, nil
+}
+
+// IncrTTL adds by and sets the counter's deadline in one pass (B270): the
+// step is INCRBY, the refresh is PEXPIRE at the same raw key, so a dedup
+// marker written here ages out the way io.counter(key, by, ttl) does in Node
+// and Python. A zero ttl is a plain Incr, and a repeat moves the deadline.
+func (kv *KV) IncrTTL(key string, by int64, ttl time.Duration) (int64, error) {
+	number, err := kv.Incr(key, by)
+	if err != nil {
+		return 0, err
+	}
+	if ttl > 0 {
+		if _, err := kv.call("PEXPIRE", key, strconv.FormatInt(ttl.Milliseconds(), 10)); err != nil {
+			return 0, err
+		}
 	}
 	return number, nil
 }
