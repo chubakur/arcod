@@ -700,6 +700,7 @@ class Printer {
       // The modifiers stack: formatting a `public transactional op` as
       // `public op` would drop the transaction from the printed model.
       const mods: string[] = [];
+      if (op.internal) mods.push('internal');
       if (op.isPublic) mods.push('public');
       if (op.auth) mods.push('auth');
       if (op.streamGuard) mods.push('stream');

@@ -1632,6 +1632,19 @@ message is not retried. See `examples/saga`.
 Checked by the compiler: a step's `call`/`compensate` must name a real
 operation (`A057`), and a job's `saga:` must name a declared saga (`A058`).
 
+A step that is nobody's business but the saga's is an `internal op`: it has no
+route, no OpenAPI path and no client, and the runner calls its body in the
+same process. Before B273 every operation was published, so an internal step
+went out as an admin route anyone could call.
+
+```arcod
+internal op reserve(orderId: string) -> string { effects: store.insert }
+```
+
+`A139` refuses a `route:` on an internal op — the route would promise a door
+the emitter never builds — and `A140` refuses one in a `go`/`python` service,
+whose kit routes every operation and carries no in-process runner.
+
 A compensated saga is a terminal state, so it needs one place a reader can
 find it besides the log. `on failure: <op>` names an own operation the runtime
 calls once, after the compensations, with `{ step, error }`:
@@ -2644,6 +2657,8 @@ Errors:
 - `A136` a Node body (`impl/<op>.mjs`, and the shared `impl/lib.mjs`) does not parse as JavaScript (`return` at the top level, an unclosed brace): the emitter splices the body into the generated module, so the error used to surface only when the container started (and since B252 only at `build`). `check` parses the body after the same `export` rewrite the emitter applies and names the file and line; the import statements the bundler removes are stripped first (line-neutral), so a body that imports a module is parsed too and a broken brace under an import no longer waits for `build` (a shape the bundler refuses stays with A109);
 - `A137` a Python body (`impl/<op>.py`) does not parse: `check` read only its `def` signature, so a body the interpreter rejects surfaced at build (B255) or at container start. The probe parses the body in memory with the host's `python3` (`ast.parse`, no `__pycache__`) and names the file and line; a host without `python3` skips it, as `build` does;
 - `A138` a Go body (`impl/<service>/<op>.go`) does not parse: the same gap as A137 for `language: go` (B256). The probe wraps the body in a `package` clause — that is how `build` splices it into `ops.go` — and parses it with the host's `gofmt -e`, naming the body's line rather than the wrapper's; a host without `gofmt` skips it;
+- `A139` an `internal op` declares a `route:`: the op is not published, so the route would promise an http door the emitter never builds (B273). The openapi document and the client ignore it, and the route table omits it; drop one of the two;
+- `A140` an `internal op` sits in a `language: go` or `language: python` service: those kits route every op they emit and carry no in-process runner, so the saga could not call it (B273). Keep the op in a node service or publish it;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;

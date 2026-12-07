@@ -234,6 +234,10 @@ export interface OpNode {
   // `auth op` requires an authenticated actor; anonymous callers get 401
   // before the body runs. Mutually exclusive with isPublic.
   auth: boolean;
+  // `internal op` is not published: no route, no OpenAPI path, no client. It
+  // exists for the saga runner and the failure hook, which call the body
+  // directly (B273); a route on it is an error.
+  internal?: boolean;
   // `auth stream op canJoin(topic: string) -> bool` guards a websocket topic:
   // the runtime calls this body with the topic before answering 101 and
   // refuses with 403 when it is not true (B210, owner decision 2026-12-04).

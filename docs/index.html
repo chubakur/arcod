@@ -308,7 +308,7 @@
           <div class="card" style="padding:18px 22px">
             <div style="display:flex; gap:26px; flex-wrap:wrap; font:13px/1.5 var(--mono); color:var(--muted)">
               <span><b style="color:var(--text); font-size:18px">0</b><br>runtime deps</span>
-              <span><b style="color:var(--text); font-size:18px">163</b><br>diagnostics</span>
+              <span><b style="color:var(--text); font-size:18px">165</b><br>diagnostics</span>
               <span><b style="color:var(--text); font-size:18px">12</b><br>capabilities</span>
               <span><b style="color:var(--text); font-size:18px">2000+</b><br>tests</span>
             </div>
@@ -335,7 +335,10 @@
           <code>A137</code> through the host's <code>python3</code>, <code>A138</code>
           through <code>gofmt -e</code> for Go — and the diagnostic names the file and the
           line. A Node body that imports a module is parsed too: the import lines are
-          stripped first, without shifting the reported line.</p>
+          stripped first, without shifting the reported line. An <code>internal op</code>
+          — a saga step nobody outside should call — has no route, no OpenAPI path and
+          no client, and <code>A139</code>/<code>A140</code> refuse a route on it or a kit
+          that cannot call it in-process.</p>
         </div>
         <div class="card">
           <span class="num">2026-12-06 &middot; NO BROKEN TREE</span>
@@ -399,7 +402,7 @@
       <h2>One file in. A running system out.</h2>
       <p class="sub"><code>arcod make</code> runs the same steps the standalone commands do, so the pipeline cannot drift from the CLI.</p>
       <div class="steps">
-        <div class="step"><h3>Check</h3><p>Types, bindings, effects, rules, access, routes, examples, and every body parsed in its own language. 163 codes, errors stop the build.</p></div>
+        <div class="step"><h3>Check</h3><p>Types, bindings, effects, rules, access, routes, examples, and every body parsed in its own language. 165 codes, errors stop the build.</p></div>
         <div class="step"><h3>Plan</h3><p>A deterministic task DAG: files, dependencies, acceptance criteria, <code>--json</code>.</p></div>
         <div class="step"><h3>Prompts</h3><p>One prompt per operation with a token budget and a hash for caching.</p></div>
         <div class="step"><h3>Build &amp; test</h3><p>Service, UI, compose, manifests — then the model's own examples run against it.</p></div>

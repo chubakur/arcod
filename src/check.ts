@@ -169,7 +169,7 @@ function ssrDataOp(mod: ModuleNode, ui: UiNode): string | null {
   if (!svc) return null;
   const wanted = new Set(ui.uses.map((entry) => entry.split('.').pop() ?? entry));
   for (const op of svc.contract) {
-    if (op.kind !== 'op' || (!op.isPublic && !op.auth)) continue;
+    if (op.kind !== 'op' || op.internal || (!op.isPublic && !op.auth)) continue;
     if (wanted.size > 0 && !wanted.has(op.name)) continue;
     const clause = op.clauses.find((item) => item.kind === 'route');
     const value = clause && clause.kind === 'route' ? clause.value : op.name;
@@ -1618,6 +1618,26 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     // answered a URL nobody wrote.
     for (const op of svc.contract) {
       if (op.kind !== 'op') continue;
+      // A139 — an internal op is not published. A route clause would promise
+      // an http door the emitter refuses to build, and it would leak into the
+      // client and OpenAPI, so it is an error rather than a silent drop (B273).
+      if (op.internal) {
+        if (routeOf(op)) {
+          diags.push(diag('A139', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+            'internal operation ' + op.name + ' declares a route, but an internal op is called in-process and is not published',
+            'drop the route clause, or drop `internal` to publish the operation'));
+        }
+        // A140: the go and python kits route every operation they emit and
+        // have no own-op runner, so an internal op there would build a service
+        // that cannot call it. Name the gap instead of shipping one (B273).
+        const language = (svc.language ?? 'node').toLowerCase();
+        if (language !== 'node') {
+          diags.push(diag('A140', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
+            'internal op ' + op.name + ' is not carried by the ' + language + ' kit yet: it has no route and no in-process runner',
+            'keep the operation in a node service, or publish it with a route'));
+        }
+        continue;
+      }
       const route = routeOf(op);
       if (!route) continue;
       const parts = route.trim().split(/\s+/);

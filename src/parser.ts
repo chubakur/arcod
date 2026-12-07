@@ -368,8 +368,11 @@ class Parser {
   private parseContract(svc: ServiceNode): void {
     this.expect('{');
     while (!this.is('}')) {
+      const internal = this.accept('internal');
       const isPublic = this.accept('public');
+      if (internal && isPublic) this.error('`internal` and `public` are mutually exclusive: an internal op has no route');
       const auth = this.accept('auth');
+      if (internal && auth) this.error('`internal` and `auth` are mutually exclusive: an internal op is called in-process, where no actor arrives');
       // A stream guard is an auth op that runs during the websocket handshake:
       // it is not reachable over http, so it has no route and cannot be public.
       const streamGuard = this.accept('stream');
@@ -378,7 +381,10 @@ class Parser {
       if (isPublic && auth) this.error('public and auth are mutually exclusive');
       if (this.is('op')) {
         this.next();
-        svc.contract.push(this.parseOp('op', isPublic, auth, transactional, streamGuard));
+        const op = this.parseOp('op', isPublic, auth, transactional, streamGuard);
+        if (internal && transactional) this.error('`transactional` belongs on a routed op: an internal op runs in-process, so the transaction would wrap nothing');
+        if (internal) op.internal = true;
+        svc.contract.push(op);
         continue;
       }
       if (this.is('job')) {

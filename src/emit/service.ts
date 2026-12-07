@@ -2704,7 +2704,7 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
   const limits = bodyLimits(mod, bodyOp!);
   const routes = svc.contract
     // A stream guard answers the handshake, not an http route (B210).
-    .filter((op) => op.kind === 'op' && !op.streamGuard)
+    .filter((op) => op.kind === 'op' && !op.streamGuard && !op.internal)
     .map((op) => {
       // The parse lives in the contract IR: matchRoute compares against the
       // uppercased request method, and check accepts "post /v1/x" (A070 looks
@@ -4470,6 +4470,9 @@ export function pickService(mod: ModuleNode, name?: string): ServiceNode | null 
 }
 
 export function routeOf(op: OpNode): string | null {
+  // B273: an internal op is not published, so it has no route even when a
+  // clause slipped through check: the request path must not reach it.
+  if (op.internal) return null;
   const clause = op.clauses.find((c) => c.kind === 'route');
   return clause && clause.kind === 'route' ? clause.value : null;
 }
