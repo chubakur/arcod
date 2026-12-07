@@ -142,7 +142,10 @@ export function pythonBodyIoMethods(source: string): Array<{ method: string; lin
 // anything else is refused with the file and the line instead of being spliced
 // into a module that never imports it.
 export const PYTHON_STDLIB_IMPORTS: readonly string[] = Object.freeze([
-  'base64', 'datetime', 'hashlib', 'hmac', 'json', 'math', 're',
+  // B268: csv is pure Python — it formats rows into any object with a write(),
+  // never opens a file or a socket — so an export body need not hand-roll
+  // quoting and escaping.
+  'base64', 'csv', 'datetime', 'hashlib', 'hmac', 'json', 'math', 're',
 ]);
 
 export interface PythonImportSplit {

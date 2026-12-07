@@ -94,7 +94,7 @@ test('an import outside the allow-list is refused by name and line (B202)', asyn
   await assert.rejects(async () => { await project(body); }, (error: unknown) => {
     const message = String((error as Error).message);
     assert.match(message, /impl\/digest\.py:1 imports requests/);
-    assert.match(message, /may import base64, datetime, hashlib, hmac, json, math, re/);
+    assert.match(message, /may import base64, csv, datetime, hashlib, hmac, json, math, re/);
     return true;
   });
 });
@@ -122,4 +122,56 @@ test('a stdlib body runs: SHA-256 of "abc" is the published vector (B202)', asyn
   assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
   const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
   assert.equal(out.hex, 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+
+
+// B268: csv formats rows into any object with write(); it never opens a file
+// or a socket, so a report body may import it instead of hand-rolling quoting.
+// The header owns the import and the body writes into a local sink.
+test('csv is allow-listed and writes rows into a local sink (B268)', async () => {
+  const body = [
+    'import csv',
+    '',
+    'class Sink:',
+    '    def __init__(self):',
+    '        self.parts = []',
+    '',
+    '    def write(self, text):',
+    '        self.parts.append(text)',
+    '',
+    'def digest(input, io):',
+    '    sink = Sink()',
+    '    writer = csv.writer(sink)',
+    '    writer.writerow(["id", "amount", "note"])',
+    '    writer.writerow(["1", "10.50", input["text"]])',
+    '    return {"hex": "".join(sink.parts)}',
+    '',
+  ].join(String.fromCharCode(10));
+  const { main, built, dir } = await project(body);
+  assert.equal(main.match(/^import csv$/gm)?.length, 1, 'the header imports csv once');
+  assert.doesNotMatch(main, /def digest\(input, io\):\n\s+import /);
+  const compiled = spawnSync('python3', ['-m', 'py_compile', join(built, 'main.py')], { encoding: 'utf8' });
+  assert.equal(compiled.status, 0, (compiled.stdout || '') + (compiled.stderr || ''));
+
+  await writeFile(
+    join(dir, 'run_csv.py'),
+    [
+      'import json',
+      'import os',
+      'import sys',
+      'sys.path.insert(0, os.environ["SERVICE_DIR"])',
+      'import main',
+      'print(json.dumps(main.digest({"text": "a,b"}, main.IO)))',
+      '',
+    ].join(String.fromCharCode(10)),
+    'utf8',
+  );
+  const result = spawnSync('python3', [join(dir, 'run_csv.py')], {
+    encoding: 'utf8',
+    cwd: built,
+    env: { ...process.env, SERVICE_DIR: built },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+  assert.equal(out.hex, 'id,amount,note\r\n1,10.50,"a,b"\r\n', 'csv quoted the comma itself');
 });

@@ -552,9 +552,11 @@ and runs the declared `examples` over HTTP, like a Node service; `arcod test
 impl` writes the body in the service's language: `impl/<op>.py` (`impl/
 <service>/<op>.py` in a multi-service module) with a provenance comment, a
 prompt that asks for a `def <op>(input, io)`, imports only from the stdlib
-allow-list (`base64`, `datetime`, `hashlib`, `hmac`, `json`, `math`, `re` — the
-build moves that line to the header of `main.py`, and any other module is
-refused by name and line) and the declared errors as `ArcError` names, and
+allow-list (`base64`, `csv`, `datetime`, `hashlib`, `hmac`, `json`, `math`,
+`re` — the build moves that line to the header of `main.py`, and any other
+module is refused by name and line; `csv` formats rows into a local object
+with `write` and opens no file, B268) and the declared errors as `ArcError`
+names, and
 `py_compile` before the file is accepted — a
 JavaScript answer is refused rather than saved under a `.py` name. A Go body
 is still written by hand.
