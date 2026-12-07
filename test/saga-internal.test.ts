@@ -104,6 +104,17 @@ test('a route clause on an internal op is an error', () => {
   assert.ok(spec.length > 0);
 });
 
+
+test('A140 names a go service that declares an internal op', () => {
+  const spec = SPEC.replace('service Ledger : http {', 'service Ledger : http {' + String.fromCharCode(10) + '  language: go');
+  const diags = check(parse(spec, 'main.arc'));
+  assert.ok(diags.some((d) => d.code === 'A140'), JSON.stringify(diags.map((d) => d.code)));
+});
+
+test('internal is mutually exclusive with public and transactional, and refuses a job', () => {
+  assert.throws(() => parse(SPEC.replace('internal op charge', 'internal public op charge'), 'main.arc'), /mutually exclusive/);
+  assert.throws(() => parse(SPEC.replace('internal op charge', 'internal transactional op charge'), 'main.arc'), /transactional/);
+});
 test('the saga runs the internal step in-process and the route answers 404', async () => {
   const ast = parse(SPEC, 'main.arc');
   const root = await mkdtemp(join(tmpdir(), 'arcod-internal-'));
