@@ -19,7 +19,7 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
     // client (B144). mysql is still refused: one dialect in the kit, not two
     // without a test.
     if (use.alias === 'store') {
-      const carried = capability === 'kv' || (capability === 'sql' && dialect === 'postgres');
+      const carried = capability === 'kv' || capability === 'olap' || (capability === 'sql' && dialect === 'postgres');
       if (!carried) names.push('store: ' + capability);
       continue;
     }
@@ -31,7 +31,6 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
     // queue is carried whole (B107.5b publishes, B111.2 consumes): a job op
     // runs in the consumer loop of main.go.
     if (capability === 'graphql') names.push('graphql');
-    if (capability === 'olap') names.push('olap');
     if (capability === 'mail' || use.alias === 'mail') names.push('mail');
     // files/blob is carried by arcodio/blob.go (B144): a body reads an
     // object by key, and a job no longer needs the file inside the message.
@@ -62,6 +61,16 @@ export function goBlobBound(svc: ServiceNode): boolean {
   return svc.uses.some((use) => {
     const capability = use.capability.replace(/^arcod\.std\./, '');
     return capability === 'blob' || capability === 'files' || use.alias === 'files';
+  });
+}
+
+// An olap-bound Go service gets the ClickHouse client in its own file
+// (arcodio/olap.go, B275): the table list comes from the model, so the kit
+// validates a record against the same columns the generated DDL creates.
+export function goOlapBound(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => {
+    const capability = use.capability.replace(/^arcod\.std\./, '');
+    return capability === 'olap';
   });
 }
 

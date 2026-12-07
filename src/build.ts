@@ -6,12 +6,13 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
-import { goBlobBound, goDockerfile, goMain, goMod, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goMain, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
 import { PYTHON_KV_MISSING_METHODS, PYTHON_STDLIB_IMPORTS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonImportSplit, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { arcodioBlobSource } from './emit/arcodio-blob.ts';
 import { arcodioPgSource } from './emit/arcodio-pg.ts';
+import { arcodioOlapSource } from './emit/arcodio-olap.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
@@ -729,6 +730,10 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   // service dies on a checksum mismatch.
   const declaredRecords = mod.types.filter((decl) => decl.type.kind === 'record').map((decl) => decl.name);
   const serviceEntities = new Map<string, string[] | null>();
+  // The tables a Go olap service carries (B275): the Go body is not scanned by
+  // the Node call pattern, so the emitted kit and the generated DDL read one
+  // list computed here instead of two guesses.
+  const emittedOlapTables = new Map<string, string[]>();
   // One operation, two bodies: the emitter keys bodies by operation name, so
   // choosing one by directory order would run a body nobody asked for. The
   // check names the same pair before a build starts (A107).
@@ -900,6 +905,15 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       }
       for (const op of Object.keys(bodies)) otherBodies.add(op);
       serviceEntities.set(svc.name, entitiesFromBodies(bodies, declaredRecords));
+      // The olap tables of this service: the use clause names the shape, and a
+      // Go body is not written in the Node call syntax the body scan reads. The
+      // safe answer is every record type, exactly as a Node body the scan
+      // cannot read is answered; the DDL loop below reuses the same list.
+      const olapUse = svc.uses.find((use) => use.capability.replace(/^arcod\.std\./, '') === 'olap');
+      const goOlapTables = goOlapBound(svc) && olapUse
+        ? olapTablesFromTypes(mod.types, olapUseOptions(olapUse.params)).tables
+        : [];
+      if (goOlapTables.length > 0) emittedOlapTables.set(svc.name, goOlapTables.map((table) => table.name));
       files.push(
         [join(serviceDir, 'main.go'), goMain(mod, svc)],
         [join(serviceDir, 'ops.go'), goOps(mod, svc, bodies)],
@@ -922,6 +936,12 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // a Node or Python service writes.
         ...(goSqlBound(svc)
           ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource()] as [string, string]]
+          : []),
+        // The analytical client is a fifth file, emitted only for a service
+        // bound to olap (B275): the table list is the model's, so a Go append
+        // is checked against the same columns the generated DDL creates.
+        ...(goOlapBound(svc)
+          ? [[join(serviceDir, 'arcodio', 'olap.go'), arcodioOlapSource(goOlapTables)] as [string, string]]
           : []),
         [join(serviceDir, 'go.mod'), goMod(svc)],
         [join(serviceDir, 'Dockerfile'), goDockerfile()],
@@ -1024,7 +1044,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   for (const [index, svcNode] of mod.services.filter((svc) => !svc.external).entries()) {
     const olapUse = svcNode.uses.find((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
     if (!olapUse) continue;
-    const { tables } = olapTablesFromTypes(mod.types, olapUseOptions(olapUse.params), olapTableNamesFromBodies(impl, declaredRecords, implLib));
+    // A Go service's tables were computed where its kit was emitted: the body
+    // scan reads Node calls and a Go file would answer an empty list, which
+    // would drop the DDL of a table the service writes.
+    const only = emittedOlapTables.get(svcNode.name) ?? olapTableNamesFromBodies(impl, declaredRecords, implLib);
+    const { tables } = olapTablesFromTypes(mod.types, olapUseOptions(olapUse.params), only);
     if (tables.length === 0) continue;
     const olapDir = join(dir, (index === 0 ? 'clickhouse' : 'clickhouse-service-' + kebab(svcNode.name)));
     await mkdir(olapDir, { recursive: true });
