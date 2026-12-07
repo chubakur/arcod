@@ -1184,6 +1184,14 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     '            value = int(current or 0) + int(args[2])',
     '            self.data[key] = (str(value), expires)',
     '            return value',
+    '        if cmd == "EXPIRE":',
+    '            # B270: EXPIRE in seconds on a live key; a missing key answers 0.',
+    '            key = str(args[1])',
+    '            ttl = int(args[2]) if len(args) > 2 else 0',
+    '            if self._live(key) is None or ttl <= 0:',
+    '                return 0',
+    '            self.data[key] = (self.data[key][0], self._now_ms() + ttl * 1000)',
+    '            return 1',
     '        if cmd == "PING":',
     '            return "PONG"',
     '        if cmd == "KEYS":',
@@ -1293,11 +1301,17 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('    def has(self, key):');
   lines.push('        return self._call("EXISTS", "msg:" + key) > 0');
   lines.push('');
-  lines.push('    def counter(self, key, by=1):');
+  lines.push('    def counter(self, key, by=1, ttl_seconds=0):');
   lines.push('        # A counter is one integer at the raw key, not a record (B174): the');
   lines.push('        # same namespace io.KV.Incr writes in Go, so a polyglot module');
   lines.push('        # numbers one resource.');
-  lines.push('        return self._call("INCRBY", key, int(by))');
+  lines.push('        value = self._call("INCRBY", key, int(by))');
+  lines.push('        # B270: a ttl makes the counter a dedup marker; a repeat with the');
+  lines.push('        # same ttl refreshes the deadline, and no ttl leaves the key forever.');
+  lines.push('        ttl = int(ttl_seconds or 0)');
+  lines.push('        if ttl > 0:');
+  lines.push('            self._call("EXPIRE", key, ttl)');
+  lines.push('        return value');
   lines.push('');
   lines.push('    def claim(self, key, ttl_seconds=0):');
   lines.push('        "One SET NX at the raw key: the name io.KV.Claim takes in Go (B221)."');

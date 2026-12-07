@@ -666,6 +666,15 @@ class RedisStore {
     return Number(await this.command('INCRBY', key, String(by)));
   }
 
+  // B270: a counter can be a dedup marker only if it ages out, so the
+  // counter's ttl is one PEXPIRE at the same raw key. Redis keeps a ttl on
+  // an existing key through INCRBY, so the refresh lands after the step.
+  async expire(key, ttlMs) {
+    const ms = Math.round(Number(ttlMs));
+    if (!(ms > 0)) return 0;
+    return Number(await this.command('PEXPIRE', key, String(ms))) === 1 ? 1 : 0;
+  }
+
   async exists(key) {
     const n = await this.command('EXISTS', key);
     return Number(n) === 1;
@@ -825,6 +834,20 @@ class MemoryStore {
     const next = current + Number(by);
     this.map.set(key, { value: String(next), expires: live ? entry.expires : Infinity });
     return next;
+  }
+
+  // B270: one counter ttl, the same PEXPIRE the redis driver sends. A missing
+  // key answers 0 like redis and creates nothing.
+  expire(key, ttlMs) {
+    const entry = this.map.get(key);
+    if (!entry || entry.expires <= Date.now()) {
+      this.map.delete(key);
+      return 0;
+    }
+    const ms = Math.round(Number(ttlMs));
+    if (!(ms > 0)) return 0;
+    entry.expires = Date.now() + ms;
+    return 1;
   }
 
   async exists(key) {
@@ -2390,7 +2413,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
             // only the kv store has it. Without it here io.counter fell through
             // to the sql client and died with 'incrby is not a function' the
             // moment a service used sql and kv together.
-            "  const kvOnly = new Set(['get', 'set', 'del', 'exists', 'seen', 'scan', 'take', 'takeIf', 'markGone', 'incrby', 'claim']);",
+            "  const kvOnly = new Set(['get', 'set', 'del', 'exists', 'seen', 'scan', 'take', 'takeIf', 'markGone', 'incrby', 'expire', 'claim']);",
             '  return new Proxy(store, {',
             '    get(target, prop, receiver) {',
             '      const source = kvOnly.has(String(prop)) ? kvStore : target;',
@@ -3587,8 +3610,13 @@ function implHandlers(
     // B174: a counter is not a record: it is one integer at the raw key,
     // the same one io.KV.Incr (Go) and io.counter (Python) move, so a
     // polyglot module numbers one resource instead of two namespaces.
-    '    async counter(id, by = 1) {',
-    "      return await store.incrby(String(id), Number(by) || 0);",
+    // B270: the optional ttl turns a counter into a dedup marker: the step
+    // and the refresh run on the same raw key, and no ttl keeps old behavior.
+    '    async counter(id, by = 1, ttlSeconds = 0) {',
+    '      const value = await store.incrby(String(id), Number(by) || 0);',
+    '      const seconds = Number(ttlSeconds) || 0;',
+    '      if (seconds > 0) await store.expire(String(id), Math.round(seconds * 1000));',
+    '      return value;',
     '    },',
     // B221: the atomic grab io.has + io.set cannot express. The key is raw,
     // like counter/incr (B174): Go's KV.Claim and Python's claim take the

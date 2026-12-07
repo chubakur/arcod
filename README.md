@@ -358,7 +358,7 @@ hash (a password `verify`) or the whole record (`takeIf`). Alongside them: `io.d
 `io.new()` for a uuid. `io.claim(key, ttlSeconds?)` is the grab those reads
 cannot express: one `SET NX` at the raw key (`claim` in Go's `KV` and in the
 Python facade too), true for exactly one caller, and the ttl frees the key
-again — a dedup guard that holds across replicas and languages. A counter is the one key that is not a record: io.counter(key, by) is one INCRBY at the raw key, the same key a Go body moves with io.KV.Incr, so two languages can number one resource. A queue-bound service adds `io.queuePublish(topic, message)`,
+again — a dedup guard that holds across replicas and languages. A counter is the one key that is not a record: io.counter(key, by) is one INCRBY at the raw key, the same key a Go body moves with io.KV.Incr, so two languages can number one resource. The optional third argument, `io.counter(key, by, ttlSeconds)`, makes it a dedup marker: one `PEXPIRE` on the same key sets the deadline (Go: `KV.IncrTTL`, Python: `io.counter(key, by, ttl_seconds)`), a repeat with the same ttl moves it forward, and no ttl keeps the old behavior. A queue-bound service adds `io.queuePublish(topic, message)`,
 and `io.queuePublishLater(topic, message, delaySeconds)` for a message that must
 not arrive before that many seconds have passed: the broker (or the outbox row)
 holds it and the consumer's poll moves it into the topic when it is due. Nothing
@@ -666,7 +666,9 @@ GET, DEL and the `gone:<id>` marker share a step, so two concurrent
 two round trips and loses that promise on a slow store. `Incr(key, by)` is the
 exception: one `INCRBY` at the raw key with no prefix, because a counter is one
 integer, not a record, and it is the namespace `io.counter(key, by)` moves in
-Node and Python — two languages, one counter. `Incr` alone was one-way though:
+Node and Python — two languages, one counter. `IncrTTL(key, by, ttl)` adds the
+deadline a dedup marker needs: one `INCRBY` then one `PEXPIRE` at the same raw
+key, the pair `io.counter(key, by, ttlSeconds)` runs in Node and Python. `Incr` alone was one-way though:
 `Get` reads the record envelope, so a Go body could not read the counter it had
 just moved and the only workaround, `Incr(key, 0)`, created a zero key. `GetRaw`
 answers the raw `GET` and `Counter` parses it, both without writing anything
