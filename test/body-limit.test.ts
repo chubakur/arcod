@@ -58,3 +58,69 @@ test('a body under the ceiling is still accepted', async () => {
     await svc.stop();
   }
 });
+
+
+// B266: the ceiling is the operation's own bytes parameter, not the one
+// operation the service happened to declare first. maxBodyBytes took create
+// (or the first op) and CONFIG.maxBody applied it to every route, so
+// bytes(max: 1mb) on createSnapshot was refused at 64 KiB while a 300 KiB
+// body passed into bytes(max: 256kb) — declared bounds that never ran.
+const sized = [
+  'module sized @0.1.0 {}',
+  'service Sized : http {',
+  '  contract {',
+  '    op ping(text: string) -> string {',
+  '      route: "POST /v1/ping"',
+  '    }',
+  '    op createSnapshot(blob: bytes(min: 1, max: 1mb)) -> string {',
+  '      route: "POST /v1/snapshots"',
+  '    }',
+  '    op upload(blob: bytes(min: 1, max: 256kb)) -> string {',
+  '      route: "POST /v1/upload"',
+  '    }',
+  '  }',
+  '}',
+].join(String.fromCharCode(10));
+
+const sizedBodies = {
+  ping: 'export async function ping(input, io) { return { result: String(input.text).length }; }',
+  createSnapshot: 'export async function createSnapshot(input, io) { return { result: String(input.blob).length }; }',
+  upload: 'export async function upload(input, io) { return { result: String(input.blob).length }; }',
+};
+
+async function send(base: string, path: string, body: string): Promise<number> {
+  const response = await fetch(base + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body,
+  });
+  await response.text();
+  return response.status;
+}
+
+test('a bytes parameter sets the ceiling of its own operation', async () => {
+  const svc = await startService(sized, { impl: sizedBodies });
+  try {
+    const big = await send(svc.base, '/v1/snapshots', JSON.stringify({ blob: 'x'.repeat(178 * 1024) }));
+    assert.ok(big === 200 || big === 201, 'bytes(max: 1mb) accepts 178 KiB on createSnapshot: ' + big);
+    assert.equal(
+      await send(svc.base, '/v1/snapshots', JSON.stringify({ blob: 'x'.repeat(1200 * 1024) })),
+      400,
+      'the same route still refuses a body over 1mb',
+    );
+    const allowed = await send(svc.base, '/v1/upload', JSON.stringify({ blob: 'x'.repeat(200 * 1024) }));
+    assert.ok(allowed === 200 || allowed === 201, 'bytes(max: 256kb) accepts 200 KiB: ' + allowed);
+    assert.equal(
+      await send(svc.base, '/v1/upload', JSON.stringify({ blob: 'x'.repeat(300 * 1024) })),
+      400,
+      'bytes(max: 256kb) refuses 300 KiB on upload, not only on create',
+    );
+    assert.equal(
+      await send(svc.base, '/v1/ping', JSON.stringify({ text: 'x'.repeat(70 * 1024) })),
+      400,
+      'an operation with no bytes parameter keeps the 64 KiB default',
+    );
+  } finally {
+    await svc.stop();
+  }
+});

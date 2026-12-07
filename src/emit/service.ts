@@ -3842,7 +3842,20 @@ function implHandlers(
       '',
     );
   }
+  // B266: a size ceiling belongs to the operation with the bytes parameter.
+  // CONFIG.maxBody was taken from one operation (create, or the first one with
+  // a body) and applied to every route, so bytes(max: 1mb) on createSnapshot
+  // was refused at 64 KiB. A parameter with its own bounds gets its own entry;
+  // the service-wide default stays for the rest.
+  const bodyLimitsByOp: Record<string, { min: number; max: number; name: string }> = {};
+  for (const op of svc.contract) {
+    if (op.kind !== 'op') continue;
+    const lim = bodyLimits(mod, op);
+    if (lim.min === 1 && lim.max === 64 * 1024) continue;
+    bodyLimitsByOp[op.name] = { min: lim.min, max: lim.max, name: op.params[0]?.name ?? '' };
+  }
   parts.push(
+    'const BODY_LIMITS = ' + JSON.stringify(bodyLimitsByOp, null, 2) + ';',
     'const AUTHZ = ' + JSON.stringify(authzTable, null, 2) + ';',
     '',
     'const TX_OPS = new Set(' + JSON.stringify([...new Set([...outboxOps(svc), ...svc.contract.filter((op) => op.transactional).map((op) => op.name)])]) + ');',
@@ -3876,7 +3889,12 @@ function implHandlers(
   parts.push(
     "const BODYLESS_METHODS = new Set(['GET', 'HEAD', 'DELETE']);",
     '',
-    'async function readInput(req, params, names, required, strict, defaults) {',
+    // B266: limit is this operation's own declaration (BODY_LIMITS[opName])
+    // or null for the service-wide default. The reader is padded for JSON
+    // syntax, so the value itself is measured after parsing: bytes(max: 512)
+    // refuses 600 bytes on this route only, bytes(max: 1mb) accepts 178 KiB
+    // on another, and an op with no bytes parameter keeps the old 64 KiB.
+    'async function readInput(req, params, names, required, strict, defaults, limit) {',
     "  const url = new URL(req.url || '/', 'http://localhost');",
     '  const input = {};',
     '  const fromUrl = new Set();',
@@ -3893,7 +3911,8 @@ function implHandlers(
     '  // answered 200 with the empty string where GET answered 400 (B167).',
     "  if (missing.length > 0 && !BODYLESS_METHODS.has((req.method || 'GET').toUpperCase())) {",
     '    let raw;',
-    "    try { raw = await readBody(req, CONFIG.maxBody + 4096); } catch { return { error: 'Invalid' }; }",
+    "    const maxRead = (limit ? limit.max : CONFIG.maxBody) + 4096;",
+    "    try { raw = await readBody(req, maxRead); } catch { return { error: 'Invalid' }; }",
     "    if (isJsonBody(req)) {",
     '      let parsed;',
     "      try { parsed = JSON.parse(raw || '{}'); } catch { return { error: 'Invalid' }; }",
@@ -3911,6 +3930,10 @@ function implHandlers(
     '    } else if (raw !== \'\') {',
     "      return { error: 'Invalid' };",
     '    }',
+    '  }',
+    "  if (limit && fromBody.has(limit.name)) {",
+    "    const size = Buffer.byteLength(String(input[limit.name] == null ? '' : input[limit.name]), 'utf8');",
+    "    if (size < limit.min || size > limit.max) return { error: 'Invalid' };",
     '  }',
     '  // A required parameter absent from the path, the query and the body is the',
     '  // caller mistake the contract names, not a null the body has to guess at.',
@@ -3958,7 +3981,7 @@ function implHandlers(
     // send one, so an anonymous 401 cannot name a parameter.
     '  const unauthenticated = await authorizeIdentity(AUTHZ[opName], io);',
     '  if (unauthenticated) return sendError(res, unauthenticated);',
-    '  const read = await readInput(req, params, names, REQUIRED[opName] || [], STRICT[opName] || [], DEFAULTS[opName] || {});',
+    '  const read = await readInput(req, params, names, REQUIRED[opName] || [], STRICT[opName] || [], DEFAULTS[opName] || {}, BODY_LIMITS[opName] || null);',
     '  if (read.error) return sendError(res, read.error, read);',
     '  const input = read.input;',
     '  const coerced = coerceUrl(opName, input, read.fromUrl);',

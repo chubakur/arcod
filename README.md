@@ -183,7 +183,12 @@ argument no emitter reads is `A087`. A bound bounds the values of its type:
 rejects only what is below; `string(min: 3, max: 5)` bounds the length in
 characters, not UTF-16 units, while a `bytes` bound counts bytes —
 `bytes(max: 2kb)` rejects a 1100-letter Cyrillic value because it occupies
-2200 bytes, and the 400 says `bytes` rather than `characters`. The schema,
+2200 bytes, and the 400 says `bytes` rather than `characters`. A `bytes`
+parameter on an operation is also that operation's request ceiling: a body
+over its `max` is `400 Invalid` on that route only, so `bytes(max: 1mb)` on
+`createSnapshot` accepts 178 KiB while `bytes(max: 256kb)` next to it still
+refuses 300 KiB; an operation with no declared bound keeps the 64 KiB default
+(B266). The schema,
 the 400 and `A060` all read the same arguments, and so do the entity stores:
 an `io.insert`/`io.update` outside a field's bound is `400 Invalid` on both
 `kv` and SQL. The declared type is checked there too: a `bool` takes a
