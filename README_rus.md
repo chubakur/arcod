@@ -525,8 +525,9 @@ kv-обёртка и sql-клиент не делили файл, — и `io` э
 SQL), а `bool` — 1/0 у mysql и TRUE/FALSE у postgres. `connect()` читает
 сначала `DATABASE_URL_<СЕРВИС>`, потом `DATABASE_URL`, отказывает URL с чужой
 схемой и применяет changelog — те же version и checksum, что сборка пишет в
-`.arcod/build/migrations`, — в `arcod_migrations`: свежая база приходит в
-нужное состояние, а отредактированная миграция не даёт сервису стартовать.
+`.arcod/build/migrations`, — в `arcod_migrations`, с ключом `(service, version)`,
+чтобы два сервиса одного модуля нумеровали планы независимо: свежая база
+приходит в нужное состояние, а отредактированная миграция не даёт стартовать.
 `/healthz` пингует базу и отвечает `503 {"sql":"down"}`, когда её нет. Обёртка
 несёт `fetch(entity, id)`, `insert(entity, record)`, `update(entity, id,
 patch)`, `updateWhere(entity, where, patch)`, `incr(entity, id, field, by)`,
@@ -2192,8 +2193,11 @@ checksum в `.arcod/build/migrations/`. Тип-запись становится
 
 У каждой миграции есть `version`, `checksum` (sha256 от up+down) и SQL
 `up`/`down`. Сгенерированный сервис применяет их при старте (sql-драйвер):
-ведёт `arcod_migrations`, повторный запуск — no-op, изменённая после применения
-миграция отказывается стартовать.
+ведёт `arcod_migrations` под сервисом-владельцем — строка `(service, version)`,
+так что у двух sql-сервисов одного модуля на одной базе может быть свой `0002`
+(`assignment` тут, `rotation` там); таблица старой сборки апгрейдится на месте,
+и её строки усыновляет первый сервис с совпавшей checksum. Повторный запуск —
+no-op, изменённая после применения миграция отказывается стартовать.
 
 ```bash
 arcod migrate examples/tasks

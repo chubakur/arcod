@@ -592,8 +592,10 @@ a `%s` parameter (never as SQL text), and a `bool` is 1/0 on mysql and
 TRUE/FALSE on postgres. `connect()` reads `DATABASE_URL_<SERVICE>` first and
 `DATABASE_URL` second, refuses a URL whose scheme is not the dialect the build
 speaks, and applies the changelog — the same version and checksum the build
-writes under `.arcod/build/migrations` — into `arcod_migrations`, so a fresh
-base ends in the expected state and an edited migration refuses to start.
+writes under `.arcod/build/migrations` — into `arcod_migrations`, keyed by
+`(service, version)` so two services of one module may number their plans
+independently, so a fresh base ends in the expected state and an edited
+migration refuses to start.
 `/healthz` pings the base and answers `503 {"sql":"down"}` when it is gone.
 The facade carries `fetch(entity, id)`, `insert(entity, record)`,
 `update(entity, id, patch)`, `updateWhere(entity, where, patch)`,
@@ -2494,7 +2496,11 @@ primary key is MySQL error 1170 and hides every later migration.
 
 Each migration carries a `version`, a `checksum` (sha256 of up+down) and
 `up`/`down` SQL. The generated service applies them on boot (sql driver):
-it records applied versions in `arcod_migrations`, a re-run is a no-op, and a
+it records applied versions in `arcod_migrations` under the service that owns
+them — the row is `(service, version)`, so two sql services of one module can
+both have a `0002` (`assignment` here, `rotation` there) on the same database;
+a table written by an older build is upgraded in place and its rows are adopted
+by the first service whose checksum matches. A re-run is a no-op, and a
 migration that was edited after being applied refuses to start the service.
 
 The DDL is dialect-shaped: `--dialect postgres` emits double-quoted identifiers,
