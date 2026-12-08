@@ -235,10 +235,28 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('');
   lines.push('');
   lines.push('# The tables the changelog itself keeps, spelled per dialect.');
+  // B279: one ledger on the database, one changelog per service. Keyed by
+  // version alone, two services of one module both numbered their plan from
+  // 0001 and the second startup died on a checksum mismatch; the row carries
+  // the service now. An older table is upgraded in place, and its rows (the
+  // empty owner) are adopted by the first service whose checksum matches.
+  lines.push('SERVICE = ' + pythonLiteral(svc.name));
   lines.push('MIGRATIONS_TABLE = ' + pythonLiteral(
     dialect === 'mysql'
-      ? 'CREATE TABLE IF NOT EXISTS arcod_migrations (version VARCHAR(16) NOT NULL PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL) ENGINE=InnoDB'
-      : 'CREATE TABLE IF NOT EXISTS arcod_migrations (version VARCHAR(16) PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL)',
+      ? 'CREATE TABLE IF NOT EXISTS arcod_migrations (service VARCHAR(64) NOT NULL, version VARCHAR(16) NOT NULL, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL, PRIMARY KEY (service, version)) ENGINE=InnoDB'
+      : 'CREATE TABLE IF NOT EXISTS arcod_migrations (service VARCHAR(64) NOT NULL, version VARCHAR(16) NOT NULL, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL, PRIMARY KEY (service, version))',
+  ));
+  lines.push('MIGRATIONS_UPGRADE = ' + pythonLiteral(
+    dialect === 'mysql'
+      ? [
+          "ALTER TABLE arcod_migrations ADD COLUMN service VARCHAR(64) NOT NULL DEFAULT ''",
+          'ALTER TABLE arcod_migrations DROP PRIMARY KEY, ADD PRIMARY KEY (service, version)',
+        ]
+      : [
+          "ALTER TABLE arcod_migrations ADD COLUMN IF NOT EXISTS service VARCHAR(64) NOT NULL DEFAULT ''",
+          'ALTER TABLE arcod_migrations DROP CONSTRAINT IF EXISTS arcod_migrations_pkey',
+          'ALTER TABLE arcod_migrations ADD PRIMARY KEY (service, version)',
+        ],
   ));
   lines.push('');
   lines.push('');
@@ -306,7 +324,8 @@ def _decode_cursor(cursor):
 
 `);
   lines.push('class Sql:');
-  lines.push('    def __init__(self, url):');
+  lines.push('    def __init__(self, url, service=SERVICE):');
+  lines.push('        self.service = service');
   lines.push('        parsed = urlparse(url)');
   lines.push('        scheme = parsed.scheme.lower()');
   lines.push('        expected = ("postgres", "postgresql") if DIALECT == "postgres" else ("mysql",)');
@@ -399,20 +418,41 @@ def _decode_cursor(cursor):
   lines.push('            unlock_args = (\"arcod:\",)');
   lines.push('        try:');
   lines.push('            self.execute(MIGRATIONS_TABLE)');
+  lines.push('            for statement in MIGRATIONS_UPGRADE:');
+  lines.push('                try:');
+  lines.push('                    self.execute(statement)');
+  lines.push('                except Exception as error:');
+  lines.push('                    message = str(error)');
+  lines.push('                    if \"Duplicate column\" in message or \"already exists\" in message or \"multiple primary key\" in message.lower() or \"1060\" in message:');
+  lines.push('                        continue');
+  lines.push('                    raise');
   lines.push('            for migration in MIGRATIONS:');
   lines.push('                rows = self.query(');
-  lines.push('                    \"SELECT checksum FROM arcod_migrations WHERE version = %s LIMIT 1\",');
+  lines.push('                    \"SELECT service, checksum FROM arcod_migrations WHERE version = %s\",');
   lines.push('                    (migration[\"version\"],),');
   lines.push('                )');
-  lines.push('                if rows:');
-  lines.push('                    if rows[0][\"checksum\"] != migration[\"checksum\"]:');
+  lines.push('                mine = next((row for row in rows if str(row[\"service\"]) == self.service), None)');
+  lines.push('                if mine:');
+  lines.push('                    if mine[\"checksum\"] != migration[\"checksum\"]:');
   lines.push('                        raise SqlError(\"migration \" + migration[\"version\"] + \" (\" + migration[\"name\"] + \") was edited after it was applied: checksum mismatch\")');
+  lines.push('                    continue');
+  lines.push('                # A row from before the ledger carried its service: the same');
+  lines.push('                # checksum is the same SQL, so adopting it is exact. A different');
+  lines.push('                # one is a real collision of version numbers on this database.');
+  lines.push('                legacy = next((row for row in rows if str(row[\"service\"]) == \"\"), None)');
+  lines.push('                if legacy:');
+  lines.push('                    if legacy[\"checksum\"] != migration[\"checksum\"]:');
+  lines.push('                        raise SqlError(\"migration \" + migration[\"version\"] + \" (\" + migration[\"name\"] + \") collides with another service on this database: that version was applied with a different checksum\")');
+  lines.push('                    self.execute(');
+  lines.push('                        \"UPDATE arcod_migrations SET service = %s WHERE service = %s AND version = %s\",');
+  lines.push('                        (self.service, \"\", migration[\"version\"]),');
+  lines.push('                    )');
   lines.push('                    continue');
   lines.push('                for statement in _statements(migration[\"up\"]):');
   lines.push('                    self.execute(statement)');
   lines.push('                self.execute(');
-  lines.push('                    \"INSERT INTO arcod_migrations (version, checksum, applied_at) VALUES (%s, %s, %s)\",');
-  lines.push('                    (migration[\"version\"], migration[\"checksum\"], int(datetime.datetime.now().timestamp() * 1000)),');
+  lines.push('                    \"INSERT INTO arcod_migrations (service, version, checksum, applied_at) VALUES (%s, %s, %s, %s)\",');
+  lines.push('                    (self.service, migration[\"version\"], migration[\"checksum\"], int(datetime.datetime.now().timestamp() * 1000)),');
   lines.push('                )');
   lines.push('        finally:');
   lines.push('            try:');
@@ -909,7 +949,7 @@ def _decode_cursor(cursor):
   lines.push('    url = os.environ.get(' + pythonLiteral('DATABASE_URL_' + svc.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')) + ') or os.environ.get("DATABASE_URL")');
   lines.push('    if not url:');
   lines.push('        raise SqlError("DATABASE_URL is not set: a sql service names its base")');
-  lines.push('    client = Sql(url)');
+  lines.push('    client = Sql(url, SERVICE)');
   lines.push('    client.migrate()');
   lines.push('    return client');
   lines.push('');

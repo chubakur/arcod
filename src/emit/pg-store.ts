@@ -433,9 +433,21 @@ export const PG_SQL_STORE_SOURCE = `// ---------- postgres store ----------
 // operations, double-quoted identifiers, pgLiteral values and this dialect's
 // migration changelog.
 
-const MIGRATIONS_TABLE = 'CREATE TABLE IF NOT EXISTS arcod_migrations (version VARCHAR(16) NOT NULL PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL)';
+const MIGRATIONS_TABLE = 'CREATE TABLE IF NOT EXISTS arcod_migrations (service VARCHAR(64) NOT NULL, version VARCHAR(16) NOT NULL, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL, PRIMARY KEY (service, version))';
 
-async function applyMigrations(connection) {
+// B279: one ledger, one database, but a changelog per service. Numbered by
+// version alone, 0002 was \`assignment\` in one service and \`rotation\` in the
+// next, and the second startup died on a checksum mismatch. Each row names its
+// service now. An older table is upgraded in place; its rows keep the empty
+// owner and the first service whose checksum matches adopts them.
+const MIGRATIONS_UPGRADE = [
+  "ALTER TABLE arcod_migrations ADD COLUMN IF NOT EXISTS service VARCHAR(64) NOT NULL DEFAULT ''",
+  'ALTER TABLE arcod_migrations DROP CONSTRAINT IF EXISTS arcod_migrations_pkey',
+  'ALTER TABLE arcod_migrations ADD PRIMARY KEY (service, version)',
+];
+
+async function applyMigrations(connection, service) {
+  const owner = String(service || '');
   // Two services on one database used to race here: both saw no row for
   // 0001, both ran CREATE TABLE, and the loser died on a duplicate
   // pg_type_typname_nsp_index. A session advisory lock serializes the
@@ -444,20 +456,44 @@ async function applyMigrations(connection) {
   await connection.run("SELECT pg_advisory_lock(hashtext('arcod:' || current_database()))");
   try {
     await connection.run(MIGRATIONS_TABLE);
+    for (const statement of MIGRATIONS_UPGRADE) {
+      try {
+        await connection.run(statement);
+      } catch (error) {
+        // The table was already upgraded: adding the column again is 42701, a
+        // second primary key is 42P16. Either way the shape is what we need.
+        if (!/already exists|multiple primary keys|42701|42P16/i.test(String(error && error.message))) throw error;
+      }
+    }
     for (const migration of MIGRATIONS) {
-      const found = await connection.run(
-        'SELECT checksum FROM arcod_migrations WHERE version = ' + pgLiteral('string', migration.version) + ' LIMIT 1'
-      );
-      if (found.rows.length > 0) {
-        if (String(found.rows[0][0]) !== migration.checksum) {
+      const rows = (await connection.run(
+        'SELECT service, checksum FROM arcod_migrations WHERE version = ' + pgLiteral('string', migration.version)
+      )).rows;
+      const mine = rows.find((row) => String(row[0]) === owner);
+      if (mine) {
+        if (String(mine[1]) !== migration.checksum) {
           throw new Error('migration ' + migration.version + ' (' + migration.name + ') was edited after it was applied: checksum mismatch');
         }
         continue;
       }
+      // A row from before the ledger carried its service: identical checksum
+      // means the same SQL, so adopting it is exact. A different one is a real
+      // collision of version numbers on this database.
+      const legacy = rows.find((row) => String(row[0]) === '');
+      if (legacy) {
+        if (String(legacy[1]) !== migration.checksum) {
+          throw new Error('migration ' + migration.version + ' (' + migration.name + ') collides with another service on this database: that version was applied with a different checksum');
+        }
+        await connection.run(
+          'UPDATE arcod_migrations SET service = ' + pgLiteral('string', owner) +
+            ' WHERE service = ' + pgLiteral('string', '') + ' AND version = ' + pgLiteral('string', migration.version)
+        );
+        continue;
+      }
       await connection.run(migration.up);
       await connection.run(
-        'INSERT INTO arcod_migrations (version, checksum, applied_at) VALUES (' +
-          pgLiteral('string', migration.version) + ', ' + pgLiteral('string', migration.checksum) + ', ' + Date.now() + ')'
+        'INSERT INTO arcod_migrations (service, version, checksum, applied_at) VALUES (' +
+          pgLiteral('string', owner) + ', ' + pgLiteral('string', migration.version) + ', ' + pgLiteral('string', migration.checksum) + ', ' + Date.now() + ')'
       );
       console.log('migration applied: ' + migration.version + ' ' + migration.name);
     }
@@ -535,7 +571,7 @@ class PgStore {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         try {
           await this.connection.connect();
-          await applyMigrations(this.connection);
+          await applyMigrations(this.connection, CONFIG.service);
           return;
         } catch (error) {
           lastError = error;

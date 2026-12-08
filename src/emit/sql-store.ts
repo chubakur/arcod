@@ -7,12 +7,22 @@ export const SQL_STORE_SOURCE = `// ---------- mysql ----------
 // accepts the socket and then says nothing used to hold the request forever.
 const SQL_TIMEOUT_MS = Number(process.env.ARCod_SQL_TIMEOUT_MS || process.env.ARCod_STORE_TIMEOUT_MS || 5000);
 
-const MIGRATIONS_TABLE = 'CREATE TABLE IF NOT EXISTS arcod_migrations (version VARCHAR(16) NOT NULL PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL) ENGINE=InnoDB';
+const MIGRATIONS_TABLE = 'CREATE TABLE IF NOT EXISTS arcod_migrations (service VARCHAR(64) NOT NULL, version VARCHAR(16) NOT NULL, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL, PRIMARY KEY (service, version)) ENGINE=InnoDB';
+
+// B279: the ledger lives in one database, the changelog is written per service.
+// Keyed by version alone, two services of one module both numbered their plan
+// from 0001, and the second startup died on a checksum mismatch: 0002 was
+// assignment in one and rotation in the other. The row carries the service
+// now, so the same version number means different SQL in different services.
+// A table written by an older build is upgraded in place: its rows keep the
+// empty owner, and the first service whose checksum matches adopts them.
+const MIGRATIONS_UPGRADE = "ALTER TABLE arcod_migrations ADD COLUMN service VARCHAR(64) NOT NULL DEFAULT '', DROP PRIMARY KEY, ADD PRIMARY KEY (service, version)";
 
 // Applies the generated changelog deterministically. A fresh database ends in
 // exactly the state the service expects; a re-run is a no-op; and a migration
 // that was edited after it was applied refuses to start the service.
-async function applyMigrations(connection) {
+async function applyMigrations(connection, service) {
+  const owner = String(service || '');
   // Two services on one schema used to race the first CREATE TABLE and the
   // loser died on a duplicate table. GET_LOCK serializes the changelog on
   // the database itself; the second runner waits, then finds the version
@@ -23,20 +33,39 @@ async function applyMigrations(connection) {
   }
   try {
     await connection.run(MIGRATIONS_TABLE);
+    try {
+      await connection.run(MIGRATIONS_UPGRADE);
+    } catch (error) {
+      // 1060 is "duplicate column": this table already carries the owner.
+      if (!/1060|Duplicate column/i.test(String(error && error.message))) throw error;
+    }
     for (const migration of MIGRATIONS) {
-      const found = await connection.run(
-        'SELECT checksum FROM arcod_migrations WHERE version = ' + literal(hexOf(migration.version)) + ' LIMIT 1'
-      );
-      if (found.rows.length > 0) {
-        const applied = utf8Of(found.rows[0][0]);
-        if (applied !== migration.checksum) {
+      const rows = (await connection.run(
+        'SELECT service, checksum FROM arcod_migrations WHERE version = ' + literal(hexOf(migration.version))
+      )).rows;
+      const mine = rows.find((row) => utf8Of(row[0]) === owner);
+      if (mine) {
+        if (utf8Of(mine[1]) !== migration.checksum) {
           throw new Error('migration ' + migration.version + ' (' + migration.name + ') was edited after it was applied: checksum mismatch');
         }
         continue;
       }
+      // A row from before the ledger carried its service: identical checksum
+      // means the same SQL, so adopting it is exact. A different one is a real
+      // collision of version numbers on this database.
+      const legacy = rows.find((row) => utf8Of(row[0]) === '');
+      if (legacy) {
+        if (utf8Of(legacy[1]) !== migration.checksum) {
+          throw new Error('migration ' + migration.version + ' (' + migration.name + ') collides with another service on this database: that version was applied with a different checksum');
+        }
+        await connection.run(
+          'UPDATE arcod_migrations SET service = ' + literal(hexOf(owner)) + ' WHERE service = ' + literal(hexOf('')) + ' AND version = ' + literal(hexOf(migration.version))
+        );
+        continue;
+      }
       await connection.run(migration.up);
       await connection.run(
-        'INSERT INTO arcod_migrations (version, checksum, applied_at) VALUES (' + literal(hexOf(migration.version)) + ', ' + literal(hexOf(migration.checksum)) + ', ' + Date.now() + ')'
+        'INSERT INTO arcod_migrations (service, version, checksum, applied_at) VALUES (' + literal(hexOf(owner)) + ', ' + literal(hexOf(migration.version)) + ', ' + literal(hexOf(migration.checksum)) + ', ' + Date.now() + ')'
       );
       console.log('migration applied: ' + migration.version + ' ' + migration.name);
     }
@@ -445,7 +474,7 @@ class SqlStore {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         try {
           await this.connection.ensure();
-          await applyMigrations(this.connection);
+          await applyMigrations(this.connection, CONFIG.service);
           return;
         } catch (error) {
           lastError = error;
