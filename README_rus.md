@@ -367,7 +367,7 @@ arcod deploy . --env prod  # target развёртывания и манифес
 **Возможности с адаптером** (тело операции может их вызывать): `kv` (redis),
 `sql` (postgres, mysql, mariadb), `blob` (s3), `identity` (keycloak),
 `llm` (ollama, openai), `stream` (websocket, redis), `queue` (redis —
-публикация, потребление, повторы, dead letter), `ids` и `hash` — привязываются к
+публикация, потребление, повторы, dead letter), `vector` (pgvector), `ids` и `hash` — привязываются к
 `local`: это собственный рантайм компилятора. Он ничего не поднимает и умеет
 только эти две возможности; `kv`, `sql` или `queue` на `local` — это `A068`.
 `hash` даёт `io.hash`/`io.verify` (scrypt, своя соль на каждый вызов) и
@@ -413,6 +413,19 @@ MAIL/RCPT/DATA, поэтому в образ не попадает ни один
 словом RFC 2047, тело — base64. Доставка at-most-once на вызов: ретрай job
 отправит письмо снова, поэтому операция, которая не должна слать дважды,
 сначала записывает статус.
+
+`vector` обслуживается `pgvector` (Postgres с расширением): `uses docs:
+vector(dim: 1536)` даёт `io.vectorUpsert(collection, id, embedding,
+metadata?)` и `io.vectorSearch(collection, embedding, { topK, filter })`.
+Адаптер на первом вызове создаёт одну таблицу (`arcod_vectors`, ключ
+`(collection, id)`) и HNSW-индекс, поэтому биндингу не нужен отдельный шаг
+миграции. `score` — косинусная близость (`1 - distance`): список уже
+отсортирован от ближнего к дальнему, и большее значение ближе. `topK` по
+умолчанию 10, максимум 1000; `filter` — проверка вложенности метаданных
+(`{ tenant: "a" }`) до сортировки по расстоянию. Объявленный `dim` — обещание,
+которое проверяется для каждого вектора, и несовпадение это `Invalid` до
+отправки запроса. Адаптер несёт Node; сервис на Go или Python, назвавший
+`vector`, получает отказ `build`, а не 500 в ответ.
 
 `language: python` (B108, первый срез) собирает тот же контракт для сервиса
 на stdlib: `main.py` с `ThreadingHTTPServer`, маршруты, path-captures,

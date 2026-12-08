@@ -132,6 +132,26 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
     volumes: ['pgdata:/var/lib/postgresql/data'],
     appEnv: ({ host, port }) => ({ DATABASE_URL: 'postgres://arcod:arcod@' + host + ':' + port + '/arcod' }),
   },
+  // Postgres with the pgvector extension (B276). It speaks the same wire
+  // protocol as postgres — the generated service reuses PgConnection — and
+  // adds one SQL surface: a vector column and the <=> distance operator. The
+  // service creates the table and the HNSW index on the first call, so the
+  // binding needs no migration step of its own.
+  pgvector: {
+    name: 'pgvector',
+    options: ['dim', 'version'],
+    secrets: ['POSTGRES_PASSWORD', 'VECTOR_URL'],
+    capability: 'vector',
+    image: 'pgvector/pgvector:pg16',
+    port: 5432,
+    env: { POSTGRES_USER: 'arcod', POSTGRES_PASSWORD: 'arcod', POSTGRES_DB: 'arcod' },
+    healthcheck: pgHealth,
+    volumes: ['vectordata:/var/lib/postgresql/data'],
+    appEnv: ({ host, port, args }) => ({
+      VECTOR_URL: 'postgres://arcod:arcod@' + host + ':' + port + '/arcod',
+      ...(args.dim == null ? {} : { VECTOR_DIM: String(args.dim) }),
+    }),
+  },
   mysql: {
     name: 'mysql',
     secrets: ['MYSQL_ROOT_PASSWORD', 'MYSQL_PASSWORD', 'DATABASE_URL'],

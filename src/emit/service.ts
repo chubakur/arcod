@@ -13,6 +13,7 @@ import { LLM_SOURCE } from './llm.ts';
 import { endpointSource } from './endpoint.ts';
 import { olapRuntime } from './olap-runtime.ts';
 import { mailRuntime } from './mail-runtime.ts';
+import { vectorRuntime } from './vector-runtime.ts';
 import { olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './olap.ts';
 import { STREAM_SOURCE } from './stream.ts';
 import { TX_GATE_SOURCE } from './tx-gate.ts';
@@ -2249,6 +2250,16 @@ function postgresSources(): string {
   return 'const pgConnect = net.connect;\n' + body + '\n' + PG_SQL_STORE_SOURCE;
 }
 
+// The vector adapter talks Postgres but is not a sql store: it needs the wire
+// client only, not the record surface, so a vector-only service stays smaller
+// than a sql one.
+function pgConnectionSource(): string {
+  const body = PG_STORE_SOURCE.split('\n')
+    .filter((line) => !line.startsWith('import '))
+    .join('\n');
+  return 'const pgConnect = net.connect;\n' + body + '\n';
+}
+
 // A bind that points at the host by name (`endpoint(url: "http://localhost:9096")`)
 // is rewritten to `host.docker.internal`, which Docker Desktop resolves in both
 // families. Node picks the AAAA record, the host listener is IPv4-only, and
@@ -2315,6 +2326,9 @@ const MULTI_HEALTH_CHECK = [
 // kvAlias means a kv alias is bound to redis next to the sql store (B117): the
 // sql client keeps entities, and the same alias answers the message/TTL pair.
 function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysql', kvAlias = false): string {
+  // A vector binding adds PgConnection to either branch: it is not a sql
+  // store, so the mysql branch carries the wire client beside its own.
+  const hasVector = svc.uses.some((use) => use.capability === 'vector' || use.capability.endsWith('.vector'));
   if (storageKind(svc) === 'sql') {
     // B100.2a: a base is addressed by the alias that opens it. compose writes
     // DATABASE_URL_<ALIAS> for every sql bind (B100.2a), so a build reads its
@@ -2387,7 +2401,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
       ]
       : sqlLine(name, sqlAliasesFirst));
     return streamSource(kvAlias ? SERVICE_TEMPLATE : dropRedis(SERVICE_TEMPLATE), svc)
-      .replace('__SQL_STORE__', () => (dialect === 'postgres' ? postgresSources() : SQL_STORE_SOURCE))
+      .replace('__SQL_STORE__', () => (dialect === 'postgres' ? postgresSources() : SQL_STORE_SOURCE + (hasVector ? '\n' + pgConnectionSource() : '')))
       .replace('__HEALTH_CHECK__', () => (multiSql ? MULTI_HEALTH_CHECK : DEFAULT_HEALTH_CHECK))
       .replace('__STORE_SELECT__', () => [
         // A build speaks one dialect: a mismatched DATABASE_URL is a config
@@ -2428,7 +2442,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
       ].join('\n'));
   }
   return streamSource(SERVICE_TEMPLATE, svc)
-    .replace('__SQL_STORE__', () => '')
+    .replace('__SQL_STORE__', () => (hasVector ? pgConnectionSource() : ''))
     .replace('__HEALTH_CHECK__', () => DEFAULT_HEALTH_CHECK)
     .replace('__STORE_SELECT__', () => [
       "const store = spannedStore(process.env.KV_DRIVER === 'memory'",
@@ -2664,6 +2678,12 @@ function cryptoImportFor(svc: ServiceNode, withBodies: boolean, dialect: 'mysql'
   }
   if (svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'))) {
     names.push('createHash', 'createHmac');
+  }
+  // A vector service carries PgConnection, whose SCRAM handshake hashes the
+  // password and compares the server signature; the names belong to the wire
+  // client, not to a body, so they are added whether or not a body hashes.
+  if (svc.uses.some((use) => use.capability === 'vector' || use.capability.endsWith('.vector'))) {
+    names.push('createHash', 'createHmac', 'pbkdf2Sync', 'randomBytes', 'timingSafeEqual');
   }
   return "import { " + [...new Set(names)].join(', ') + " } from 'node:crypto';";
 }
@@ -3560,11 +3580,15 @@ function implHandlers(
   // mail is one letter per call through the bound transport; the adapter is
   // the zero-dependency SMTP client in emit/mail-runtime.ts (B96).
   const hasMail = svc.uses.some((use) => use.capability === 'mail' || use.capability.endsWith('.mail'));
+  // The vector capability is one pgvector table and the <=> distance operator;
+  // the adapter is emit/vector-runtime.ts, and PgConnection is its client.
+  const hasVector = svc.uses.some((use) => use.capability === 'vector' || use.capability.endsWith('.vector'));
 
   if (hasIdentity) parts.push(IDENTITY_SOURCE);
   if (hasBlob) parts.push(BLOB_SOURCE, BLOB_SURFACE_SOURCE);
   if (hasLlm) parts.push(LLM_SOURCE);
   if (hasMail) parts.push(mailRuntime());
+  if (hasVector) parts.push(vectorRuntime());
   if (olapTables) {
     parts.push(olapRuntime(olapTables.tables));
     parts.push('OLAP_ENABLED = true;', 'olapProbe = olapPing;', '');
@@ -3697,6 +3721,14 @@ function implHandlers(
 
   if (hasMail) {
     parts.push('    async mailSend(message) { return mailSend(message); },');
+  }
+
+  if (hasVector) {
+    parts.push(
+      '    async vectorUpsert(collection, id, embedding, metadata) { return vectorUpsert(collection, id, embedding, metadata); },',
+      '    async vectorSearch(collection, embedding, options) { return vectorSearch(collection, embedding, options); },',
+      '    async vectorProbe() { return vectorProbe(); },',
+    );
   }
 
   if (hasStream(svc)) {

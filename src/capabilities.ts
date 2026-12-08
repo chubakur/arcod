@@ -260,6 +260,21 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
     },
     notes: 'send delivers one plain-text letter through the bound transport. from must be an address the relay accepts; to is one address (v1 has no cc/bcc). A malformed address is Invalid before the socket opens; a refused or dropped connection is Unavailable. Delivery is at-most-once per call: a retried job resends, so an op that must not write twice checks the status it stored first.',
   },
+  // Embeddings live next to the rows that own them, not in a second system the
+  // body has to keep in sync: upsert replaces the vector for one id, search
+  // asks the store for the nearest rows in distance order (B276).
+  vector: {
+    effects: {
+      upsert: 'vectorUpsert(collection: string, id: string, embedding: list<float>, metadata: any?) -> void',
+      search: 'vectorSearch(collection: string, embedding: list<float>, options: { topK?: int, filter?: any }?) -> list<{ id: string, score: float, metadata: any }>',
+      probe: 'vectorProbe() -> void',
+    },
+    short: {
+      upsert: 'vectorUpsert(collection, id, embedding, metadata?)',
+      search: 'vectorSearch(collection, embedding, {topK,filter}?) -> list<{id,score,metadata}>',
+    },
+    notes: 'A collection is a name, not a table: the adapter owns the one table and the ANN index. score is cosine similarity (1 - distance), so a higher score is nearer and the list is already in that order; topK defaults to 10 and is capped at 1000. filter is a metadata containment test ({ tenant: "a" }), applied before the distance order. The binding may declare dim, and then every vector must have that width — a mismatch is Invalid. Only Postgres with pgvector serves this capability today; a Go or Python service that names it is refused by build.',
+  },
 };
 
 export function capabilityFor(name: string): CapabilitySpec | null {

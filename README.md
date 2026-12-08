@@ -410,7 +410,7 @@ arcod deploy . --env prod  # deployment target and manifest
 **Capabilities with an adapter** (an operation body can call them): `kv`
 (redis), `sql` (postgres, mysql, mariadb), `blob` (s3), `identity` (keycloak),
 `llm` (ollama, openai), `stream` (websocket, redis), `queue` (redis — publish,
-consume, retry, dead letter) and `ids`/`hash`, which bind to
+consume, retry, dead letter) `vector` (pgvector) and `ids`/`hash`, which bind to
 `local` — the compiler's own runtime. `local` provisions nothing and serves
 only those two: binding `kv`, `sql` or `queue` to it is `A068`. `hash` answers
 `io.hash`/`io.verify` (scrypt, a fresh salt per call) and the deterministic
@@ -458,6 +458,19 @@ refuses the recipient, a dropped connection or a missing `SMTP_HOST` is
 travels as an RFC 2047 word and the body as base64. Delivery is at-most-once
 per call: a retried job sends again, so an operation that must not send twice
 records the status first.
+
+`vector` is served by `pgvector` (Postgres with the extension): `uses docs:
+vector(dim: 1536)` gives `io.vectorUpsert(collection, id, embedding,
+metadata?)` and `io.vectorSearch(collection, embedding, { topK, filter })`.
+The adapter creates one table (`arcod_vectors`, key `(collection, id)`) and an
+HNSW index on the first call, so a bind needs no migration step of its own.
+`score` is cosine similarity (`1 - distance`): the list is already nearest
+first, and a higher score is nearer. `topK` defaults to 10 and is capped at
+1000; `filter` is a metadata containment test (`{ tenant: "a" }`) applied
+before the distance order. A declared `dim` is a promise checked for every
+vector, and a mismatch is `Invalid` before a statement leaves the process.
+Node carries the adapter; a Go or Python service that names `vector` is
+refused by `build` instead of answering 500.
 
 `language: python` (B108, first slice) builds the same contract for a
 stdlib service: `main.py` with `ThreadingHTTPServer`, routes, path captures,
