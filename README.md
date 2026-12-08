@@ -472,6 +472,13 @@ vector, and a mismatch is `Invalid` before a statement leaves the process.
 Node carries the adapter; a Go or Python service that names `vector` is
 refused by `build` instead of answering 500.
 
+Rows in a Postgres table need no second collection: `io.find('Note', { near:
+{ vector: query, field: 'vector' }, limit: 5 })` answers the nearest rows first,
+with `field` defaulting to the only `list<float>` column. `near` is its own
+order: combining it with `order` or `cursor` is `Invalid`, `limit` is the topK
+and `next` is null. MySQL and kv refuse the option by name instead of
+answering a silently unordered page.
+
 `language: python` (B108, first slice) builds the same contract for a
 stdlib service: `main.py` with `ThreadingHTTPServer`, routes, path captures,
 query/body merge, input coercion and success statuses read from the contract

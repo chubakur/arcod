@@ -707,6 +707,48 @@ class PgStore {
     const opts = query || {};
     const requested = Number(opts.limit);
     const limit = Number.isFinite(requested) && requested > 0 ? Math.min(500, Math.floor(requested)) : 50;
+    // B276 slice 2: near asks for the nearest rows in distance order. The
+    // column is the entity's list<float> — Postgres stores it as jsonb, so the
+    // distance operator reads it through a text cast. Reserved to this
+    // dialect: MySQL has no <=> and kv has no index to walk, both refuse the
+    // option instead of silently answering an unsorted page.
+    const near = opts.near == null ? null : opts.near;
+    let nearColumn = null;
+    let nearLiteral = null;
+    if (near) {
+      if (typeof near !== 'object' || Array.isArray(near)) {
+        throw new ArcodError('Invalid', { message: 'near: expected { vector: [...], field?: name }' });
+      }
+      if (opts.order != null) {
+        throw new ArcodError('Invalid', { message: 'near: distance is the order; do not combine it with order' });
+      }
+      if (opts.cursor != null) {
+        throw new ArcodError('Invalid', { message: 'near: answers the nearest rows and has no next page; do not pass cursor' });
+      }
+      if (!Array.isArray(near.vector) || near.vector.length === 0) {
+        throw new ArcodError('Invalid', { message: 'near: vector must be a non-empty list of numbers' });
+      }
+      for (const value of near.vector) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+          throw new ArcodError('Invalid', { message: 'near: vector holds a value that is not a number' });
+        }
+      }
+      const lists = columns.filter((c) => c.base === 'list');
+      if (near.field != null) {
+        nearColumn = columns.find((c) => c.name === near.field) || null;
+        if (!nearColumn) {
+          throw new ArcodError('Invalid', { message: 'near: unknown field ' + JSON.stringify(near.field) + '; declared: ' + columns.map((c) => c.name).join(', ') });
+        }
+        if (nearColumn.base !== 'list') {
+          throw new ArcodError('Invalid', { message: 'near: field ' + JSON.stringify(nearColumn.name) + ' is not a list, so it has no distance' });
+        }
+      } else if (lists.length === 1) {
+        nearColumn = lists[0];
+      } else {
+        throw new ArcodError('Invalid', { message: 'near: name the vector field; the entity declares ' + (lists.length === 0 ? 'none' : lists.map((c) => c.name).join(', ')) });
+      }
+      nearLiteral = '[' + near.vector.map((value) => String(value)).join(',') + ']';
+    }
     const order = parseOrder(opts.order);
     for (const rule of order) {
       if (!columns.some((c) => c.name === rule.field)) {
@@ -744,15 +786,18 @@ class PgStore {
     // follows that comparator. The rank is spelled anyway so the order is
     // a contract of this emitter and not a default of one dialect;
     // keysetClause names the same rank.
-    const orderSql = order
-      .map((r) => '(' + pq(r.field) + ' IS NULL) ' + (r.dir < 0 ? 'DESC' : 'ASC')
-        + ', ' + pq(r.field) + ' ' + (r.dir < 0 ? 'DESC' : 'ASC'))
-      .join(', ') + ', ' + pq('id') + ' ASC';
+    const orderSql = near
+      ? 'replace(' + pq(nearColumn.name) + '::text, ' + pgLiteral('string', ' ') + ', ' + pgLiteral('string', '') + ')::vector <=> ' + pgLiteral('string', nearLiteral) + '::vector'
+      : order
+        .map((r) => '(' + pq(r.field) + ' IS NULL) ' + (r.dir < 0 ? 'DESC' : 'ASC')
+          + ', ' + pq(r.field) + ' ' + (r.dir < 0 ? 'DESC' : 'ASC'))
+        .join(', ') + ', ' + pq('id') + ' ASC';
     const names = columns.map((c) => pq(c.name)).join(', ');
 
-    const found = await this.query('SELECT ' + names + ' FROM ' + pq(table) + whereSql + ' ORDER BY ' + orderSql + ' LIMIT ' + (limit + 1));
+    const found = await this.query('SELECT ' + names + ' FROM ' + pq(table) + whereSql + ' ORDER BY ' + orderSql + ' LIMIT ' + (near ? limit : limit + 1));
     const items = found.rows.map((row) => pgRowObject(columns, row));
-    const hasMore = items.length > limit;
+    // near answers exactly the nearest limit rows: no cursor, no extra probe.
+    const hasMore = near ? false : items.length > limit;
     const page = hasMore ? items.slice(0, limit) : items;
 
     let next = null;

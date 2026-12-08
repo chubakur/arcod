@@ -427,6 +427,13 @@ metadata?)` и `io.vectorSearch(collection, embedding, { topK, filter })`.
 отправки запроса. Адаптер несёт Node; сервис на Go или Python, назвавший
 `vector`, получает отказ `build`, а не 500 в ответ.
 
+Строки в таблице Postgres не требуют второй коллекции: `io.find('Note', { near:
+{ vector: query, field: 'vector' }, limit: 5 })` отдаёт ближайшие строки первыми,
+а `field` по умолчанию — единственная колонка `list<float>`. `near` — это свой
+порядок: вместе с `order` или `cursor` он `Invalid`, `limit` становится topK,
+а `next` равен null. MySQL и kv отказывают по имени, а не отвечают молча
+неотсортированной страницей.
+
 `language: python` (B108, первый срез) собирает тот же контракт для сервиса
 на stdlib: `main.py` с `ThreadingHTTPServer`, маршруты, path-captures,
 слияние query/body, приведение входов и коды успеха из contract IR,

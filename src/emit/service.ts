@@ -3233,6 +3233,8 @@ function kvEntityIoLines(): string[] {
     '      const limit = Number.isFinite(requested) && requested > 0 ? Math.min(500, Math.floor(requested)) : 50;',
     '      const order = parseOrder(opts.order);',
     '      checkOrderFields(meta, order);',
+    '      // B276: a kv scan has no distance index, so near is refused by name.',
+    '      if (opts.near != null) throw new ArcodError("Invalid", { message: "near: a kv store scans everything; bind postgres with pgvector to order by distance" });',
     '      const rows = await store.scan("msg:" + meta.prefix);',
     '      let items = rows.map((row) => ({ id: row.key.slice(("msg:" + meta.prefix).length), value: withDefaults(meta, recordOf(row.value)) }));',
     '      if (opts.where) items = items.filter((item) => matchesWhere(item.value, opts.where));',

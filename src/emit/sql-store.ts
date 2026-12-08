@@ -601,6 +601,12 @@ class SqlStore {
 
   async entityFind(table, columns, query) {
     const opts = query || {};
+    // B276: distance order is the pgvector operator (<=>); MySQL has no
+    // vector type, so the option is refused by name instead of ignoring the
+    // order and answering a silently unordered page.
+    if (opts.near != null) {
+      throw new ArcodError('Invalid', { message: 'near: MySQL has no distance order; bind postgres with pgvector to search by vector' });
+    }
     const requested = Number(opts.limit);
     const limit = Number.isFinite(requested) && requested > 0 ? Math.min(500, Math.floor(requested)) : 50;
     const order = parseOrder(opts.order);
