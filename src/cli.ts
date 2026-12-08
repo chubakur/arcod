@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { probeDocker } from './docker.ts';
+import { watchRun } from './run-health.ts';
 import { parse, ParseError } from './parser.ts';
 import { check } from './check.ts';
 import { buildPlan, formatPlan, kebab } from './plan.ts';
@@ -1725,10 +1726,23 @@ async function runRun(flags: Flags): Promise<void> {
 
   if (flags.detach) {
     const code = compose(result, ['up', '--build', '-d'], flags);
-    if (code === 0 && !flags.json) {
+    if (code !== 0) {
+      process.exitCode = code;
+      return;
+    }
+    // compose answers 0 once the containers exist, not once they serve: a
+    // service whose migration failed is created and dead within a second. Ask
+    // docker what the project looks like and print the dead one's own lines,
+    // so the reason is on this terminal and not only in `docker compose logs`.
+    const health = await watchRun({ composeFile: result.composeFile, dir: result.dir });
+    if (health.broken.length > 0) {
+      process.exitCode = 1;
+      return;
+    }
+    if (!flags.json) {
       console.log('stop: ' + (flags.spec ? 'arcod run ' + flags.spec + ' --down' : stop));
     }
-    process.exitCode = code;
+    process.exitCode = 0;
     return;
   }
 
