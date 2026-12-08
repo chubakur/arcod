@@ -21,6 +21,13 @@ const MIGRATIONS_UPGRADE = "ALTER TABLE arcod_migrations ADD COLUMN service VARC
 // Applies the generated changelog deterministically. A fresh database ends in
 // exactly the state the service expects; a re-run is a no-op; and a migration
 // that was edited after it was applied refuses to start the service.
+// B279: the ledger row names the service that owns the version. The store
+// source is also loaded on its own in tests, where the service config does not
+// exist, so the name is read lazily and an empty owner keeps that shape.
+function migrationService() {
+  return typeof CONFIG === 'undefined' ? '' : CONFIG.service;
+}
+
 async function applyMigrations(connection, service) {
   const owner = String(service || '');
   // Two services on one schema used to race the first CREATE TABLE and the
@@ -474,7 +481,7 @@ class SqlStore {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         try {
           await this.connection.ensure();
-          await applyMigrations(this.connection, CONFIG.service);
+          await applyMigrations(this.connection, migrationService());
           return;
         } catch (error) {
           lastError = error;

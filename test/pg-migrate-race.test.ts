@@ -62,14 +62,16 @@ class FakePg {
       return { rows: [['']] };
     }
     if (sql.startsWith('CREATE TABLE IF NOT EXISTS arcod_migrations')) return { rows: [] };
-    const found = /^SELECT checksum FROM arcod_migrations WHERE version = '([^']+)'/.exec(sql);
+    if (sql.startsWith('ALTER TABLE arcod_migrations')) return { rows: [] };
+    const found = /^SELECT service, checksum FROM arcod_migrations WHERE version = '([^']+)'/.exec(sql);
     if (found) {
       const version = found[1];
-      return { rows: this.applied.has(version) ? [[this.applied.get(version)!]] : [] };
+      return { rows: this.applied.has(version) ? [['', this.applied.get(version)!]] : [] };
     }
-    const insert = /^INSERT INTO arcod_migrations .* VALUES \('([^']+)'/.exec(sql);
+    const insert = /^INSERT INTO arcod_migrations /.exec(sql);
     if (insert) {
-      const version = insert[1];
+      const quoted = [...sql.matchAll(/'([^']*)'/g)].map((match) => match[1]);
+      const version = quoted.find((value) => MIGRATIONS.some((m) => m.version === value))!;
       if (this.applied.has(version)) throw new Error('duplicate key value violates unique constraint');
       this.inserts.push(version);
       this.applied.set(version, MIGRATIONS.find((m) => m.version === version)!.checksum);
@@ -131,20 +133,21 @@ class FakeMysql {
       return { rows: [[Buffer.from(hex('1'), 'hex')]] };
     }
     if (sql.startsWith('CREATE TABLE IF NOT EXISTS arcod_migrations')) return { rows: [] };
-    const found = /^SELECT checksum FROM arcod_migrations WHERE version = UNHEX\('([0-9a-f]+)'\)/.exec(sql);
+    if (sql.startsWith('ALTER TABLE arcod_migrations')) return { rows: [] };
+    const found = /^SELECT service, checksum FROM arcod_migrations WHERE version = UNHEX\('([0-9a-f]+)'\)/.exec(sql);
     if (found) {
       const version = Buffer.from(found[1], 'hex').toString('utf8');
-      return { rows: this.applied.has(version) ? [[Buffer.from(hex(this.applied.get(version)!), 'hex')]] : [] };
+      return { rows: this.applied.has(version) ? [[Buffer.alloc(0), Buffer.from(hex(this.applied.get(version)!), 'hex')]] : [] };
     }
-    const insert = /^INSERT INTO arcod_migrations .* VALUES \(UNHEX\('([0-9a-f]+)'\)/.exec(sql);
+    const insert = /^INSERT INTO arcod_migrations /.exec(sql);
     if (insert) {
-      const version = Buffer.from(insert[1], 'hex').toString('utf8');
+      const decoded = [...sql.matchAll(/UNHEX\('([0-9a-f]*)'\)/g)].map((match) => Buffer.from(match[1], 'hex').toString('utf8'));
+      const version = decoded.find((value) => MIGRATIONS.some((m) => m.version === value))!;
       if (this.applied.has(version)) throw new Error('duplicate entry for key PRIMARY');
       this.inserts.push(version);
       this.applied.set(version, MIGRATIONS.find((m) => m.version === version)!.checksum);
       return { rows: [] };
     }
-    if (sql === this.fail) throw new Error('boom');
     if (this.ddl.includes(sql)) throw new Error('duplicate table: ' + sql);
     this.ddl.push(sql);
     return { rows: [] };

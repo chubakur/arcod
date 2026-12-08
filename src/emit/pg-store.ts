@@ -446,6 +446,13 @@ const MIGRATIONS_UPGRADE = [
   'ALTER TABLE arcod_migrations ADD PRIMARY KEY (service, version)',
 ];
 
+// B279: the ledger row names the service that owns the version. The store
+// source is also loaded on its own in tests, where the service config does not
+// exist, so the name is read lazily and an empty owner keeps that shape.
+function migrationService() {
+  return typeof CONFIG === 'undefined' ? '' : CONFIG.service;
+}
+
 async function applyMigrations(connection, service) {
   const owner = String(service || '');
   // Two services on one database used to race here: both saw no row for
@@ -571,7 +578,7 @@ class PgStore {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         try {
           await this.connection.connect();
-          await applyMigrations(this.connection, CONFIG.service);
+          await applyMigrations(this.connection, migrationService());
           return;
         } catch (error) {
           lastError = error;

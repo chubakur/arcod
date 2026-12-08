@@ -283,14 +283,20 @@ const FAKE_PYMYSQL = [
   '        if upper.startswith("CREATE"):',
   '            self.rowcount = 0',
   '            return',
-  '        if upper.startswith("SELECT CHECKSUM"):',
-  '            self.description = [("checksum",)]',
+  '        if upper.startswith("SELECT SERVICE, CHECKSUM"):',
+  '            self.description = [("service",), ("checksum",)]',
   '            found = MIGRATIONS.get(params[0])',
-  '            self._rows = [(found,)] if found is not None else []',
+  '            self._rows = [("", found)] if found is not None else []',
   '            self.rowcount = len(self._rows)',
   '            return',
+  '        if upper.startswith("ALTER"):',
+  '            self.rowcount = 0',
+  '            return',
+  '        if upper.startswith("UPDATE ARCOD_MIGRATIONS"):',
+  '            self.rowcount = 1',
+  '            return',
   '        if upper.startswith("INSERT INTO ARCOD_MIGRATIONS"):',
-  '            MIGRATIONS[params[0]] = params[1]',
+  '            MIGRATIONS[params[1]] = params[2]',
   '            self.rowcount = 1',
   '            return',
   '        if upper.startswith("SELECT COUNT(*)"):',
@@ -519,7 +525,7 @@ test('python sql: postgres is the same facade, another dialect', async () => {
   assert.ok(module.includes('DIALECT = "postgres"'));
   assert.ok(module.includes('import psycopg'));
   assert.ok(module.includes('autocommit=True, connect_timeout=5'));
-  assert.ok(module.includes('CREATE TABLE IF NOT EXISTS arcod_migrations (version VARCHAR(16) PRIMARY KEY'));
+  assert.ok(module.includes('CREATE TABLE IF NOT EXISTS arcod_migrations (service VARCHAR(64) NOT NULL, version VARCHAR(16) NOT NULL'));
   const dockerfile = await readFile(join(dir, 'service', 'Dockerfile'), 'utf8');
   assert.ok(dockerfile.includes('psycopg[binary]==3.2.3'));
   const result = pyCompile(join(dir, 'service', 'arcodsql.py'));
