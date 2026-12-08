@@ -7,7 +7,7 @@ import { builtinRegistry, type ProviderRegistry } from './registry.ts';
 import { CAPABILITIES, capabilityFor, storageKind, storageUse } from './capabilities.ts';
 import { deployNames, deployProvider } from './deploy.ts';
 import { CLOUD_PROVIDERS, MANAGED_PROVIDERS, managedEndpoint, managedResource } from './emit/terraform.ts';
-import { baseType, defaultValue } from './migrate.ts';
+import { baseType, defaultValue, migrationPlans, sqlAliasesOf } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, stripBodyImports, topLevelDeclarationSites } from './impl.ts';
@@ -2229,6 +2229,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkWorkflows(mod, diags);
   checkSagas(mod, diags);
   checkTransactionalOps(mod, diags);
+  checkSharedSqlBase(mod, diags);
   checkEntityLiterals(mod, diags, options.impl);
   checkWhereOperators(mod, diags, options.impl);
   checkEndpointCalls(mod, diags, options.impl, env);
@@ -3302,6 +3303,55 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
         diags.push(diag('A128', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
           `transactional op ${op.name} is called in-process by ${inProcess.join(', ')}: the runner calls the body directly, so no transaction opens`,
           `call it over http (call: ${svc.name}.${op.name}) or keep its writes in one non-transactional body`));
+      }
+    }
+  }
+}
+
+// A141 — two sql services of one module write to the same bound database.
+// A sql alias is module-wide: every service that declares `uses store: sql`
+// reaches the one database the environment binds that alias to. Each service
+// still gets its own plan, numbered from 0001, and every table is created with
+// IF NOT EXISTS: when both plans claim the same table with different DDL the
+// first service to boot wins the shape and the second one's rules (a unique
+// key, an index, a column) never reach the database. The ledger is keyed by
+// service now (B279), so the failure is silent rather than a checksum crash;
+// check names the table and both owners before anything starts.
+export function checkSharedSqlBase(mod: ModuleNode, diags: Diagnostic[]): void {
+  interface SqlOwner { svc: ServiceNode; loc: Loc }
+  const owners = new Map<string, SqlOwner[]>();
+  for (const svc of mod.services) {
+    if (svc.external) continue;
+    for (const use of svc.uses) {
+      if (!(use.capability === 'sql' || use.capability.endsWith('.sql'))) continue;
+      const list = owners.get(use.alias);
+      if (list) list.push({ svc, loc: use.loc });
+      else owners.set(use.alias, [{ svc, loc: use.loc }]);
+    }
+  }
+  for (const [alias, list] of owners) {
+    if (list.length < 2) continue;
+    // The tables a plan in this base creates, with the service that wrote the
+    // DDL. A service with several sql aliases has one plan per alias; with a
+    // single alias it keeps the unnamed plan, which is the same base.
+    const tables = new Map<string, { up: string; svc: ServiceNode }>();
+    for (const owner of list) {
+      const aliases = sqlAliasesOf(owner.svc);
+      const entry = migrationPlans(mod, owner.svc).find((plan) => (aliases.length <= 1 ? plan.alias === null : plan.alias === alias));
+      if (!entry) continue;
+      for (const migration of entry.plan.migrations) {
+        const first = tables.get(migration.name);
+        if (!first) {
+          tables.set(migration.name, { up: migration.up, svc: owner.svc });
+          continue;
+        }
+        if (first.svc.name === owner.svc.name) continue;
+        if (first.up === migration.up) continue;
+        // A table with two authors is only fine when both agree to the byte;
+        // otherwise the later CREATE TABLE IF NOT EXISTS is a no-op.
+        diags.push(diag('A141', 'error', mod.file, owner.loc, 'services.' + owner.svc.name + '.uses.' + alias,
+          'table ' + migration.name + ' is created by both ' + first.svc.name + ' and ' + owner.svc.name + ' on database ' + alias + ', and their plans disagree on its shape',
+          'a sql alias is one database: keep ' + migration.name + ' in one service, give the other a separate sql alias and binding, or make the two plans agree'));
       }
     }
   }

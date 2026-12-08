@@ -2746,6 +2746,7 @@ Errors:
 - `A138` a Go body (`impl/<service>/<op>.go`) does not parse: the same gap as A137 for `language: go` (B256). The probe wraps the body in a `package` clause — that is how `build` splices it into `ops.go` — and parses it with the host's `gofmt -e`, naming the body's line rather than the wrapper's; a host without `gofmt` skips it;
 - `A139` an `internal op` declares a `route:`: the op is not published, so the route would promise an http door the emitter never builds (B273). The openapi document and the client ignore it, and the route table omits it; drop one of the two;
 - `A140` an `internal op` sits in a `language: go` or `language: python` service: those kits route every op they emit and carry no in-process runner, so the saga could not call it (B273). Keep the op in a node service or publish it;
+- `A141` two sql services of one module declare the same sql alias and their plans write the same table with different DDL: a sql alias is one database, each service applies its own plan, and `CREATE TABLE IF NOT EXISTS` makes the second plan a silent no-op, so its rules (unique keys, indexes) never reach the table. check names the table and both services (B279); keep the table in one plan, or give the service its own alias and binding;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
   its integer `min`/`max`;
