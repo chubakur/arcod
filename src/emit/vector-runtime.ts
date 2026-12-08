@@ -14,7 +14,45 @@ export function vectorRuntime(): string {
 const VECTOR_URL = process.env.VECTOR_URL || '';
 const VECTOR_DIM = Number(process.env.VECTOR_DIM || 0);
 const VECTOR_TIMEOUT_MS = Number(process.env.VECTOR_TIMEOUT_MS || 5000);
+// arcod test and a laptop run have no pgvector container. VECTOR_DRIVER=memory
+// keeps the same contract in process: same validation, same score and order,
+// so an example or a test runs without a dependency and the body cannot tell
+// the two apart.
+const VECTOR_DRIVER = String(process.env.VECTOR_DRIVER || '');
+const VECTOR_MEMORY = new Map();
 let vectorReady = null;
+
+function vectorMemoryStore(collection) {
+  let rows = VECTOR_MEMORY.get(collection);
+  if (!rows) {
+    rows = new Map();
+    VECTOR_MEMORY.set(collection, rows);
+  }
+  return rows;
+}
+
+function vectorCosine(left, right) {
+  const size = Math.min(left.length, right.length);
+  let dot = 0;
+  let lnorm = 0;
+  let rnorm = 0;
+  for (let index = 0; index < size; index += 1) {
+    dot += left[index] * right[index];
+    lnorm += left[index] * left[index];
+    rnorm += right[index] * right[index];
+  }
+  if (lnorm === 0 || rnorm === 0) return 0;
+  return dot / (Math.sqrt(lnorm) * Math.sqrt(rnorm));
+}
+
+// A filter is a containment test, exactly as metadata @> filter on Postgres.
+function vectorMatches(metadata, filter) {
+  if (filter == null) return true;
+  for (const [key, value] of Object.entries(filter)) {
+    if (!metadata || metadata[key] !== value) return false;
+  }
+  return true;
+}
 
 // A vector literal is numbers and brackets only: it is spliced into SQL, so
 // anything else (an object, NaN, Infinity) is refused as Invalid before the
@@ -105,6 +143,10 @@ async function vectorUpsert(collection, id, embedding, metadata) {
   const key = vectorCollectionName(id, 'upsert id');
   const text = vectorLiteral(embedding, 'upsert');
   const meta = vectorMetadata(metadata, 'upsert');
+  if (VECTOR_DRIVER === 'memory') {
+    vectorMemoryStore(name).set(key, { embedding: embedding.slice(), metadata: metadata == null ? {} : Object.assign({}, metadata) });
+    return;
+  }
   const db = await vectorDb();
   await db.query(
     'INSERT INTO arcod_vectors (collection, id, embedding, metadata) VALUES (' +
@@ -132,6 +174,15 @@ async function vectorSearch(collection, embedding, options) {
     }
     where += ' AND metadata @> ' + vectorQuote(JSON.stringify(opts.filter)) + '::jsonb';
   }
+  if (VECTOR_DRIVER === 'memory') {
+    const answer = [];
+    for (const [id, row] of vectorMemoryStore(name)) {
+      if (!vectorMatches(row.metadata, opts.filter)) continue;
+      answer.push({ id, score: vectorCosine(embedding, row.embedding), metadata: row.metadata });
+    }
+    answer.sort((left, right) => right.score - left.score);
+    return answer.slice(0, topK);
+  }
   const db = await vectorDb();
   const answer = await db.query(
     'SELECT id, metadata::text, 1 - (embedding <=> ' + vectorQuote(text) + '::vector) AS score ' +
@@ -153,6 +204,7 @@ async function vectorSearch(collection, embedding, options) {
 // Assigned, not declared: the template owns the name and calls it only when
 // this adapter is present, so a /healthz of any other service is unchanged.
 vectorProbe = async function () {
+  if (VECTOR_DRIVER === 'memory') return;
   const db = await vectorDb();
   await db.query('SELECT 1', VECTOR_TIMEOUT_MS);
 };

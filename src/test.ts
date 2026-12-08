@@ -80,6 +80,7 @@ function testEnv(port: number, dim: number | null): Record<string, string | unde
     AUTH_DRIVER: 'memory',
     BLOB_DRIVER: 'memory',
     LLM_DRIVER: 'memory',
+    VECTOR_DRIVER: 'memory',
     ...(dim === null ? {} : { LLM_EMBED_DIM: String(dim) }),
   };
 }

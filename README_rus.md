@@ -432,7 +432,9 @@ metadata?)` и `io.vectorSearch(collection, embedding, { topK, filter })`.
 а `field` по умолчанию — единственная колонка `list<float>`. `near` — это свой
 порядок: вместе с `order` или `cursor` он `Invalid`, `limit` становится topK,
 а `next` равен null. MySQL и kv отказывают по имени, а не отвечают молча
-неотсортированной страницей.
+неотсортированной страницей. `VECTOR_DRIVER=memory` подменяет хранилище
+на процессную карту с той же проверкой, оценкой и порядком; `arcod test`
+включает его, поэтому пример сервиса с вектором идёт без базы.
 
 `language: python` (B108, первый срез) собирает тот же контракт для сервиса
 на stdlib: `main.py` с `ThreadingHTTPServer`, маршруты, path-captures,

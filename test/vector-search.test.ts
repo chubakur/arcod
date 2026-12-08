@@ -115,6 +115,22 @@ test('an unbound service answers Unavailable instead of dialling localhost', asy
   });
 });
 
+test('the memory driver keeps the order, the filter and the dim check', async () => {
+  const { driver, queries } = loadDriver({ VECTOR_DRIVER: 'memory', VECTOR_DIM: '2' });
+  await driver.vectorUpsert('notes', 'a', [1, 0], { tenant: 'a' });
+  await driver.vectorUpsert('notes', 'b', [0.9, 0.1], { tenant: 'a' });
+  await driver.vectorUpsert('notes', 'c', [0, 1], { tenant: 'b' });
+  const all = await driver.vectorSearch('notes', [1, 0]);
+  assert.deepEqual(all.map((row) => row.id), ['a', 'b', 'c']);
+  assert.ok(all[0]!.score > all[1]!.score);
+  const filtered = await driver.vectorSearch('notes', [1, 0], { filter: { tenant: 'b' }, topK: 1 });
+  assert.deepEqual(filtered.map((row) => row.id), ['c']);
+  await assert.rejects(() => driver.vectorUpsert('notes', 'x', [1, 0, 0]), /dimensions/);
+  // No URL and no statement: the memory driver is the whole store.
+  assert.deepEqual(queries, []);
+  await driver.vectorProbe();
+});
+
 const spec = [
   'module notes @0.1.0 {}',
   'use capability arcod.std.vector @1',

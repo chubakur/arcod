@@ -477,7 +477,9 @@ Rows in a Postgres table need no second collection: `io.find('Note', { near:
 with `field` defaulting to the only `list<float>` column. `near` is its own
 order: combining it with `order` or `cursor` is `Invalid`, `limit` is the topK
 and `next` is null. MySQL and kv refuse the option by name instead of
-answering a silently unordered page.
+answering a silently unordered page. `VECTOR_DRIVER=memory` swaps the store for
+an in-process map with the same validation, score and order; `arcod test` sets
+it, so a vector service runs its examples without a database.
 
 `language: python` (B108, first slice) builds the same contract for a
 stdlib service: `main.py` with `ThreadingHTTPServer`, routes, path captures,
