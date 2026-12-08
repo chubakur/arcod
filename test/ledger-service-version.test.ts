@@ -28,6 +28,7 @@ class Database {
   rows: Row[] = [];
   ddl: string[] = [];
   upgradeThrows = true;
+  failDDL: RegExp | null = null;
 
   connection(): any {
     const db = this;
@@ -61,6 +62,7 @@ class Database {
           return { rows: [] };
         }
         if (sql.startsWith('SELECT RELEASE_LOCK')) return { rows: [] };
+        if (db.failDDL && db.failDDL.test(sql)) throw new Error('boom: relation already exists');
         db.ddl.push(sql);
         return { rows: [] };
       },
@@ -133,6 +135,15 @@ test('edited migration of the same service still refuses to start', async () => 
   );
 });
 
+
+test('a failed DDL names the migration, the service and the driver reason', async () => {
+  const db = new Database();
+  db.failDDL = /CREATE TABLE assignment/;
+  await assert.rejects(
+    () => loader(SQL_STORE_SOURCE, NODE_A).applyMigrations(db.connection(), 'node-service'),
+    /migration 0002 \(assignment\) failed on service node-service: .*boom/,
+  );
+});
 test('every kit spells the ledger with the service in its key', () => {
   for (const source of [SQL_STORE_SOURCE, PG_SQL_STORE_SOURCE]) {
     assert.match(source, /arcod_migrations \(service VARCHAR\(64\) NOT NULL, version VARCHAR\(16\) NOT NULL/);

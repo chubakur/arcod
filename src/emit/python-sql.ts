@@ -448,8 +448,11 @@ def _decode_cursor(cursor):
   lines.push('                        (self.service, \"\", migration[\"version\"]),');
   lines.push('                    )');
   lines.push('                    continue');
-  lines.push('                for statement in _statements(migration[\"up\"]):');
-  lines.push('                    self.execute(statement)');
+  lines.push('                try:');
+  lines.push('                    for statement in _statements(migration[\"up\"]):');
+  lines.push('                        self.execute(statement)');
+  lines.push('                except Exception as error:');
+  lines.push('                    raise SqlError(\"migration \" + migration[\"version\"] + \" (\" + migration[\"name\"] + \") failed on service \" + (self.service or \"unknown\") + \": \" + str(error))');
   lines.push('                self.execute(');
   lines.push('                    \"INSERT INTO arcod_migrations (service, version, checksum, applied_at) VALUES (%s, %s, %s, %s)\",');
   lines.push('                    (self.service, migration[\"version\"], migration[\"checksum\"], int(datetime.datetime.now().timestamp() * 1000)),');

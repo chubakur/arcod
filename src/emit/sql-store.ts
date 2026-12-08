@@ -70,7 +70,15 @@ async function applyMigrations(connection, service) {
         );
         continue;
       }
-      await connection.run(migration.up);
+      // B279: the raw driver error reached 'docker compose logs' without naming
+      // the migration or the service, so a failed boot read like a driver fault.
+      // The reason now carries the plan: 'migration 0002 (assignment) failed on
+      // service Assignment: Table assignment already exists'.
+      try {
+        await connection.run(migration.up);
+      } catch (error) {
+        throw new Error('migration ' + migration.version + ' (' + migration.name + ') failed on service ' + (owner || 'unknown') + ': ' + (error && error.message ? error.message : String(error)));
+      }
       await connection.run(
         'INSERT INTO arcod_migrations (service, version, checksum, applied_at) VALUES (' + literal(hexOf(owner)) + ', ' + literal(hexOf(migration.version)) + ', ' + literal(hexOf(migration.checksum)) + ', ' + Date.now() + ')'
       );

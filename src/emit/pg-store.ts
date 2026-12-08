@@ -497,7 +497,12 @@ async function applyMigrations(connection, service) {
         );
         continue;
       }
-      await connection.run(migration.up);
+      // B279: name the migration and the service beside the driver reason.
+      try {
+        await connection.run(migration.up);
+      } catch (error) {
+        throw new Error('migration ' + migration.version + ' (' + migration.name + ') failed on service ' + (owner || 'unknown') + ': ' + (error && error.message ? error.message : String(error)));
+      }
       await connection.run(
         'INSERT INTO arcod_migrations (service, version, checksum, applied_at) VALUES (' +
           pgLiteral('string', owner) + ', ' + pgLiteral('string', migration.version) + ', ' + pgLiteral('string', migration.checksum) + ', ' + Date.now() + ')'
