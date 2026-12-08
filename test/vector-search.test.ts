@@ -42,7 +42,7 @@ function loadDriver(env: Record<string, string>) {
     'PgConnection',
     'ArcodError',
     'process',
-    VECTOR_SOURCE + '\nreturn { vectorUpsert, vectorSearch, vectorProbe };',
+    'let vectorProbe = null;\n' + VECTOR_SOURCE + '\nreturn { vectorUpsert, vectorSearch, vectorProbe };',
   ) as (...args: unknown[]) => {
     vectorUpsert: (collection: string, id: string, embedding: number[], metadata?: unknown) => Promise<void>;
     vectorSearch: (collection: string, embedding: number[], options?: { topK?: number; filter?: unknown }) => Promise<Array<{ id: string; score: number; metadata: unknown }>>;
@@ -151,6 +151,11 @@ test('the model accepts vector, and the emitted service carries the adapter', ()
   assert.match(code, /class PgConnection/);
   assert.match(code, /const VECTOR_URL = process\.env\.VECTOR_URL/);
   assert.match(code, /CREATE TABLE IF NOT EXISTS arcod_vectors/);
+  // /healthz probes the vector store when the adapter is present, and a failed
+  // probe turns the answer degraded instead of healthy-while-500.
+  assert.match(code, /if \(vectorProbe\) await vectorProbe\(\)/);
+  assert.match(code, /health\.vector = 'up'/);
+  assert.match(code, /health\.vector = 'down'/);
 });
 
 test('the Go kit refuses vector by name instead of emitting a dead call', () => {

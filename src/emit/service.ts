@@ -179,6 +179,9 @@ CONFIG.timeoutMs = Number(process.env.ARCod_TIMEOUT_MS || CONFIG.timeoutMs || 30
 // switches them on and probes ClickHouse with SELECT 1 (B95.3).
 let OLAP_ENABLED = false;
 let olapProbe = async () => {};
+// The vector adapter is spliced in only when a service binds it; the probe
+// stays null otherwise, so /healthz keeps its shape for every other service.
+let vectorProbe = null;
 const ROUTES = __ROUTES__;
 
 // Pages rendered at build time and delivered by the service itself; the web
@@ -2289,18 +2292,21 @@ const DEFAULT_HEALTH_CHECK = [
   '      try {',
   '        await store.ping();',
   '        await olapProbe();',
+  '        if (vectorProbe) await vectorProbe();',
   '        // The probe names the store it actually pinged: a sql service used to',
   '        // answer kv: up, which reads as a healthy cache while the database',
   '        // is the thing under test. kv keeps its key, a sql service says sql.',
   "        const health = { status: 'ok', service: CONFIG.service };",
   "        health[CONFIG.store] = 'up';",
   "        if (OLAP_ENABLED) health.olap = 'up';",
+  "        if (vectorProbe) health.vector = 'up';",
   '        send(res, 200, JSON.stringify(health));',
   "        finish('/healthz', '', 200, start, req);",
   '      } catch {',
   "        const health = { status: 'degraded' };",
   "        health[CONFIG.store] = 'down';",
   "        if (OLAP_ENABLED) health.olap = 'down';",
+  "        if (vectorProbe) health.vector = 'down';",
   '        send(res, 503, JSON.stringify(health));',
   "        finish('/healthz', '', 503, start, req);",
   '      }',
@@ -2310,13 +2316,16 @@ const MULTI_HEALTH_CHECK = [
   '      const stores = {};',
   '      let ok = true;',
   '      let olapOk = true;',
+  '      let vectorOk = true;',
   '      for (const [alias, client] of Object.entries(sqlStores)) {',
   '        try { await client.ping(); stores[alias] = \'up\'; }',
   '        catch { stores[alias] = \'down\'; ok = false; }',
   '      }',
   '      try { await olapProbe(); } catch { olapOk = false; ok = false; }',
+  '      try { if (vectorProbe) await vectorProbe(); } catch { vectorOk = false; ok = false; }',
   "      const health = { status: ok ? 'ok' : 'degraded', service: CONFIG.service, stores };",
   "      if (OLAP_ENABLED) health.olap = olapOk ? 'up' : 'down';",
+  "      if (vectorProbe) health.vector = vectorOk ? 'up' : 'down';",
   '      send(res, ok ? 200 : 503, JSON.stringify(health));',
   "      finish('/healthz', '', ok ? 200 : 503, start, req);",
 ].join('\n');

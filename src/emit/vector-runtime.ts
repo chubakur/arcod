@@ -150,9 +150,11 @@ async function vectorSearch(collection, embedding, options) {
   });
 }
 
-async function vectorProbe() {
+// Assigned, not declared: the template owns the name and calls it only when
+// this adapter is present, so a /healthz of any other service is unchanged.
+vectorProbe = async function () {
   const db = await vectorDb();
   await db.query('SELECT 1', VECTOR_TIMEOUT_MS);
-}
+};
 `;
 }
