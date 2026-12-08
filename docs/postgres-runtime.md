@@ -121,3 +121,11 @@ the raw escape hatch. One connection per statement for now — a pool is a
 later slice, and a shared socket with a pending reply would be worse than a
 dial. mysql is refused for Go by name; the live test is
 `test/go-pg-live.test.ts` against an in-process server.
+
+One gap is named rather than hidden: `arcod build` writes a changelog to the
+Go service like to any other sql service, but `arcodio/pg.go` has no migration
+runner, so a Go service that owns a table starts on a base nobody prepares for
+it. `check` warns `W055` and names the tables and the alias; a Node or Python
+service can own them meanwhile, or the generated `.up.sql` files are applied by
+hand. The runner — the same ledger `(service, version)`, an advisory lock and
+checksums as the Node kit — is B283.
