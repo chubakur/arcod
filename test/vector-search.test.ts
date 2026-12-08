@@ -14,6 +14,7 @@ import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { emitService } from '../src/emit/service.ts';
 import { goUnsupported } from '../src/emit/go.ts';
+import { PROVIDERS, providersForCapability } from '../src/providers.ts';
 import { vectorRuntime } from '../src/emit/vector-runtime.ts';
 
 const VECTOR_SOURCE = vectorRuntime();
@@ -156,4 +157,21 @@ test('the Go kit refuses vector by name instead of emitting a dead call', () => 
   const mod = parse(spec, 'main.arc');
   const svc = mod.services[0]!;
   assert.deepEqual(goUnsupported(mod, svc), ['vector']);
+});
+
+test('the provider registry sells vector as pgvector with a URL and a dim', () => {
+  assert.deepEqual(providersForCapability('vector'), ['pgvector']);
+  const spec = PROVIDERS.pgvector!;
+  assert.equal(spec.capability, 'vector');
+  assert.equal(spec.image, 'pgvector/pgvector:pg16');
+  assert.equal(spec.port, 5432);
+  assert.ok(spec.options?.includes('dim'));
+  const env = spec.appEnv!({ host: 'vectors', port: 5432, args: { dim: 3 } });
+  assert.deepEqual(env, {
+    VECTOR_URL: 'postgres://arcod:arcod@vectors:5432/arcod',
+    VECTOR_DIM: '3',
+  });
+  // Without dim the service still reads a URL; the width is unchecked there.
+  const bare = spec.appEnv!({ host: 'vectors', port: 5432, args: {} });
+  assert.equal(bare.VECTOR_DIM, undefined);
 });
