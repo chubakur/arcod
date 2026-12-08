@@ -18,6 +18,7 @@ and a renamed operation cannot leave the row behind.
 | `counter-go` | set, read, bump | kv | The Go twin of a kv service: `language: go`, bodies in `impl/*.go` over the generated `arcodio` facade. `arcod test` compiles it and starts the binary, so the kit is proven live, not as text. |
 | `tasks` | create, list, move | kv | `list` as a query: filter, order and limit travel to the adapter, not into the body. |
 | `tasks-sql` | create, list, move | sql | The same queries on SQL, plus a deliberately honest W046: the cloud has no managed mysql. |
+| `crew-rotation` | create, list, read | sql | Two services (Node and Python) on one mysql: each plan numbers its migrations from 0001, so the ledger is keyed `(service, version)` and neither service reads the other's 0001 as a checksum mismatch. The rules are declared in both, because the plan belongs to the database. |
 | `tasks-sql-py` | create, list, move | sql | The Python twin of `tasks-sql`: same contract, same examples, bodies in Python over the generated `arcodsql` facade. `live-db` runs it on mysql and postgres. |
 | `mail` | enqueue, peek, dead | kv + queue | Three letters to a real relay, one Cyrillic; a stopped relay retries twice and dead-letters instead of losing the row. |
 | `orders` | create | sql + queue | Atomic publish: the fact and the event land through one outbox transaction; prod deploys postgres to Yandex Cloud, prod_aws to AWS. |

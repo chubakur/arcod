@@ -64,11 +64,13 @@ test('the Ops column names exactly the callable operations of the spec', async (
   for (const row of await rows()) {
     const source = await readFile(join(root, 'examples', row.name, 'main.arc'), 'utf8');
     const mod = parse(source, `examples/${row.name}/main.arc`);
-    const actual = mod.services
+    // A module with two services that share an operation name (crew-rotation
+    // has create/read/list in both) lists the name once: the column is an
+    // index of callable operations, not a per-service count.
+    const actual = [...new Set(mod.services
       .flatMap((service) => service.contract
         .filter((op) => op.kind === 'op' && (op.isPublic || op.auth))
-        .map((op) => op.name))
-      .sort();
+        .map((op) => op.name)))].sort();
     assert.deepEqual([...row.ops].sort(), actual, `docs/examples.md lists the wrong Ops for ${row.name}`);
   }
 });

@@ -51,12 +51,16 @@ test('every example parses and checks with no errors and only documented warning
     // Implementation bodies are read: without them W018 would fire on every
     // demo that ships impl/ and the ratchet would mean nothing.
     const pythonServices = mod.services.filter((svc) => !svc.external && svc.language === 'python').map((svc) => svc.name);
+    // Bodies of a multi-service module live under impl/<Service>/<op>.mjs, so
+    // the flat listing misses them and W018 blamed the demo for a file that
+    // exists (the same gap pythonBodiesFor and goBodyKeysFor close below).
+    const nodeServices = mod.services.filter((svc) => !svc.external && (svc.language ?? 'node') === 'node').map((svc) => svc.name);
     // A go body lives in impl/<service>/<op>.go, so W018 needs that key set as
     // well (B180); checkMissingImplBodies already reads it.
     const goServices = mod.services.filter((svc) => !svc.external && svc.language === 'go').map((svc) => svc.name);
     const diags = check(mod, {
       registry: loadRegistry(dir),
-      impl: await implBodiesFor(dir),
+      impl: await implBodiesFor(dir, nodeServices),
       implPython: await pythonBodiesFor(dir, pythonServices),
       implGo: await goBodyKeysFor(dir, goServices),
       implGoBodies: await goBodiesFor(dir, goServices),
