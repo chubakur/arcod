@@ -465,6 +465,13 @@ test(
       });
       await waitFor('the service to answer /healthz', () => health(url));
 
+      // B283: the generated main applies the changelog before it serves. The
+      // fake answers the ledger SELECT with no row, so the kit must create the
+      // table and record the plan under its own service name.
+      assert.ok(pg.queries.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS arcod_migrations')), 'the kit creates the ledger at startup');
+      assert.ok(pg.queries.some((sql) => sql.includes('INSERT INTO arcod_migrations') && sql.includes("'Vault'")), 'the plan is recorded under the service');
+      assert.ok(pg.queries.some((sql) => sql.includes("pg_advisory_lock(hashtext('arcod:' || current_database()))")), 'the changelog is serialized on the database');
+
       const read = await fetch(url + '/v1/kv/greeting');
       assert.equal(read.status, 200, 'read answered ' + read.status);
       assert.deepEqual(await read.json(), { body: 'hello' });

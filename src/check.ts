@@ -2230,7 +2230,6 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkSagas(mod, diags);
   checkTransactionalOps(mod, diags);
   checkSharedSqlBase(mod, diags);
-  checkGoSqlPlan(mod, diags);
   checkEntityLiterals(mod, diags, options.impl);
   checkWhereOperators(mod, diags, options.impl);
   checkEndpointCalls(mod, diags, options.impl, env);
@@ -3355,31 +3354,6 @@ export function checkSharedSqlBase(mod: ModuleNode, diags: Diagnostic[]): void {
           'a sql alias is one database: keep ' + migration.name + ' in one service, give the other a separate sql alias and binding, or make the two plans agree'));
       }
     }
-  }
-}
-
-// W055 (B283) — build writes a changelog to every sql service, but the Go kit
-// has no migration runner: arcodio/pg.go carries the kv facade and PG.Query,
-// nothing that opens a changelog. The tables therefore exist only when another
-// service's plan creates them, and a module whose only sql service is Go
-// starts on an empty base. The plan is in hand here, so the warning names the
-// tables the Go service believes it owns and the alias that never gets them.
-export function checkGoSqlPlan(mod: ModuleNode, diags: Diagnostic[]): void {
-  for (const svc of mod.services) {
-    if (svc.external || svc.language !== 'go') continue;
-    const use = svc.uses.find((item) => item.capability === 'sql' || item.capability.endsWith('.sql'));
-    if (!use) continue;
-    const tables = migrationPlans(mod, svc)
-      .flatMap((entry) => entry.plan.migrations)
-      .filter((migration) => migration.name !== 'arcod_kv' && migration.name !== 'arcod_outbox')
-      .map((migration) => migration.name);
-    // A plan with the bookkeeping tables only writes no fact of its own: the
-    // shared kv blob is created by whichever service starts first, and an
-    // empty warning on every Go reader would train the reader to ignore W055.
-    if (tables.length === 0) continue;
-    diags.push(diag('W055', 'warning', mod.file, use.loc, 'services.' + svc.name + '.uses.' + use.alias,
-      'service ' + svc.name + ' is Go and its plan claims ' + tables.join(', ') + ' on database ' + use.alias + ', but the Go kit applies no changelog (arcodio/pg.go runs no migration)',
-      'let a Node or Python service own these tables and keep the Go service reading them, or apply .arcod/build/migrations-*/ by hand until the Go runner lands (B283)'));
   }
 }
 

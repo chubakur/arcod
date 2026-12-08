@@ -332,6 +332,18 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   }
   lines.push('var arc = arcodio.Connect(' + (remoteEntries.length > 0 ? 'remoteRoutes' : '') + ')');
   lines.push('');
+  if (goSqlBound(svc)) {
+    // B283: the changelog travels with the kit, and the service applies it once
+    // at startup. An init runs after the package vars (arc is ready) and before
+    // main, so a failed migration stops the process with its reason on stderr
+    // instead of serving 500s against tables nobody created.
+    lines.push('func init() {');
+    lines.push('\tif err := arc.Migrate(); err != nil {');
+    lines.push('\t\tlog.Fatalf("arcod go service %s: %v", ' + goString(svc.name) + ', err)');
+    lines.push('\t}');
+    lines.push('}');
+    lines.push('');
+  }
   lines.push('func main() {');
   lines.push('\tmux := http.NewServeMux()');
   lines.push('\t// A probe is a read: POST /healthz stays a 404, as in the Node runtime.');

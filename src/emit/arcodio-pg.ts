@@ -10,7 +10,22 @@
 // One connection per query: a pool is a later slice, and a wrong shared
 // socket would be worse than a dial. The connection opens only when a body
 // calls the store, so a service boots while the database is still starting.
-export function arcodioPgSource(): string {
+//
+// B283: the kit also carries the changelog the build wrote beside it and
+// applies it under a database-held lock, with the same ledger and checksums as
+// the Node pg-store. The plan numbers every service from 0001, so the ledger
+// row is keyed (service, version) and one database serves several services.
+export interface PgMigration {
+  version: string;
+  name: string;
+  checksum: string;
+  up: string;
+}
+
+export function arcodioPgSource(migrations: PgMigration[] = [], service = ''): string {
+  const rows = migrations
+    .map((migration) => '\t{Version: ' + JSON.stringify(migration.version) + ', Name: ' + JSON.stringify(migration.name) + ', Checksum: ' + JSON.stringify(migration.checksum) + ', Up: ' + JSON.stringify(migration.up) + '},')
+    .join('\n');
   return `// Code generated from the .arc model by arcod. DO NOT EDIT.
 //
 // Package arcodio: the postgres half. io.StoreGet/StoreSet/StoreDel/StoreHas/
@@ -830,6 +845,116 @@ func (s *IO) StoreRemove(table, id string) (bool, error) {
 		return false, err
 	}
 	return result.Affected > 0, nil
+}
+
+// Migration is one generated changelog entry: the build writes the same rows
+// to changelog.json beside this kit.
+type Migration struct {
+	Version  string
+	Name     string
+	Checksum string
+	Up       string
+}
+
+// kitService is the name the ledger rows carry. B279: one database serves
+// several services, and every plan is numbered from 0001, so a ledger row
+// without the service would read another plan's 0001 as its own.
+var kitService = ${JSON.stringify(service)}
+
+var migrations = []Migration{
+${rows}
+}
+
+// migrationUpgraded names the two harmless failures of the ledger upgrade: a
+// column that is already there (42701) and a primary key that is already the
+// one the kit wants (42P16). Either way the table has the shape it needs.
+func migrationUpgraded(err error) bool {
+	text := err.Error()
+	return strings.Contains(text, "already exists") || strings.Contains(text, "multiple primary keys") ||
+		strings.Contains(text, "42701") || strings.Contains(text, "42P16")
+}
+
+// Migrate applies the changelog through the same connection the bodies use;
+// the generated main calls it once at startup and exits with the reason when
+// it fails.
+func (s *IO) Migrate() error {
+	client, err := pgFor()
+	if err != nil {
+		return err
+	}
+	return client.ApplyMigrations()
+}
+
+// ApplyMigrations applies the generated changelog deterministically. A version
+// already recorded for this service is skipped; a checksum that changed stops
+// the service with the version, its name and the service, so the reason is in
+// the log instead of "the service did not start". A session advisory lock
+// serializes two services that boot against one database.
+func (pg *PG) ApplyMigrations() error {
+	if len(migrations) == 0 {
+		return nil
+	}
+	service := kitService
+	if _, err := pg.Query("SELECT pg_advisory_lock(hashtext('arcod:' || current_database()))"); err != nil {
+		return err
+	}
+	defer func() { _, _ = pg.Query("SELECT pg_advisory_unlock(hashtext('arcod:' || current_database()))") }()
+	// B279: one ledger, one database, a changelog per service.
+	if _, err := pg.Query("CREATE TABLE IF NOT EXISTS arcod_migrations (service VARCHAR(64) NOT NULL, version VARCHAR(16) NOT NULL, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL, PRIMARY KEY (service, version))"); err != nil {
+		return err
+	}
+	for _, statement := range []string{
+		"ALTER TABLE arcod_migrations ADD COLUMN IF NOT EXISTS service VARCHAR(64) NOT NULL DEFAULT ''",
+		"ALTER TABLE arcod_migrations DROP CONSTRAINT IF EXISTS arcod_migrations_pkey",
+		"ALTER TABLE arcod_migrations ADD PRIMARY KEY (service, version)",
+	} {
+		if _, err := pg.Query(statement); err != nil && !migrationUpgraded(err) {
+			return err
+		}
+	}
+	for _, migration := range migrations {
+		rows, err := pg.Query("SELECT service, checksum FROM arcod_migrations WHERE version = " + pgQuote(migration.Version))
+		if err != nil {
+			return err
+		}
+		mine, adopted := false, false
+		for _, row := range rows.Rows {
+			if len(row) < 2 {
+				continue
+			}
+			if row[0] == service {
+				if row[1] != migration.Checksum {
+					return fmt.Errorf("migration %s (%s) was edited after it was applied on service %s: checksum mismatch", migration.Version, migration.Name, service)
+				}
+				mine = true
+				continue
+			}
+			if row[0] == "" {
+				// An older table has rows with no owner; the first service whose
+				// checksum matches adopts them instead of failing.
+				if row[1] != migration.Checksum {
+					return fmt.Errorf("migration %s (%s) collides with another service on this database: checksum mismatch", migration.Version, migration.Name)
+				}
+				adopted = true
+			}
+		}
+		if mine {
+			continue
+		}
+		if adopted {
+			if _, err := pg.Query("UPDATE arcod_migrations SET service = " + pgQuote(service) + " WHERE service = '' AND version = " + pgQuote(migration.Version)); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := pg.Query(migration.Up); err != nil {
+			return fmt.Errorf("migration %s (%s) failed on service %s: %w", migration.Version, migration.Name, service, err)
+		}
+		if _, err := pg.Query("INSERT INTO arcod_migrations (service, version, checksum, applied_at) VALUES (" + pgQuote(service) + ", " + pgQuote(migration.Version) + ", " + pgQuote(migration.Checksum) + ", " + strconv.FormatInt(time.Now().UnixMilli(), 10) + ")"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 `;
 }

@@ -915,6 +915,15 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         ? olapTablesFromTypes(mod.types, olapUseOptions(olapUse.params)).tables
         : [];
       if (goOlapTables.length > 0) emittedOlapTables.set(svc.name, goOlapTables.map((table) => table.name));
+      // B283: the kit carries the same plan the build writes beside it, so a
+      // Go service can apply its own tables. The entity set is this service's,
+      // read from its bodies above, so a plan cannot claim a table the service
+      // never touches.
+      const goMigrations = goSqlBound(svc)
+        ? migrationPlans(mod, svc, { dialect: dialectNamed(dialect), entities: serviceEntities.get(svc.name) ?? null })
+            .flatMap((entry) => entry.plan.migrations)
+            .map((migration) => ({ version: migration.version, name: migration.name, checksum: migration.checksum, up: migration.up }))
+        : [];
       files.push(
         [join(serviceDir, 'main.go'), goMain(mod, svc)],
         [join(serviceDir, 'ops.go'), goOps(mod, svc, bodies)],
@@ -936,7 +945,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // bound to sql (B144): a body reads and writes the same arcod_kv rows
         // a Node or Python service writes.
         ...(goSqlBound(svc)
-          ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource()] as [string, string]]
+          ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource(goMigrations, svc.name)] as [string, string]]
           : []),
         // The analytical client is a fifth file, emitted only for a service
         // bound to olap (B275): the table list is the model's, so a Go append
