@@ -152,6 +152,32 @@ test('grpc: output is deterministic for the same model', () => {
   assert.equal(grpcProto(parse(source, 'main.arc')), grpcProto(parse(source, 'main.arc')));
 });
 
+test('grpc: a service named like a record is suffixed, not a duplicate symbol', () => {
+  // crew-rotation has `type Rotation` and `service Rotation`. Proto keeps
+  // messages, enums and services in one namespace, so both spelled the same
+  // way made protobufjs refuse the whole file with "duplicate name".
+  const spec = `module crew @0.1.0 {
+}
+use capability arcod.std.sql @1
+
+type Rotation = { id: uuid, vessel: string }
+
+service Rotation : http {
+  contract {
+    public op list() -> { items: list<Rotation> } {
+      route: "GET /v1/rotations"
+    }
+  }
+}
+`;
+  const proto = grpcProto(parse(spec, 'main.arc'));
+  assert.ok(proto.includes('service RotationService {'), 'the service is suffixed');
+  assert.ok(proto.includes('message Rotation {'), 'the record keeps its name');
+  assert.ok(proto.includes('// The record Rotation and the service share a name'));
+  // The suffix is only for a real clash: a free name keeps its spelling.
+  assert.ok(grpcProto(parse(source, 'main.arc')).includes('service Catalog {'));
+});
+
 test('grpc: every example produces a proto that resolves', async () => {
   const root = join(repo, 'examples');
   const names = (await readdir(root, { withFileTypes: true }))

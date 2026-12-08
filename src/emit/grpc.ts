@@ -321,7 +321,20 @@ export function grpcProto(mod: ModuleNode, options: GrpcOptions = {}): string {
     'package arcod.' + mod.name.replace(/[^A-Za-z0-9_]/g, '_') + ';',
   ];
 
-  const serviceBlock = ['service ' + pascal(svc.name) + ' {', ...methods, '}'].join('\n');
+  // Proto keeps messages, enums and services in one namespace per package.
+  // A service named like a record (crew-rotation: `service Rotation` and
+  // `type Rotation`) is a duplicate symbol and protoc rejects the file; the
+  // service is suffixed instead, and the comment says why. A name that is
+  // free keeps its old spelling, so existing protos do not move.
+  const bare = pascal(svc.name);
+  const clash = registry.messages.has(bare) || registry.enums.has(bare);
+  const serviceName = clash ? bare + 'Service' : bare;
+  const serviceBlock = [
+    ...(clash ? ['// The record ' + bare + ' and the service share a name; proto has one', '// namespace, so the service is suffixed to keep both symbols distinct.'] : []),
+    'service ' + serviceName + ' {',
+    ...methods,
+    '}',
+  ].join('\n');
   const blocks: string[] = [serviceBlock, ...registry.drain()];
 
   const imports = [...registry.imports].sort();

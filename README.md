@@ -1889,7 +1889,11 @@ message CreateResponse {
 
 One file covers one service, because `package` and message names have to stay
 unique; `--service` picks it, and a module with several services emits one file
-per service.
+per service. A service named like a record it owns (`type Rotation` and
+`service Rotation`, as in `examples/crew-rotation`) is emitted as
+`RotationService`: proto keeps messages, enums and services in one namespace,
+and protoc refuses two symbols with one name. The file says why in a comment,
+and a name that is free keeps its spelling.
 
 ### Records, not blobs: unique, filter, keyset pages
 
