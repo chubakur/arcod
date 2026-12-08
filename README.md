@@ -3000,6 +3000,12 @@ Warnings:
   so the DDL and the typed calls can no longer be kept in step with it. The
   warning names the body once; `io.olapAppend`/`io.olapSelect` keep the shape
   model-checked, and raw SQL stays the read-only escape hatch.
+- `W055` a `language: go` service uses `store: sql`: the build writes it a
+  changelog, but the Go kit runs no migration (`arcodio/pg.go` speaks the kv
+  facade and `PG.Query`), so the tables its plan claims exist only when another
+  service's plan creates them. The warning names the tables and the alias; a
+  Node or Python service can own them, or the changelog is applied by hand
+  until the Go runner lands (B283).
 - `W049` an `impl/*.mjs` body is named after no operation: only the bodies the
   service contract declares are bundled, so `impl/total.mjs` (a typo of
   `totals`) was loaded and then dropped — `totals` answered `501
