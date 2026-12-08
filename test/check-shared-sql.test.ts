@@ -38,3 +38,69 @@ test('two services on separate sql aliases stay clean', () => {
     .replace('  bind store -> mysql', '  bind store_a -> mysql\n  bind store_b -> mysql');
   assert.equal(codes(apart).includes('A141'), false);
 });
+
+// The plan is per alias: a service with two sql stores plans each base from the
+// records `store <Record> -> <alias>` binds to it. Two services share `main`,
+// both put Doc there and Log elsewhere; only Doc is compared in main.
+const multi = (unique: string): string => [
+  'module multi @0.1.0 {}',
+  '',
+  'use capability arcod.std.sql @1',
+  '',
+  'type Doc = { id: string, body: string }',
+  'type Log = { id: string, line: string }',
+  '',
+  'service One : http {',
+  '  uses main: sql',
+  '  uses archive: sql',
+  '  rules {',
+  '    store Doc -> main',
+  '    store Log -> archive',
+  '  }',
+  '  effects {',
+  '    allow main.find, archive.find',
+  '  }',
+  '  contract {',
+  '    public op read(id: string) -> Doc {',
+  '      route: "GET /v1/one/:id"',
+  '      effects: main.find',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'service Two : http {',
+  '  uses main: sql',
+  '  uses archive: sql',
+  '  rules {',
+  '    store Doc -> main',
+  '    store Log -> archive',
+  unique,
+  '  }',
+  '  effects {',
+  '    allow main.find, archive.find',
+  '  }',
+  '  contract {',
+  '    public op read(id: string) -> Doc {',
+  '      route: "GET /v1/two/:id"',
+  '      effects: main.find',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind main -> mysql',
+  '  bind archive -> mysql',
+  '}',
+].join('\n');
+
+test('per-alias: a table in another base is not compared', () => {
+  assert.equal(codes(multi('')).includes('A141'), false);
+});
+
+test('per-alias: the conflict is named in the alias that owns the table', () => {
+  const diags = check(parse(multi('    unique Doc.body'), 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A141');
+  assert.equal(diags.length, 1, JSON.stringify(diags));
+  assert.match(diags[0]?.message ?? '', /table doc/);
+  assert.match(diags[0]?.message ?? '', /database main/);
+  assert.match(diags[0]?.path ?? '', /services\.Two\.uses\.main/);
+});
