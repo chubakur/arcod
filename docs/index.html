@@ -321,47 +321,51 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-06.</h2>
+      <h2>Three things shipped on 2026-12-07.</h2>
       <p class="sub">Each one has a test behind it in the repository, not only a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-06 &middot; BODY PARSED</span>
-          <h3>check reads the body, not only its signature</h3>
-          <p>A body is spliced into the generated service, so a syntax error in it used
-          to surface when the container started: <code>return</code> at the top level of
-          a <code>.mjs</code>, an unclosed parenthesis in a <code>.py</code>, a second
-          broken declaration in a <code>.go</code>.
-          Now each body is parsed in its own language — <code>A136</code> for Node,
-          <code>A137</code> through the host's <code>python3</code>, <code>A138</code>
-          through <code>gofmt -e</code> for Go — and the diagnostic names the file and the
-          line. A Node body that imports a module is parsed too: the import lines are
-          stripped first, without shifting the reported line. An <code>internal op</code>
-          — a saga step nobody outside should call — has no route, no OpenAPI path and
-          no client, and <code>A139</code>/<code>A140</code> refuse a route on it or a kit
-          that cannot call it in-process.</p>
+          <span class="num">2026-12-07 &middot; GO PARITY</span>
+          <h3>A Go service writes what a Node service reads</h3>
+          <p>A Go body could reach Redis and S3, but not write a row, append a metric or
+          send a letter. Now <code>arcodio/pg.go</code> carries
+          <code>StoreInsert</code>, <code>StoreFetch</code>, <code>StoreUpdate</code> and
+          <code>StoreRemove</code> over the hand-written Postgres protocol — a duplicate
+          key is <code>Conflict</code>, a missing row <code>NotFound</code>, and SQL NULL
+          stays <code>nil</code>. <code>arcodio/olap.go</code> sends the same
+          <code>INSERT … FORMAT JSONEachRow</code> over the ClickHouse HTTP interface with
+          the same dedup token, and <code>arcodio/mail.go</code> speaks SMTP and writes the
+          letter Node writes: base64 body, RFC 2047 subject, <code>Message-ID</code>, and
+          <code>AUTH PLAIN</code> or <code>LOGIN</code>. A table in the README names each
+          effect, its file and the live test that drives it against a store in this
+          process; an effect outside that table is still refused by name at build time
+          (<code>A134</code>), and <code>go.mod</code> gains nothing.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-06 &middot; NO BROKEN TREE</span>
-          <h3>A build never publishes a file it cannot read</h3>
-          <p>Before the staging tree is swapped in, <code>build</code> runs
-          <code>node --check</code> on every emitted <code>.mjs</code>, parses
-          <code>main.py</code>, <code>arcodio.py</code> and <code>arcodsql.py</code> with
-          <code>python3</code>, and every emitted <code>.go</code> with
-          <code>gofmt -e</code>. A failure names the file and the syntax error, and the
-          previous good build stays exactly where it was — a broken bundle used to be
-          reported as a successful build and died on container start.</p>
+          <span class="num">2026-12-07 &middot; STREAMED OBJECTS</span>
+          <h3>An object too large to hold is streamed, not buffered</h3>
+          <p><code>io.blobPutStream(key, source, type)</code> writes a reader or an async
+          iterable through an S3 multipart upload, 8 MiB per part, so the process keeps at
+          most one part in memory whatever the object size is;
+          <code>io.blobReadStream(key)</code> hands the object back one chunk at a time and
+          <code>null</code> for a missing key. A part that fails aborts the multipart
+          instead of leaving half an object, and an empty source aborts it too and stores
+          the empty object the byte put would have stored. The Go kit has the same pair —
+          <code>BlobPutStream</code> and <code>BlobOpen</code> — and the key-parity test
+          counts the two streaming verbs with the rest.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-06 &middot; IMPORTS</span>
-          <h3>A body may import; the shared lib may not</h3>
-          <p>A Node body can <code>import</code> a helper and still pass <code>check</code>.
-          The shared <code>impl/lib.mjs</code> is inlined into the service as it is, so a
-          relative import there would name a file the build never writes:
-          <code>check</code> refuses it with <code>A109</code> on the line of the import,
-          and a specifier that leaves the sandbox is refused by name as well.</p>
+          <span class="num">2026-12-07 &middot; AGED MARKERS</span>
+          <h3>A counter can expire on its own</h3>
+          <p>A dedup marker or a rate-limit window used to live forever or wait for a
+          sweeper. <code>io.counter(id, by, ttlSeconds)</code> now sends one
+          <code>PEXPIRE</code> next to the <code>INCRBY</code>, so the store's own clock
+          ends the window; a counter without a ttl keeps the old behaviour, and the
+          in-memory driver expires the key the same way, so a test sees what Redis does.
+          The Go kit's <code>IncrTTL</code> speaks the same wire.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-05: one typed body contract in Node, Go and Python, a Go body calling another service, and a skipped demo counted as skipped. 2026-12-04: a rollback proven on Postgres and MySQL, one Python service with SQL and kv at once, one winner for a key.</p>
+      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-06: <code>check</code> parses every body in its own language with a file and a line, a failed build leaves the previous tree in place, and an import in a body is parsed without shifting the reported line. 2026-12-05: one typed body contract in Node, Go and Python, a Go body calling another service, and a skipped demo counted as skipped.</p>
     </div>
   </section>
 
@@ -575,6 +579,17 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           rows, and flagged by <code>W054</code>.</p>
         </div>
         <div class="card">
+          <h3>Objects that never fit in memory</h3>
+          <p><code>io.blobPutStream(key, source, type)</code> takes a reader or an async
+          iterable and writes it through an S3 multipart upload, one 8 MiB part at a
+          time, so the service holds at most one part whatever the object size;
+          <code>io.blobReadStream(key)</code> answers chunks and <code>null</code> for a
+          key that is not there. A part that fails aborts the upload instead of leaving
+          half an object, and an empty source stores the empty object the byte put would
+          have stored. The Go kit carries the same pair, <code>BlobPutStream</code> and
+          <code>BlobOpen</code>, one part at a time on the same wire.</p>
+        </div>
+        <div class="card">
           <h3>One row, one shape on every driver</h3>
           <p>The generated store checks a write against the record it declares before
           either driver sees it: a boolean field refuses <code>"false"</code>, an
@@ -614,12 +629,19 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>kv</code> store at once: <code>io.sql.*</code> and
           <code>io.kv.*</code> are separate doors, a bare store word is
           <code>A135</code>, and a live test reads a row and a counter back after a
-          restart. In Go, a Postgres binding emits <code>arcodio/pg.go</code>
-          over the hand-written wire protocol and the same <code>arcod_kv</code> rows
-          as the other runtimes, <code>files: blob</code> an S3 client and a queue
-          both publish and consume — with no dependency in <code>go.mod</code>, so
-          the build stays offline. A parity test builds one spec as Go and as Python
-          and compares every operation. <code>check</code> parses each body in its own
+          restart. In Go, a Postgres binding emits <code>arcodio/pg.go</code> over the
+          hand-written wire protocol: the same <code>arcod_kv</code> rows as the other
+          runtimes and typed <code>StoreInsert</code>, <code>StoreFetch</code>,
+          <code>StoreUpdate</code> and <code>StoreRemove</code> against a declared
+          record table, a duplicate key answered as the declared <code>Conflict</code>
+          and a missing row as <code>NotFound</code>. <code>uses events: olap</code>
+          emits <code>arcodio/olap.go</code> with the same JSONEachRow insert and dedup
+          token, <code>uses mail: mail</code> an SMTP client that writes the letter the
+          Node kit writes, <code>files: blob</code> an S3 client that also streams, and
+          a queue both publish and consume — with no dependency in <code>go.mod</code>,
+          so the build stays offline. The README table names each effect, its file and
+          the live test that drives it against a store in this process. A parity test
+          builds one spec as Go and as Python and compares every operation. <code>check</code> parses each body in its own
           language, so a broken <code>.py</code> or <code>.go</code> body is a
           diagnostic with a file and a line, and <code>build</code> re-parses every file
           it emits: a failed build leaves the previous tree in place. A capability the
@@ -963,7 +985,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>Streams and queues are in-process</b> until you bind them to Redis; only then do replicas share events. OpenAPI publishes a <code>bearerAuth</code> scheme for a service that uses <code>auth: identity</code>, and the token requirement is listed only on operations that need it; a <code>public</code> operation opts out with <code>security: []</code>.</li>
             <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not.</li>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
-            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), but refuses a mysql <code>sql</code> store (postgres is carried), <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, an <code>llm</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
+            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), carries <code>kv</code>, postgres <code>sql</code> (rows as well as the kv facade), <code>olap</code>, <code>mail</code>, <code>queue</code> and <code>blob</code>, but refuses a mysql <code>sql</code> store, <code>stream</code>, <code>graphql</code>, an <code>llm</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
             <li><b>A body syntax probe needs the toolchain on the host.</b> <code>check</code> and <code>build</code> parse a Python file with the host's <code>python3</code> and a Go one with <code>gofmt -e</code>; a host without either skips that probe instead of failing, so there a broken body still waits for the container. The Node probe needs nothing beyond <code>node</code>.</li>
           </ul>
