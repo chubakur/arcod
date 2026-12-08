@@ -595,7 +595,9 @@ speaks, and applies the changelog — the same version and checksum the build
 writes under `.arcod/build/migrations` — into `arcod_migrations`, keyed by
 `(service, version)` so two services of one module may number their plans
 independently, so a fresh base ends in the expected state and an edited
-migration refuses to start.
+migration refuses to start. A migration that fails names its version, its name
+and the service beside the driver reason, so `arcod run` — which streams the
+service log — prints the cause instead of a bare driver error.
 `/healthz` pings the base and answers `503 {"sql":"down"}` when it is gone.
 The facade carries `fetch(entity, id)`, `insert(entity, record)`,
 `update(entity, id, patch)`, `updateWhere(entity, where, patch)`,

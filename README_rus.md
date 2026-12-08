@@ -528,6 +528,9 @@ SQL), а `bool` — 1/0 у mysql и TRUE/FALSE у postgres. `connect()` чита
 `.arcod/build/migrations`, — в `arcod_migrations`, с ключом `(service, version)`,
 чтобы два сервиса одного модуля нумеровали планы независимо: свежая база
 приходит в нужное состояние, а отредактированная миграция не даёт стартовать.
+Упавшая миграция называет version, имя и сервис рядом с причиной драйвера,
+поэтому `arcod run`, стримящий лог сервиса, печатает причину, а не голую
+ошибку драйвера.
 `/healthz` пингует базу и отвечает `503 {"sql":"down"}`, когда её нет. Обёртка
 несёт `fetch(entity, id)`, `insert(entity, record)`, `update(entity, id,
 patch)`, `updateWhere(entity, where, patch)`, `incr(entity, id, field, by)`,
