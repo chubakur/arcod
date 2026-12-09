@@ -311,6 +311,16 @@ def _geometry_operand(value):
     return "ST_GeomFromText(" + PLACEHOLDER + ")", (text,)
 
 
+def _sql_error(error):
+    """PostGIS is an extension, not a given: a spatial predicate on a Postgres
+    server without it is 42883 (no function st_contains), and an empty page
+    would hide the deployment gap. Name the extension instead."""
+    code = getattr(error, "sqlstate", None) or getattr(error, "pgcode", None) or ""
+    if str(code) == "42883" and "st_" in str(error).lower():
+        return SqlInvalid("a spatial predicate needs PostGIS on the Postgres server (" + str(error) + "); install the extension or use a MySQL store")
+    return error
+
+
 def _order(order):
     """order as the Node kit reads it: a comma list or a list of entries,
     "field" or "field desc", defaulting to the id so a page is stable."""
@@ -405,6 +415,8 @@ def _decode_cursor(cursor):
   lines.push('            cursor.execute(sql, tuple(_param(item) for item in params))');
   lines.push('            names = [item[0] for item in (cursor.description or [])]');
   lines.push('            return [{name: _json(value) for name, value in zip(names, row)} for row in cursor.fetchall()]');
+  lines.push('        except Exception as error:');
+  lines.push('            raise _sql_error(error)');
   lines.push('        finally:');
   lines.push('            cursor.close()');
   lines.push('');
@@ -415,6 +427,8 @@ def _decode_cursor(cursor):
   lines.push('        try:');
   lines.push('            cursor.execute(sql, tuple(_param(item) for item in params))');
   lines.push('            return cursor.rowcount');
+  lines.push('        except Exception as error:');
+  lines.push('            raise _sql_error(error)');
   lines.push('        finally:');
   lines.push('            cursor.close()');
   lines.push('');

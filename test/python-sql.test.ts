@@ -1762,6 +1762,14 @@ out["geojson_params"] = LOG[-1][1]
 out["no_order"] = refused(lambda: client.find("Task", {"where": {"area": {"gt": "POINT(0 0)"}}}))
 out["not_geometry"] = refused(lambda: client.find("Task", {"where": {"title": {"intersects": "POINT(0 0)"}}}))
 out["bad_value"] = refused(lambda: client.find("Task", {"where": {"area": {"contains": None}}}))
+
+
+class DriverError(Exception):
+    sqlstate = "42883"
+
+
+out["postgis"] = str(arcodsql._sql_error(DriverError("function st_contains(text, text) does not exist")))
+out["other_error"] = type(arcodsql._sql_error(DriverError("connection reset"))).__name__
 print(json.dumps(out))`;
 
 test('python sql: contains and intersects compare shapes (B290)', async () => {
@@ -1792,6 +1800,10 @@ test('python sql: contains and intersects compare shapes (B290)', async () => {
   assert.match(out.no_order, /where gt on area has no order/);
   assert.match(out.not_geometry, /intersects on title compares shapes; the field is not a geometry/);
   assert.match(out.bad_value, /where a shape compares as text, got null/);
+
+  // Postgres without PostGIS is 42883: name the extension, not a 500.
+  assert.match(out.postgis, /a spatial predicate needs PostGIS on the Postgres server \(function st_contains/);
+  assert.equal(out.other_error, 'DriverError', 'another driver error is re-raised untouched');
 });
 
 test('python sql: a shape on postgres goes through split_part (B290)', async () => {

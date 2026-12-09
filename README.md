@@ -241,8 +241,11 @@ compiler carries. On MySQL the clause becomes
 `ST_Contains(ST_GeomFromText(...))`, a GeoJSON operand goes through
 `ST_GeomFromGeoJSON`, and the `SRID=` prefix is stripped on both sides — the
 in-memory predicate ignores it too, so the same filter answers the same rows.
-Postgres has no spatial function without PostGIS: the store answers
-`400 Invalid` naming the missing extension instead of a page of zero rows.
+The Python kit builds the same clause in both of its dialects (`SUBSTRING_INDEX`
+on MySQL, `split_part` on Postgres), so a Python service answers the filter the
+same way its Node sibling does. Postgres has no spatial function without
+PostGIS: both stores answer `400 Invalid` naming the missing extension instead
+of a page of zero rows.
 `eq`/`ne`/`in` keep comparing the stored text, a shape has no order (`gt`/`lt`
 are refused), and a `GEOMETRYCOLLECTION` has no single shape to compare in
 memory, so kv refuses it by name.
