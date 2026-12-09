@@ -148,6 +148,8 @@ export function typeText(type: TypeExpr): string {
 const WIRE: Record<string, string> = {
   uuid: 'string',
   bytes: 'string',
+  // A geometry reaches the body as its WKT/GeoJSON text (B277).
+  geometry: 'string',
   string: 'string',
   number: 'number',
   boolean: 'boolean',
