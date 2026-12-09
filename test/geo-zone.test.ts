@@ -224,3 +224,25 @@ test('adopting our own document turns the geometry marker back into the type', (
   assert.ok(boundary, 'boundary survives the round trip');
   assert.equal(baseType(adopted, boundary!.type), 'geometry');
 });
+
+// The column is TEXT, not a blob: a store round trip must keep the WKT
+// verbatim on the SQL driver too, and refuse the same values the kv path does.
+const sqlSource = source
+  .replace('use capability arcod.std.kv @1', 'use capability arcod.std.sql @1')
+  .replace('  uses store: kv', '  uses store: sql(ttl: 604800s)')
+  .replace('bind store -> redis(host: "kv", port: 6379)', 'bind store -> mysql');
+
+test('the SQL driver stores the same WKT and refuses the same values', async () => {
+  const svc = await startService(sqlSource, { impl });
+  try {
+    const good = await post(svc.base, { name: 'west', boundary: SQUARE });
+    const text = await good.text();
+    assert.ok(good.status === 200 || good.status === 201, 'WKT reaches the sql store: ' + good.status + ' ' + text);
+    assert.equal((JSON.parse(text) as { boundary: string }).boundary, SQUARE);
+    const bad = await post(svc.base, { name: 'east', boundary: 'LINESTRING (0 0)' });
+    assert.equal(bad.status, 400, 'a one-position line is refused before the driver');
+    assert.match(await bad.text(), /not a geometry/);
+  } finally {
+    await svc.stop();
+  }
+});
