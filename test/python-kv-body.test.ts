@@ -273,7 +273,7 @@ test('the allowed-method words are the facade def lines (B184)', async () => {
   assert.deepEqual([...defined].sort(), [...PYTHON_KV_IO_METHODS].sort(),
     'arcodio.py defines exactly the io surface the message names');
   assert.equal(pythonKvIoSurface(),
-    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.claim, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.find, io.count, io.aggregate, io.updateWhere, io.incr and io.ping');
+    'io.get, io.set, io.load, io.save, io.delete, io.has, io.counter, io.claim, io.release, io.seen, io.scan, io.takeIf, io.fetch, io.insert, io.update, io.remove, io.find, io.count, io.aggregate, io.updateWhere, io.incr and io.ping');
   // A word the message offers can never be one check refuses.
   for (const method of PYTHON_KV_IO_METHODS) {
     assert.equal(PYTHON_KV_MISSING_METHODS.has(method), false, method);

@@ -90,7 +90,7 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
 // test/python-kv-body.test.ts pins it to the def lines of the generated
 // arcodio.py, so the prose cannot drift from the facade again.
 export const PYTHON_KV_IO_METHODS: readonly string[] = Object.freeze([
-  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'claim', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'aggregate', 'updateWhere', 'incr', 'ping',
+  'get', 'set', 'load', 'save', 'delete', 'has', 'counter', 'claim', 'release', 'seen', 'scan', 'takeIf', 'fetch', 'insert', 'update', 'remove', 'find', 'count', 'aggregate', 'updateWhere', 'incr', 'ping',
 ]);
 
 export function pythonKvIoSurface(): string {
