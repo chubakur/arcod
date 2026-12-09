@@ -755,7 +755,10 @@ patch)` and `StoreRemove(table, id)` write the columns a `type` declares, hand
 a body the value kinds the column has (bool, int, float, text, nil for NULL)
 and answer a duplicate as `*PGError` with `Conflict()` and a missing row with
 `NotFound()`, so the body maps them to its declared errors exactly as the
-Node store turns 23505 into `Conflict`. `test/go-pg-live.test.ts` holds both
+Node store turns 23505 into `Conflict`. The table argument may be the record
+type: `StoreUpdate("Document", …)` resolves to the table the migration creates
+(`document`), the table name itself still works, and an unknown name answers
+with the list instead of 42P01 (B282). `test/go-pg-live.test.ts` holds both
 halves: the kv facade and the record verbs.
 A service that declares `uses events: olap` carries `arcodio/olap.go`:
 `io.OlapAppend(table, map[string]any{…}, arcodio.OlapOptions{…})` and

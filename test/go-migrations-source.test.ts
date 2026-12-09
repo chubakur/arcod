@@ -5,6 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { arcodioPgSource } from '../src/emit/arcodio-pg.ts';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parse } from '../src/parser.ts';
+import { buildExample } from '../src/build.ts';
 
 const rows = [
   { version: '0001', name: 'arcod_kv', checksum: 'aaa', up: 'CREATE TABLE IF NOT EXISTS arcod_kv (k text)' },
@@ -36,4 +41,52 @@ test('a kit with no changelog does no migration work', () => {
   const source = arcodioPgSource([], 'Vault');
   assert.match(source, /if len\(migrations\) == 0 \{/);
   assert.match(source, /var migrations = \[\]Migration\{\s*\}/);
+});
+
+test('a store verb may name the record type; the kit resolves it to the table', () => {
+  const source = arcodioPgSource(rows, 'Vault', { Document: 'document', Audit: 'audit' });
+  assert.match(source, /var storeTables = map\[string\]string\{/);
+  assert.match(source, /"Document": "document"/);
+  assert.match(source, /func pgTable\(name string\) \(string, error\)/);
+  assert.match(source, /unknown table %q; the model declares %s/);
+  assert.match(source, /target, err := pgTable\(table\)/);
+});
+
+test('a model with no records keeps the raw table argument', () => {
+  const source = arcodioPgSource([], 'Vault');
+  assert.match(source, /var storeTables = map\[string\]string\{\s*\}/);
+  assert.match(source, /if len\(storeTables\) == 0/);
+});
+
+test('the build hands the kit the record types of the model', async () => {
+  const spec = [
+    'module docs @0.1.0 {}',
+    '',
+    'use capability arcod.std.sql @1',
+    '',
+    'type Document = { id: string, title: string }',
+    '',
+    'service Vault : http {',
+    '  language: go',
+    '  uses store: sql',
+    '',
+    '  contract {',
+    '    public op read(id: string) -> Document {',
+    '      route: "GET /v1/docs/:id"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  bind store -> postgres()',
+    '}',
+  ].join(String.fromCharCode(10));
+  const work = await mkdtemp(join(tmpdir(), 'arcod-b282-'));
+  try {
+    const built = await buildExample(parse(spec, 'main.arc'), work, {});
+    const pg = await readFile(join(built.dir, 'service', 'arcodio', 'pg.go'), 'utf8');
+    assert.match(pg, /"Document": "document"/);
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 });

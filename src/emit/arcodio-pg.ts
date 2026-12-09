@@ -22,7 +22,11 @@ export interface PgMigration {
   up: string;
 }
 
-export function arcodioPgSource(migrations: PgMigration[] = [], service = ''): string {
+export function arcodioPgSource(migrations: PgMigration[] = [], service = '', tables: Record<string, string> = {}): string {
+  const tableRows = Object.keys(tables)
+    .sort()
+    .map((type) => '\t' + JSON.stringify(type) + ': ' + JSON.stringify(tables[type]) + ',')
+    .join('\n');
   const rows = migrations
     .map((migration) => '\t{Version: ' + JSON.stringify(migration.version) + ', Name: ' + JSON.stringify(migration.name) + ', Checksum: ' + JSON.stringify(migration.checksum) + ', Up: ' + JSON.stringify(migration.up) + '},')
     .join('\n');
@@ -671,6 +675,37 @@ func pgIdent(name string) string {
 	return "\\\"" + strings.ReplaceAll(name, "\\\"", "\\\"\\\"") + "\\\""
 }
 
+// storeTables is the model's record type to the table its migration creates:
+// Document names document. A verb given the type name writes the real table
+// instead of quoting a camel-case identifier postgres never made (B282).
+var storeTables = map[string]string{
+${tableRows}
+}
+
+// pgTable resolves a store verb's argument. The type name from the spec wins;
+// the table name itself is accepted, so a hand-written call keeps working; an
+// unknown name fails with the list before a query, not as 42P01. A model with
+// no declared records keeps the raw name: it has nothing to resolve.
+func pgTable(name string) (string, error) {
+	if table, ok := storeTables[name]; ok {
+		return table, nil
+	}
+	for _, table := range storeTables {
+		if table == name {
+			return name, nil
+		}
+	}
+	if len(storeTables) == 0 {
+		return name, nil
+	}
+	known := make([]string, 0, len(storeTables))
+	for _, table := range storeTables {
+		known = append(known, table)
+	}
+	sort.Strings(known)
+	return "", fmt.Errorf("arcodio: store: unknown table %q; the model declares %s", name, strings.Join(known, ", "))
+}
+
 // pgLiteral renders one record value for a simple-query statement. The column
 // type does the cast: '2026-11-12T00:00:00Z' lands in a timestamptz column,
 // '3' in an int one. Nothing is ever spliced from a body as bare text.
@@ -763,13 +798,17 @@ func pgRecordOf(result *PGResult) StoreRecord {
 // back as *PGError with Conflict() true; the body maps it to its declared
 // error, exactly as the Node runtime turns 23505 into Conflict.
 func (s *IO) StoreInsert(table string, record StoreRecord) (StoreRecord, error) {
+	target, err := pgTable(table)
+	if err != nil {
+		return nil, err
+	}
 	client, err := pgFor()
 	if err != nil {
 		return nil, err
 	}
 	names := pgRecordNames(record)
 	if len(names) == 0 {
-		_, err := client.Query("INSERT INTO " + pgIdent(table) + " DEFAULT VALUES")
+		_, err := client.Query("INSERT INTO " + pgIdent(target) + " DEFAULT VALUES")
 		return StoreRecord{}, err
 	}
 	columns := make([]string, 0, len(names))
@@ -778,7 +817,7 @@ func (s *IO) StoreInsert(table string, record StoreRecord) (StoreRecord, error) 
 		columns = append(columns, pgIdent(name))
 		values = append(values, pgLiteral(record[name]))
 	}
-	if _, err := client.Query("INSERT INTO " + pgIdent(table) + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(values, ", ") + ")"); err != nil {
+	if _, err := client.Query("INSERT INTO " + pgIdent(target) + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(values, ", ") + ")"); err != nil {
 		return nil, err
 	}
 	return record, nil
@@ -786,11 +825,15 @@ func (s *IO) StoreInsert(table string, record StoreRecord) (StoreRecord, error) 
 
 // StoreFetch reads one row by id; found is false when the row is missing.
 func (s *IO) StoreFetch(table, id string) (StoreRecord, bool, error) {
+	target, err := pgTable(table)
+	if err != nil {
+		return nil, false, err
+	}
 	client, err := pgFor()
 	if err != nil {
 		return nil, false, err
 	}
-	result, err := client.Query("SELECT * FROM " + pgIdent(table) + " WHERE " + pgIdent("id") + " = " + pgQuote(id) + " LIMIT 1")
+	result, err := client.Query("SELECT * FROM " + pgIdent(target) + " WHERE " + pgIdent("id") + " = " + pgQuote(id) + " LIMIT 1")
 	if err != nil {
 		return nil, false, err
 	}
@@ -804,12 +847,16 @@ func (s *IO) StoreFetch(table, id string) (StoreRecord, bool, error) {
 // same read-merge-write the Node store makes; a missing row is *PGError with
 // NotFound() true, so the body can answer its declared NotFound.
 func (s *IO) StoreUpdate(table, id string, patch StoreRecord) (StoreRecord, error) {
-	current, found, err := s.StoreFetch(table, id)
+	target, err := pgTable(table)
+	if err != nil {
+		return nil, err
+	}
+	current, found, err := s.StoreFetch(target, id)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
-		return nil, &PGError{Code: "P0002", Message: "no row " + id + " in " + table, Severity: "ERROR"}
+		return nil, &PGError{Code: "P0002", Message: "no row " + id + " in " + target, Severity: "ERROR"}
 	}
 	next := make(StoreRecord, len(current))
 	for name, value := range current {
@@ -827,7 +874,7 @@ func (s *IO) StoreUpdate(table, id string, patch StoreRecord) (StoreRecord, erro
 	for _, name := range names {
 		sets = append(sets, pgIdent(name)+" = "+pgLiteral(next[name]))
 	}
-	if _, err := client.Query("UPDATE " + pgIdent(table) + " SET " + strings.Join(sets, ", ") + " WHERE " + pgIdent("id") + " = " + pgQuote(id)); err != nil {
+	if _, err := client.Query("UPDATE " + pgIdent(target) + " SET " + strings.Join(sets, ", ") + " WHERE " + pgIdent("id") + " = " + pgQuote(id)); err != nil {
 		return nil, err
 	}
 	return next, nil
@@ -836,11 +883,15 @@ func (s *IO) StoreUpdate(table, id string, patch StoreRecord) (StoreRecord, erro
 // StoreRemove deletes one row; removed is false when there was nothing to
 // delete, the same answer the Node remove gives.
 func (s *IO) StoreRemove(table, id string) (bool, error) {
+	target, err := pgTable(table)
+	if err != nil {
+		return false, err
+	}
 	client, err := pgFor()
 	if err != nil {
 		return false, err
 	}
-	result, err := client.Query("DELETE FROM " + pgIdent(table) + " WHERE " + pgIdent("id") + " = " + pgQuote(id))
+	result, err := client.Query("DELETE FROM " + pgIdent(target) + " WHERE " + pgIdent("id") + " = " + pgQuote(id))
 	if err != nil {
 		return false, err
 	}

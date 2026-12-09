@@ -945,7 +945,15 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // bound to sql (B144): a body reads and writes the same arcod_kv rows
         // a Node or Python service writes.
         ...(goSqlBound(svc)
-          ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource(goMigrations, svc.name)] as [string, string]]
+          ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource(
+              goMigrations,
+              svc.name,
+              // A verb may name the record type: the kit resolves it to the
+              // table the migration creates (B282).
+              Object.fromEntries(mod.types
+                .filter((decl) => decl.type.kind === 'record')
+                .map((decl) => [decl.name, decl.name.toLowerCase()])),
+            )] as [string, string]]
           : []),
         // The analytical client is a fifth file, emitted only for a service
         // bound to olap (B275): the table list is the model's, so a Go append
