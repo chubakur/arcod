@@ -539,6 +539,18 @@ func (kv *KV) Claim(key string, ttl time.Duration) (bool, error) {
 	return reply != nil, nil
 }
 
+// Release frees the raw key Claim wrote and says whether it was held (B285).
+// Del stays on the record space (recordPrefix+key), so a refused body can free
+// its own station instead of waiting out the ttl.
+func (kv *KV) Release(key string) (bool, error) {
+	reply, err := kv.call("DEL", key)
+	if err != nil {
+		return false, err
+	}
+	removed, ok := reply.(int64)
+	return ok && removed > 0, nil
+}
+
 // GetRaw reads a key exactly as written, without the record prefix (B199):
 // the raw GET that io.counter/io.incr use in Node and Python (B174). A missing
 // key answers found false and nothing is created.
