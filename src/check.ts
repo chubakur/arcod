@@ -1098,11 +1098,17 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     const seen = new Set<string>();
     // An external service is a callable alias without a local capability.
     for (const item of mod.services) if (item.external) seen.add(item.name);
+    const externals = new Set(mod.services.filter((item) => item.external).map((item) => item.name));
     for (const use of svc.uses) {
-      if (seen.has(use.alias)) {
+      // `uses Insurer: endpoint` names the same alias the external service
+      // already declares: it is a request for that address, not a second
+      // resource of the same name (B280). Everything else still collides.
+      const endpointOfExternal = externals.has(use.alias)
+        && (use.capability === 'endpoint' || use.capability.endsWith('.endpoint'));
+      if (!endpointOfExternal && seen.has(use.alias)) {
         diags.push(diag('A009', 'error', mod.file, use.loc, `services.${svc.name}.uses`, `alias ${use.alias} is declared twice`));
       }
-      seen.add(use.alias);
+      if (!endpointOfExternal) seen.add(use.alias);
     }
 
     // B100.2d — A110 (a two-store service is refused) is gone: the generated

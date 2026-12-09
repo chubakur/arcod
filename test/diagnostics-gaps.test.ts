@@ -165,6 +165,36 @@ test('A009: one alias declared twice', () => {
   assert.match(messages(source, 'A009')[0] ?? '', /alias store is declared twice/);
 });
 
+test('A009: uses <external>: endpoint names one alias, not two', () => {
+  const source = [
+    'module gaps @0.1.0 {}',
+    '',
+    'external service Insurer : http {',
+    '  contract {',
+    '    op quote(plan: string) -> string {',
+    '      route: "POST /v1/quote"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'service S : http {',
+    '  uses Insurer: endpoint',
+    '',
+    '  effects {',
+    '    allow Insurer.quote',
+    '  }',
+    '',
+    '  contract {',
+    '    public op price(plan: string) -> string {',
+    '      route: "POST /v1/price"',
+    '      effects: Insurer.quote',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.equal(codes(source).has('A009'), false, messages(source, 'A009').join('; '));
+});
+
 test('A010: a cycle in ordering', () => {
   const source = service([
     '  rules {',

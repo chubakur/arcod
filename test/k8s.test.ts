@@ -516,3 +516,46 @@ test('k8s: a provider rolls as Recreate, the app keeps the rolling default', asy
   assert.equal(/strategy:/.test(need(files, 'service.yaml')), false);
   assert.equal(/strategy:/.test(need(files, 'web.yaml')), false);
 });
+
+const twoCallers = [
+  'module telehealth @0.1.0 {}',
+  'external service Insurer : http {',
+  '  contract {',
+  '    op quote(plan: string) -> string {',
+  '      route: "POST /v1/quote"',
+  '    }',
+  '  }',
+  '}',
+  'service Coverage : http {',
+  '  contract {',
+  '    public op plan(name: string) -> string {',
+  '      route: "POST /v1/plan"',
+  '    }',
+  '  }',
+  '}',
+  'service Claims : http {',
+  '  contract {',
+  '    public op file(id: string) -> string {',
+  '      route: "POST /v1/file"',
+  '    }',
+  '  }',
+  '}',
+  'environment dev {',
+  '  bind Insurer -> endpoint(url: "http://localhost:9100")',
+  '  deploy docker',
+  '}',
+].join(String.fromCharCode(10));
+
+test('an external service URL is in every deployment, not only the front one', () => {
+  const files = k8sManifests(parse(twoCallers, 'main.arc'), { image: 'acme/x:1' });
+  const claims = need(files, 'service-claims.yaml');
+  const front = need(files, 'service.yaml');
+  const quote = String.fromCharCode(34);
+  const url = quote + 'http://host.docker.internal:9100' + quote;
+  // The front deployment reads the whole configmap; a later service gets the
+  // entry in its own env, which is where it used to be missing.
+  assert.ok(claims.includes('name: INSURER_URL'), claims);
+  assert.ok(claims.includes('value: ' + url), claims);
+  assert.ok(need(files, 'configmap.yaml').includes('INSURER_URL: ' + url), front);
+  assert.equal(files.some((file) => file.path.includes('insurer')), false, 'the endpoint is not a deployment');
+});

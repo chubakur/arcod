@@ -1086,6 +1086,11 @@ the same literal while the body is in hand: a path with a scheme or a leading
 `//`, a path without `/`, or an alias the environment does not bind is `W053`
 before the service is even built.
 
+A module with several services hands the same address to every caller: the
+endpoint bind is not filtered by `uses`, because an external service never
+appears in that list. `uses api: endpoint` is accepted as a name for the
+address, not a second alias (A009 stays quiet).
+
 The method decides where a parameter goes: a name that matches a `:path`
 capture fills the path (percent-encoded), `GET`, `HEAD` and `DELETE` put the
 rest in the query string, every other method sends a JSON body with

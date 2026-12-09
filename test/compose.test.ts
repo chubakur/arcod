@@ -187,3 +187,53 @@ test('an external openai baseUrl is left alone and asks for no gateway', () => {
   assert.match(yaml, /LLM_BASE_URL: "https:\/\/api\.openai\.com\/v1"/);
   assert.equal(/extra_hosts/.test(yaml), false, 'nothing points at the host');
 });
+
+// An external service is a `mod.services` entry with external: true, and it
+// never appears in `uses` (that list carries capabilities). Filtering the
+// endpoint bind by alias therefore dropped INSURER_URL from every service but
+// the front one, and a Go or Python caller answered "is not bound" (B280).
+const twoCallers = `
+module telehealth @0.1.0 {}
+
+external service Insurer : http {
+  contract {
+    op quote(plan: string) -> string {
+      route: "POST /v1/quote"
+    }
+  }
+}
+
+service Coverage : http {
+  contract {
+    public op plan(name: string) -> string {
+      route: "POST /v1/plan"
+    }
+  }
+}
+
+service Claims : http {
+  contract {
+    public op file(id: string) -> string {
+      route: "POST /v1/file"
+    }
+  }
+}
+
+environment dev {
+  bind Insurer -> endpoint(url: "http://localhost:9100")
+  deploy docker
+}
+`;
+
+test('the external service URL reaches every internal service, not just the front', () => {
+  const yaml = composeYaml(parse(twoCallers, 'main.arc'), 8080, false);
+  const blocks = yaml.split(String.fromCharCode(10) + '  service').slice(1);
+  assert.equal(blocks.length, 2, yaml);
+  for (const block of blocks) {
+    assert.ok(block.includes('INSURER_URL: ' + String.fromCharCode(34) + 'http://host.docker.internal:9100' + String.fromCharCode(34)), block);
+  }
+  // The endpoint is an address, not a container: it is not rendered as a
+  // compose service of its own.
+  const insurerBlock = String.fromCharCode(10) + '  Insurer:' + String.fromCharCode(10);
+  assert.equal(yaml.includes(insurerBlock), false, yaml);
+});

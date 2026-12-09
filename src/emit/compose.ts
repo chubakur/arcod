@@ -309,7 +309,12 @@ export function composeModel(mod: ModuleNode, port: number, hasUi = true, regist
   const envFor = (used: Set<string> | null): Record<string, string> => {
     const env: Record<string, string> = {};
     for (const item of all) {
-      if (used && !used.has(item.alias)) continue;
+      // An endpoint is an address, not a resource: the caller names the
+      // external service in its body (io.remote / io.Call) and the alias
+      // never appears in `uses`, which only carries capabilities. Filtering
+      // it by alias left INSURER_URL off every service but the front one, and
+      // a Go or Python caller answered "is not bound" (B280).
+      if (used && !used.has(item.alias) && item.spec.capability !== 'endpoint') continue;
       for (const [key, value] of Object.entries(item.appEnv)) {
         // Two binds of the same capability would otherwise clash on DATABASE_URL.
         const name = key in env ? key + '_' + item.alias.toUpperCase() : key;
