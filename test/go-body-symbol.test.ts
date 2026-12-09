@@ -105,12 +105,47 @@ test('a body is found by the symbol it declares, not by its file name', async ()
   }
 });
 
-test('a file with no op signature fails the build and names the file', async () => {
+test('a helper file without an op signature is spliced into ops.go', async () => {
+  const { dir } = await build({
+    'validate.go': body('Validate', 'name'),
+    'archive.go': body('Archive', 'name'),
+    'list.go': body('List', 'name'),
+    'helpers.go': 'func normalizeName(raw string) string { return raw }\n',
+  });
+  try {
+    const ops = await readFile(join(dir, '.arcod', 'build', 'service', 'ops.go'), 'utf8');
+    assert.equal(count(ops, 'func normalizeName('), 1, 'the helper is in the package once');
+    assert.match(ops, /Helpers from impl\/helpers\.go/);
+    assert.doesNotMatch(ops, /NotImplemented/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('two helper files declaring the same func fail with both names', async () => {
   await assert.rejects(
-    () => build({ 'validate.go': 'func helper() {}\n' }),
+    () => build({
+      'validate.go': body('Validate', 'name'),
+      'archive.go': body('Archive', 'name'),
+      'list.go': body('List', 'name'),
+      'a.go': 'func shared() string { return "a" }\n',
+      'b.go': 'func shared() string { return "b" }\n',
+    }),
     (error: Error) => {
-      assert.match(error.message, /impl\/validate\.go/);
-      assert.match(error.message, /func op<Name>/);
+      assert.match(error.message, /Go helper shared is declared in both/);
+      assert.match(error.message, /impl\/a\.go/);
+      assert.match(error.message, /impl\/b\.go/);
+      return true;
+    },
+  );
+});
+
+test('a file with neither an op nor a helper still fails and names the file', async () => {
+  await assert.rejects(
+    () => build({ 'notes.go': '// nothing here\n' }),
+    (error: Error) => {
+      assert.match(error.message, /impl\/notes\.go/);
+      assert.match(error.message, /no helper function/);
       return true;
     },
   );

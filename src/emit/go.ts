@@ -776,7 +776,7 @@ export function goOperationNames(mod: ModuleNode, svc: ServiceNode): string[] {
   return goOpEntries(mod, svc).map((entry) => entry.name);
 }
 
-export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}): string {
+export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}, helpers: string[] = []): string {
   const entries = goOpEntries(mod, svc);
   const stdlib = bodyImports(entries.map((entry) => entry.name), bodies);
   const lines: string[] = [];
@@ -792,6 +792,12 @@ export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, 
     lines.push(')');
   } else {
     lines.push('import arcodio ' + goString(goModulePath(svc) + '/arcodio'));
+  }
+  // Helper files come first: a body calls them, and the package is one file
+  // for the compiler, so their functions are available (B283).
+  for (const helper of helpers) {
+    lines.push('');
+    lines.push(helper.trimEnd());
   }
   // One file may declare several bodies (B172): splice it once, under the
   // first operation it serves, and keep the other operations silent here —

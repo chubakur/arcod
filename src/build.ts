@@ -148,8 +148,12 @@ async function readGoBodies(
   dir: string,
   serviceNames: string[],
   single: boolean,
-): Promise<{ bodies: Record<string, string>; files: string[] }> {
+): Promise<{ bodies: Record<string, string>; helpers: string[]; files: string[] }> {
   const bodies: Record<string, string> = {};
+  // A file with no op<Name> is a helper, not a body: its functions are spliced
+  // into ops.go before the bodies, so two bodies can share them (B283).
+  const helpers: string[] = [];
+  const helperOf = new Map<string, string>();
   const files: string[] = [];
   const read = async (file: string, display: string): Promise<void> => {
     const text = await readFile(join(dir, file), 'utf8');
@@ -166,7 +170,22 @@ async function readGoBodies(
     }
     const symbols = goOpSymbols(text);
     if (symbols.length === 0) {
-      throw new BuildError('Go body ' + display + ' has no func op<Name>(in map[string]any) (any, error) signature');
+      // Not a body: a helper file. Every top-level func must be unique across
+      // the helper files, or the go compiler names a line in a generated file.
+      const names = Array.from(text.matchAll(/^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/gm)).map((match) => match[1]!);
+      if (names.length === 0) {
+        throw new BuildError('Go body ' + display + ' has no func op<Name>(in map[string]any) (any, error) signature and no helper function');
+      }
+      for (const name of names) {
+        const previous = helperOf.get(name);
+        if (previous !== undefined) {
+          throw new BuildError('Go helper ' + name + ' is declared in both ' + previous + ' and ' + display);
+        }
+        helperOf.set(name, display);
+      }
+      helpers.push('// Helpers from ' + display + '.\n' + text.trimEnd());
+      files.push(display);
+      return;
     }
     // The operation is the symbol the file declares, not its name: a file may
     // carry several bodies (validate.go with opValidate and opArchive), and a
@@ -188,7 +207,7 @@ async function readGoBodies(
   };
   if (single) await visit(dir, '');
   for (const name of serviceNames) await visit(join(dir, name), name + '/');
-  return { bodies, files };
+  return { bodies, helpers, files };
 }
 
 // Python bodies are spliced into main.py, one top-level function per file. The
@@ -883,8 +902,8 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         );
       }
       // Same gate as Python and node: a scaffold/reference build has no bodies.
-      const { bodies } = options.implDir === null
-        ? { bodies: {} as Record<string, string> }
+      const { bodies, helpers } = options.implDir === null
+        ? { bodies: {} as Record<string, string>, helpers: [] as string[] }
         : await readGoBodies(implDir, [svc.name], ownServices.length === 1);
       // An operation with no body has no func op<Name> in any file, and the
       // old build shipped a 501 stub with only W050 as a hint (B172): the
@@ -926,7 +945,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         : [];
       files.push(
         [join(serviceDir, 'main.go'), goMain(mod, svc)],
-        [join(serviceDir, 'ops.go'), goOps(mod, svc, bodies)],
+        [join(serviceDir, 'ops.go'), goOps(mod, svc, bodies, helpers)],
         // The facade is part of every Go service: op signatures name
         // *arcodio.IO even when no store is declared.
         [join(serviceDir, 'arcodio', 'arcodio.go'), arcodioSource()],

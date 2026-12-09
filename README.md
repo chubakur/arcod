@@ -678,7 +678,10 @@ named 501 stubs for the author to fill. The body belongs to the
 operation its function declares, not to its file name: one file may carry two
 bodies (`validate.go` with `opValidate` and `opArchive`), and a file named
 otherwise than its function is still found by the symbol — it is spliced once,
-never stubbed and never redeclared. Every body has the shape
+never stubbed and never redeclared. A file with no `func op<Name>` is a helper
+file: its functions are spliced into `ops.go` ahead of the bodies, so shared
+helpers live in one place; the same function declared by two helper files is
+an error that names both (B283). Every body has the shape
 `func op<Name>(io *arcodio.IO, in map[string]any) (any, error)`: `in` holds the
 path captures, the query string and the JSON body after coercion, `io.KV` is
 the declared kv store. `arcodio` (`arcodio/arcodio.go` in the build context,
