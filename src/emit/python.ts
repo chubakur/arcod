@@ -145,13 +145,64 @@ export const PYTHON_STDLIB_IMPORTS: readonly string[] = Object.freeze([
   // B268: csv is pure Python — it formats rows into any object with a write(),
   // never opens a file or a socket — so an export body need not hand-roll
   // quoting and escaping.
-  'base64', 'csv', 'datetime', 'hashlib', 'hmac', 'json', 'math', 're',
+  // B284: io is the buffer module a csv.writer has nowhere to write without:
+  // io.StringIO() is an in-memory sink, not a file. The module also opens
+  // files (io.open, io.FileIO), so only the in-memory names are admitted.
+  'base64', 'csv', 'datetime', 'hashlib', 'hmac', 'io', 'json', 'math', 're',
 ]);
+
+// B284: the only names of io a body may reach. StringIO and BytesIO are
+// memory buffers; the SEEK_* constants are arguments to seek(); and
+// UnsupportedOperation is what a read-only buffer raises. io.open and
+// io.FileIO are file handles and stay outside.
+export const PYTHON_IO_NAMES: readonly string[] = Object.freeze([
+  'BytesIO', 'StringIO', 'SEEK_CUR', 'SEEK_END', 'SEEK_SET', 'UnsupportedOperation',
+]);
+
+// ioImportRefusal: io itself is allow-listed for its buffers (B284), so a
+// from-import must name one of them and an alias is refused -- importing io
+// under another name would hide open() from the body check that reads io.open.
+// A bare `import io` is refused too: the body's second parameter is already
+// called io (the facade), so io.StringIO inside it would read the facade and
+// never the module; the buffer has to be named by the from-import.
+function ioImportRefusal(keyword: string, rest: string, fromNames: string[] | null): string | null {
+  if (/(^|[\s,])as([\s,]|$)/.test(rest)) {
+    return 'io is imported by name: an alias would hide io.open from the body check';
+  }
+  if (keyword !== 'from') {
+    return 'the second parameter is the io facade, so name the buffer: from io import StringIO';
+  }
+  for (const name of fromNames ?? []) {
+    if (PYTHON_IO_NAMES.includes(name)) continue;
+    return 'from io only ' + PYTHON_IO_NAMES.join(', ') + ' are memory buffers, not ' + name;
+  }
+  return null;
+}
 
 export interface PythonImportSplit {
   imports: Array<{ statement: string; line: number }>;
-  refused: Array<{ module: string; line: number; statement: string }>;
+  refused: Array<{ detail?: string; module: string; line: number; statement: string }>;
   body: string;
+}
+
+// B284: io is allow-listed for its buffers, so a body could still reach a file
+// through io.open or io.FileIO, or through the builtin open(). build refuses
+// those before the file is written: py_compile would happily compile them.
+export function pythonFileAccess(source: string): { name: string; line: number } | null {
+  const lines = source.split(String.fromCharCode(10));
+  for (let index = 0; index < lines.length; index += 1) {
+    const code = lines[index]!;
+    const comment = code.indexOf('#');
+    const visible = comment < 0 ? code : code.slice(0, comment);
+    for (const match of visible.matchAll(/io\s*\.\s*(open|FileIO)/g)) {
+      return { name: 'io.' + match[1]!, line: index + 1 };
+    }
+    // The body's own signature is not a call: an op may be called open (the
+    // hash example's verify op is), and `def open(input, io):` must stay legal.
+    if (/^\s*(?:async\s+)?def\s+/.test(visible)) continue;
+    if (/\bopen\s*\(/.test(visible)) return { name: 'open()', line: index + 1 };
+  }
+  return null;
 }
 
 // pythonImportSplit reads a body once: allowed import lines are returned (with
@@ -159,7 +210,7 @@ export interface PythonImportSplit {
 // returned as a refusal. Comments and blank lines stay in place.
 export function pythonImportSplit(source: string): PythonImportSplit {
   const imports: Array<{ statement: string; line: number }> = [];
-  const refused: Array<{ module: string; line: number; statement: string }> = [];
+  const refused: Array<{ detail?: string; module: string; line: number; statement: string }> = [];
   const kept: string[] = [];
   const lines = source.split(String.fromCharCode(10));
   for (let index = 0; index < lines.length; index += 1) {
@@ -167,8 +218,11 @@ export function pythonImportSplit(source: string): PythonImportSplit {
     const match = /^\s*(import|from)\s+(.+?)\s*(?:#.*)?$/.exec(line);
     if (!match) { kept.push(line); continue; }
     const modules: string[] = [];
+    let fromNames: string[] | null = null;
     if (match[1] === 'from') {
-      modules.push(match[2]!.split(/\s+/)[0]!);
+      const from = /^(\S+)\s+import\s+(.+)$/.exec(match[2]!);
+      modules.push(from ? from[1]! : match[2]!.split(/\s+/)[0]!);
+      if (from) fromNames = from[2]!.split(',').map((part) => part.trim().split(/\s+/)[0]!);
     } else {
       for (const part of match[2]!.split(',')) modules.push(part.trim().split(/\s+/)[0]!);
     }
@@ -176,6 +230,13 @@ export function pythonImportSplit(source: string): PythonImportSplit {
     if (bad.length > 0) {
       for (const name of bad) refused.push({ module: name, line: index + 1, statement: line.trim() });
       continue;
+    }
+    if (modules.includes('io')) {
+      const detail = ioImportRefusal(match[1]!, match[2]!, fromNames);
+      if (detail) {
+        refused.push({ module: 'io', detail, line: index + 1, statement: line.trim() });
+        continue;
+      }
     }
     imports.push({ statement: line.trim(), line: index + 1 });
   }

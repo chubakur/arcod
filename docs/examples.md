@@ -35,6 +35,7 @@ and a renamed operation cannot leave the row behind.
 | `signup` | create, find | kv | Constrained types: `email`, `url`, a closed `Plan` enum and a schema default, checked at the boundary. |
 | `notes-ssr` | list, create | kv | Server-rendered pages instead of a SPA: the same contract, a different `ui` kind. |
 | `shelf` | put, restock, page, total | kv | The Python twin of the kv entity family: `restock` is one `updateWhere` with `{ inc }`, and `arcod test` runs it on the in-process `KV_DRIVER=memory` store, without redis. |
+| `export-csv` | report | hash | A Python body exporting CSV: `from io import StringIO` gives `csv.writer` an in-memory sink, `io.digest` is the export's ETag, and the build still refuses `io.open`/`open()`. `arcod test` runs it with no store at all. |
 | `relay` | notify | endpoint | Outbound HTTP: the bind owns the host and the body names only the path (`io.call`); W053 rejects a literal absolute URL at check time. |
 | `gateway` | forward | kv + endpoint | An API gateway: one `ANY /gateway/*` route reads `X-Api-Key` through `request()`, counts the caller with `kv.counter` (the third request is a declared 429, answered before the upstream is called) and hands the rest of the path and the payload to the host the bind owns. |
 | `nightly` | prepare, render, send | kv | A `workflow`: three steps with typed ports and explicit `needs` edges, triggered on a cron. The graph is declarative in v0.1 (W022) — it lands in `deploy.<env>.json`, and the ops it calls still run over HTTP. |

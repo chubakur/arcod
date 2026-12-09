@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { ModuleNode } from './ast.ts';
 import { buildPrompts, estimateTokens, type PromptTask } from './prompts.ts';
-import { PYTHON_STDLIB_IMPORTS, pythonImportSplit } from './emit/python.ts';
+import { PYTHON_STDLIB_IMPORTS, pythonFileAccess, pythonImportSplit } from './emit/python.ts';
 
 export interface ImplOptions {
   endpoint: string;
@@ -437,14 +437,17 @@ export function validatePythonBody(code: string, op: string): string | null {
   const split = pythonImportSplit(code);
   if (split.refused.length > 0) {
     const first = split.refused[0]!;
-    return 'body may not import ' + first.module + ' (line ' + first.line + '): allowed ' + PYTHON_STDLIB_IMPORTS.join(', ');
+    return 'body may not import ' + first.module + ' (line ' + first.line + '): ' + (first.detail ?? 'allowed ' + PYTHON_STDLIB_IMPORTS.join(', '));
   }
   const expected = new RegExp('^def\\s+' + op.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\(', 'm');
   if (!expected.test(code)) return 'expected def ' + op + '(input, io)';
   if (/\bos\s*\.\s*environ\b/.test(code)) return 'body must not read the environment';
   if (/\bsubprocess\b/.test(code)) return 'body must not spawn processes (deny exec)';
   if (/\bsocket\b/.test(code)) return 'body must not use raw network (deny net)';
-  if (/\bopen\s*\(/.test(code)) return 'body must not touch the filesystem (deny fs)';
+  // B284: io is allow-listed for its buffers, so the check names io.open and
+  // io.FileIO beside the builtin open().
+  const escaped = pythonFileAccess(code);
+  if (escaped) return 'body must not touch the filesystem (deny fs)';
   if (/\b__import__\s*\(/.test(code)) return 'body must not import';
   if (/(?<![\w.])eval\s*\(/.test(code)) return 'body must not use eval';
   if (/(?<![\w.])exec\s*\(/.test(code)) return 'body must not use exec';

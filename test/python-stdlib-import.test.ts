@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildExample } from '../src/build.ts';
+import { validatePythonBody } from '../src/impl.ts';
 import { parse } from '../src/parser.ts';
 
 const SPEC = [
@@ -94,7 +95,7 @@ test('an import outside the allow-list is refused by name and line (B202)', asyn
   await assert.rejects(async () => { await project(body); }, (error: unknown) => {
     const message = String((error as Error).message);
     assert.match(message, /impl\/digest\.py:1 imports requests/);
-    assert.match(message, /may import base64, csv, datetime, hashlib, hmac, json, math, re/);
+    assert.match(message, /may import base64, csv, datetime, hashlib, hmac, io, json, math, re/);
     return true;
   });
 });
@@ -174,4 +175,96 @@ test('csv is allow-listed and writes rows into a local sink (B268)', async () =>
   assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
   const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
   assert.equal(out.hex, 'id,amount,note\r\n1,10.50,"a,b"\r\n', 'csv quoted the comma itself');
+});
+
+// B284: csv.writer needs an object with write(). io.StringIO is that object
+// without a file, so the buffer is allow-listed by name -- a bare import io
+// cannot work: the body's second parameter is already the io facade.
+test('from io import StringIO gives csv.writer an in-memory sink (B284)', async () => {
+  const body = [
+    'import csv',
+    'from io import StringIO',
+    '',
+    'def digest(input, io):',
+    '    sink = StringIO()',
+    '    writer = csv.writer(sink)',
+    '    writer.writerow(["id", "note"])',
+    '    writer.writerow(["1", input["text"]])',
+    '    return {"hex": sink.getvalue()}',
+    '',
+  ].join(String.fromCharCode(10));
+  const { main, built, dir } = await project(body);
+  assert.equal(main.match(/^from io import StringIO$/gm)?.length, 1, 'the header carries the buffer import');
+  const compiled = spawnSync('python3', ['-m', 'py_compile', join(built, 'main.py')], { encoding: 'utf8' });
+  assert.equal(compiled.status, 0, (compiled.stdout || '') + (compiled.stderr || ''));
+
+  await writeFile(
+    join(dir, 'run_stringio.py'),
+    [
+      'import json',
+      'import os',
+      'import sys',
+      'sys.path.insert(0, os.environ["SERVICE_DIR"])',
+      'import main',
+      'print(json.dumps(main.digest({"text": "a,b"}, main.IO)))',
+      '',
+    ].join(String.fromCharCode(10)),
+    'utf8',
+  );
+  const result = spawnSync('python3', [join(dir, 'run_stringio.py')], {
+    encoding: 'utf8',
+    cwd: built,
+    env: { ...process.env, SERVICE_DIR: built },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+  assert.equal(out.hex, 'id,note\r\n1,"a,b"\r\n', 'the buffer kept the quoted row');
+});
+
+test('a bare import io is refused: the io parameter is the facade (B284)', async () => {
+  const body = [
+    'import io',
+    '',
+    'def digest(input, io):',
+    '    return {"hex": io.StringIO().getvalue()}',
+    '',
+  ].join(String.fromCharCode(10));
+  await assert.rejects(async () => { await project(body); }, (error: unknown) => {
+    const message = String((error as Error).message);
+    assert.match(message, /impl\/digest\.py:1 imports io/);
+    assert.match(message, /from io import StringIO/);
+    return true;
+  });
+});
+
+test('from io import open is refused: only the buffers are in memory (B284)', async () => {
+  const body = [
+    'from io import open',
+    '',
+    'def digest(input, io):',
+    '    return {"hex": open("/etc/passwd").read()}',
+    '',
+  ].join(String.fromCharCode(10));
+  await assert.rejects(async () => { await project(body); }, (error: unknown) => {
+    const message = String((error as Error).message);
+    assert.match(message, /impl\/digest\.py:1 imports io/);
+    assert.match(message, /not open/);
+    return true;
+  });
+});
+
+test('io.FileIO is refused before the file is written (B284)', async () => {
+  const body = [
+    'def digest(input, io):',
+    '    handle = io.FileIO("/etc/passwd")',
+    '    return {"hex": str(handle)}',
+    '',
+  ].join(String.fromCharCode(10));
+  await assert.rejects(async () => { await project(body); }, (error: unknown) => {
+    const message = String((error as Error).message);
+    assert.match(message, /impl\/digest\.py:2 calls io\.FileIO/);
+    assert.match(message, /deny fs/);
+    return true;
+  });
+  assert.match(validatePythonBody(body, 'digest') ?? '', /filesystem/);
 });

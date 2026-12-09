@@ -7,7 +7,7 @@ import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
 import { goBlobBound, goDockerfile, goMain, goMailBound, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
-import { PYTHON_KV_MISSING_METHODS, PYTHON_STDLIB_IMPORTS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonImportSplit, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
+import { PYTHON_KV_MISSING_METHODS, PYTHON_STDLIB_IMPORTS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonFileAccess, pythonImportSplit, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { arcodioBlobSource } from './emit/arcodio-blob.ts';
@@ -232,7 +232,15 @@ async function readPythonBodies(
       const first = split.refused[0]!;
       throw new BuildError(
         'Python body ' + display + ':' + first.line + ' imports ' + first.module +
-        '; a Python body may import ' + PYTHON_STDLIB_IMPORTS.join(', ') + ' and nothing else');
+        '; ' + (first.detail ?? 'a Python body may import ' + PYTHON_STDLIB_IMPORTS.join(', ') + ' and nothing else'));
+    }
+    // B284: io carries in-memory buffers only; io.open, io.FileIO and the
+    // builtin open() would read or write the container's filesystem.
+    const escaped = pythonFileAccess(source);
+    if (escaped) {
+      throw new BuildError(
+        'Python body ' + display + ':' + escaped.line + ' calls ' + escaped.name +
+        '; a Python body must not touch the filesystem (deny fs)');
     }
     for (const item of split.imports) if (!imports.includes(item.statement)) imports.push(item.statement);
     const text = split.body;
