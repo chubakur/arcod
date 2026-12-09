@@ -218,6 +218,22 @@ cut by the other. A patch cannot change
 `id`: echoing the same value is fine, another value is `400 Invalid` on both
 drivers. Full example: `examples/signup`.
 
+A `geometry` is its own builtin: the value is WKT or GeoJSON text, and the
+declaration says so everywhere. `type Zone = { id: uuid, boundary: geometry }`
+keeps a `TEXT` column in both SQL dialects (a spatial extension is a
+deployment choice, not a requirement the DDL imposes), publishes
+`{"type": "string", "x-arcod-geometry": "wkt-or-geojson"}` in OpenAPI, a
+`String` in GraphQL, and is validated by the compiler and at runtime: a
+default that is not a polygon is `A060`, and an operation argument or a record
+a body inserts is `400 Invalid` with the field and the reason
+(`boundary is not a geometry: a ring needs at least 4 positions`). WKT
+`POINT`/`LINESTRING`/`POLYGON`/`MULTI*`/`GEOMETRYCOLLECTION` with an
+optional `SRID=` prefix and `Z`/`M` dimension, and GeoJSON objects with the
+same seven types, are accepted; a polygon ring must be closed, which is the one
+rule every spatial predicate would otherwise read differently. Spatial
+predicates (`contains`/`intersects`) are the next slice: the value is
+queryable text today, not a PostGIS column.
+
 ## Commands
 
 | Command | What it does |

@@ -569,7 +569,9 @@ function uiParam(mod: ModuleNode, param: Param, where: 'path' | 'query' | 'body'
   const constraint = constraintOf(mod, param.type);
   const enumValues = constraint.enumValues;
   const options = enumValues ? enumValues.slice() : [];
-  const format = constraint.format;
+  // A geometry has no HTML input type: the form shows it as a text field and
+  // the server refuses what is not WKT or GeoJSON (B277).
+  const format = constraint.format === 'geometry' ? null : constraint.format;
   const bounds = boundsOf(mod, param.type);
   let min: number | null = null;
   let integer = false;

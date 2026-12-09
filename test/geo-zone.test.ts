@@ -1,0 +1,211 @@
+// A geometry is a value the model promises to validate: WKT or GeoJSON text in
+// one column, checked by the compiler (a default), by the op boundary (an
+// argument) and by the store (a record a body builds). Before B277 the polygon
+// was a plain string and 041-delivery-zones read it by hand.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parse } from '../src/parser.ts';
+import { check } from '../src/check.ts';
+import { geometryProblem, GEOMETRY_RUNTIME_SOURCE } from '../src/geometry.ts';
+import { baseType, migrationPlan } from '../src/migrate.ts';
+import { DIALECTS } from '../src/dialects.ts';
+import { emitOpenapi } from '../src/emit/openapi.ts';
+import { startService } from './harness.ts';
+
+const SQUARE = 'POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))';
+
+const samples: Array<{ text: string; ok: boolean }> = [
+  { text: 'POINT (30 10)', ok: true },
+  { text: 'SRID=4326;POINT (30 10)', ok: true },
+  { text: 'POINT Z (30 10 5)', ok: true },
+  { text: 'LINESTRING (0 0, 1 1)', ok: true },
+  { text: 'POLYGON EMPTY', ok: true },
+  { text: SQUARE, ok: true },
+  { text: 'MULTIPOLYGON (((0 0,1 0,1 1,0 0)),((2 2,3 2,3 3,2 2)))', ok: true },
+  { text: 'MULTILINESTRING ((0 0,1 1),(2 2,3 3))', ok: true },
+  { text: 'MULTIPOINT ((1 2),(3 4))', ok: true },
+  { text: 'GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (0 0, 1 1))', ok: true },
+  { text: '{"type":"Point","coordinates":[1,2]}', ok: true },
+  { text: '{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}', ok: true },
+  { text: '', ok: false },
+  { text: 'not a geometry', ok: false },
+  { text: 'POINT (30)', ok: false },
+  { text: 'POINT (30 ten)', ok: false },
+  { text: 'POLYGON ((0 0, 1 0, 1 1))', ok: false },
+  { text: 'POLYGON ((0 0, 1 0, 1 1, 2 2))', ok: false },
+  { text: 'LINESTRING (0 0)', ok: false },
+  { text: '{"type":"Point"}', ok: false },
+  { text: '{"type":"Point","coordinates":["a",2]}', ok: false },
+  { text: '{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[2,2]]]}', ok: false },
+  { text: '{"type":"Blob","coordinates":[]}', ok: false },
+  { text: 42 as unknown as string, ok: false },
+];
+
+test('the validator accepts WKT and GeoJSON and names why the rest is refused', () => {
+  for (const sample of samples) {
+    const problem = geometryProblem(sample.text);
+    if (sample.ok) assert.equal(problem, null, 'expected a geometry: ' + String(sample.text) + ' -> ' + problem);
+    else assert.ok(problem, 'expected a refusal: ' + String(sample.text));
+  }
+});
+
+// The emitted service carries the same parser as plain code. Running the source
+// string here keeps the two copies in step: a change to one is a red test.
+test('the emitted runtime parser answers exactly like the compiler one', () => {
+  const runtime = new Function(GEOMETRY_RUNTIME_SOURCE + '; return geometryProblem;')() as (value: unknown) => string | null;
+  for (const sample of samples) {
+    assert.equal(runtime(sample.text), geometryProblem(sample.text), 'runtime and compiler disagree on ' + String(sample.text));
+  }
+});
+
+const source = [
+  'module zones @0.1.0 {}',
+  'use capability arcod.std.kv @1',
+  'use capability arcod.std.ids @1',
+  'type Zone = { id: uuid, name: string, boundary: geometry }',
+  'error Invalid',
+  'error NotFound',
+  'service Zones : http {',
+  '  uses store: kv',
+  '  uses uuid: ids',
+  '  effects { allow store.insert, store.update, store.find, uuid.new }',
+  '  contract {',
+  '    public op put(name: string, boundary: string) -> Zone {',
+  '      route: "POST /v1/zones"',
+  '      effects: store.insert, uuid.new',
+  '      errors: Invalid',
+  '    }',
+  '    public op patch(id: uuid, boundary: string) -> Zone {',
+  '      route: "PATCH /v1/zones/:id"',
+  '      effects: store.update',
+  '      errors: Invalid, NotFound',
+  '      on error NotFound: id != null',
+  '    }',
+  '  }',
+  '}',
+  'environment dev {',
+  '  bind store -> redis(host: "kv", port: 6379)',
+  '  bind uuid -> local',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+// The parameters are declared string so the boundary's own format check passes
+// them through: what is under test is the record check, as in record-format.
+const impl = {
+  put: [
+    'export async function put(input, io) {',
+    '  const zone = { id: io.new(), name: String(input.name), boundary: String(input.boundary) };',
+    "  return { result: await io.insert('Zone', zone) };",
+    '}',
+    '',
+  ].join(String.fromCharCode(10)),
+  patch: [
+    'export async function patch(input, io) {',
+    "  return { result: await io.update('Zone', input.id, { boundary: String(input.boundary) }) };",
+    '}',
+    '',
+  ].join(String.fromCharCode(10)),
+};
+
+const post = (base: string, body: unknown) =>
+  fetch(base + '/v1/zones', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const patch = (base: string, path: string, body: unknown) =>
+  fetch(base + path, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+test('a zone stores WKT and refuses text that is not a geometry', async () => {
+  const mod = parse(source, 'main.arc');
+  const svc = await startService(source, { impl });
+  try {
+    const good = await post(svc.base, { name: 'north', boundary: SQUARE });
+    const goodText = await good.text();
+    assert.ok(good.status === 200 || good.status === 201, 'WKT is accepted: ' + good.status + ' ' + goodText);
+    const created = JSON.parse(goodText) as { id: string; boundary: string };
+    assert.equal(created.boundary, SQUARE);
+
+    const bad = await post(svc.base, { name: 'south', boundary: 'POLYGON ((0 0, 1 0, 1 1))' });
+    assert.equal(bad.status, 400, 'a ring of three positions is not a polygon');
+    const text = await bad.text();
+    assert.match(text, /boundary is not a geometry/);
+    assert.match(text, /at least 4 positions/);
+
+    const open = await patch(svc.base, '/v1/zones/' + created.id, { boundary: 'POLYGON ((0 0, 2 0, 2 2, 3 3))' });
+    assert.equal(open.status, 400, 'an unclosed ring is refused on update');
+    assert.match(await open.text(), /not closed/);
+
+    const moved = await patch(svc.base, '/v1/zones/' + created.id, { boundary: '{"type":"Point","coordinates":[0.5,0.5]}' });
+    assert.ok(moved.status === 200 || moved.status === 201, 'GeoJSON is accepted on update: ' + moved.status);
+    const zone = parse(source, 'main.arc');
+    assert.ok(mod.services.length === zone.services.length);
+  } finally {
+    await svc.stop();
+  }
+});
+
+test('the column is TEXT in both dialects and the schema names the spellings', () => {
+  const mod = parse(source, 'main.arc');
+  const zone = mod.types.find((item) => item.name === 'Zone');
+  assert.ok(zone && zone.type.kind === 'record');
+  const boundary = zone.type.kind === 'record' ? zone.type.fields.find((field) => field.name === 'boundary') : undefined;
+  assert.ok(boundary);
+  assert.equal(baseType(mod, boundary!.type), 'geometry');
+  assert.equal(DIALECTS.mysql.type('geometry', false, null), 'TEXT');
+  assert.equal(DIALECTS.postgres.type('geometry', false, null), 'TEXT');
+
+  const spec = mod.services.find((item) => !item.external)!;
+  const plan = migrationPlan(mod, spec);
+  const table = plan.migrations.find((m) => m.name === 'zone');
+  assert.ok(table, 'the zone table is migrated');
+  assert.match(table!.up, /boundary. TEXT NOT NULL/);
+
+  const doc = emitOpenapi(mod);
+  const schemas = (doc.components as { schemas: Record<string, any> }).schemas;
+  assert.deepEqual(schemas.Zone.properties.boundary, { type: 'string', 'x-arcod-geometry': 'wkt-or-geojson' });
+});
+
+test('a default that is not a geometry is a model error, not a row the runtime refuses', () => {
+  const bad = [
+    'module m @0.1.0 {}',
+    'type Zone = { id: uuid, boundary: geometry = "POLYGON ((0 0, 1 0, 1 1))" }',
+    'service S : http {',
+    '  contract { public op create(id: uuid) -> Zone { route: "POST /v1/z" } }',
+    '}',
+    '',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(bad, 'main.arc'));
+  const a060 = diags.filter((item) => item.code === 'A060');
+  assert.equal(a060.length, 1, 'one A060 for the default: ' + diags.map((item) => item.code + ' ' + item.message).join('; '));
+  assert.match(a060[0]!.message, /must be a geometry/);
+  assert.match(a060[0]!.message, /at least 4 positions/);
+
+  const good = bad.replace('POLYGON ((0 0, 1 0, 1 1))', SQUARE.replace(/"/g, '\\"'));
+  assert.deepEqual(check(parse(good, 'main.arc')).filter((item) => item.severity === 'error'), []);
+});
+const boundarySource = [
+  'module areas @0.1.0 {}',
+  'service Areas : http {',
+  '  contract {',
+  '    public op area(boundary: geometry) -> number {',
+  '      route: "POST /v1/area"',
+  '    }',
+  '  }',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+// An argument declared geometry is checked at the boundary, before the body
+// runs: the body only ever sees text that parsed.
+test('an op argument declared geometry is refused at the boundary with the reason', async () => {
+  const svc = await startService(boundarySource, { impl: { area: 'export async function area(input) { return { result: String(input.boundary).length }; }' } });
+  try {
+    const good = await fetch(svc.base + '/v1/area', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ boundary: SQUARE }) });
+    assert.ok(good.status === 200 || good.status === 201, 'a valid polygon reaches the body: ' + good.status);
+    const bad = await fetch(svc.base + '/v1/area', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ boundary: 'POINT (1)' }) });
+    assert.equal(bad.status, 400);
+    const text = await bad.text();
+    assert.match(text, /boundary is not a geometry/);
+    assert.match(text, /one position/);
+  } finally {
+    await svc.stop();
+  }
+});

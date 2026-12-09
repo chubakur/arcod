@@ -5,8 +5,12 @@
 // This module is the single resolver they all read.
 
 import type { ModuleNode, Param, TypeExpr } from './ast.ts';
+import { geometryProblem } from './geometry.ts';
 
-export type Format = 'email' | 'uri';
+// A geometry is a format of text rather than a fourth primitive: it shares the
+// column, the schema keyword and the runtime check with email/uri, and the
+// type name is the only spelling (there is no `string(format: geometry)`).
+export type Format = 'email' | 'uri' | 'geometry';
 
 export interface Constraint {
   format: Format | null;
@@ -52,7 +56,7 @@ function finalBuiltinName(mod: ModuleNode, name: string): string | null {
     seen.add(current);
     if (current === 'string' || current === 'bytes' || current === 'int'
       || current === 'number' || current === 'float' || current === 'decimal'
-      || isFormatBuiltin(current)) return current;
+      || current === 'geometry' || isFormatBuiltin(current)) return current;
     const decl = mod.types.find((item) => item.name === current);
     if (!decl || decl.type.kind !== 'named') return null;
     current = decl.type.name;
@@ -85,6 +89,9 @@ export function constraintOf(mod: ModuleNode, type: TypeExpr, depth = 0): Constr
       // this type's format.
       const shorthand = isFormatBuiltin(type.name) ? FORMAT_BUILTINS[type.name] : undefined;
       if (shorthand) return { format: shorthand, enumValues: null };
+      // geometry is its own builtin: email/url are spellings of string, a
+      // geometry is a value the store validates as a shape (B277).
+      if (type.name === 'geometry') return { format: 'geometry', enumValues: null };
       if (type.name === 'string') {
         const format = formatArgOf(type.args as { name?: string; value: { kind: string; name?: string } }[]);
         if (format && isFormatBuiltin(format)) return { format: FORMAT_BUILTINS[format], enumValues: null };
@@ -140,6 +147,10 @@ export function describeViolation(constraint: Constraint, value: unknown): strin
   if (constraint.format === 'uri') {
     if (typeof value !== 'string' || !/^[a-z][a-z0-9+.-]*:\/\/[^\s]+$/i.test(value)) return 'must be a url';
     return null;
+  }
+  if (constraint.format === 'geometry') {
+    const problem = geometryProblem(value);
+    return problem === null ? null : 'must be a geometry (WKT or GeoJSON): ' + problem;
   }
   return null;
 }

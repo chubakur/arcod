@@ -23,6 +23,7 @@ import { sentryProviderBound, sentrySource } from './sentry.ts';
 import { localEnvironment } from './compose.ts';
 import { endpointEnv } from '../providers.ts';
 import { baseType, entitiesFromBodies, fieldDefault, migrationPlan, recordColumns, type Column, type DefaultValue } from '../migrate.ts';
+import { GEOMETRY_RUNTIME_SOURCE } from '../geometry.ts';
 import { boundsOf, constraintTable, lengthBoundsOf } from '../constraints.ts';
 import { inputKinds as contractInputKinds, paramDefaults, parseRoute, requiredParams, strictParams, successOutcomes } from './contract.ts';
 import type { ProviderRegistry } from '../registry.ts';
@@ -1664,6 +1665,8 @@ function looksLikeUrl(text) {
   return scheme.charCodeAt(0) >= 97 && scheme.charCodeAt(0) <= 122 && mark + 3 < text.length;
 }
 
+${GEOMETRY_RUNTIME_SOURCE}
+
 function checkRecordFields(meta, record, place) {
   // A record is an object. A body that hands a string or null to io.insert used
   // to fail later and worse: kv's Object.assign spread the characters into
@@ -1708,7 +1711,7 @@ function checkRecordFields(meta, record, place) {
   // sql coerced it to '42', so the same insert answered two shapes. The base
   // name comes from the column list both facades already ship.
   for (const column of meta.columns) {
-    if (column.base !== 'string' && column.base !== 'email' && column.base !== 'url' && column.base !== 'uri' && column.base !== 'uuid' && column.base !== 'bytes') continue;
+    if (column.base !== 'string' && column.base !== 'email' && column.base !== 'url' && column.base !== 'uri' && column.base !== 'uuid' && column.base !== 'bytes' && column.base !== 'geometry') continue;
     const value = own[column.name];
     if (value === null || value === undefined) continue;
     if (typeof value !== 'string') {
@@ -1813,6 +1816,13 @@ function checkRecordFields(meta, record, place) {
     }
     if (formats[field] === "uri" && !looksLikeUrl(text)) {
       throw new ArcodError("Invalid", { message: place + ": " + field + " must be a url" });
+    }
+    // A geometry column holds WKT or GeoJSON, and a body may build the record
+    // without crossing an op boundary: the declaration is the only place that
+    // says so, and both stores kept garbage (B277).
+    if (formats[field] === "geometry") {
+      const problem = geometryProblem(text);
+      if (problem) throw new ArcodError("Invalid", { message: place + ": " + field + " is not a geometry: " + problem });
     }
   }
   // Declared bounds are part of the entity: a value outside them would store
@@ -3541,6 +3551,10 @@ function implHandlers(
     '    }',
     '    if (rule.format === "email" && (typeof value !== "string" || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(value))) return name + " must be an email";',
     '    if (rule.format === "uri" && (typeof value !== "string" || !/^[a-z][a-z0-9+.-]*:\\/\\/[^\\s]+$/i.test(value))) return name + " must be a url";',
+    '    if (rule.format === "geometry") {',
+    '      const problem = geometryProblem(value);',
+    '      if (problem) return name + " is not a geometry: " + problem;',
+    '    }',
     '  }',
     '  return null;',
     '}',

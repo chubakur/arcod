@@ -23,6 +23,9 @@ const BUILTINS = new Set([
   'json', 'datetime', 'decimal', 'list', 'map', 'void', 'null',
   // Constrained string shorthands: same column, different contract.
   'email', 'url', 'uri',
+  // A geometry is text in every dialect: PostGIS is a deployment option, not a
+  // requirement the generated DDL may impose (B277).
+  'geometry',
 ]);
 
 // Resolve a field type through aliases to a base category. Anything that is
@@ -133,6 +136,12 @@ export function defaultValue(
       return typeof value === 'boolean'
         ? { ok: true, value }
         : { ok: false, reason: base + ' field needs a true/false default' };
+    case 'geometry':
+      // The kind, not the value: whether the text is a polygon is the
+      // constraint's job (A060), exactly like an email default.
+      return typeof value === 'string'
+        ? { ok: true, value }
+        : { ok: false, reason: 'geometry field needs a string default' };
     default:
       return { ok: false, reason: base + ' field cannot carry a default' };
   }

@@ -48,6 +48,7 @@ const BUILTINS = new Set([
   'email',
   'url',
   'uri',
+  'geometry',
 ]);
 
 function sizeBytes(value: number, unit: string): number {
@@ -123,6 +124,10 @@ function builtinSchema(name: string, args: TypeArg[]): Schema {
   if (name === 'bool' || name === 'boolean') return { type: 'boolean' };
   if (name === 'uuid') return { type: 'string', format: 'uuid' };
   if (name === 'datetime') return { type: 'string', format: 'date-time' };
+  // A geometry is text on the wire. JSON Schema has no spatial type, so the
+  // document names the accepted spellings instead of inventing one: a client
+  // that sees "json" would send an object the string column refuses (B277).
+  if (name === 'geometry') return { type: 'string', 'x-arcod-geometry': 'wkt-or-geojson' };
   if (name === 'decimal') {
     const schema: Schema = { type: 'number', format: 'decimal' };
     const min = numberArg(args, 'min');

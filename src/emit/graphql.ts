@@ -35,6 +35,9 @@ type Mode = 'out' | 'in';
 const SCALARS: Record<string, string> = {
   string: 'String',
   bytes: 'String',
+  // A geometry travels as its text: GraphQL has no spatial scalar, and the
+  // value the store holds is the WKT/GeoJSON string itself (B277).
+  geometry: 'String',
   uuid: 'ID',
   int: 'Int',
   number: 'Float',

@@ -43,6 +43,9 @@ const MYSQL_TYPES: Record<string, string> = {
   uuid: 'CHAR(36)',
   datetime: 'DATETIME(3)',
   bytes: 'LONGBLOB',
+  // WKT or GeoJSON text: a geometry does not need the spatial extension to be
+  // stored, only a spatial predicate needs it (B277).
+  geometry: 'TEXT',
   enum: 'VARCHAR(64)',
 };
 
@@ -56,6 +59,7 @@ const POSTGRES_TYPES: Record<string, string> = {
   uuid: 'UUID',
   datetime: 'TIMESTAMPTZ',
   bytes: 'BYTEA',
+  geometry: 'TEXT',
   enum: 'VARCHAR(64)',
 };
 

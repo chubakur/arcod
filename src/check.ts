@@ -39,6 +39,9 @@ const BUILTIN_ARG_RULES: Record<string, { named: string[]; positional: number; h
   decimal: { named: ['min', 'max'], positional: 0, hint: 'known arguments: min, max' },
   list: { named: [], positional: 1, hint: 'list takes one type argument, e.g. list<Item>' },
   map: { named: [], positional: 2, hint: 'map takes two type arguments, e.g. map<string, int>' },
+  // A geometry has no bounds and no format argument: the value is WKT or
+  // GeoJSON text, and the whole rule lives in the type (B277).
+  geometry: { named: [], positional: 0, hint: 'geometry takes no arguments; the value is WKT or GeoJSON text' },
 };
 // B128: a declared type refined at the use site. Follow the alias chain to the
 // builtin it finally names; a record, an enum, a union or a cycle has no
@@ -66,7 +69,7 @@ function aliasArgRule(builtin: string): { named: string[]; positional: number; h
 export const BUILTIN_TYPE_NAMES = new Set([
   'string', 'bytes', 'int', 'float', 'number', 'bool', 'boolean', 'uuid',
   'json', 'datetime', 'decimal', 'list', 'map', 'void', 'null',
-  'email', 'url', 'uri',
+  'email', 'url', 'uri', 'geometry',
 ]);
 
 const FORBIDDEN_IN_MODEL = ['redis', 'postgres', 'postgresql', 'dynamodb', 'mysql', 'mongodb', 'localhost', '127.0.0.1', 'ollama', 'openai', 'anthropic'];
