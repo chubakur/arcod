@@ -723,9 +723,22 @@ in the generated text: `test/kv-wire-live.test.ts` runs Node beside Go and
 broker. `Incr` is not `store.incr`: that
 one counts a field inside a record.
 A service that binds a queue also gets
-`arcodio/queue.go`: `io.QueuePublish(topic, message)` appends to
-`arcod:q:<topic>` in the Node runtime's envelope (`{"payload":…,"attempts":0}`),
-so a Go publisher and a Node consumer share one broker — the address comes
+`arcodio/queue.go`, and every call has to take its results:
+`ok, err := io.QueuePublish(topic, message)` appends to `arcod:q:<topic>` in
+the Node runtime's envelope (`{"payload":…,"attempts":0}`). `ok` is the Node
+receipt — true once the broker accepted the message — and `err` is the broker
+failure (no queue bound answers `arcodio.ErrNoQueue`), so a body that ignores
+both loses a rejected publish.
+
+```text
+ok, err := io.QueuePublish(topic, message)     // append to arcod:q:<topic>
+ok, err := io.QueueLater(topic, message, 30*time.Second)  // the same, after a delay
+message, ok, err := io.QueueReceive(topic)     // one message, false when the topic is empty
+err := io.QueueRequeue(topic, message)         // back to the head after a failed attempt
+err := io.QueueDead(topic, message)            // the dead-letter list, attempt count kept
+```
+
+A Go publisher and a Node consumer share one broker — the address comes
 from `QUEUE_REDIS_URL` and falls back to the kv one. The consumer side is a
 job operation: a job with `on: events.<topic>` and a body gets a
 `consume<Name>` goroutine started before the http server. It drains
