@@ -10,6 +10,7 @@ import { geometryProblem, geometryRelation, GEOMETRY_RUNTIME_SOURCE } from '../s
 import { baseType, migrationPlan } from '../src/migrate.ts';
 import { DIALECTS } from '../src/dialects.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
+import { emitService } from '../src/emit/service.ts';
 import { adoptOpenapi } from '../src/adopt.ts';
 import { startService } from './harness.ts';
 
@@ -359,4 +360,20 @@ test('intersects finds every zone the area touches, through the same model', asy
   } finally {
     await svc.stop();
   }
+});
+
+// The emitted SQL store carries the translation itself: a reviewer reads the
+// clause before a database does, and Postgres without PostGIS must answer with
+// the extension's name rather than a page of zero rows.
+test('the SQL drivers translate the predicate into ST_* and name PostGIS', () => {
+  const mysql = emitService(parse(sqlSource, 'main.arc'), { impl });
+  assert.match(mysql, /ST_Contains\(/);
+  assert.match(mysql, /ST_Intersects\(/);
+  assert.match(mysql, /ST_GeomFromText\(/);
+  assert.match(mysql, /ST_GeomFromGeoJSON\(/);
+  const pgSource = sqlSource.replace('bind store -> mysql', 'bind store -> postgres');
+  const pg = emitService(parse(pgSource, 'main.arc'), { impl, dialect: 'postgres' });
+  assert.match(pg, /ST_Contains\(/);
+  assert.match(pg, /PostGIS/);
+  assert.match(pg, /42883/);
 });
