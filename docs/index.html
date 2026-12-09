@@ -321,51 +321,57 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-07.</h2>
+      <h2>Three things shipped on 2026-12-08.</h2>
       <p class="sub">Each one has a test behind it in the repository, not only a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-07 &middot; GO PARITY</span>
-          <h3>A Go service writes what a Node service reads</h3>
-          <p>A Go body could reach Redis and S3, but not write a row, append a metric or
-          send a letter. Now <code>arcodio/pg.go</code> carries
-          <code>StoreInsert</code>, <code>StoreFetch</code>, <code>StoreUpdate</code> and
-          <code>StoreRemove</code> over the hand-written Postgres protocol — a duplicate
-          key is <code>Conflict</code>, a missing row <code>NotFound</code>, and SQL NULL
-          stays <code>nil</code>. <code>arcodio/olap.go</code> sends the same
-          <code>INSERT … FORMAT JSONEachRow</code> over the ClickHouse HTTP interface with
-          the same dedup token, and <code>arcodio/mail.go</code> speaks SMTP and writes the
-          letter Node writes: base64 body, RFC 2047 subject, <code>Message-ID</code>, and
-          <code>AUTH PLAIN</code> or <code>LOGIN</code>. A table in the README names each
-          effect, its file and the live test that drives it against a store in this
-          process; an effect outside that table is still refused by name at build time
-          (<code>A134</code>), and <code>go.mod</code> gains nothing.</p>
+          <span class="num">2026-12-08 &middot; VECTOR STORE</span>
+          <h3>Ranking by distance is the database's job</h3>
+          <p>A body could embed text, but a search had to fetch the rows and sort them
+          in JavaScript. <code>uses vectors: vector</code> now binds pgvector: one table
+          <code>arcod_vectors(collection, id, embedding, metadata)</code> with an HNSW
+          index over cosine distance, created on first use.
+          <code>io.vectorUpsert</code> is one <code>INSERT … ON CONFLICT</code>;
+          <code>io.vectorSearch</code> asks for the nearest ids with a
+          <code>topK</code> (default 10, capped at 1000) and an optional metadata
+          filter, and the store returns them already ordered. A vector of the wrong
+          width is <code>Invalid</code> before the statement leaves, a missing
+          binding is <code>Unavailable</code>, and <code>/healthz</code> answers
+          <code>503</code> with <code>vector: down</code> when pgvector stops
+          answering. <code>examples/notes-vector</code> runs on an in-process driver
+          with the same order and score, so <code>arcod test</code> needs no
+          container.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-07 &middot; STREAMED OBJECTS</span>
-          <h3>An object too large to hold is streamed, not buffered</h3>
-          <p><code>io.blobPutStream(key, source, type)</code> writes a reader or an async
-          iterable through an S3 multipart upload, 8 MiB per part, so the process keeps at
-          most one part in memory whatever the object size is;
-          <code>io.blobReadStream(key)</code> hands the object back one chunk at a time and
-          <code>null</code> for a missing key. A part that fails aborts the multipart
-          instead of leaving half an object, and an empty source aborts it too and stores
-          the empty object the byte put would have stored. The Go kit has the same pair —
-          <code>BlobPutStream</code> and <code>BlobOpen</code> — and the key-parity test
-          counts the two streaming verbs with the rest.</p>
+          <span class="num">2026-12-08 &middot; MIGRATION LEDGER</span>
+          <h3>Two services, one database, two changelogs</h3>
+          <p>The migration ledger was module-wide, so a second SQL service read its
+          neighbour's <code>0001</code> as its own and failed on a checksum. The
+          ledger row is now <code>(service, version)</code>: each service numbers its
+          plan from <code>0001</code>, applies only its own migrations, and a failure
+          names all three — <code>migration 0002 (rotation) failed on service
+          Rotation: …</code> — in the log <code>arcod run</code> streams, including
+          <code>--detach</code>. <code>check</code> refuses one table built by two
+          services with different columns (<code>A141</code>) before anything runs,
+          and <code>examples/crew-rotation</code> is the live case: a Node service and
+          a Python one on a single MySQL, both plans starting at <code>0001</code>.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-07 &middot; AGED MARKERS</span>
-          <h3>A counter can expire on its own</h3>
-          <p>A dedup marker or a rate-limit window used to live forever or wait for a
-          sweeper. <code>io.counter(id, by, ttlSeconds)</code> now sends one
-          <code>PEXPIRE</code> next to the <code>INCRBY</code>, so the store's own clock
-          ends the window; a counter without a ttl keeps the old behaviour, and the
-          in-memory driver expires the key the same way, so a test sees what Redis does.
-          The Go kit's <code>IncrTTL</code> speaks the same wire.</p>
+          <span class="num">2026-12-08 &middot; GO MIGRATIONS</span>
+          <h3>A Go service no longer starts on an empty base</h3>
+          <p><code>build</code> wrote a changelog for a Go SQL service that nothing
+          applied, so the binary came up against tables that did not exist.
+          <code>arcodio/pg.go</code> now carries <code>MIGRATIONS</code> and
+          <code>PG.ApplyMigrations</code>: an <code>arcod_migrations (service,
+          version)</code> ledger, a session advisory lock, a skip for a version
+          already applied, and a call from the generated <code>init()</code> before
+          <code>main()</code>. A failed migration is <code>log.Fatal</code> with the
+          reason and a non-zero exit instead of a service that answers on missing
+          tables. The interim <code>W055</code> warning that named this gap is gone
+          with the gap.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-06: <code>check</code> parses every body in its own language with a file and a line, a failed build leaves the previous tree in place, and an import in a body is parsed without shifting the reported line. 2026-12-05: one typed body contract in Node, Go and Python, a Go body calling another service, and a skipped demo counted as skipped.</p>
+      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-07: a Go service writes what a Node service reads (rows, olap, mail), blobs stream in 8 MiB parts, and a counter can expire on its own. 2026-12-06: <code>check</code> parses every body in its own language with a file and a line, a failed build leaves the previous tree in place, and an import in a body is parsed without shifting the reported line.</p>
     </div>
   </section>
 
@@ -549,8 +555,10 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <p><code>arcod migrate</code> turns record types into typed tables —
           <code>uuid</code> as <code>CHAR(36)</code>, unique rules as
           <code>UNIQUE KEY</code> — with a checksummed changelog the service
-          applies on boot. Re-runs are no-ops; an edited migration refuses to
-          start.</p>
+          applies on boot. The ledger is keyed <code>(service, version)</code>, so two
+          services on one database each keep their own <code>0001</code>; re-runs are
+          no-ops, an edited migration refuses to start, and a failure names its
+          version, its migration and its service in the log.</p>
         </div>
         <div class="card">
           <h3>Totals and sums in one call</h3>
@@ -687,6 +695,22 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           its vector and ranks search hits by cosine in the body.</p>
         </div>
         <div class="card">
+          <h3>Vectors the store ranks</h3>
+          <p><code>uses vectors: vector</code> binds pgvector: one table
+          <code>arcod_vectors(collection, id, embedding, metadata)</code>, an HNSW index
+          over cosine distance, <code>io.vectorUpsert</code> as one
+          <code>INSERT … ON CONFLICT</code>, and <code>io.vectorSearch</code> answering
+          the nearest ids with their metadata and score already ordered —
+          <code>topK</code> defaults to 10 and caps at 1000, the filter is metadata
+          containment. A vector of another width is <code>Invalid</code> before the
+          statement leaves, a missing binding is <code>Unavailable</code>, and
+          <code>/healthz</code> reports <code>vector: down</code> with a
+          <code>503</code> instead of a healthy service whose first query will fail.
+          The Go kit refuses the capability by name rather than compiling a method it
+          does not have, and <code>arcod test</code> swaps in an in-process driver
+          with the same score, order and width check.</p>
+        </div>
+        <div class="card">
           <h3>UIs without a frontend decision</h3>
           <p>Forms from public operations, <code>layout: chat</code> for dialogue,
           <code>layout: presentation</code> for decks: a join code, a QR encoder vendored
@@ -807,8 +831,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
   <section id="examples">
     <div class="wrap">
       <div class="kicker">examples that run</div>
-      <h2>Twenty-four services, all in the repository.</h2>
-      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-four.</p>
+      <h2>Twenty-six services, all in the repository.</h2>
+      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-six.</p>
       <div class="examples">
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage">
           <span class="path">examples/onetimemessage</span>
@@ -827,6 +851,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>Notes searched by meaning</h3>
           <p>A note keeps its embedding; search ranks notes by cosine, with a declared <code>dim: 768</code>.</p>
           <div class="tags"><span class="tag">llm</span><span class="tag">embeddings</span><span class="tag">kv</span></div>
+        </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/notes-vector">
+          <span class="path">examples/notes-vector</span>
+          <h3>Notes on pgvector</h3>
+          <p>A note is embedded once and upserted with its text as metadata; search asks for the nearest notes and the store returns them in cosine order, with a <code>topK</code> and a metadata filter.</p>
+          <div class="tags"><span class="tag">vector</span><span class="tag">pgvector</span><span class="tag">llm</span></div>
         </a>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/files">
           <span class="path">examples/files</span>
@@ -900,6 +930,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <p>Two lines differ from the Redis version; the bodies do not.</p>
           <div class="tags"><span class="tag">sql</span><span class="tag">providers</span></div>
         </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/crew-rotation">
+          <span class="path">examples/crew-rotation</span>
+          <h3>Two services, one MySQL</h3>
+          <p>An assignment service in Node and a rotation one in Python share a database; each plan starts at <code>0001</code>, the ledger is keyed <code>(service, version)</code>, and both declare the shared rules so one table is not built twice.</p>
+          <div class="tags"><span class="tag">sql</span><span class="tag">two services</span><span class="tag">migrations</span></div>
+        </a>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage-pwd">
           <span class="path">examples/onetimemessage-pwd</span>
           <h3>Password, optional</h3>
@@ -968,7 +1004,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>What does not work yet</h3>
           <ul>
             <li><b>Scaffold without bodies</b> answers <code>501 NotImplemented</code> for every operation; a build is contracts, routes and adapters until bodies come from <code>--impl</code> or your own code.</li>
-            <li><b>No demo in <code>examples/</code> declares more than one internal service yet.</b> The split is covered by the CLI test suite; the twenty-four demos are single-service, so a multi-service module has tests but no example to copy.</li>
+            <li><b>One demo, <code>crew-rotation</code>, puts two internal services in one module</b> — Node and Python on a single MySQL, each with a plan from <code>0001</code>. The other twenty-five demos are single-service, so a split in another pair of languages has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
             <li><b>A wildcard route is the Node router's.</b> <code>route: "ANY /gateway/*"</code> and <code>request()</code> are generated into the <code>node</code> runtime only; a <code>go</code> or <code>python</code> service that declares such a route is refused by name (<code>A129</code>) instead of building a matcher that would not match, and those kits expose no <code>request()</code> to read it from. A relay that passes the upstream's answer through declares <code>relay: status</code>: the numeric <code>status</code> of its own result becomes the transport code, and codes the contract does not name are published as a <code>default</code> response.</li>
@@ -977,7 +1013,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>Metrics and secrets</b> are provisioned in compose but have no effect signatures; <b>Kafka and RabbitMQ</b> provision a queue the adapter cannot speak — bind <code>queue</code> to Redis.</li>
             <li><b><code>find</code> on <code>kv</code> is a scan with a filter</b>, not a query planner: one entity namespace matched in memory. On <code>sql</code> the same <code>find</code> is pushed into <code>WHERE</code>/<code>ORDER BY</code>/<code>LIMIT</code>. Indexes are single-field (<code>index Task.dueAt</code>); composite and partial indexes are not generated.</li>
             <li><b>A Python <code>kv</code> <code>find</code> compares equality only.</b> Operator filters (<code>gt</code>, <code>in</code>, …) and an opaque cursor are <code>Invalid</code> in the Python kit rather than ignored, so a body that needs them stays in <code>node</code> until the kit grows the query.</li>
-            <li><b>Vector search is a scan.</b> <code>examples/vector</code> reads the notes it can find and ranks them in the body: there is no ANN index and no distance <code>order by</code> in the store. Cosine scores stay between -1 and 1, so a caller can pick a threshold; a large corpus needs an index this example does not have.</li>
+            <li><b>The <code>vector</code> store is Postgres with pgvector only.</b> A Go or Python service that names it is refused by build; the table and its HNSW index are created per process on first use, so a cold start pays for them. Each call is one upsert or one search — there is no batch upsert — and <code>arcod test</code> replaces pgvector with an in-process driver that keeps every vector in memory. <code>examples/vector</code> still ranks in the body over <code>kv</code>; <code>examples/notes-vector</code> is the adapter-backed one.</li>
             <li><b>SSR embeds one first screen.</b> A page whose operations all need input cannot fill it and gets <code>W030</code>; later changes still come from the generated form, not from streamed updates.</li>
             <li><b><code>datetime</code> keeps milliseconds on SQL.</b> A datetime column is <code>DATETIME(3)</code>, so a timestamp written with six fractional digits reads back trimmed on MySQL while <code>kv</code> keeps the string as sent; sub-millisecond precision is not preserved across drivers.</li>
             <li><b>A unique claim on <code>kv</code> outlives the record</b>: the claim key has no TTL, so an expired record holds its value until removed or updated. On <code>sql</code>, uniqueness is the table constraint, so nothing to clean up.</li>
@@ -985,7 +1021,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>Streams and queues are in-process</b> until you bind them to Redis; only then do replicas share events. OpenAPI publishes a <code>bearerAuth</code> scheme for a service that uses <code>auth: identity</code>, and the token requirement is listed only on operations that need it; a <code>public</code> operation opts out with <code>security: []</code>.</li>
             <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not.</li>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
-            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), carries <code>kv</code>, postgres <code>sql</code> (rows as well as the kv facade), <code>olap</code>, <code>mail</code>, <code>queue</code> and <code>blob</code>, but refuses a mysql <code>sql</code> store, <code>stream</code>, <code>graphql</code>, an <code>llm</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
+            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), carries <code>kv</code>, postgres <code>sql</code> (rows as well as the kv facade, and a changelog it applies itself before <code>main()</code>), <code>olap</code>, <code>mail</code>, <code>queue</code> and <code>blob</code>, but refuses a mysql <code>sql</code> store, <code>stream</code>, <code>graphql</code>, an <code>llm</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
             <li><b>A body syntax probe needs the toolchain on the host.</b> <code>check</code> and <code>build</code> parse a Python file with the host's <code>python3</code> and a Go one with <code>gofmt -e</code>; a host without either skips that probe instead of failing, so there a broken body still waits for the container. The Node probe needs nothing beyond <code>node</code>.</li>
           </ul>
