@@ -248,6 +248,232 @@ export function geometryProblem(value: unknown): string | null {
   return wktProblem(text);
 }
 
+// A spatial predicate reads the same text the validator just accepted: kv has
+// no PostGIS, so the shape is parsed once here and compared in memory. A
+// polygon contains a position when the even-odd test puts it strictly inside
+// (the boundary itself is not "inside", as in PostGIS), and two geometries
+// intersect when a position lies in the other or two edges touch. A
+// collection has no single shape, so kv refuses it by name instead of
+// answering "no rows".
+
+export interface GeoShape {
+  kind: string;
+  // Every position the value names, in order: the vertices of a line, the
+  // corners of a ring. A predicate tests each of them against the other side.
+  points: number[][];
+  // The edges of the lines (not joined across separate lines of a multi-line).
+  lines: number[][][];
+  rings: number[][][];
+  segments: Array<[number[], number[]]>;
+}
+
+function shapeSegments(points: number[][], lines: number[][][], rings: number[][][]): Array<[number[], number[]]> {
+  const segments: Array<[number[], number[]]> = [];
+  for (const line of lines) {
+    for (let index = 1; index < line.length; index++) segments.push([line[index - 1]!, line[index]!]);
+  }
+  for (const ring of rings) {
+    for (let index = 1; index < ring.length; index++) segments.push([ring[index - 1]!, ring[index]!]);
+  }
+  return segments;
+}
+
+// A position as WKT writes it: numbers separated by spaces, an optional Z/M
+// third and fourth coordinate that a planar predicate does not use.
+function wktPosition(text: string): number[] | null {
+  const numbers: number[] = [];
+  for (const piece of text.split(/[\s,]+/)) {
+    if (piece === '') continue;
+    if (!isNumberToken(piece)) return null;
+    numbers.push(Number(piece));
+  }
+  return numbers.length >= 2 ? [numbers[0]!, numbers[1]!] : null;
+}
+
+function ringOfText(text: string): number[][] {
+  const inner = stripGroup(text);
+  const body = inner === null ? text.trim() : inner;
+  const positions: number[][] = [];
+  for (const part of splitTop(body)) {
+    const point = wktPosition(part);
+    if (point) positions.push(point);
+  }
+  return positions;
+}
+
+function ringsOfText(group: string): number[][][] {
+  const inner = stripGroup(group);
+  const body = inner === null ? group.trim() : inner;
+  const rings: number[][][] = [];
+  const positions: number[][] = [];
+  for (const part of splitTop(body)) {
+    const point = wktPosition(part);
+    if (point) positions.push(point);
+  }
+  // A ring written without its own parentheses: its positions are the
+  // comma-separated parts of this body.
+  if (positions.length > 0) return [positions];
+  for (const part of splitTop(body)) rings.push(ringOfText(part));
+  return rings;
+}
+
+function geoJsonShape(kind: string, coordinates: unknown): GeoShape | null {
+  const points: number[][] = [];
+  const lines: number[][][] = [];
+  const rings: number[][][] = [];
+  const position = (value: unknown): number[] | null => {
+    if (Array.isArray(value) && typeof value[0] === 'number' && typeof value[1] === 'number') return [value[0], value[1]];
+    return null;
+  };
+  const line = (value: unknown): number[][] => {
+    const out: number[][] = [];
+    if (Array.isArray(value)) for (const item of value) { const point = position(item); if (point) out.push(point); }
+    return out;
+  };
+  const polygon = (value: unknown): void => {
+    if (!Array.isArray(value)) return;
+    for (const item of value) rings.push(line(item));
+  };
+  if (kind === 'Point') { const point = position(coordinates); if (point) points.push(point); }
+  else if (kind === 'LineString') { const one = line(coordinates); lines.push(one); for (const point of one) points.push(point); }
+  else if (kind === 'MultiPoint') { const one = line(coordinates); for (const point of one) points.push(point); }
+  else if (kind === 'Polygon') { polygon(coordinates); for (const one of rings) for (const point of one) points.push(point); }
+  else if (kind === 'MultiLineString') {
+    if (Array.isArray(coordinates)) for (const item of coordinates) { const one = line(item); lines.push(one); for (const point of one) points.push(point); }
+  } else if (kind === 'MultiPolygon') {
+    if (Array.isArray(coordinates)) for (const item of coordinates) polygon(item);
+    for (const one of rings) for (const point of one) points.push(point);
+  } else return null;
+  return { kind, points, lines, rings, segments: shapeSegments(points, lines, rings) };
+}
+
+export function geometryShape(value: unknown): GeoShape | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (text === '') return null;
+  if (text.startsWith('{')) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const object = parsed as Record<string, unknown>;
+    if (typeof object.type !== 'string') return null;
+    if (object.type === 'GeometryCollection') return null;
+    return geoJsonShape(object.type, object.coordinates);
+  }
+  let body = text;
+  if (body.startsWith('SRID=')) {
+    const end = body.indexOf(';');
+    if (end < 0) return null;
+    body = body.slice(end + 1).trim();
+  }
+  const kind = (body.match(/^[A-Za-z]+/) ?? [''])[0].toUpperCase();
+  body = body.slice(kind.length).trim();
+  // Z/M sit between the kind and the group; the predicate compares x and y.
+  body = body.replace(/^(ZM|Z|M)\b\s*/, '');
+  if (body.startsWith('EMPTY')) body = '';
+  const points: number[][] = [];
+  const lines: number[][][] = [];
+  const rings: number[][][] = [];
+  if (kind === 'POINT') { const inner = stripGroup(body); const point = wktPosition(inner === null ? body : inner); if (point) points.push(point); }
+  else if (kind === 'LINESTRING') { const one = ringOfText(body); lines.push(one); for (const point of one) points.push(point); }
+  else if (kind === 'POLYGON') { for (const one of ringsOfText(body)) rings.push(one); for (const one of rings) for (const point of one) points.push(point); }
+  else if (kind === 'MULTIPOINT') {
+    const inner = stripGroup(body);
+    const source = inner === null ? body : inner;
+    for (const part of splitTop(source)) {
+      const point = wktPosition(part);
+      if (point) points.push(point);
+      else for (const one of ringOfText(part)) points.push(one);
+    }
+  } else if (kind === 'MULTILINESTRING') {
+    const inner = stripGroup(body);
+    const source = inner === null ? body : inner;
+    for (const part of splitTop(source)) {
+      const one = ringOfText(part);
+      lines.push(one);
+      for (const point of one) points.push(point);
+    }
+  } else if (kind === 'MULTIPOLYGON') {
+    const inner = stripGroup(body);
+    const source = inner === null ? body : inner;
+    for (const part of splitTop(source)) for (const one of ringsOfText(part)) rings.push(one);
+    for (const one of rings) for (const point of one) points.push(point);
+  } else return null;
+  return { kind, points, lines, rings, segments: shapeSegments(points, lines, rings) };
+}
+
+function orientationOf(a: number[], b: number[], c: number[]): number {
+  return (b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!);
+}
+
+function pointOnSegment(a: number[], b: number[], point: number[]): boolean {
+  if (orientationOf(a, b, point) !== 0) return false;
+  return Math.min(a[0]!, b[0]!) <= point[0]! && point[0]! <= Math.max(a[0]!, b[0]!)
+    && Math.min(a[1]!, b[1]!) <= point[1]! && point[1]! <= Math.max(a[1]!, b[1]!);
+}
+
+function properCross(one: [number[], number[]], other: [number[], number[]]): boolean {
+  const d1 = orientationOf(one[0], one[1], other[0]);
+  const d2 = orientationOf(one[0], one[1], other[1]);
+  const d3 = orientationOf(other[0], other[1], one[0]);
+  const d4 = orientationOf(other[0], other[1], one[1]);
+  return d1 * d2 < 0 && d3 * d4 < 0;
+}
+
+function segmentsTouch(one: [number[], number[]], other: [number[], number[]]): boolean {
+  if (properCross(one, other)) return true;
+  return pointOnSegment(one[0], one[1], other[0]) || pointOnSegment(one[0], one[1], other[1])
+    || pointOnSegment(other[0], other[1], one[0]) || pointOnSegment(other[0], other[1], one[1]);
+}
+
+function pointPlacement(shape: GeoShape, point: number[]): 'in' | 'out' | 'boundary' {
+  for (const segment of shape.segments) if (pointOnSegment(segment[0], segment[1], point)) return 'boundary';
+  let inside = false;
+  for (const ring of shape.rings) {
+    for (let index = 1; index < ring.length; index++) {
+      const a = ring[index - 1]!;
+      const b = ring[index]!;
+      if ((a[1]! > point[1]!) !== (b[1]! > point[1]!)) {
+        const crossing = a[0]! + (point[1]! - a[1]!) * (b[0]! - a[0]!) / (b[1]! - a[1]!);
+        if (crossing > point[0]!) inside = !inside;
+      }
+    }
+  }
+  return inside ? 'in' : 'out';
+}
+
+// true/false is the answer; a string is the reason kv cannot answer and the
+// caller turns into an Invalid naming the field. PostGIS answers every case,
+// so the message says what to ask for instead of returning a quiet "no rows".
+export function geometryRelation(actual: unknown, op: string, expected: unknown): boolean | string {
+  if (typeof actual !== 'string' || typeof expected !== 'string') {
+    return 'a spatial predicate needs geometry text on both sides of the comparison';
+  }
+  const left = geometryShape(actual);
+  const right = geometryShape(expected);
+  if (!left || !right) {
+    return 'kv compares geometries in memory, and a collection has no single shape; name a polygon, line or point, or ask a PostGIS store';
+  }
+  if (op === 'contains') {
+    if (left.rings.length === 0) return 'contains needs a polygon column: kv has no PostGIS, and a point or line contains nothing';
+    if (right.points.length === 0) return false;
+    for (const point of right.points) if (pointPlacement(left, point) !== 'in') return false;
+    for (const inner of right.segments) for (const outer of left.segments) if (properCross(inner, outer)) return false;
+    return true;
+  }
+  if (op === 'intersects') {
+    for (const point of left.points) if (pointPlacement(right, point) !== 'out') return true;
+    for (const point of right.points) if (pointPlacement(left, point) !== 'out') return true;
+    for (const one of left.segments) for (const other of right.segments) if (segmentsTouch(one, other)) return true;
+    return false;
+  }
+  return 'unknown spatial operator ' + JSON.stringify(op);
+}
+
 // The same rule as plain code for the generated service, exactly as the email
 // shape is mirrored: a regex inside an emitted template needs its backslashes
 // doubled at every level, so the parser is written in code instead of in one.
@@ -418,5 +644,211 @@ function geometryProblem(value) {
     return geoProblem(kind, parsed.coordinates);
   }
   return wkt(text);
+}
+function geometryShape(value) {
+  function splitTop(body) {
+    const parts = []; let depth = 0; let start = 0;
+    for (let index = 0; index < body.length; index++) {
+      const ch = body[index];
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth -= 1;
+      else if (ch === ',' && depth === 0) { parts.push(body.slice(start, index)); start = index + 1; }
+    }
+    parts.push(body.slice(start));
+    return parts;
+  }
+  function stripGroup(text) {
+    const trimmed = text.trim();
+    if (trimmed.charAt(0) !== '(' || trimmed.charAt(trimmed.length - 1) !== ')') return null;
+    let depth = 0;
+    for (let index = 0; index < trimmed.length; index++) {
+      if (trimmed.charAt(index) === '(') depth += 1;
+      else if (trimmed.charAt(index) === ')') {
+        depth -= 1;
+        if (depth < 0) return null;
+        if (depth === 0 && index !== trimmed.length - 1) return null;
+      }
+    }
+    return depth === 0 ? trimmed.slice(1, -1) : null;
+  }
+  function positionOf(text) {
+    const numbers = [];
+    const pieces = text.split(',').join(' ').split(' ');
+    for (let index = 0; index < pieces.length; index++) {
+      if (pieces[index] === '') continue;
+      const num = Number(pieces[index]);
+      if (isNaN(num)) return null;
+      numbers.push(num);
+    }
+    return numbers.length >= 2 ? [numbers[0], numbers[1]] : null;
+  }
+  function ringOf(text) {
+    const inner = stripGroup(text);
+    const body = inner === null ? text.trim() : inner;
+    const positions = [];
+    const parts = splitTop(body);
+    for (let index = 0; index < parts.length; index++) {
+      const point = positionOf(parts[index]);
+      if (point) positions.push(point);
+    }
+    return positions;
+  }
+  function ringsOf(group) {
+    const inner = stripGroup(group);
+    const body = inner === null ? group.trim() : inner;
+    const parts = splitTop(body);
+    const positions = [];
+    for (let index = 0; index < parts.length; index++) {
+      const point = positionOf(parts[index]);
+      if (point) positions.push(point);
+    }
+    if (positions.length > 0) return [positions];
+    const rings = [];
+    for (let index = 0; index < parts.length; index++) rings.push(ringOf(parts[index]));
+    return rings;
+  }
+  function segmentsOf(lines, rings) {
+    const segments = [];
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      for (let inner = 1; inner < line.length; inner++) segments.push([line[inner - 1], line[inner]]);
+    }
+    for (let index = 0; index < rings.length; index++) {
+      const ring = rings[index];
+      for (let inner = 1; inner < ring.length; inner++) segments.push([ring[inner - 1], ring[inner]]);
+    }
+    return segments;
+  }
+  function fromGeoJson(kind, coordinates) {
+    const points = []; const lines = []; const rings = [];
+    function position(value) {
+      if (Array.isArray(value) && typeof value[0] === 'number' && typeof value[1] === 'number') return [value[0], value[1]];
+      return null;
+    }
+    function line(value) {
+      const out = [];
+      if (Array.isArray(value)) for (let index = 0; index < value.length; index++) { const point = position(value[index]); if (point) out.push(point); }
+      return out;
+    }
+    function polygon(value) {
+      if (!Array.isArray(value)) return;
+      for (let index = 0; index < value.length; index++) rings.push(line(value[index]));
+    }
+    if (kind === 'Point') { const point = position(coordinates); if (point) points.push(point); }
+    else if (kind === 'LineString') { const one = line(coordinates); lines.push(one); for (let index = 0; index < one.length; index++) points.push(one[index]); }
+    else if (kind === 'MultiPoint') { const one = line(coordinates); for (let index = 0; index < one.length; index++) points.push(one[index]); }
+    else if (kind === 'Polygon') { polygon(coordinates); for (let index = 0; index < rings.length; index++) for (let inner = 0; inner < rings[index].length; inner++) points.push(rings[index][inner]); }
+    else if (kind === 'MultiLineString') {
+      if (Array.isArray(coordinates)) for (let index = 0; index < coordinates.length; index++) { const one = line(coordinates[index]); lines.push(one); for (let inner = 0; inner < one.length; inner++) points.push(one[inner]); }
+    } else if (kind === 'MultiPolygon') {
+      if (Array.isArray(coordinates)) for (let index = 0; index < coordinates.length; index++) polygon(coordinates[index]);
+      for (let index = 0; index < rings.length; index++) for (let inner = 0; inner < rings[index].length; inner++) points.push(rings[index][inner]);
+    } else return null;
+    return { points: points, lines: lines, rings: rings, segments: segmentsOf(lines, rings) };
+  }
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  if (text === '') return null;
+  if (text.charAt(0) === '{') {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch { return null; }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    if (typeof parsed.type !== 'string' || parsed.type === 'GeometryCollection') return null;
+    return fromGeoJson(parsed.type, parsed.coordinates);
+  }
+  let body = text;
+  if (body.slice(0, 5) === 'SRID=') {
+    const end = body.indexOf(';');
+    if (end < 0) return null;
+    body = body.slice(end + 1).trim();
+  }
+  let kind = '';
+  for (let index = 0; index < body.length; index++) {
+    const ch = body.charAt(index);
+    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) kind += ch; else break;
+  }
+  body = body.slice(kind.length).trim();
+  kind = kind.toUpperCase();
+  if (body.slice(0, 2) === 'ZM') body = body.slice(2).trim();
+  else if (body.charAt(0) === 'Z' || body.charAt(0) === 'M') body = body.slice(1).trim();
+  if (body.slice(0, 5) === 'EMPTY') body = '';
+  const points = []; const lines = []; const rings = [];
+  if (kind === 'POINT') { const inner = stripGroup(body); const point = positionOf(inner === null ? body : inner); if (point) points.push(point); }
+  else if (kind === 'LINESTRING') { const one = ringOf(body); lines.push(one); for (let index = 0; index < one.length; index++) points.push(one[index]); }
+  else if (kind === 'POLYGON') { const all = ringsOf(body); for (let index = 0; index < all.length; index++) { rings.push(all[index]); for (let inner = 0; inner < all[index].length; inner++) points.push(all[index][inner]); } }
+  else if (kind === 'MULTIPOINT') {
+    const inner = stripGroup(body);
+    const source = inner === null ? body : inner;
+    const parts = splitTop(source);
+    for (let index = 0; index < parts.length; index++) {
+      const point = positionOf(parts[index]);
+      if (point) points.push(point);
+      else { const one = ringOf(parts[index]); for (let j = 0; j < one.length; j++) points.push(one[j]); }
+    }
+  } else if (kind === 'MULTILINESTRING') {
+    const inner = stripGroup(body);
+    const source = inner === null ? body : inner;
+    const parts = splitTop(source);
+    for (let index = 0; index < parts.length; index++) { const one = ringOf(parts[index]); lines.push(one); for (let j = 0; j < one.length; j++) points.push(one[j]); }
+  } else if (kind === 'MULTIPOLYGON') {
+    const inner = stripGroup(body);
+    const source = inner === null ? body : inner;
+    const parts = splitTop(source);
+    for (let index = 0; index < parts.length; index++) { const one = ringsOf(parts[index]); for (let j = 0; j < one.length; j++) { rings.push(one[j]); for (let k = 0; k < one[j].length; k++) points.push(one[j][k]); } }
+  } else return null;
+  return { points: points, lines: lines, rings: rings, segments: segmentsOf(lines, rings) };
+}
+function geometryOrientation(a, b, c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+function geometryOnSegment(a, b, point) {
+  if (geometryOrientation(a, b, point) !== 0) return false;
+  return Math.min(a[0], b[0]) <= point[0] && point[0] <= Math.max(a[0], b[0]) && Math.min(a[1], b[1]) <= point[1] && point[1] <= Math.max(a[1], b[1]);
+}
+function geometryCross(one, other) {
+  const d1 = geometryOrientation(one[0], one[1], other[0]);
+  const d2 = geometryOrientation(one[0], one[1], other[1]);
+  const d3 = geometryOrientation(other[0], other[1], one[0]);
+  const d4 = geometryOrientation(other[0], other[1], one[1]);
+  return d1 * d2 < 0 && d3 * d4 < 0;
+}
+function geometryTouch(one, other) {
+  if (geometryCross(one, other)) return true;
+  return geometryOnSegment(one[0], one[1], other[0]) || geometryOnSegment(one[0], one[1], other[1]) || geometryOnSegment(other[0], other[1], one[0]) || geometryOnSegment(other[0], other[1], one[1]);
+}
+function geometryPlacement(shape, point) {
+  for (let index = 0; index < shape.segments.length; index++) { const segment = shape.segments[index]; if (geometryOnSegment(segment[0], segment[1], point)) return 'boundary'; }
+  let inside = false;
+  for (let index = 0; index < shape.rings.length; index++) {
+    const ring = shape.rings[index];
+    for (let inner = 1; inner < ring.length; inner++) {
+      const a = ring[inner - 1]; const b = ring[inner];
+      if ((a[1] > point[1]) !== (b[1] > point[1])) {
+        const crossing = a[0] + (point[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+        if (crossing > point[0]) inside = !inside;
+      }
+    }
+  }
+  return inside ? 'in' : 'out';
+}
+function geometryRelation(actual, op, expected) {
+  if (typeof actual !== 'string' || typeof expected !== 'string') return 'a spatial predicate needs geometry text on both sides of the comparison';
+  const left = geometryShape(actual);
+  const right = geometryShape(expected);
+  if (!left || !right) return 'kv compares geometries in memory, and a collection has no single shape; name a polygon, line or point, or ask a PostGIS store';
+  if (op === 'contains') {
+    if (left.rings.length === 0) return 'contains needs a polygon column: kv has no PostGIS, and a point or line contains nothing';
+    if (right.points.length === 0) return false;
+    for (let index = 0; index < right.points.length; index++) if (geometryPlacement(left, right.points[index]) !== 'in') return false;
+    for (let index = 0; index < right.segments.length; index++) for (let inner = 0; inner < left.segments.length; inner++) if (geometryCross(right.segments[index], left.segments[inner])) return false;
+    return true;
+  }
+  if (op === 'intersects') {
+    for (let index = 0; index < left.points.length; index++) if (geometryPlacement(right, left.points[index]) !== 'out') return true;
+    for (let index = 0; index < right.points.length; index++) if (geometryPlacement(left, right.points[index]) !== 'out') return true;
+    for (let index = 0; index < left.segments.length; index++) for (let inner = 0; inner < right.segments.length; inner++) if (geometryTouch(left.segments[index], right.segments[inner])) return true;
+    return false;
+  }
+  return 'unknown spatial operator ' + JSON.stringify(op);
 }
 `;

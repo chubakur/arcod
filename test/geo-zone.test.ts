@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
-import { geometryProblem, GEOMETRY_RUNTIME_SOURCE } from '../src/geometry.ts';
+import { geometryProblem, geometryRelation, GEOMETRY_RUNTIME_SOURCE } from '../src/geometry.ts';
 import { baseType, migrationPlan } from '../src/migrate.ts';
 import { DIALECTS } from '../src/dialects.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
@@ -82,6 +82,16 @@ const source = [
   '      errors: Invalid, NotFound',
   '      on error NotFound: id != null',
   '    }',
+  '    public op inside(point: string) -> number {',
+  '      route: "POST /v1/zones/inside"',
+  '      effects: store.find',
+  '      errors: Invalid',
+  '    }',
+  '    public op overlap(area: string) -> number {',
+  '      route: "POST /v1/zones/overlap"',
+  '      effects: store.find',
+  '      errors: Invalid',
+  '    }',
   '  }',
   '}',
   'environment dev {',
@@ -104,6 +114,20 @@ const impl = {
   patch: [
     'export async function patch(input, io) {',
     "  return { result: await io.update('Zone', input.id, { boundary: String(input.boundary) }) };",
+    '}',
+    '',
+  ].join(String.fromCharCode(10)),
+  inside: [
+    'export async function inside(input, io) {',
+    "  const found = await io.find('Zone', { where: { boundary: { contains: String(input.point) } }, limit: 100 });",
+    '  return { result: found.items.length };',
+    '}',
+    '',
+  ].join(String.fromCharCode(10)),
+  overlap: [
+    'export async function overlap(input, io) {',
+    "  const found = await io.find('Zone', { where: { boundary: { intersects: String(input.area) } }, limit: 100 });",
+    '  return { result: found.items.length };',
     '}',
     '',
   ].join(String.fromCharCode(10)),
@@ -242,6 +266,96 @@ test('the SQL driver stores the same WKT and refuses the same values', async () 
     const bad = await post(svc.base, { name: 'east', boundary: 'LINESTRING (0 0)' });
     assert.equal(bad.status, 400, 'a one-position line is refused before the driver');
     assert.match(await bad.text(), /not a geometry/);
+  } finally {
+    await svc.stop();
+  }
+});
+
+// The predicate reads shapes, not text: the same samples run through the
+// compiler copy and the copy the service carries, so the two cannot drift.
+const relations: Array<[string, string, string, boolean]> = [
+  [SQUARE, 'contains', 'POINT (0.5 0.5)', true],
+  [SQUARE, 'contains', 'POINT (1.5 0.5)', false],
+  [SQUARE, 'contains', 'POINT (1 0.5)', false],
+  [SQUARE, 'contains', '{"type":"Point","coordinates":[0.25,0.25]}', true],
+  [SQUARE, 'intersects', 'POLYGON ((0.5 0.5, 2 0.5, 2 2, 0.5 2, 0.5 0.5))', true],
+  [SQUARE, 'intersects', 'POLYGON ((2 2, 3 2, 3 3, 2 2))', false],
+  [SQUARE, 'intersects', 'LINESTRING (-1 0.5, 3 0.5)', true],
+  ['MULTIPOLYGON (((0 0,1 0,1 1,0 1,0 0)),((5 5,6 5,6 6,5 6,5 5)))', 'contains', 'POINT (5.5 5.5)', true],
+  [SQUARE, 'contains', 'POLYGON ((0.2 0.2, 0.8 0.2, 0.8 0.8, 0.2 0.8, 0.2 0.2))', true],
+  [SQUARE, 'contains', 'POLYGON ((0.5 0.5, 2 0.5, 2 2, 0.5 2, 0.5 0.5))', false],
+];
+
+test('the shape predicate answers the same in the compiler and the service', () => {
+  const runtime = new Function(GEOMETRY_RUNTIME_SOURCE + '; return geometryRelation;')() as (
+    actual: unknown,
+    op: string,
+    expected: unknown,
+  ) => boolean | string;
+  for (const [left, op, right, expected] of relations) {
+    const mine = geometryRelation(left, op, right);
+    assert.equal(mine, expected, 'compiler copy on ' + op + ' ' + right);
+    assert.equal(runtime(left, op, right), mine, 'runtime copy on ' + op + ' ' + right);
+  }
+  // A collection has no single shape: both copies refuse it by name, and a
+  // point or line never "contains" a shape.
+  for (const [left, right] of [
+    ['GEOMETRYCOLLECTION (POINT (1 2))', 'POINT (1 2)'],
+    ['POINT (1 2)', 'POINT (1 2)'],
+  ] as Array<[string, string]>) {
+    const mine = geometryRelation(left, 'contains', right);
+    assert.equal(typeof mine, 'string', 'refused: ' + left);
+    assert.equal(typeof runtime(left, 'contains', right), 'string', 'runtime refuses: ' + left);
+  }
+});
+
+// The backlog's own criterion (B277): a point inside and outside a polygon and
+// two overlapping zones answered through the model, not by hand in a body.
+const inside = (base: string, point: string) =>
+  fetch(base + '/v1/zones/inside', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ point }) });
+const overlap = (base: string, area: string) =>
+  fetch(base + '/v1/zones/overlap', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ area }) });
+
+const farZone = 'POLYGON ((10 10, 11 10, 11 11, 10 11, 10 10))';
+const edgeZone = 'POLYGON ((0.5 0.5, 2 0.5, 2 2, 0.5 2, 0.5 0.5))';
+
+test('contains selects the zone around a point, and refuses a non-geometry operand', async () => {
+  const svc = await startService(source, { impl });
+  try {
+    for (const zone of [{ name: 'north', boundary: SQUARE }, { name: 'far', boundary: farZone }, { name: 'edge', boundary: edgeZone }]) {
+      const made = await post(svc.base, zone);
+      assert.ok(made.status === 200 || made.status === 201, 'zone ' + zone.name + ': ' + made.status);
+    }
+    const held = await inside(svc.base, 'POINT (0.25 0.25)');
+    assert.ok(held.status === 200 || held.status === 201, await held.clone().text());
+    assert.equal(JSON.parse(await held.text()), 1, 'only the zone whose area holds the point');
+    const outsideAnswer = await inside(svc.base, 'POINT (3 3)');
+    assert.equal(JSON.parse(await outsideAnswer.text()), 0, 'a point in no zone matches no row');
+    const geoJsonAnswer = await inside(svc.base, '{"type":"Point","coordinates":[0.3,0.3]}');
+    assert.equal(JSON.parse(await geoJsonAnswer.text()), 1, 'a GeoJSON point reads the same');
+
+    const bad = await inside(svc.base, 'POINT (1)');
+    assert.equal(bad.status, 400, 'a one-number point is not a geometry');
+    const badBody = JSON.parse(await bad.text()) as { message: string };
+    assert.match(badBody.message, /where "contains" on "boundary" needs a geometry/);
+  } finally {
+    await svc.stop();
+  }
+});
+
+test('intersects finds every zone the area touches, through the same model', async () => {
+  const svc = await startService(source, { impl });
+  try {
+    for (const zone of [{ name: 'north', boundary: SQUARE }, { name: 'far', boundary: farZone }, { name: 'edge', boundary: edgeZone }]) {
+      await post(svc.base, zone);
+    }
+    const crossed = await overlap(svc.base, 'POLYGON ((0.6 0.6, 3 0.6, 3 3, 0.6 3, 0.6 0.6))');
+    assert.ok(crossed.status === 200 || crossed.status === 201, await crossed.clone().text());
+    assert.equal(JSON.parse(await crossed.text()), 2, 'two zones overlap the area, the far one does not');
+    const point = await overlap(svc.base, 'POINT (10.5 10.5)');
+    assert.equal(JSON.parse(await point.text()), 1, 'a point intersects the zone it falls in');
+    const nothing = await overlap(svc.base, 'LINESTRING (-5 -5, -4 -4)');
+    assert.equal(JSON.parse(await nothing.text()), 0, 'a line outside every zone touches none');
   } finally {
     await svc.stop();
   }

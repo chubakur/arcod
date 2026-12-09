@@ -529,6 +529,21 @@ function likeNeedle(value) {
   return out;
 }
 
+// A geometry column holds text, so a spatial predicate converts both sides:
+// Postgres knows ST_Contains/ST_Intersects only through PostGIS, and the
+// extension is not part of the generated DDL. A GeoJSON operand goes through
+// ST_GeomFromGeoJSON; the SRID= prefix is a label the in-memory predicate
+// ignores too, so it is stripped rather than compared.
+function geometryOperand(value) {
+  const text = String(value).trim();
+  const body = text.slice(0, 5) === 'SRID=' ? text.slice(text.indexOf(';') + 1).trim() : text;
+  return body.charAt(0) === '{' ? 'ST_GeomFromGeoJSON(' + pgLiteral('string', body) + ')' : 'ST_GeomFromText(' + pgLiteral('string', body) + ')';
+}
+
+function geometryColumn(colSql) {
+  return \"(CASE WHEN \" + colSql + \" LIKE 'SRID=%' THEN ST_GeomFromText(split_part(\" + colSql + \", ';', 2)) WHEN left(\" + colSql + \", 1) = '{' THEN ST_GeomFromGeoJSON(\" + colSql + \") ELSE ST_GeomFromText(\" + colSql + \") END)\";
+}
+
 // Identifiers are model names, but they can still be reserved words or mixed
 // case; double quotes stop Postgres folding them to lower case.
 function pq(name) {
@@ -616,7 +631,17 @@ class PgStore {
 
   async query(sql) {
     await this.prepare();
-    return this.connection.run(sql);
+    try {
+      return await this.connection.run(sql);
+    } catch (error) {
+      // PostGIS is an extension, not a given: a spatial predicate on a server
+      // without it is 42883 (no function st_contains), and an empty page would
+      // hide the missing extension. Name it instead.
+      if (error && error.code === '42883' && String(error.message).indexOf('st_') >= 0) {
+        throw new ArcodError('Invalid', { message: 'a spatial predicate needs PostGIS on the Postgres server (' + error.message + '); install the extension or use a MySQL store' });
+      }
+      throw error;
+    }
   }
 
   async set(key, value, ttlMs) {
@@ -861,8 +886,20 @@ class PgStore {
     const ops = (typeof cond === 'object' && cond !== null && !Array.isArray(cond)) ? cond : { eq: cond };
     for (const [op, value] of Object.entries(ops)) {
       const colSql = pq(col.name);
-      if (!['eq', 'ne', 'in', 'contains', 'gt', 'gte', 'lt', 'lte'].includes(op)) {
+      if (!['eq', 'ne', 'in', 'contains', 'intersects', 'gt', 'gte', 'lt', 'lte'].includes(op)) {
         throw new ArcodError('Invalid', { message: 'unknown where operator "' + op + '"' });
+      }
+      if (col.base === 'geometry') {
+        if (op === 'contains' || op === 'intersects') {
+          if (value === null || value === undefined || typeof value === 'object') {
+            throw new ArcodError('Invalid', { message: 'where \"' + op + '\" on \"' + col.name + '\" needs a geometry as text' });
+          }
+          clauses.push((op === 'contains' ? 'ST_Contains(' : 'ST_Intersects(') + geometryColumn(colSql) + ', ' + geometryOperand(value) + ')');
+          continue;
+        }
+        if (op === 'gt' || op === 'gte' || op === 'lt' || op === 'lte') {
+          throw new ArcodError('Invalid', { message: 'where \"' + op + '\" on \"' + col.name + '\" has no order: a geometry is a shape; use eq/ne/in or contains/intersects' });
+        }
       }
       // CAST a moment to text and every store spells it its own way: Postgres
       // writes "2026-01-01 00:00:00", MySQL "2026-01-01 00:00:00.000" and kv

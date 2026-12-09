@@ -1051,7 +1051,7 @@ class MemoryStore {
     const prefix = 'tbl:' + table + ':';
     const rows = await this.scan(prefix);
     let items = rows.map((row) => recordOf(row.value));
-    if (opts.where) items = items.filter((item) => matchesWhere(item, opts.where));
+    if (opts.where) items = items.filter((item) => matchesWhere(item, opts.where, columns));
     return items.length;
   }
 
@@ -1078,7 +1078,7 @@ class MemoryStore {
     }
     const rows = await this.scan('tbl:' + table + ':');
     let items = rows.map((row) => recordOf(row.value));
-    if (opts.where) items = items.filter((item) => matchesWhere(item, opts.where));
+    if (opts.where) items = items.filter((item) => matchesWhere(item, opts.where, columns));
     let total = 0;
     let seen = 0;
     let best = null;
@@ -1107,7 +1107,7 @@ class MemoryStore {
     const prefix = 'tbl:' + table + ':';
     const rows = await this.scan(prefix);
     let items = rows.map((row) => ({ id: row.key.slice(prefix.length), value: recordOf(row.value) }));
-    if (opts.where) items = items.filter((item) => matchesWhere(item.value, opts.where));
+    if (opts.where) items = items.filter((item) => matchesWhere(item.value, opts.where, columns));
     items.sort((left, right) => {
       for (const rule of order) {
         const a = left.value && typeof left.value === 'object' ? sortValue(left.value[rule.field]) : null;
@@ -1238,7 +1238,7 @@ function scalarOf(cond) {
   return cond === null || typeof cond !== 'object' || Array.isArray(cond);
 }
 
-const KNOWN_WHERE_OPERATORS = ['eq', 'ne', 'in', 'contains', 'gt', 'gte', 'lt', 'lte'];
+const KNOWN_WHERE_OPERATORS = ['eq', 'ne', 'in', 'contains', 'intersects', 'gt', 'gte', 'lt', 'lte'];
 
 // eq/ne/in compare cells, not references: a list or record field is stored as
 // JSON, and sql compares the value. A reference comparison made every such
@@ -1268,10 +1268,11 @@ function sameValue(left, right) {
   return left == right;
 }
 
-function matchesWhere(value, where) {
+function matchesWhere(value, where, columns) {
   for (const field of Object.keys(where || {})) {
     const cond = where[field];
     const actual = value && typeof value === 'object' ? value[field] : null;
+    const column = columns ? columns.find((item) => item.name === field) : null;
     if (scalarOf(cond)) {
       if (!sameValue(actual, cond)) return false;
       continue;
@@ -1312,6 +1313,22 @@ function matchesWhere(value, where) {
       // matched a substring there. On kv String() turned a list into "a,b"
       // and a record into "[object Object]", so the same query found nothing.
       // Both drivers compare the JSON text now.
+      // A geometry column compares shapes, not text: contains is the spatial
+      // relation here, not a substring. The operand was validated at the
+      // boundary; kv answers in memory and names the case it cannot decide.
+      if (op === 'contains' || op === 'intersects') {
+        if (column && column.base === 'geometry') {
+          const answer = geometryRelation(actual, op, expected);
+          if (typeof answer === 'string') {
+            throw new ArcodError('Invalid', { message: 'where \"' + op + '\" on \"' + field + '\": ' + answer });
+          }
+          if (!answer) return false;
+          continue;
+        }
+        if (op === 'intersects') {
+          throw new ArcodError('Invalid', { message: 'where \"intersects\" on \"' + field + '\" needs a geometry field' });
+        }
+      }
       if (op === 'contains') {
         // A bool column holds 1/0: String(true) matched on kv while sql put
         // "1" in the text, so the same query found different rows.
@@ -1380,6 +1397,32 @@ function checkWhereFields(meta, where) {
           if (op === 'gt' || op === 'gte' || op === 'lt' || op === 'lte') {
             throw new ArcodError('Invalid', {
               message: 'where "' + op + '" on "' + field + '" needs a scalar field, not a ' + column.base,
+            });
+          }
+        }
+      }
+    }
+    // A geometry predicate is text the validator already knows: contains and
+    // intersects compare shapes, and an operand that is not a geometry is a 400
+    // naming the field, not a filter that quietly matches nothing. A shape has
+    // no order, so gt/gte/lt/lte are refused; eq/ne/in compare the stored text.
+    if (column.base === 'geometry') {
+      const raw = where[field];
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const op of Object.keys(raw)) {
+          const expected = raw[op];
+          if (op === 'contains' || op === 'intersects') {
+            const problem = geometryProblem(expected);
+            if (problem) {
+              throw new ArcodError('Invalid', {
+                message: 'where \"' + op + '\" on \"' + field + '\" needs a geometry: ' + problem,
+              });
+            }
+            continue;
+          }
+          if (op === 'gt' || op === 'gte' || op === 'lt' || op === 'lte') {
+            throw new ArcodError('Invalid', {
+              message: 'where \"' + op + '\" on \"' + field + '\" has no order: a geometry is a shape; use eq/ne/in or contains/intersects',
             });
           }
         }
@@ -3044,7 +3087,7 @@ function kvEntityIoLines(): string[] {
     '      if (opts.where) checkWhereFields(meta, opts.where);',
     '      const rows = await store.scan("msg:" + meta.prefix);',
     '      let items = rows.map((row) => withDefaults(meta, recordOf(row.value)));',
-    '      if (opts.where) items = items.filter((item) => matchesWhere(item, opts.where));',
+    '      if (opts.where) items = items.filter((item) => matchesWhere(item, opts.where, meta.columns));',
     '      return items.length;',
     '    },',
     '    async aggregate(entity, query) {',
@@ -3247,7 +3290,7 @@ function kvEntityIoLines(): string[] {
     '      if (opts.near != null) throw new ArcodError("Invalid", { message: "near: a kv store scans everything; bind postgres with pgvector to order by distance" });',
     '      const rows = await store.scan("msg:" + meta.prefix);',
     '      let items = rows.map((row) => ({ id: row.key.slice(("msg:" + meta.prefix).length), value: withDefaults(meta, recordOf(row.value)) }));',
-    '      if (opts.where) items = items.filter((item) => matchesWhere(item.value, opts.where));',
+    '      if (opts.where) items = items.filter((item) => matchesWhere(item.value, opts.where, meta.columns));',
     '      items.sort((left, right) => {',
     '        for (const rule of order) {',
     '          const a = left.value && typeof left.value === "object" ? sortValue(left.value[rule.field]) : null;',

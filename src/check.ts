@@ -3144,7 +3144,7 @@ export function checkEntityLiterals(mod: ModuleNode, diags: Diagnostic[], impl: 
 // looked like a working filter. The body is JS, so the check reads the literal
 // the same way it reads entity names: find `where: {`, match its braces, then
 // read the nested field conditions.
-const WHERE_OPERATORS = new Set(['eq', 'ne', 'in', 'contains', 'gt', 'gte', 'lt', 'lte']);
+const WHERE_OPERATORS = new Set(['eq', 'ne', 'in', 'contains', 'intersects', 'gt', 'gte', 'lt', 'lte']);
 
 function whereObjectEnd(text: string, open: number): number {
   let depth = 0;

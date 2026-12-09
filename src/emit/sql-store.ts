@@ -114,6 +114,21 @@ function likeNeedle(value) {
   return out;
 }
 
+// A geometry column holds text, so a spatial predicate converts both sides:
+// mysql 8 knows ST_Contains/ST_Intersects and ST_GeomFromText, and a GeoJSON
+// operand goes through ST_GeomFromGeoJSON. The SRID= prefix is a label the
+// in-memory predicate ignores as well, so it is stripped, not compared: the
+// same filter answers the same rows on kv and here.
+function geometryOperand(value) {
+  const text = String(value).trim();
+  const body = text.slice(0, 5) === 'SRID=' ? text.slice(text.indexOf(';') + 1).trim() : text;
+  return body.charAt(0) === '{' ? 'ST_GeomFromGeoJSON(' + literal(hexOf(body)) + ')' : 'ST_GeomFromText(' + literal(hexOf(body)) + ')';
+}
+
+function geometryColumn(colSql) {
+  return \"(CASE WHEN \" + colSql + \" LIKE 'SRID=%' THEN ST_GeomFromText(SUBSTRING_INDEX(\" + colSql + \", ';', -1)) WHEN LEFT(\" + colSql + \", 1) = '{' THEN ST_GeomFromGeoJSON(\" + colSql + \") ELSE ST_GeomFromText(\" + colSql + \") END)\";
+}
+
 // JSON columns reject a binary-charset string (mysql 3144). A hex literal with
 // a utf8mb4 introducer is still byte-exact, but arrives as text.
 function utf8Literal(value) {
@@ -715,8 +730,20 @@ class SqlStore {
     const ops = (typeof cond === 'object' && cond !== null && !Array.isArray(cond)) ? cond : { eq: cond };
     for (const [op, value] of Object.entries(ops)) {
       const colSql = q(col.name);
-      if (!['eq', 'ne', 'in', 'contains', 'gt', 'gte', 'lt', 'lte'].includes(op)) {
+      if (!['eq', 'ne', 'in', 'contains', 'intersects', 'gt', 'gte', 'lt', 'lte'].includes(op)) {
         throw new ArcodError('Invalid', { message: 'unknown where operator "' + op + '"' });
+      }
+      if (col.base === 'geometry') {
+        if (op === 'contains' || op === 'intersects') {
+          if (value === null || value === undefined || typeof value === 'object') {
+            throw new ArcodError('Invalid', { message: 'where \"' + op + '\" on \"' + col.name + '\" needs a geometry as text' });
+          }
+          clauses.push((op === 'contains' ? 'ST_Contains(' : 'ST_Intersects(') + geometryColumn(colSql) + ', ' + geometryOperand(value) + ')');
+          continue;
+        }
+        if (op === 'gt' || op === 'gte' || op === 'lt' || op === 'lte') {
+          throw new ArcodError('Invalid', { message: 'where \"' + op + '\" on \"' + col.name + '\" has no order: a geometry is a shape; use eq/ne/in or contains/intersects' });
+        }
       }
       // CAST a moment to text and every store spells it its own way: MySQL
       // writes "2026-01-01 00:00:00.000", Postgres "2026-01-01 00:00:00" and
