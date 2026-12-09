@@ -15,7 +15,7 @@ field, never a value the schema promised clients never see.
 | Declared fields only | it carries a key the entity does not declare | `insert Row: unknown field "skils"; declared: id, name, …` |
 | Required field | a field declared without `?` is missing on insert (after defaults) or set to `null` | `insert Row: missing name` / `Row: name is not nullable` |
 | The record is an object | `io.insert`/`io.update` receives `null`, a string or an array | `insert Row: the record must be an object` |
-| String-ish field | `string`, `email`, `url`, `uri`, `uuid` or `bytes` holds a non-string | `insert Row: name must be a string` |
+| String-ish field | `string`, `email`, `url`, `uri`, `uuid`, `geometry` or `bytes` holds a non-string | `insert Row: name must be a string` |
 | Number field | `int`, `number`, `float`, `decimal` holds a non-number; `int` holds a fraction | `insert Row: count must be an integer` |
 | Boolean field | `bool`/`boolean` holds anything but `true`/`false` | `insert Row: live must be a boolean` |
 | Instant field | `datetime` is not ISO 8601 | `insert Row: at must be an ISO 8601 datetime` |
@@ -23,6 +23,7 @@ field, never a value the schema promised clients never see.
 | Container shape | a `list` field is not an array, a `map` or named-record field is not an object | `insert Row: skills must be a list` / `tags must be a map` |
 | Enum members | an `enum` field holds a value outside its members | `insert Row: status must be one of draft, live` |
 | Email/url format | a field declared `email`/`url` does not have that shape | `insert Row: mail must be an email` |
+| Geometry | a `geometry` field is not WKT or GeoJSON, or a polygon ring is not closed | `insert Zone: boundary is not a geometry: a ring is not closed (first and last position must match)` |
 | Declared bounds | a value is outside `min`/`max`/`minLength`/`maxLength` (`bytes` counts bytes) | `insert Row: title must be at most 80 characters` |
 
 Two deliberate limits:
