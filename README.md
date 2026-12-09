@@ -3005,6 +3005,12 @@ Warnings:
   so the DDL and the typed calls can no longer be kept in step with it. The
   warning names the body once; `io.olapAppend`/`io.olapSelect` keep the shape
   model-checked, and raw SQL stays the read-only escape hatch.
+- `W056` a literal `io.publish` names a topic a job consumes from the queue
+  (`on: events.<topic>`): in Node that verb is the live websocket, so the
+  message reaches no consumer and never lands in the dead letter;
+  `io.queuePublish` is the queue side. The same warning names
+  `io.queuePublish` on a live topic, when the operation's effects declare a
+  `<stream>.publish`.
 - `W049` an `impl/*.mjs` body is named after no operation: only the bodies the
   service contract declares are bundled, so `impl/total.mjs` (a typo of
   `totals`) was loaded and then dropped — `totals` answered `501

@@ -2260,6 +2260,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkPythonMixedIoBodies(mod, diags, options.implPython);
   checkPythonQueueBodies(mod, diags, options.implPython);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
+  checkPublishVerb(mod, diags, options.impl);
   checkStatusOutcomeLiterals(mod, diags, options.impl);
   checkDuplicateImplBodies(mod, diags, options.implDuplicates);
 
@@ -2873,6 +2874,75 @@ function envelopeStatuses(source: string, envelope: Span): Array<{ name: string;
     out.push({ name, at: envelope.start + entry.start + match[0].length - name.length - 1 });
   }
   return out;
+}
+
+// B281: in Node, `io.publish` is the live websocket stream and
+// `io.queuePublish` is the queue; in Python the single `io.publish` is the
+// queue. A body that publishes a queue topic with the live verb loses the
+// message silently: the job never starts, and nothing reaches the dead
+// letter. The spec names both sides -- `on: events.<topic>` consumes, a
+// `<alias>.publish` whose alias is a stream declares live -- so a literal
+// topic is checkable without running the service.
+const NODE_PUBLISH_CALL = /\bio\.(publish|queuePublish)\(\s*(['"])([^'"\\\n]+)\2/g;
+
+function capabilityOf(use: { capability: string }): string {
+  return use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
+}
+
+export function checkPublishVerb(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
+  if (!impl) return;
+  // Every queue topic a job consumes, with the `alias.topic` the hint quotes.
+  const queueTopic = new Map<string, string>();
+  for (const svc of mod.services) {
+    if (svc.external) continue;
+    const queueAliases = new Set(svc.uses.filter((use) => capabilityOf(use) === 'queue').map((use) => use.alias));
+    for (const op of svc.contract) {
+      if (op.kind !== 'job') continue;
+      for (const clause of op.clauses) {
+        if (clause.kind !== 'consume') continue;
+        const dot = clause.source.indexOf('.');
+        if (dot < 0) continue;
+        if (!queueAliases.has(clause.source.slice(0, dot))) continue;
+        queueTopic.set(clause.source.slice(dot + 1), clause.source);
+      }
+    }
+  }
+
+  for (const svc of mod.services) {
+    if (svc.external || (svc.language ?? 'node') !== 'node') continue;
+    const streamAliases = new Set(svc.uses.filter((use) => capabilityOf(use) === 'stream').map((use) => use.alias));
+    const declaresLivePublish = (names: readonly string[]): boolean => names.some((name) => {
+      const match = name.match(/^([A-Za-z_][A-Za-z0-9_]*)\.publish$/);
+      return match !== null && streamAliases.has(match[1]);
+    });
+    for (const op of svc.contract) {
+      if (op.kind !== 'op' && op.kind !== 'job') continue;
+      const key = implBodyKeyFor(impl, svc.name, op.name);
+      if (key === null) continue;
+      const source = impl[key];
+      if (typeof source !== 'string') continue;
+      // The operation's own effects win; the service allow-list is the
+      // fallback for an operation that declares none.
+      const own = op.clauses.flatMap((clause) => (clause.kind === 'effects' ? clause.names : []));
+      const live = declaresLivePublish(own.length > 0 ? own : svc.effects?.allow ?? []);
+      for (const match of source.matchAll(NODE_PUBLISH_CALL)) {
+        const verb = match[1];
+        const topic = match[3];
+        const line = source.slice(0, match.index ?? 0).split('\n').length;
+        const at = { ...mod.loc, line, endLine: line };
+        const what = 'services.' + svc.name + '.contract.' + op.name + '.io.' + verb;
+        if (verb === 'publish' && queueTopic.has(topic)) {
+          diags.push(diag('W056', 'warning', implBodyPath(key), at, what,
+            'io.publish("' + topic + '") reaches the live stream, but a job consumes it from the queue (on: ' + queueTopic.get(topic) + ')',
+            'use io.queuePublish(topic, message): io.publish only reaches websocket subscribers'));
+        } else if (verb === 'queuePublish' && live && !queueTopic.has(topic)) {
+          diags.push(diag('W056', 'warning', implBodyPath(key), at, what,
+            'io.queuePublish("' + topic + '") sends to the queue, but the effects declare a live stream publish; no job consumes a queue message',
+            'use io.publish(topic, message) for a live topic, or declare events.publish and a job on: events.' + topic));
+        }
+      }
+    }
+  }
 }
 
 export function checkStatusOutcomeLiterals(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
