@@ -188,7 +188,15 @@ parameter on an operation is also that operation's request ceiling: a body
 over its `max` is `400 Invalid` on that route only, so `bytes(max: 1mb)` on
 `createSnapshot` accepts 178 KiB while `bytes(max: 256kb)` next to it still
 refuses 300 KiB; an operation with no declared bound keeps the 64 KiB default
-(B266). The schema,
+(B266). A body refused by that ceiling names the parameter and the number
+(`file must be at most 2097152 bytes`), and an empty body on a route with
+`min` is `file must be at least 1 bytes` rather than a missing parameter: an
+empty file is a value, not an omission. A `bytes` value travels as UTF-8 text
+— the JSON string is the payload, with no base64 step — so `maxLength` in
+OpenAPI (the only length keyword JSON Schema has) counts characters while the
+runtime counts bytes; the document therefore carries `"x-arcod-unit":
+"bytes"` beside the bound, and the GraphQL and proto notes say `bytes` too.
+The schema,
 the 400 and `A060` all read the same arguments, and so do the entity stores:
 an `io.insert`/`io.update` outside a field's bound is `400 Invalid` on both
 `kv` and SQL. The declared type is checked there too: a `bool` takes a

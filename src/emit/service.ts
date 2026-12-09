@@ -3985,6 +3985,16 @@ function implHandlers(
     // syntax, so the value itself is measured after parsing: bytes(max: 512)
     // refuses 600 bytes on this route only, bytes(max: 1mb) accepts 178 KiB
     // on another, and an op with no bytes parameter keeps the old 64 KiB.
+    // The route ceiling is the declared bytes bound plus the padding a JSON
+    // body needs, so a body refused by the reader is a body past that bound.
+    // Answering a bare Invalid hid the number the contract publishes; the
+    // message names the parameter and the ceiling in bytes, like the value
+    // check below does.
+    'function overBound(limit) {',
+    "  if (!limit) return { error: 'Invalid' };",
+    "  return { error: 'Invalid', message: limit.name + ' must be at most ' + limit.max + ' bytes' };",
+    '}',
+    '',
     'async function readInput(req, params, names, required, strict, defaults, limit) {',
     "  const url = new URL(req.url || '/', 'http://localhost');",
     '  const input = {};',
@@ -4003,7 +4013,7 @@ function implHandlers(
     "  if (missing.length > 0 && !BODYLESS_METHODS.has((req.method || 'GET').toUpperCase())) {",
     '    let raw;',
     "    const maxRead = (limit ? limit.max : CONFIG.maxBody) + 4096;",
-    "    try { raw = await readBody(req, maxRead); } catch { return { error: 'Invalid' }; }",
+    "    try { raw = await readBody(req, maxRead); } catch { return overBound(limit); }",
     "    if (isJsonBody(req)) {",
     '      let parsed;',
     "      try { parsed = JSON.parse(raw || '{}'); } catch { return { error: 'Invalid' }; }",
@@ -4021,10 +4031,17 @@ function implHandlers(
     '    } else if (raw !== \'\') {',
     "      return { error: 'Invalid' };",
     '    }',
+    '    // An empty body on a route with a declared bytes minimum is an empty',
+    '    // file, not an absent parameter: the refusal names the min in bytes',
+    '    // instead of telling a caller that sent the file field nothing.',
+    "    if (raw === \'\' && limit && limit.min > 0 && missing.length === 1 && missing[0] === limit.name) {",
+    "      return { error: 'Invalid', message: limit.name + ' must be at least ' + limit.min + ' bytes' };",
+    '    }',
     '  }',
     "  if (limit && fromBody.has(limit.name)) {",
     "    const size = Buffer.byteLength(String(input[limit.name] == null ? '' : input[limit.name]), 'utf8');",
-    "    if (size < limit.min || size > limit.max) return { error: 'Invalid' };",
+    "    if (size < limit.min) return { error: 'Invalid', message: limit.name + ' must be at least ' + limit.min + ' bytes' };",
+    '    if (size > limit.max) return overBound(limit);',
     '  }',
     '  // A required parameter absent from the path, the query and the body is the',
     '  // caller mistake the contract names, not a null the body has to guess at.',

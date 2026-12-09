@@ -81,12 +81,13 @@ test('openapi: changing a type changes the schema', async () => {
   const mod = await loadExample('onetimemessage');
   const doc = emitOpenapi(mod);
   const schemas = (doc.components as Record<string, unknown>).schemas as Record<string, unknown>;
-  assert.deepEqual(schemas.Body, { type: 'string', minLength: 1, maxLength: 65536 });
+  // Body is `bytes`, so the document says which unit maxLength stands for.
+  assert.deepEqual(schemas.Body, { type: 'string', minLength: 1, maxLength: 65536, 'x-arcod-unit': 'bytes' });
 
   const changed = parse(source.replace('max: 64kb', 'max: 1kb'), 'main.arc');
   const changedDoc = emitOpenapi(changed);
   const changedSchemas = (changedDoc.components as Record<string, unknown>).schemas as Record<string, unknown>;
-  assert.deepEqual(changedSchemas.Body, { type: 'string', minLength: 1, maxLength: 1024 });
+  assert.deepEqual(changedSchemas.Body, { type: 'string', minLength: 1, maxLength: 1024, 'x-arcod-unit': 'bytes' });
   assert.notDeepEqual(schemas.Body, changedSchemas.Body);
 });
 

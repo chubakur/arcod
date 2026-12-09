@@ -92,6 +92,13 @@ function builtinSchema(name: string, args: TypeArg[]): Schema {
       const format = formatArg(args);
       if (format === 'email') schema.format = 'email';
       if (format === 'url' || format === 'uri') schema.format = 'uri';
+    } else {
+      // maxLength is the closest keyword JSON Schema has, but it counts
+      // characters while the runtime counts bytes: 2048 Cyrillic letters are
+      // 4096 bytes and the service refuses them. The note names the unit the
+      // bound really is, so a client does not read a byte ceiling as a letter
+      // count; the value still travels as UTF-8 text (no base64 step).
+      schema['x-arcod-unit'] = 'bytes';
     }
     return schema;
   }

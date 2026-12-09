@@ -48,8 +48,10 @@ function schemasOf(source: string): Record<string, any> {
 
 test('openapi: builtin refinements keep their limits and formats', () => {
   const schemas = schemasOf(refined);
-  assert.deepEqual(schemas.Big, { type: 'string', minLength: 1024, maxLength: 2 * 1024 * 1024 * 1024 });
-  assert.deepEqual(schemas.Small, { type: 'string', maxLength: 255 });
+  // Both are `bytes`: maxLength is the only length keyword JSON Schema has,
+  // so the unit travels beside it instead of being read as characters.
+  assert.deepEqual(schemas.Big, { type: 'string', minLength: 1024, maxLength: 2 * 1024 * 1024 * 1024, 'x-arcod-unit': 'bytes' });
+  assert.deepEqual(schemas.Small, { type: 'string', maxLength: 255, 'x-arcod-unit': 'bytes' });
   assert.deepEqual(schemas.Contact, { type: 'string', format: 'email' });
   assert.deepEqual(schemas.Landing, { type: 'string', format: 'uri' });
   assert.deepEqual(schemas.Money, { type: 'number', format: 'decimal' });

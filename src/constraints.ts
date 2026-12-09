@@ -268,10 +268,14 @@ export function lengthUnitOf(mod: ModuleNode, type: TypeExpr, depth = 0): 'bytes
 export function boundsNote(mod: ModuleNode, type: TypeExpr): string | null {
   const lengths = lengthBoundsOf(mod, type);
   const numeric = boundsOf(mod, type);
+  // A bytes bound is a byte count, and the note is the only place GraphQL and
+  // proto carry it: calling it "characters" named a unit the runtime never
+  // measured, so a 2048-byte ceiling looked like 2048 letters.
+  const unit = lengthUnitOf(mod, type);
   const parts: string[] = [];
-  if (lengths.min !== null && lengths.max !== null) parts.push(lengths.min + '..' + lengths.max + ' characters');
-  else if (lengths.max !== null) parts.push('up to ' + lengths.max + ' characters');
-  else if (lengths.min !== null) parts.push('at least ' + lengths.min + ' characters');
+  if (lengths.min !== null && lengths.max !== null) parts.push(lengths.min + '..' + lengths.max + ' ' + unit);
+  else if (lengths.max !== null) parts.push('up to ' + lengths.max + ' ' + unit);
+  else if (lengths.min !== null) parts.push('at least ' + lengths.min + ' ' + unit);
   if (numeric.min !== null && numeric.max !== null) parts.push(numeric.min + '..' + numeric.max);
   else if (numeric.max !== null) parts.push('at most ' + numeric.max);
   else if (numeric.min !== null) parts.push('at least ' + numeric.min);
