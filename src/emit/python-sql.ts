@@ -269,7 +269,7 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('');
   // The filter vocabulary find and count share (B108.8h): one spelling of
   // the operators, one null-safe equality per dialect, one cursor codec.
-  lines.push(`_OPS = ("eq", "ne", "in", "contains", "gt", "gte", "lt", "lte")
+  lines.push(`_OPS = ("eq", "ne", "in", "contains", "intersects", "gt", "gte", "lt", "lte")
 _MARKS = ${pythonLiteral({ eq: '=', ne: '<>', gt: '>', gte: '>=', lt: '<', lte: '<=' })}
 # mysql spells null-safe equality <=>, postgres IS NOT DISTINCT FROM.
 NULL_SAFE = ${pythonLiteral(dialect === 'mysql' ? '<=>' : 'IS NOT DISTINCT FROM')}
@@ -285,6 +285,30 @@ def _like_needle(value):
             out += "!"
         out += ch
     return out
+
+
+def _geometry_column(column):
+    """A geometry column holds text, so a spatial predicate converts both
+    sides. MySQL 8 and Postgres (through PostGIS) know ST_Contains and
+    ST_Intersects; the SRID= prefix is a label the in-memory predicate
+    ignores as well, so it is stripped, not compared."""
+    if DIALECT == "postgres":
+        return "(CASE WHEN " + column + " LIKE 'SRID=%' THEN ST_GeomFromText(split_part(" + column + ", ';', 2)) WHEN left(" + column + ", 1) = '{' THEN ST_GeomFromGeoJSON(" + column + ") ELSE ST_GeomFromText(" + column + ") END)"
+    return "(CASE WHEN " + column + " LIKE 'SRID=%' THEN ST_GeomFromText(SUBSTRING_INDEX(" + column + ", ';', -1)) WHEN LEFT(" + column + ", 1) = '{' THEN ST_GeomFromGeoJSON(" + column + ") ELSE ST_GeomFromText(" + column + ") END)"
+
+
+def _geometry_operand(value):
+    """The shape a predicate compares against: one SQL fragment and its
+    parameter. A GeoJSON object goes through ST_GeomFromGeoJSON; anything
+    else is WKT after the SRID label is dropped."""
+    if not isinstance(value, str):
+        raise SqlInvalid("where a shape compares as text, got " + ("null" if value is None else type(value).__name__))
+    text = value.strip()
+    if text.startswith("SRID="):
+        text = text[text.find(";") + 1:].strip()
+    if text.startswith("{"):
+        return "ST_GeomFromGeoJSON(" + PLACEHOLDER + ")", (text,)
+    return "ST_GeomFromText(" + PLACEHOLDER + ")", (text,)
 
 
 def _order(order):
@@ -594,6 +618,16 @@ def _decode_cursor(cursor):
                     raise SqlInvalid("where \\"contains\\" on \\"" + field + "\\" searches text, and a datetime is spelled differently by each store; use gt/gte/lt/lte")
                 if op == "contains" and base in ("bytes", "decimal", "float", "number"):
                     raise SqlInvalid("where \\"contains\\" on \\"" + field + "\\" needs a stable text form; compare numbers with eq/ne/in or a range")
+                if op == "intersects" and base != "geometry":
+                    raise SqlInvalid("where intersects on " + field + " compares shapes; the field is not a geometry")
+                if base == "geometry":
+                    if op in ("contains", "intersects"):
+                        fragment, extra = _geometry_operand(value)
+                        clauses.append(("ST_Contains(" if op == "contains" else "ST_Intersects(") + _geometry_column(column) + ", " + fragment + ")")
+                        params.extend(extra)
+                        continue
+                    if op in ("gt", "gte", "lt", "lte"):
+                        raise SqlInvalid("where " + op + " on " + field + " has no order: a geometry is a shape; use eq/ne/in or contains/intersects")
                 if op == "in":
                     if not isinstance(value, list):
                         raise SqlInvalid("where \\"in\\" on \\"" + field + "\\" needs a list, got " + ("null" if value is None else type(value).__name__))

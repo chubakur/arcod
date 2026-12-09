@@ -1719,3 +1719,98 @@ test('python sql: a kv body takes once over HTTP (B108.8l)', async () => {
     child.kill();
   }
 });
+
+// B290: a geometry column is a shape in the Python kit too (B277 left it as
+// text: contains searched the WKT substring and intersects was unknown). The
+// predicate becomes ST_Contains/ST_Intersects of the dialect, the SRID label
+// is dropped, and a shape is never compared by order.
+const GEO_SPEC = FIND_SPEC.replace('  done: bool = false', '  done: bool = false,\n  area: geometry');
+
+const GEO_RUNNER = `import json
+import os
+import sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake"))
+sys.path.insert(0, os.environ["SERVICE_DIR"])
+import arcodsql
+
+client = arcodsql.connect()
+LOG = []
+
+
+def query(sql, params=()):
+    LOG.append([sql, list(params)])
+    return []
+
+
+client.query = query
+
+
+def refused(call):
+    try:
+        call()
+        return "no error"
+    except arcodsql.SqlInvalid as error:
+        return str(error)
+
+WKT = "SRID=4326;POLYGON((0 0,2 0,2 2,0 2,0 0))"
+GEOJSON = '{"type":"Point","coordinates":[1,1]}'
+client.find("Task", {"where": {"area": {"contains": WKT}}})
+out = {"wkt_sql": LOG[-1][0], "wkt_params": LOG[-1][1]}
+client.find("Task", {"where": {"area": {"intersects": GEOJSON}}})
+out["geojson_sql"] = LOG[-1][0]
+out["geojson_params"] = LOG[-1][1]
+out["no_order"] = refused(lambda: client.find("Task", {"where": {"area": {"gt": "POINT(0 0)"}}}))
+out["not_geometry"] = refused(lambda: client.find("Task", {"where": {"title": {"intersects": "POINT(0 0)"}}}))
+out["bad_value"] = refused(lambda: client.find("Task", {"where": {"area": {"contains": None}}}))
+print(json.dumps(out))`;
+
+test('python sql: contains and intersects compare shapes (B290)', async () => {
+  const dir = await build(GEO_SPEC);
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'run_geo.py'), GEO_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_geo.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'mysql://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  // MySQL 8: the column's SRID label is stripped before ST_GeomFromText, and
+  // the operand rides as a parameter, not spliced text.
+  assert.ok(
+    out.wkt_sql.includes("ST_Contains((CASE WHEN " + BT + "area" + BT + " LIKE 'SRID=%' THEN ST_GeomFromText(SUBSTRING_INDEX(" + BT + "area" + BT + ", ';', -1))"),
+    out.wkt_sql,
+  );
+  assert.deepEqual(out.wkt_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))'], 'the SRID label is dropped and the shape binds once');
+  assert.ok(!out.wkt_sql.includes('LIKE %s'), 'the shape is not searched as a substring');
+
+  assert.ok(out.geojson_sql.includes('ST_Intersects('), out.geojson_sql);
+  assert.ok(out.geojson_sql.includes('ST_GeomFromGeoJSON(%s)'), out.geojson_sql);
+  assert.deepEqual(out.geojson_params, ['{"type":"Point","coordinates":[1,1]}']);
+
+  assert.match(out.no_order, /where gt on area has no order/);
+  assert.match(out.not_geometry, /intersects on title compares shapes; the field is not a geometry/);
+  assert.match(out.bad_value, /where a shape compares as text, got null/);
+});
+
+test('python sql: a shape on postgres goes through split_part (B290)', async () => {
+  const dir = await build(GEO_SPEC, { dialect: 'postgres' });
+  await mkdir(join(dir, 'fake'), { recursive: true });
+  await writeFile(join(dir, 'fake', 'pymysql.py'), FAKE_PYMYSQL, 'utf8');
+  await writeFile(join(dir, 'fake', 'psycopg.py'), FAKE_PSYCOPG, 'utf8');
+  await writeFile(join(dir, 'run_geo.py'), GEO_RUNNER, 'utf8');
+  const result = spawnSync('python3', [join(dir, 'run_geo.py')], {
+    encoding: 'utf8',
+    env: { ...process.env, DATABASE_URL: 'postgres://arcod:arcod@db.internal/board', SERVICE_DIR: join(dir, 'service') },
+  });
+  assert.equal(result.status, 0, (result.stdout || '') + (result.stderr || ''));
+  const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
+
+  assert.ok(
+    out.wkt_sql.includes('ST_Contains((CASE WHEN ' + DQ + 'area' + DQ + " LIKE 'SRID=%' THEN ST_GeomFromText(split_part(" + DQ + 'area' + DQ + ", ';', 2))"),
+    out.wkt_sql,
+  );
+  assert.deepEqual(out.wkt_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))']);
+  assert.ok(out.geojson_sql.includes('ST_Intersects(') && out.geojson_sql.includes('ST_GeomFromGeoJSON(%s)'), out.geojson_sql);
+});
