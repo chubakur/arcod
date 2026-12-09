@@ -1381,6 +1381,11 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('            args.extend(["PX", str(int(ttl_seconds) * 1000)])');
   lines.push('        return self._call(*args) is not None');
   lines.push('');
+  lines.push('    def release(self, key):');
+  lines.push('        # B285: DEL at the raw key claim wrote; del() is the msg: record');
+  lines.push('        # space, so it can never free a claim.');
+  lines.push('        return self._call(\"DEL\", key) > 0');
+  lines.push('');
   lines.push('    def seen(self, key):');
   lines.push('        # The marker io.takeIf leaves behind: the record is gone, but the');
   lines.push('        # answer must be Gone, not NotFound.');

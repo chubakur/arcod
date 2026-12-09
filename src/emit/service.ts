@@ -3660,6 +3660,13 @@ function implHandlers(
     '      const seconds = Number(ttlSeconds) || 0;',
     "      return await store.claim(String(id), seconds > 0 ? seconds * 1000 : 0);",
     '    },',
+    // B285: claim is a raw key, del/has are the msg: record space, so a
+    // refusal that wants the station back cannot free its own claim with del.
+    // release deletes the same raw key claim wrote and answers whether it was
+    // held, so claim -> release -> claim is true, true, true.
+    '    async release(id) {',
+    '      return (await store.del(String(id))) > 0;',
+    '    },',
     '    async del(id) {',
     "      await store.del('msg:' + id);",
     '    },',
