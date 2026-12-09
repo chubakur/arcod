@@ -10,6 +10,7 @@ import { geometryProblem, GEOMETRY_RUNTIME_SOURCE } from '../src/geometry.ts';
 import { baseType, migrationPlan } from '../src/migrate.ts';
 import { DIALECTS } from '../src/dialects.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
+import { adoptOpenapi } from '../src/adopt.ts';
 import { startService } from './harness.ts';
 
 const SQUARE = 'POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))';
@@ -208,4 +209,18 @@ test('an op argument declared geometry is refused at the boundary with the reaso
   } finally {
     await svc.stop();
   }
+});
+
+// Our own document must come back as the same model: a generated service
+// adopted from its OpenAPI keeps the geometry field instead of widening it to
+// string (adopt is the reverse direction of this emitter).
+test('adopting our own document turns the geometry marker back into the type', () => {
+  const mod = parse(source, 'main.arc');
+  const doc = emitOpenapi(mod);
+  const adopted = parse(adoptOpenapi(doc), 'adopted.arc');
+  const zone = adopted.types.find((item) => item.name === 'Zone');
+  assert.ok(zone && zone.type.kind === 'record', 'the adopted module declares Zone');
+  const boundary = zone!.type.kind === 'record' ? zone!.type.fields.find((field) => field.name === 'boundary') : undefined;
+  assert.ok(boundary, 'boundary survives the round trip');
+  assert.equal(baseType(adopted, boundary!.type), 'geometry');
 });
