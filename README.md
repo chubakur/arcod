@@ -231,8 +231,21 @@ a body inserts is `400 Invalid` with the field and the reason
 optional `SRID=` prefix and `Z`/`M` dimension, and GeoJSON objects with the
 same seven types, are accepted; a polygon ring must be closed, which is the one
 rule every spatial predicate would otherwise read differently. Spatial
-predicates (`contains`/`intersects`) are the next slice: the value is
-queryable text today, not a PostGIS column.
+predicates are `where` filters on a `geometry` field and compare shapes:
+`where { boundary: { contains: "POINT (0.5 0.5)" } }` asks which zone holds the
+point, `intersects` which zone the area touches. The operand is validated like
+any geometry and a non-geometry is `400 Invalid` naming the field, `contains`
+tests the even-odd rule (the boundary itself is not "inside", as in PostGIS),
+and kv/`arcod test` answer the same predicate in memory from the rule the
+compiler carries. On MySQL the clause becomes
+`ST_Contains(ST_GeomFromText(...))`, a GeoJSON operand goes through
+`ST_GeomFromGeoJSON`, and the `SRID=` prefix is stripped on both sides — the
+in-memory predicate ignores it too, so the same filter answers the same rows.
+Postgres has no spatial function without PostGIS: the store answers
+`400 Invalid` naming the missing extension instead of a page of zero rows.
+`eq`/`ne`/`in` keep comparing the stored text, a shape has no order (`gt`/`lt`
+are refused), and a `GEOMETRYCOLLECTION` has no single shape to compare in
+memory, so kv refuses it by name.
 
 ## Commands
 
