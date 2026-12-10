@@ -342,6 +342,15 @@ every command that takes `--json`, a path it cannot read answers
 answers `{error: "cannot write ..."}` with exit 1 — the failure the human path
 prints on stderr is the same diagnostic, not a second contract.
 
+One module can be several files: `include "./billing.arc"` at the top level
+joins another file of the same module. Every included file starts with its own
+`module <name> @<version> { ... }` header naming the same module and version as
+the entry; the header is dropped and the declarations are as visible as if
+they had been written in `main.arc`. A diagnostic in an included file names
+that file and its own line, a missing file or a cycle is refused with the
+include chain, and `arcod build` emits one service from the whole module.
+`arcod fmt` formats one file at a time, so an include stays on its line.
+
 A directory that holds several specs and no `main.arc`/`spec.arc`/`arcod.arc`
 reads the first by name but says so on stderr, listing the others; pass a path
 or a quoted pattern to choose instead of relying on sort order.

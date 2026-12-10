@@ -470,6 +470,9 @@ async function runCheckPattern(flags: Flags, pattern: string): Promise<void> {
     let mod: ModuleNode;
     let lines: LoadedModule | undefined;
     try {
+      // Read first: an unreadable file must say "permission denied", and the
+      // loader itself only knows "cannot read" (B278).
+      await readFile(specPath, 'utf8');
       lines = loadModule(specPath, { label });
       mod = parse(lines.source, label);
     } catch (error) {
@@ -513,7 +516,10 @@ async function runCheckPattern(flags: Flags, pattern: string): Promise<void> {
 // reports the file and line the author wrote (B278).
 function checkLines(mod: ModuleNode, options?: CheckOptions, lines?: LoadedModule): Diagnostic[] {
   const diags = check(mod, options);
-  return lines ? diags.map((d) => mapLoc(lines, d)) : diags;
+  if (!lines) return diags;
+  // A diagnostic about an impl body already names that body and its own line
+  // (`impl/seed.mjs:4`); only the module's own text went through the join.
+  return diags.map((d) => (d.file === mod.file ? mapLoc(lines, d) : d));
 }
 
 async function runCheck(flags: Flags): Promise<void> {
@@ -2011,7 +2017,22 @@ async function load(target?: string): Promise<Loaded> {
   // One module can be several files (B278). The loader joins them and keeps
   // the file/line table; a load error already carries the file and line that
   // wrote the include, so it is thrown as is.
-  const lines = loadModule(specPath, { label: basename(specPath) });
+  let lines;
+  try {
+    lines = loadModule(specPath, { label: basename(specPath) });
+  } catch (error) {
+    // A problem in an included file keeps its own file and line; a problem in
+    // the entry is a parse failure of the entry, which is what the caller
+    // already knows how to print.
+    if (error instanceof ModuleLoadError && error.file !== basename(specPath)) throw error;
+    if (error instanceof ModuleLoadError) {
+      // The entry's own header is what failed to scan; parse() has the precise
+      // refusal (an unclosed header, an unknown token) and the caller prints it.
+      parse(await readFile(specPath, 'utf8'), basename(specPath));
+      throw new ParseError(error.message, error.loc);
+    }
+    throw error;
+  }
   const mod = parse(lines.source, basename(specPath));
   return { mod, specPath, dir, lines };
 }
