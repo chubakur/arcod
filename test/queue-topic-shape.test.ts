@@ -138,6 +138,13 @@ test('the emitted Go and Python consumers name the extra keys as Node does', () 
   assert.match(py, /warn_extra_keys\(topic, params, payload\)/);
   assert.match(py, /file=sys\.stderr\)/, 'one line on stderr, as every queue line');
   assert.match(py, /print\("arcod: queue " \+ topic[^\n]*\.join\(extra\)[^\n]*file=sys\.stderr\)/, 'the line prints the joined names');
+
+  // An operator greps one sentence across three runtimes: the tail must match
+  // the Node template word for word, whatever each language puts in front.
+  const tail = 'beyond the declared parameters; the job does not receive them';
+  assert.ok(consumerSource([{ topic: 'ping', handler: 'h', params: ['seq'], retry: 1 }]).includes(tail), 'Node says the sentence');
+  assert.ok(go.includes(tail), 'Go says the same sentence');
+  assert.ok(py.includes(tail), 'Python says the same sentence');
 });
 
 test('an unknown topic is left to the verb check, and a nested object key is not a top-level key', () => {
