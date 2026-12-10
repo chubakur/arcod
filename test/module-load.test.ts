@@ -151,6 +151,30 @@ test('the same file included twice is joined once', () => {
   assert.deepEqual(check(mod).filter((d) => d.severity === 'error'), []);
 });
 
+test('a nested include resolves against the file that wrote it', () => {
+  const root = temp();
+  put(root, 'sub/leaf.arc', block('module shop @0.1.0 {', '}', '', 'type Leaf = string'));
+  put(root, 'sub/mid.arc', block('module shop @0.1.0 {', '}', 'include "./leaf.arc"', '', 'type Mid = Leaf'));
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {', '}', 'include "./sub/mid.arc"'));
+
+  const loaded = loadModule(entry, { label: 'main.arc' });
+  assert.equal(loaded.files.length, 3, 'entry, mid and leaf');
+  assert.ok(loaded.files[2].file.endsWith(join('sub', 'leaf.arc')), 'the leaf is its own file');
+  const mod = parse(loaded.source, loaded.file);
+  // The join follows the text: mid.arc writes its own type after its include,
+  // so the declaration order is the order a reader of the files would see.
+  assert.deepEqual(mod.types.map((t) => t.name), ['Mid', 'Leaf'], 'both types are declared');
+  assert.deepEqual(check(mod).filter((d) => d.severity === 'error'), []);
+});
+
+test('an included file may omit the version of the entry', () => {
+  const root = temp();
+  put(root, 'plain.arc', block('module shop {', '}', 'type Item = string'));
+  const entry = put(root, 'main.arc', block('module shop @0.2.0 {', '}', 'include "./plain.arc"'));
+  const loaded = loadModule(entry, { label: 'main.arc' });
+  const mod = parse(loaded.source, loaded.file);
+  assert.deepEqual(mod.types.map((t) => t.name), ['Item']);
+});
 test('locate maps a line to the file that owns it', () => {
   const root = temp();
   put(root, 'types.arc', TYPES);
