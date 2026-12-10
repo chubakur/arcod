@@ -9,7 +9,7 @@
 // `locate` maps a concatenated line back to its file and local line.
 
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, relative, resolve } from 'node:path';
 import { LexError, lex, type Token } from './lexer.ts';
 import type { Loc } from './ast.ts';
 
@@ -258,8 +258,13 @@ export function loadModule(entry: string, options: LoaderOptions = {}): LoadedMo
       const target = resolve(dirname(path), inc.request);
       includes.push({ from: label, request: inc.request, to: target, line: inc.line, col: inc.col });
       if (stack.includes(target)) {
+        const rootDir = dirname(root);
         const chain = [...stack.slice(stack.indexOf(target)), target]
-          .map((p) => (p === root ? entryLabel : p))
+          .map((p) => {
+            if (p === root) return entryLabel;
+            const rel = relative(rootDir, p);
+            return rel.startsWith('..') ? basename(p) : rel;
+          })
           .join(' -> ');
         throw new ModuleLoadError(`include cycle: ${chain}`, label, {
           line: inc.line,

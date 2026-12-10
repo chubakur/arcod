@@ -191,6 +191,7 @@ function collectOffsets(m: ModuleNode): number[] {
   // these offsets it slid out of the block (the header check below claimed it).
   for (const loc of m.metaEntryLocs ?? []) out.push(loc.offset);
   if (m.metaLoc) out.push(m.metaLoc.offset);
+  for (const i of m.includes ?? []) out.push(i.loc.offset);
   for (const u of m.uses) out.push(u.loc.offset);
   for (const t of m.types) {
     out.push(t.loc.offset);
@@ -471,6 +472,7 @@ class Printer {
     this.closeLine(0, '}', m.loc.end);
 
     const groups: Array<[string, () => void]> = [];
+    if (m.includes?.length) groups.push(['includes', () => { for (const i of m.includes!) { this.emitComments(i.loc.offset, 0); this.raw(0, 'include ' + quoteStr(i.path)); } }]);
     if (m.uses.length) groups.push(['uses', () => { this.declarations(m.uses, (u) => this.use(u)); }]);
     if (m.types.length) groups.push(['types', () => { this.declarations(m.types, (t) => this.typeDecl(t)); }]);
     if (m.errors.length) groups.push(['errors', () => { this.declarations(m.errors, (e) => this.errorDecl(e)); }]);

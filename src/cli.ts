@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { probeDocker } from './docker.ts';
 import { watchRun } from './run-health.ts';
 import { parse, ParseError } from './parser.ts';
-import { check } from './check.ts';
+import { loadModule, mapLoc, ModuleLoadError, type LoadedModule } from './modules.ts';
+import { check, type CheckOptions } from './check.ts';
 import { buildPlan, formatPlan, kebab } from './plan.ts';
 import { BuildError, buildExample, goBodiesFor, goBodyKeysFor, hasImplBodies, implBodiesFor, implDuplicatesFor, implFlatFor, implIgnoredDirs, implIgnoredFiles, implLibFor, implModulesFor, pythonBodiesFor, resolveDialect } from './build.ts';
 import { reachable, runExamples, type TestReport } from './test.ts';
@@ -42,6 +43,8 @@ interface Loaded {
   mod: ModuleNode;
   specPath: string;
   dir: string;
+  /** The file/line table when the spec is several files (B278). */
+  lines?: LoadedModule;
 }
 
 // A usage mistake (unknown flag, bad arity) is the caller's fault: print one
@@ -252,6 +255,27 @@ export async function main(argv: string[]): Promise<void> {
         process.exitCode = 2;
     }
   } catch (error) {
+    if (error instanceof ModuleLoadError) {
+      // A file the include chain could not resolve: the message names the path
+      // as written and the location is in the file that wrote the include.
+      const file = basename(error.file);
+      if (flags?.json) {
+        console.log(JSON.stringify({
+          error: 'parse failed',
+          diagnostics: [{
+            code: 'include',
+            severity: 'error',
+            file,
+            message: error.message,
+            range: { line: error.loc.line, col: error.loc.col },
+          }],
+        }, null, 2));
+      } else {
+        console.error(file + ':' + error.loc.line + ':' + error.loc.col + '  error  include  ' + error.message);
+      }
+      process.exitCode = 1;
+      return;
+    }
     if (error instanceof ParseError) {
       const loc = error.loc;
       const file = basename(flags?.spec ?? 'main.arc');
@@ -444,8 +468,10 @@ async function runCheckPattern(flags: Flags, pattern: string): Promise<void> {
     const label = specLabel(specPath);
     const dir = join(specPath, '..');
     let mod: ModuleNode;
+    let lines: LoadedModule | undefined;
     try {
-      mod = parse(await readFile(specPath, 'utf8'), label);
+      lines = loadModule(specPath, { label });
+      mod = parse(lines.source, label);
     } catch (error) {
       // One broken file must not abandon the other projects: report it with
       // its location, count it as failed and keep going.
@@ -465,7 +491,7 @@ async function runCheckPattern(flags: Flags, pattern: string): Promise<void> {
       }
       continue;
     }
-    const diags = check(mod, await checkOptions(dir, mod, flags));
+    const diags = checkLines(mod, await checkOptions(dir, mod, flags), lines);
     if (diags.some((item) => item.severity === 'error')) failed++;
     if (flags.json) {
       // Same label as the human line: a pattern run mixes projects that all
@@ -483,6 +509,13 @@ async function runCheckPattern(flags: Flags, pattern: string): Promise<void> {
   process.exitCode = failed > 0 ? 1 : 0;
 }
 
+// Diagnostics carry a line in the joined text; a spec made of several files
+// reports the file and line the author wrote (B278).
+function checkLines(mod: ModuleNode, options?: CheckOptions, lines?: LoadedModule): Diagnostic[] {
+  const diags = check(mod, options);
+  return lines ? diags.map((d) => mapLoc(lines, d)) : diags;
+}
+
 async function runCheck(flags: Flags): Promise<void> {
   if (flags.spec && /[*?]/.test(flags.spec)) {
     await runCheckPattern(flags, flags.spec);
@@ -491,7 +524,7 @@ async function runCheck(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
   // The bodies are where an entity is named, so a typo there is checkable only
   // when check reads them; a project without impl simply has no such warning.
-  const diags = check(loaded.mod, await checkOptions(loaded.dir, loaded.mod, flags));
+  const diags = checkLines(loaded.mod, await checkOptions(loaded.dir, loaded.mod, flags), loaded.lines);
   if (flags.json) {
     console.log(JSON.stringify(diags, null, 2));
   } else {
@@ -503,7 +536,7 @@ async function runCheck(flags: Flags): Promise<void> {
 
 async function runAst(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const diags = flags.check ? check(loaded.mod, await checkOptions(loaded.dir, loaded.mod, flags)) : null;
+  const diags = flags.check ? checkLines(loaded.mod, await checkOptions(loaded.dir, loaded.mod, flags), loaded.lines) : null;
   const errors = diags ? diags.filter((d) => d.severity === 'error') : [];
   // --json is a machine surface, not a gate bypass: the report keeps the AST
   // and adds the diagnostics, and the status still says whether the spec is
@@ -630,7 +663,10 @@ async function runFmt(flags: Flags): Promise<void> {
   // relative to the caller over a pattern, so a gate comparing the two saw two
   // formats for the same verdict.
   const label = specLabel(loaded.specPath);
-  let source = loaded.mod.source;
+  // fmt formats one file at a time: the entry is what the user asked to
+  // reformat, and writing the joined text here would fold every include into
+  // main.arc (B278). The include lines survive as lines.
+  let source = await readFile(loaded.specPath, 'utf8');
   if (flags.to) {
     try {
       source = migrateSpec(source, declaredVersion(source, basename(loaded.specPath)), flags.to, basename(loaded.specPath));
@@ -883,7 +919,7 @@ async function runDeploy(flags: Flags): Promise<void> {
 
 async function runK8s(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = check(loaded.mod, { registry: loadRegistry(loaded.dir) }).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -918,7 +954,7 @@ async function runK8s(flags: Flags): Promise<void> {
 
 async function runTerraform(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = check(loaded.mod, { registry: loadRegistry(loaded.dir) }).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -958,7 +994,7 @@ async function pruneMigrations(dir: string, owned: Set<string>): Promise<void> {
 
 async function runMigrate(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = check(loaded.mod, { registry: loadRegistry(loaded.dir) }).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1143,7 +1179,7 @@ async function writeOut(path: string, text: string): Promise<boolean> {
 
 async function runOpenapi(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = check(loaded.mod, { registry: loadRegistry(loaded.dir) }).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1163,7 +1199,7 @@ async function runOpenapi(flags: Flags): Promise<void> {
 
 async function runGraphql(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = check(loaded.mod, { registry: loadRegistry(loaded.dir) }).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1184,7 +1220,7 @@ async function runGraphql(flags: Flags): Promise<void> {
 
 async function runGrpc(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = check(loaded.mod, { registry: loadRegistry(loaded.dir) }).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1257,7 +1293,7 @@ function runProviders(flags: Flags): void {
 
 async function runPrompts(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = check(loaded.mod, { registry: loadRegistry(loaded.dir) }).filter((item) => item.severity === 'error');
+  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((item) => item.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1333,7 +1369,7 @@ async function runMake(flags: Flags): Promise<void> {
 
 async function runImplCmd(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = check(loaded.mod, { registry: loadRegistry(loaded.dir) }).filter((item) => item.severity === 'error');
+  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((item) => item.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1416,7 +1452,7 @@ function referenceGap(error: unknown, firstLine: string): ReferenceGap | null {
 
 async function runBuild(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const diags = check(loaded.mod, { registry: loadRegistry(loaded.dir) });
+  const diags = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines);
   const errors = diags.filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
@@ -1474,7 +1510,7 @@ async function runBuild(flags: Flags): Promise<void> {
 
 async function runTest(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const diags = check(loaded.mod, { registry: loadRegistry(loaded.dir) });
+  const diags = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines);
   const errors = diags.filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     // --json is a contract here too: a caller that parses stdout must not get
@@ -1647,7 +1683,7 @@ async function runRun(flags: Flags): Promise<void> {
   }
 
   const loaded = await load(flags.spec);
-  const diags = check(loaded.mod, { registry: loadRegistry(loaded.dir) });
+  const diags = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines);
   const errors = diags.filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     // test answers a report of its own shape; every other reader answers the
@@ -1967,14 +2003,17 @@ async function load(target?: string): Promise<Loaded> {
     specPath = await findSpec(dir);
   }
 
-  let source: string;
   try {
-    source = await readFile(specPath, 'utf8');
+    await readFile(specPath, 'utf8');
   } catch (err) {
     throw new Error('cannot read ' + specPath + ': ' + fsReason(err));
   }
-  const mod = parse(source, basename(specPath));
-  return { mod, specPath, dir };
+  // One module can be several files (B278). The loader joins them and keeps
+  // the file/line table; a load error already carries the file and line that
+  // wrote the include, so it is thrown as is.
+  const lines = loadModule(specPath, { label: basename(specPath) });
+  const mod = parse(lines.source, basename(specPath));
+  return { mod, specPath, dir, lines };
 }
 
 async function findSpec(dir: string): Promise<string> {
