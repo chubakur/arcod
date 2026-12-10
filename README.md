@@ -2198,7 +2198,10 @@ column, and a record without one is reported as a problem instead of guessed.
   typed path: `sum`/`count`/`avg`/`min`/`max` (with `distinct`), the same
   `where` operators as `find`, values sent as `{pN:Type}` parameters and never
   interpolated. An unknown entity, column, metric or operator is `Invalid`
-  (400) before a byte leaves the service.
+  (400) before a byte leaves the service. A bool column is `UInt8`, so a
+  boolean value travels as `1`/`0` — the text ClickHouse parses and the same
+  value a `JSONEachRow` row lands — including inside an `in` list; `true`
+  would be `457 CANNOT_PARSE` and the read a 503.
 - `io.olapSql(sql, params)` is one read-only `SELECT`/`WITH`, values through
   `params`, with `readonly=1`, `max_execution_time=30` and `max_result_rows`
   (10k, `OLAP_MAX_RESULT_ROWS`); a write keyword is refused before the network.
