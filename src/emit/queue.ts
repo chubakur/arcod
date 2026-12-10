@@ -413,6 +413,18 @@ function watchCancellation(spec, id, controller) {
 let consumersStopped = false;
 let consumersDrained = Promise.resolve();
 
+// B296 (issue #140): a topic has no type at the broker. A publisher that adds
+// a field the job never declared loses it silently, so one line names the keys
+// -- never their values -- and the message is still processed: the job keeps
+// the parameters it does declare.
+function warnExtraKeys(spec, payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;
+  const declared = new Set(spec.params);
+  const extra = Object.keys(payload).filter((key) => !declared.has(key));
+  if (extra.length === 0) return;
+  console.warn('[arcod] queue ' + spec.topic + ': payload carries ' + extra.join(', ') + ' beyond the declared parameters; the job does not receive them');
+}
+
 function consumerInput(spec, payload) {
   if (spec.params.length === 0) return {};
   if (spec.params.length === 1) {
@@ -421,8 +433,10 @@ function consumerInput(spec, payload) {
     // parameter is the field with that name. A bare scalar is the parameter
     // itself, and an object without that key stays whole (fallback).
     const named = payload && typeof payload === 'object' && !Array.isArray(payload) && Object.prototype.hasOwnProperty.call(payload, name);
+    if (named) warnExtraKeys(spec, payload);
     return { [name]: named ? payload[name] : payload };
   }
+  warnExtraKeys(spec, payload);
   const values = payload && typeof payload === 'object' ? payload : { [spec.params[0]]: payload };
   const input = {};
   // Own keys only: a parameter named toString is absent from a payload that

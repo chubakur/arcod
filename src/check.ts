@@ -2264,6 +2264,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkPythonQueueBodies(mod, diags, options.implPython);
   checkImplLanguage(mod, diags, options.impl, options.implFlat);
   checkPublishVerb(mod, diags, options.impl);
+  checkQueuePayloadShape(mod, diags, options.impl);
   checkStatusOutcomeLiterals(mod, diags, options.impl);
   checkDuplicateImplBodies(mod, diags, options.implDuplicates);
 
@@ -2943,6 +2944,156 @@ export function checkPublishVerb(mod: ModuleNode, diags: Diagnostic[], impl: Rec
             'io.queuePublish("' + topic + '") sends to the queue, but the effects declare a live stream publish; no job consumes a queue message',
             'use io.publish(topic, message) for a live topic, or declare events.publish and a job on: events.' + topic));
         }
+      }
+    }
+  }
+}
+
+// B296 (issue #140): a literal `io.queuePublish('<topic>', { ... })` is the
+// only place a publisher writes its payload down, and `job <name>(<params>)`
+// is the only place the consumer does. consumerInput hands the body just the
+// declared names, so an extra key is dropped and the message is acked: the job
+// ran, the field is gone, nothing failed. The check reads both literals while
+// the body is in hand; a payload variable says nothing and stays quiet.
+const QUEUE_PUBLISH_OPEN = /\bio\.queuePublish\s*\(/g;
+
+// The balanced `{...}` that starts at `open`, with strings and nested
+// brackets honoured. NaN when the object never closes (a broken body is A136's
+// job, not this check's).
+function queueLiteralText(source: string, open: number): { text: string; end: number } | null {
+  let depth = 0;
+  for (let i = open; i < source.length; i += 1) {
+    const ch = source[i]!;
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      i += 1;
+      while (i < source.length && source[i] !== quote) {
+        if (source[i] === '\\') i += 1;
+        i += 1;
+      }
+      if (i >= source.length) return null;
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    else if (ch === '}' || ch === ']' || ch === ')') {
+      depth -= 1;
+      if (depth === 0) return { text: source.slice(open, i + 1), end: i };
+    }
+  }
+  return null;
+}
+
+// Top-level keys of an object literal, or null when the shape is not knowable
+// (a spread, a computed key, a method call). A key that survives is a name the
+// consumer will look for.
+export function queueLiteralKeys(literal: string): string[] | null {
+  const body = literal.slice(1, -1);
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i]!;
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      i += 1;
+      while (i < body.length && body[i] !== quote) {
+        if (body[i] === '\\') i += 1;
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    else if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+    else if (ch === ',' && depth === 0) {
+      parts.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(body.slice(start));
+  const keys: string[] = [];
+  for (const part of parts) {
+    const text = part.trim();
+    if (text.length === 0) continue;
+    if (text.startsWith('...')) return null;
+    const named = /^(?:([A-Za-z_$][A-Za-z0-9_$]*)|'([^']*)'|"([^"]*)")\s*:/.exec(text);
+    if (named) {
+      keys.push(named[1] ?? named[2] ?? named[3]!);
+      continue;
+    }
+    const shorthand = /^[A-Za-z_$][A-Za-z0-9_$]*$/.exec(text);
+    if (shorthand) {
+      keys.push(text);
+      continue;
+    }
+    return null;
+  }
+  return keys;
+}
+
+export function checkQueuePayloadShape(mod: ModuleNode, diags: Diagnostic[], impl: Record<string, string> | undefined): void {
+  if (!impl) return;
+  const jobs = new Map<string, { name: string; alias: string; params: string[] }>();
+  for (const svc of mod.services) {
+    for (const op of svc.contract) {
+      if (op.kind !== 'job') continue;
+      for (const clause of op.clauses) {
+        if (clause.kind !== 'consume') continue;
+        const dot = clause.source.indexOf('.');
+        if (dot < 0) continue;
+        const topic = clause.source.slice(dot + 1);
+        if (jobs.has(topic)) continue;
+        jobs.set(topic, { name: op.name, alias: clause.source, params: op.params.map((param) => param.name) });
+      }
+    }
+  }
+  if (jobs.size === 0) return;
+
+  for (const svc of mod.services) {
+    if (svc.external || (svc.language ?? 'node') !== 'node') continue;
+    for (const op of svc.contract) {
+      if (op.kind !== 'op' && op.kind !== 'job') continue;
+      const key = implBodyKeyFor(impl, svc.name, op.name);
+      if (key === null) continue;
+      const source = impl[key];
+      if (typeof source !== 'string') continue;
+      for (const match of source.matchAll(QUEUE_PUBLISH_OPEN)) {
+        const open = (match.index ?? 0) + match[0].length;
+        let i = open;
+        while (i < source.length && /\s/.test(source[i]!)) i += 1;
+        const quote = source[i];
+        if (quote !== "'" && quote !== '"') continue;
+        let topic = '';
+        i += 1;
+        while (i < source.length && source[i] !== quote) {
+          if (source[i] === '\\') i += 1;
+          topic += source[i] ?? '';
+          i += 1;
+        }
+        if (i >= source.length) continue;
+        i += 1;
+        while (i < source.length && /\s/.test(source[i]!)) i += 1;
+        if (source[i] !== ',') continue;
+        i += 1;
+        while (i < source.length && /\s/.test(source[i]!)) i += 1;
+        if (source[i] !== '{') continue;
+        const literal = queueLiteralText(source, i);
+        if (literal === null) continue;
+        const keys = queueLiteralKeys(literal.text);
+        if (keys === null) continue;
+        const job = jobs.get(topic);
+        if (!job) continue;
+        const line = source.slice(0, match.index ?? 0).split('\n').length;
+        const at = { ...mod.loc, line, endLine: line };
+        const what = 'services.' + svc.name + '.contract.' + op.name + '.io.queuePublish';
+        const extra = keys.filter((name) => !job.params.includes(name));
+        const missing = job.params.filter((name) => !keys.includes(name));
+        if (extra.length === 0 && missing.length === 0) continue;
+        const parts: string[] = [];
+        if (extra.length > 0) parts.push('the payload carries ' + extra.map((name) => JSON.stringify(name)).join(', ') + ' beyond the declared parameters');
+        if (missing.length > 0) parts.push('job ' + job.name + ' declares ' + missing.map((name) => JSON.stringify(name)).join(', ') + ' that the payload does not carry');
+        diags.push(diag('W057', 'warning', implBodyPath(key), at, what,
+          'io.queuePublish("' + topic + '") and the job on ' + job.alias + ' disagree: ' + parts.join('; ') + '; the consumer reads only its parameters and acks the message',
+          'send exactly ' + (job.params.length > 0 ? job.params.map((name) => name).join(', ') : 'nothing (the job declares no parameters)') + ', or declare the field on job ' + job.name));
       }
     }
   }

@@ -1711,7 +1711,10 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   `entry: string` reads `input.entry` (Python: `input["entry"]`): one declared
   parameter puts that payload field under its own name, and a payload without
   such a field arrives whole under that key; several parameters map by name and
-  a missing one is `null`/`None`;
+  a missing one is `null`/`None`. A payload with a key the job never declared
+  is still processed — the job gets the parameters it declares — and the
+  consumer writes one line naming the extra keys, never their values; `W057`
+  reports the same disagreement at `check` when the publisher wrote a literal;
 - a job that declares a result (`job audit(entry: string) -> Report`)
   promises one: a body that returns nothing is a failed attempt
   (`consumer returned no result for its input`), so a lookup that returned
@@ -3104,6 +3107,12 @@ Warnings:
   so the DDL and the typed calls can no longer be kept in step with it. The
   warning names the body once; `io.olapAppend`/`io.olapSelect` keep the shape
   model-checked, and raw SQL stays the read-only escape hatch.
+- `W057` a literal `io.queuePublish('<topic>', { ... })` and the
+  parameters of the job that consumes that topic disagree: a key the publisher
+  sends is not a parameter (the consumer reads only its parameters and acks the
+  message, so the field disappears) or a declared parameter is absent from the
+  literal. A payload variable or a spread is left alone — the shape is only
+  knowable when both sides are written down.
 - `W056` a literal `io.publish` names a topic a job consumes from the queue
   (`on: events.<topic>`): in Node that verb is the live websocket, so the
   message reaches no consumer and never lands in the dead letter;
