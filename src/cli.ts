@@ -695,39 +695,67 @@ async function runFmt(flags: Flags): Promise<void> {
     }
   }
   const formatted = formatSource(source, basename(loaded.specPath));
-  const report = (status: string, extra: Record<string, unknown> = {}) => {
-    const changedFiles = status === 'not formatted' || status === 'formatted' ? 1 : 0;
+  // A module is several files, and a gate that checked only the entry let an
+  // unformatted include pass as green: examples/telehealth printed "main.arc:
+  // ok" while coverage.arc was never read (B301). Every file the loader read is
+  // part of the answer; the text and --json shapes stay one per file.
+  const parts: Array<{ file: string; path: string; current: string; next: string }> = [
+    { file: label, path: loaded.specPath, current: source, next: formatted },
+  ];
+  const seen = new Set([loaded.specPath]);
+  for (const inc of loaded.lines?.includes ?? []) {
+    if (seen.has(inc.to)) continue;
+    seen.add(inc.to);
+    let text: string;
+    try {
+      text = await readFile(inc.to, 'utf8');
+    } catch {
+      // The loader read this file a moment ago. A file that vanished between
+      // the two reads is a changed tree, not a formatting verdict; check and
+      // build already refuse the module before fmt gets here.
+      continue;
+    }
+    parts.push({ file: specLabel(inc.to), path: inc.to, current: text, next: formatSource(text, basename(inc.to)) });
+  }
+  const emit = (files: Array<Record<string, unknown>>, changed: number, failed: number) => {
     console.log(JSON.stringify({
       mode: flags.write ? 'write' : 'check',
-      ok: status === 'ok' || status === 'formatted',
-      files: [{ file: label, status, ...extra }],
-      changed: changedFiles,
-      failed: status === 'failed' ? 1 : 0,
+      ok: failed === 0 && files.every((f) => f.status === 'ok' || f.status === 'formatted'),
+      files,
+      changed,
+      failed,
     }, null, 2));
   };
   if (flags.check) {
-    const current = source;
-    if (current === formatted) {
-      if (flags.json) report('ok');
-      else console.log(label + ': ok');
-    } else {
-      if (flags.json) report('not formatted');
-      else console.log(label + ': not formatted');
-      process.exitCode = 1;
-    }
+    const files = parts.map((part) => ({ file: part.file, status: part.current === part.next ? 'ok' : 'not formatted' }));
+    const bad = files.filter((item) => item.status !== 'ok').length;
+    if (flags.json) emit(files, bad, 0);
+    else for (const item of files) console.log(item.file + ': ' + item.status);
+    if (bad > 0) process.exitCode = 1;
     return;
   }
   if (flags.write) {
-    try {
-      await writeFile(loaded.specPath, formatted, 'utf8');
-    } catch (err) {
-      if (flags.json) report('failed', { error: 'cannot write: ' + fsReason(err) });
-      else console.error('arcod: cannot write ' + label + ': ' + fsReason(err));
-      process.exitCode = 1;
-      return;
+    const files: Array<Record<string, unknown>> = [];
+    let changed = 0;
+    let failed = 0;
+    for (const part of parts) {
+      if (part.current === part.next) {
+        files.push({ file: part.file, status: 'ok' });
+        continue;
+      }
+      try {
+        await writeFile(part.path, part.next, 'utf8');
+        changed += 1;
+        files.push({ file: part.file, status: 'formatted' });
+        if (!flags.json) console.log('formatted ' + part.file);
+      } catch (err) {
+        failed += 1;
+        files.push({ file: part.file, status: 'failed', error: 'cannot write: ' + fsReason(err) });
+        if (!flags.json) console.error('arcod: cannot write ' + part.file + ': ' + fsReason(err));
+      }
     }
-    if (flags.json) report(source === formatted ? 'ok' : 'formatted');
-    else console.log('formatted ' + label);
+    if (flags.json) emit(files, changed, failed);
+    if (failed > 0) process.exitCode = 1;
     return;
   }
   process.stdout.write(formatted);

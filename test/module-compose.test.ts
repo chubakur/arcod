@@ -162,3 +162,31 @@ test('an unknown module in an included file is refused', () => {
   assert.equal(result.code, 1, result.out);
   assert.match(result.out, /declares module 'other'/, result.out);
 });
+test('fmt --check on a module reads every file, not just the entry', () => {
+  const root = project({
+    'main.arc': block('module shop @0.1.0 {', '}', '', 'include "./b.arc"'),
+    'b.arc': block('module shop @0.1.0 {', '}', '', '', 'service   X : http {', '}'),
+  });
+  const result = arcod(['fmt', '--check', 'main.arc'], root);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /main\.arc: ok/, result.out);
+  assert.match(result.out, /b\.arc: not formatted/, result.out);
+  const json = JSON.parse(arcod(['fmt', '--check', '--json', 'main.arc'], root).out);
+  assert.equal(json.ok, false);
+  assert.equal(json.files.length, 2, 'the verdict names both files');
+  assert.equal(json.changed, 1);
+});
+
+test('fmt --write on a module rewrites the included file too', () => {
+  const root = project({
+    'main.arc': block('module shop @0.1.0 {', '}', '', 'include "./b.arc"'),
+    'b.arc': block('module shop @0.1.0 {', '}', '', '', 'service   X : http {', '}'),
+  });
+  const wrote = arcod(['fmt', '--write', 'main.arc'], root);
+  assert.equal(wrote.code, 0, wrote.out);
+  assert.equal(readFileSync(join(root, 'b.arc'), 'utf8'), block('module shop @0.1.0 {', '}', '', 'service X : http {', '}'));
+  const again = JSON.parse(arcod(['fmt', '--check', '--json', 'main.arc'], root).out);
+  assert.equal(again.ok, true);
+  assert.equal(again.files.length, 2);
+  assert.deepEqual(again.files.map((item: { status: string }) => item.status), ['ok', 'ok']);
+});
