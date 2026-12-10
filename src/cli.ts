@@ -741,6 +741,11 @@ async function runFmt(flags: Flags): Promise<void> {
     for (const part of parts) {
       if (part.current === part.next) {
         files.push({ file: part.file, status: 'ok' });
+        // The entry keeps the old one-line answer: --write on a spec that is
+        // already canonical still says so, as it always has. An include is
+        // reported only when it changed, so a module write is not a wall of
+        // "formatted" lines for untouched files.
+        if (!flags.json && part.path === loaded.specPath) console.log('formatted ' + part.file);
         continue;
       }
       try {
