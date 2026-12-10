@@ -36,6 +36,36 @@ type IO struct {
 	// URL. Connect takes it from the generated main.go; a service that calls
 	// nobody leaves it nil and Call says so.
 	Routes map[string]RemoteRoute
+	// message is the id of the message the job body is handling (B298), the
+	// string Node's io.messageId carries. It is unexported because only the
+	// generated consumer sets it, through WithMessageID, and only the body
+	// reads it.
+	message string
+}
+
+// MessageID is the id the publisher stamped on the message being handled, the
+// same string Node's io.messageId carries (B298): a Go consumer can record it,
+// deduplicate on it, or cancel the job by it. Outside a job the facade has no
+// message and the answer is the empty string, as an operation sees a null id in
+// Node.
+func (io *IO) MessageID() string {
+	if io == nil {
+		return ""
+	}
+	return io.message
+}
+
+// WithMessageID returns a copy of the facade that reports id as MessageID. The
+// consumer builds one per message instead of setting a field on the shared
+// facade: the http handlers keep the same IO, and an operation must not see a
+// job's id (B298). The copy shares KV and Routes, which are the wiring.
+func (io *IO) WithMessageID(id string) *IO {
+	copied := IO{}
+	if io != nil {
+		copied = *io
+	}
+	copied.message = id
+	return &copied
 }
 
 // ErrNoStore is returned by a store method on a service that declares no
