@@ -363,6 +363,10 @@ function pythonConsumer(job: PythonJob): string {
   lines.push('            continue');
   lines.push('        payload = envelope.get("payload") if isinstance(envelope, dict) else None');
   lines.push('        attempts = _attempts(envelope.get("attempts") if isinstance(envelope, dict) else 0)');
+  // B298: the id of this message, as the Node consumer hands it to the body.
+  // Set before the body runs; the thread-local keeps it off the http handler
+  // threads, which must see None.
+  lines.push('        arcodio.set_message_id(envelope.get("id") if isinstance(envelope, dict) else None)');
   lines.push('        try:');
   lines.push('            values = job_input(params, payload)');
   for (const [name, kind] of Object.entries(job.inputKinds)) {
@@ -1042,6 +1046,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   }
   if (hasQueue) {
     lines.push('import itertools');
+    lines.push('import threading');
     lines.push('import time');
   }
   if (hasRemote) {
@@ -1290,11 +1295,50 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     '',
     '',
   ]) lines.push(line);
+  if (hasQueue) {
+    // B298: the id of the message a consumer is handing a job body. Node has
+    // carried it as io.messageId since B80.2; a Python body saw nothing, so an
+    // idempotent consumer had to demand an id field from every publisher.
+    // One thread per job means a thread-local is the scope: a job body in its
+    // consumer thread reads the id, an operation (another thread) reads None,
+    // as Node's operation io answers null.
+    lines.push('_MESSAGE = threading.local()');
+    lines.push('');
+    lines.push('');
+    lines.push('def normalize_message_id(value):');
+    lines.push('    \"\"\"The id a publisher stamped, spelled the way the Node runtime');
+    lines.push('    spells String(envelope.id): a string as is, a bool as true/false, a');
+    lines.push('    whole number without its .0, anything else by str. None stays None.\"\"\"');
+    lines.push('    if value is None or isinstance(value, str):');
+    lines.push('        return value');
+    lines.push('    if isinstance(value, bool):');
+    lines.push('        return \"true\" if value else \"false\"');
+    lines.push('    if isinstance(value, float) and value.is_integer():');
+    lines.push('        return str(int(value))');
+    lines.push('    return str(value)');
+    lines.push('');
+    lines.push('');
+    lines.push('def set_message_id(value):');
+    lines.push('    \"\"\"Mark the message in hand for this consumer thread; the job body');
+    lines.push('    reads it back as io.message_id.\"\"\"');
+    lines.push('    _MESSAGE.id = normalize_message_id(value)');
+    lines.push('');
+    lines.push('');
+  }
   lines.push('class Io:');
   lines.push('    def __init__(self, redis, queue):');
   lines.push('        self.redis = redis');
   lines.push('        self.queue = queue');
   lines.push('');
+  if (hasQueue) {
+    lines.push('    @property');
+    lines.push('    def message_id(self):');
+    lines.push('        \"\"\"The id the publisher stamped on the message this job body is');
+    lines.push('        handling, the same string Node hands as io.messageId (B298); None');
+    lines.push('        outside a job, where an operation sees a null id in Node.\"\"\"');
+    lines.push('        return getattr(_MESSAGE, \"id\", None)');
+    lines.push('');
+  }
   if (hasRemote) {
     lines.push('    def remote(self, service, op, input=None, options=None):');
     lines.push('        return _remote_call(service, op, input, options)');

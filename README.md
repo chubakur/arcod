@@ -1694,7 +1694,9 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   body calls, and `io.messageId` / `io.signal` exist only inside a job — an
   operation sees `null` for each; a running job can be cancelled from an
   operation: the publisher stamps an id on every message
-  (`io.messageId` inside the body), `io.cancelJob(topic, id)` raises the flag,
+  (in a Go body the same id is `io.MessageID()`, in Python `io.message_id`;
+  outside a job Go answers the empty string and Python `None`, the `null`
+  above), `io.cancelJob(topic, id)` raises the flag,
   the consumer polls it while the body runs and aborts `io.signal`, which a body
   hands to `io.remote(..., { signal: io.signal })`; a cancelled message is acked
   — no retry, no dead letter, one log line with the topic and no payload; every requeue and

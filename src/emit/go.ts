@@ -405,6 +405,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\t\tvar envelope struct {');
     lines.push('\t\t\tPayload  any ' + backtick + 'json:"payload"' + backtick);
     lines.push('\t\t\tAttempts int ' + backtick + 'json:"attempts"' + backtick);
+    // B298: the id the publisher stamped, the same string the Node consumer
+    // hands the body as io.messageId. any, not string: a producer that wrote
+    // a number must still be readable instead of dead-lettered.
+    lines.push('\t\t\tID       any ' + backtick + 'json:"id"' + backtick);
     lines.push('\t\t}');
     lines.push('\t\tif err := json.Unmarshal([]byte(raw), &envelope); err != nil {');
     lines.push('\t\t\t// The topic and a fixed phrase only: the raw message is user data.');
@@ -416,7 +420,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\t\t}');
     // A bare job has no result to inspect, and Go refuses an unused variable:
     // bind the first value to _ unless the guard below reads it.
-    lines.push('\t\t' + (job.declaresResult ? 'out, err :=' : '_, err =') + ' op' + name + '(arc, jobInput(' + paramsLiteral(job.params) + ', envelope.Payload))');
+    lines.push('\t\t' + (job.declaresResult ? 'out, err :=' : '_, err =') + ' op' + name + '(arc.WithMessageID(envelopeID(envelope.ID)), jobInput(' + paramsLiteral(job.params) + ', envelope.Payload))');
     if (job.declaresResult) {
       // A job that declares a result promises one: nil means the body fell
       // through. A bare job has no result to promise, so nil is success and
@@ -450,6 +454,24 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('}');
   }
   if (jobs.length > 0) {
+    lines.push('');
+    // B298: the envelope id reaches the body as io.MessageID(). Node's id is
+    // a uuid string; a numeric id from another producer is spelled the way
+    // String() spells it there, so the two languages name one message alike.
+    lines.push('// envelopeID is the message id a body sees as io.MessageID, spelled the');
+    lines.push('// way the Node runtime spells it: a string as is, a number without an');
+    lines.push('// exponent, a bool as true/false. No id answers the empty string.');
+    lines.push('func envelopeID(value any) string {');
+    lines.push('\tswitch typed := value.(type) {');
+    lines.push('\tcase string:');
+    lines.push('\t\treturn typed');
+    lines.push('\tcase float64:');
+    lines.push('\t\treturn strconv.FormatFloat(typed, \'f\', -1, 64)');
+    lines.push('\tcase bool:');
+    lines.push('\t\treturn strconv.FormatBool(typed)');
+    lines.push('\t}');
+    lines.push('\treturn ""');
+    lines.push('}');
     lines.push('');
     lines.push('// jobInput maps a payload onto the parameters a job declares, as the');
     lines.push('// Node runtime does: one parameter takes the field of that name, or the');
