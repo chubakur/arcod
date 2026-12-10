@@ -1449,8 +1449,13 @@ job audit(entry: string) {
 - падающее тело — исключение или `{ error: ... }` — повторяется до `retry` раз
   (по умолчанию 3) с паузой перед каждым возвратом в очередь (250 мс, дальше
   удвоение, потолок 30 с), затем уезжает в dead letter, читаемый `io.queueDead(topic)`; `io.queueDeadDrop(topic, payload)` снимает первую запись с этим payload (`false`, если такой нет), поэтому разобранное сообщение не висит в списке вечно; эффект отмены называется `cancel` (`effects: events.cancel`), а `cancelJob` — метод, который зовёт тело; `io.messageId` и `io.signal` существуют только в теле job, в операции оба `null`; выполняющийся job можно отменить из операции: издатель ставит на сообщение id (в теле это `io.messageId`), `io.cancelJob(topic, id)` поднимает флаг, консьюмер опрашивает его, пока тело работает, и взводит `io.signal`, который тело передаёт в `io.remote(..., { signal: io.signal })`; отменённое сообщение подтверждается — без повтора и dead letter, одна строка в журнал с темой и без payload; каждый возврат в очередь и каждый dead letter пишут одну строку в журнал сервиса — topic, номер попытки, `lastError` — и никогда payload; упавший `receive` (перезапуск брокера) повторяется, а не завершает цикл консьюмера, — одна строка в начале простоя и одна при восстановлении; молчащий брокер (принимает соединение, но не отвечает) — тот же простой: у каждой команды есть дедлайн (`ARCod_QUEUE_TIMEOUT_MS`, с откатом на `ARCod_STORE_TIMEOUT_MS`, по умолчанию `5000` мс), поэтому консьюмер повторяет попытку, а не виснет;
-- тело получает именованные параметры: один параметр — значение поля (голый
-  скаляр — само значение), несколько — поля по именам;
+- тело всегда получает отображение `input` и фасад `io` —
+  `export async function audit(input, io)` в Node, `def audit(input, io)` в
+  Python, — а не значение поля позиционным аргументом. Job, объявивший
+  `entry: string`, читает `input.entry` (в Python — `input["entry"]`): один
+  объявленный параметр кладёт поле payload под его именем, а payload без
+  такого поля приходит целиком под этим ключом; несколько параметров
+  раскладываются по именам, отсутствующий — `null`/`None`;
 - job, объявивший результат (`job audit(entry: string) -> Report`), его
   обещает: тело, вернувшее ничего, — неудачная попытка (`consumer returned no
   result for its input`), поэтому поиск с `null` уходит в ретрай, а не
@@ -1460,6 +1465,34 @@ job audit(entry: string) {
 - доставка at-least-once: тело консьюмера должно быть идемпотентным;
 - без redis очередь внутрипроцессная (memory-драйвер); с `bind events ->
   redis(...)` сообщения живут в брокере и переживают рестарт.
+
+Job с одним параметром — по-прежнему `(input, io)`, его поле лежит ключом в
+`input`:
+
+```arcod
+job importRows(rows: string) {
+  on: events.imports
+}
+```
+
+```js
+// impl/importRows.mjs — Node
+export async function importRows(input, io) {
+  const lines = String(input.rows).split("\n").filter(Boolean);
+  return { result: { lines: lines.length } };
+}
+```
+
+```python
+# impl/importRows.py — Python
+def importRows(input, io):
+    lines = [line for line in str(input["rows"]).splitlines() if line]
+    return {"lines": len(lines)}
+```
+
+`input.rows` — объявленное поле, а не первый аргумент: тело, написанное
+`importRows(rows, io)`, получит в `rows` весь объект `{ rows: … }` и упадёт
+на `.split`.
 
 Когда сервис использует `sql`, все запросы идут по одному соединению и
 встают в очередь: параллельные `io`-вызовы тела (или консьюмер рядом с HTTP-

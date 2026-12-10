@@ -1704,8 +1704,13 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   the same outage: every command has a deadline (`ARCod_QUEUE_TIMEOUT_MS`,
   falling back to `ARCod_STORE_TIMEOUT_MS`, default `5000` ms), so the consumer
   retries instead of blocking forever;
-- the body receives named parameters: one parameter is the value of that field
-  (a bare scalar is the value itself), several are the fields by name;
+- the body always receives the input mapping and the io facade —
+  `export async function audit(input, io)` in Node, `def audit(input, io)` in
+  Python — never a field value as a positional argument. A job that declares
+  `entry: string` reads `input.entry` (Python: `input["entry"]`): one declared
+  parameter puts that payload field under its own name, and a payload without
+  such a field arrives whole under that key; several parameters map by name and
+  a missing one is `null`/`None`;
 - a job that declares a result (`job audit(entry: string) -> Report`)
   promises one: a body that returns nothing is a failed attempt
   (`consumer returned no result for its input`), so a lookup that returned
@@ -1721,6 +1726,33 @@ Semantics, enforced by the generated runtime rather than written in bodies:
 - a broker restart does not stall the consumer: a closed socket fails the call
   in flight (`redis connection closed`) and the next one opens a fresh
   connection. The same rule holds for the `kv` Redis client.
+
+A one-parameter job is still `(input, io)`; its field is a key in `input`:
+
+```arcod
+job importRows(rows: string) {
+  on: events.imports
+}
+```
+
+```js
+// impl/importRows.mjs — Node
+export async function importRows(input, io) {
+  const lines = String(input.rows).split("\n").filter(Boolean);
+  return { result: { lines: lines.length } };
+}
+```
+
+```python
+# impl/importRows.py — Python
+def importRows(input, io):
+    lines = [line for line in str(input["rows"]).splitlines() if line]
+    return {"lines": len(lines)}
+```
+
+`input.rows` is the declared field, not the first argument: a body written
+`importRows(rows, io)` receives the whole `{ rows: … }` object in `rows` and
+fails on `.split`.
 
 When a service uses `sql`, one connection carries every statement and it takes
 a queue: a body's concurrent `io` calls (or a queue consumer next to an HTTP
