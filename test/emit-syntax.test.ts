@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { buildExample } from '../src/build.ts';
-import { parse } from '../src/parser.ts';
+import { loadExample } from './helpers/module.ts';
 
 const run = promisify(execFile);
 
@@ -44,14 +44,13 @@ test('the examples list is not empty', () => {
 
 for (const name of examples) {
   test(name + ': every emitted module parses', async () => {
-    const source = await readFile(join(root, name, 'main.arc'), 'utf8');
     const dir = await mkdtemp(join(tmpdir(), 'arcod-syntax-'));
     try {
       // The build copies the project's own files (realm.json for identity, impl
       // bodies, assets), so the demo is built from a copy instead of polluting
       // the repository with .arcod/build.
       await cp(join(root, name), join(dir, 'demo'), { recursive: true });
-      const built = await buildExample(parse(source, 'main.arc'), join(dir, 'demo'));
+      const built = await buildExample(loadExample(join(root, name)).mod, join(dir, 'demo'));
       const files = await sources(join(built.dir, 'service'));
       const web = await sources(join(built.dir, 'web'));
       const all = files.concat(web);

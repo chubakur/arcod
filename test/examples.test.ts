@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from '../src/parser.ts';
+import { loadExample } from './helpers/module.ts';
 import { check } from '../src/check.ts';
 import { loadRegistry } from '../src/registry.ts';
 import { buildExample, goBodiesFor, goBodyKeysFor, implBodiesFor, pythonBodiesFor } from '../src/build.ts';
@@ -47,7 +48,7 @@ test('every example parses and checks with no errors and only documented warning
   const broken: string[] = [];
   for (const example of list) {
     const dir = join(examplesDir, example.name);
-    const mod = parse(example.source, example.name + '/main.arc');
+    const mod = loadExample(dir, example.name + '/main.arc').mod;
     // Implementation bodies are read: without them W018 would fire on every
     // demo that ships impl/ and the ratchet would mean nothing.
     const pythonServices = mod.services.filter((svc) => !svc.external && svc.language === 'python').map((svc) => svc.name);
@@ -99,7 +100,7 @@ test('every example builds in place, with its own inputs', async () => {
       // beyond main.arc (files/realm.json), and the build resolves those
       // relative to the project, exactly as a user's in-place build would.
       await cp(join(examplesDir, example.name), dir, { recursive: true });
-      const mod = parse(example.source, example.name + '/main.arc');
+      const mod = loadExample(dir, example.name + '/main.arc').mod;
       const built = await buildExample(mod, dir, {});
       const files = await readdir(join(built.dir, 'service'));
       // A node service writes index.mjs, a python service main.py, a go
@@ -133,7 +134,7 @@ test('every shipped example runs the examples it declares', async () => {
   let goSkipped = 0;
   const goSkipDetails: string[] = [];
   for (const example of list) {
-    const mod = parse(example.source, example.name + '/main.arc');
+    const mod = loadExample(join(examplesDir, example.name), example.name + '/main.arc').mod;
     // A python service is not run here: the node runExamples harness starts
     // index.mjs, and python needs the deps the live-db job installs. The twin
     // example (tasks-sql-py) is proven by that job, and

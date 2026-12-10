@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { parse } from '../src/parser.ts';
+import { loadExample } from './helpers/module.ts';
 import { check } from '../src/check.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
 import { adoptOpenapi } from '../src/adopt.ts';
@@ -31,8 +33,8 @@ async function allExamples(): Promise<Array<{ name: string; source: string }>> {
 test('openapi -> adopt -> check closes the loop on every example', async () => {
   const list = await allExamples();
   assert.ok(list.length >= 10);
-  for (const { name, source } of list) {
-    const mod = parse(source, name + '/main.arc');
+  for (const { name } of list) {
+    const mod = loadExample(fileURLToPath(new URL('../examples/' + name, import.meta.url)), name + '/main.arc').mod;
     const doc = emitOpenapi(mod);
     const adopted = adoptOpenapi(doc);
     const back = parse(adopted, name + '/adopted.arc');

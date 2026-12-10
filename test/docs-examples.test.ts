@@ -8,6 +8,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from '../src/parser.ts';
+import { loadExample } from './helpers/module.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
@@ -62,8 +63,7 @@ async function rows(): Promise<Array<{ name: string; ops: string[]; store: strin
 
 test('the Ops column names exactly the callable operations of the spec', async () => {
   for (const row of await rows()) {
-    const source = await readFile(join(root, 'examples', row.name, 'main.arc'), 'utf8');
-    const mod = parse(source, `examples/${row.name}/main.arc`);
+    const mod = loadExample(join(root, 'examples', row.name), `examples/${row.name}/main.arc`).mod;
     // A module with two services that share an operation name (crew-rotation
     // has create/read/list in both) lists the name once: the column is an
     // index of callable operations, not a per-service count.
@@ -78,8 +78,7 @@ test('the Ops column names exactly the callable operations of the spec', async (
 
 test('the Store column starts with the kind the service uses', async () => {
   for (const row of await rows()) {
-    const source = await readFile(join(root, 'examples', row.name, 'main.arc'), 'utf8');
-    const mod = parse(source, `examples/${row.name}/main.arc`);
+    const mod = loadExample(join(root, 'examples', row.name), `examples/${row.name}/main.arc`).mod;
     const kinds = mod.services.flatMap((service) => service.uses
       .filter((use) => use.alias === 'store')
       .map((use) => use.capability));
