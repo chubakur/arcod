@@ -1,6 +1,6 @@
 import type {
   Arg, BindNode, BudgetNode, CapUse, Clause, DeployNode, EnumDecl, EnvironmentNode, ErrorDecl,
-  ExampleNode, Expr, EffectsNode, Loc, ModuleNode, OpNode, Param, RuleNode,
+  ExampleNode, Expr, EffectsNode, IncludeNode, Loc, ModuleNode, OpNode, Param, RuleNode,
   ServiceNode, SagaNode, SagaStepNode, StatusOutcome, Stmt, TriggerNode, TypeArg, TypeDecl, TypeExpr, UiNode, UiSlide,
   UseNode,
   WorkflowNode, WorkflowStepNode,
@@ -102,13 +102,14 @@ class Parser {
     const end = this.expect('}');
 
     const mod: ModuleNode = {
-      kind: 'module', name, version, versionLoc, meta, metaLoc, metaEntryLocs, metaClose, uses: [], types: [], errors: [], enums: [],
+      kind: 'module', name, version, versionLoc, meta, metaLoc, metaEntryLocs, metaClose, uses: [], includes: [], types: [], errors: [], enums: [],
       services: [], workflows: [], environments: [], uis: [], file: this.file, source: this.source,
       loc: this.loc(start, end),
     };
 
     while (this.peek().kind !== 'eof') {
       if (this.accept('use')) { mod.uses.push(this.parseUse()); continue; }
+      if (this.is('include')) { mod.includes!.push(this.parseInclude()); continue; }
       if (this.is('type')) { mod.types.push(this.parseTypeDecl()); continue; }
       if (this.is('error')) { mod.errors.push(this.parseErrorDecl()); continue; }
       if (this.is('enum')) { mod.enums.push(this.parseEnumDecl()); continue; }
@@ -155,6 +156,19 @@ class Parser {
     let version: string | undefined;
     if (this.peek().kind === 'version') version = this.next().value;
     return { kind: 'use', what: what as 'module' | 'capability', name, version, loc: this.loc(start, this.prev()) };
+  }
+
+  private parseInclude(): IncludeNode {
+    const start = this.expect('include');
+    const tok = this.peek();
+    if (tok.kind !== 'string') this.error('include takes a quoted path, for example include "./billing.arc"');
+    this.next();
+    // One path per line: two on a line would join files the line table cannot
+    // tell apart, and the loader reads one include per line.
+    if (this.peek().kind !== 'eof' && this.peek().line === tok.line) {
+      this.error('include takes one path per line');
+    }
+    return { kind: 'include', path: tok.value, loc: this.loc(start, this.prev()) };
   }
 
   private parseTypeDecl(): TypeDecl {

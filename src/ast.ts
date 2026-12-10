@@ -27,6 +27,9 @@ export interface ModuleNode {
   // back on that brace instead of dropping it.
   metaClose?: Loc;
   uses: UseNode[];
+  /** Top-level `include` lines; the loader consumes them before handling the
+   * text to parse, so a module built by `loadModule` carries none. */
+  includes?: IncludeNode[];
   types: TypeDecl[];
   errors: ErrorDecl[];
   enums: EnumDecl[];
@@ -44,6 +47,15 @@ export interface UseNode {
   what: 'module' | 'capability';
   name: string;
   version?: string;
+  loc: Loc;
+}
+
+// `include "./billing.arc"` at the top level (B278). The loader resolves and
+// splices the files before parsing, so an include that survives into the AST
+// came from a file parsed on its own; the node keeps its place and path.
+export interface IncludeNode {
+  kind: 'include';
+  path: string;
   loc: Loc;
 }
 
