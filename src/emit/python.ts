@@ -368,6 +368,9 @@ function pythonConsumer(job: PythonJob): string {
   // threads, which must see None.
   lines.push('        arcodio.set_message_id(envelope.get("id") if isinstance(envelope, dict) else None)');
   lines.push('        try:');
+  // B300: the body loses a key it does not declare and the message is acked;
+  // one line names the keys before the body runs, as the Node consumer does.
+  lines.push('            warn_extra_keys(topic, params, payload)');
   lines.push('            values = job_input(params, payload)');
   for (const [name, kind] of Object.entries(job.inputKinds)) {
     lines.push('            values[' + pythonString(name) + '] = coerce(' + pythonString(kind) + ', values.get(' + pythonString(name) + '))');
@@ -747,6 +750,21 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('            break');
     lines.push('        delay *= 2');
     lines.push('    return min(30.0, delay)');
+    lines.push('');
+    lines.push('');
+    lines.push('def warn_extra_keys(topic, params, payload):');
+    lines.push('    \"\"\"The Node warnExtraKeys: a key the job does not declare never');
+    lines.push('    reaches the body and the message is acked, so one line names the');
+    lines.push('    extras. Names only, never values.\"\"\"');
+    lines.push('    if not params or not isinstance(payload, dict):');
+    lines.push('        return');
+    lines.push('    if len(params) == 1 and params[0] not in payload:');
+    lines.push('        return');
+    lines.push('    declared = set(params)');
+    lines.push('    extra = [key for key in payload if key not in declared]');
+    lines.push('    if not extra:');
+    lines.push('        return');
+    lines.push('    print("arcod: queue " + topic + ": payload carries " + ", ".join(extra) + " beyond the declared parameters; the job does not receive them", file=sys.stderr)');
     lines.push('');
     lines.push('');
     lines.push('def job_input(params, payload):');

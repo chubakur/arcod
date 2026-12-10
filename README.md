@@ -1715,7 +1715,8 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   such a field arrives whole under that key; several parameters map by name and
   a missing one is `null`/`None`. A payload with a key the job never declared
   is still processed — the job gets the parameters it declares — and the
-  consumer writes one line naming the extra keys, never their values; `W057`
+  consumer writes one line naming the extra keys, never their values, in every
+  runtime: Node, Go and Python say the same sentence; `W057`
   reports the same disagreement at `check` when the publisher wrote a literal;
 - a job that declares a result (`job audit(entry: string) -> Report`)
   promises one: a body that returns nothing is a failed attempt

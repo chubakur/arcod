@@ -78,8 +78,10 @@ const SPEC = [
 
 const SEND_BODY = [
   'export async function send(input, io) {',
-  "  await io.queuePublish('goIds', { msg: input.msg });",
-  "  await io.queuePublish('pyIds', { msg: input.msg });",
+  // B300: the extra key is the point of the second half: a job declares only
+  // msg, so both foreign consumers must name messageId once and print no value.
+  "  await io.queuePublish('goIds', { msg: input.msg, messageId: 'secret-extra' });",
+  "  await io.queuePublish('pyIds', { msg: input.msg, messageId: 'secret-extra' });",
   '  return { ok: true };',
   '}',
   '',
@@ -350,6 +352,15 @@ test(
       try {
         await waitFor('the go worker to record the id', async () => store.data.get('msg:seen:go') === record(goId));
         await waitFor('the python worker to record the id', async () => store.data.get('msg:seen:py') === record(pyId));
+        // B300: the body never sees messageId, and the message is acked, so one
+        // line per consumer is the only sign. Counted on the whole stream: a
+        // line may be split across two data events.
+        const said = log.join('');
+        const warnings = said.match(/payload carries messageId beyond the declared parameters/g) ?? [];
+        assert.equal(warnings.length, 2, 'each foreign consumer names the extra key once: ' + said);
+        assert.match(said, /go: .*queue goIds: payload carries messageId/, 'the go consumer says it');
+        assert.match(said, /py: .*arcod: queue pyIds: payload carries messageId/, 'the python consumer says it');
+        assert.ok(!said.includes('secret-extra'), 'a payload value never reaches the log');
       } catch (error) {
         throw new Error(
           String(error) +

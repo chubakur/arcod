@@ -288,7 +288,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t"log"');
   lines.push('\t"net/http"');
   lines.push('\t"os"');
+  // The queue consumer names the payload keys a job does not declare (B300).
+  if (jobs.length > 0) lines.push('\t"sort"');
   lines.push('\t"strconv"');
+  if (jobs.length > 0) lines.push('\t"strings"');
   if (jobs.length > 0) lines.push('\t"time"');
   lines.push('');
   lines.push('\tarcodio ' + goString(goModulePath(svc) + '/arcodio'));
@@ -420,6 +423,8 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\t\t}');
     // A bare job has no result to inspect, and Go refuses an unused variable:
     // bind the first value to _ unless the guard below reads it.
+    // B300: before the body runs, name the payload keys it will not get.
+    lines.push('\t\twarnExtraKeys(topic, ' + paramsLiteral(job.params) + ', envelope.Payload)');
     lines.push('\t\t' + (job.declaresResult ? 'out, err :=' : '_, err =') + ' op' + name + '(arc.WithMessageID(envelopeID(envelope.ID)), jobInput(' + paramsLiteral(job.params) + ', envelope.Payload))');
     if (job.declaresResult) {
       // A job that declares a result promises one: nil means the body fell
@@ -471,6 +476,44 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\t\treturn strconv.FormatBool(typed)');
     lines.push('\t}');
     lines.push('\treturn ""');
+    lines.push('}');
+    lines.push('');
+    // B300: the Go consumer dropped a key the job never declared and acked
+    // the message, so the field was gone without a trace. One line names the
+    // keys, as the Node consumer does; values never reach the log.
+    lines.push('// warnExtraKeys names the payload keys the job does not declare: the');
+    lines.push('// body never sees them and the message is acked, so one line is the only');
+    lines.push('// sign. Names only, never values.');
+    lines.push('func warnExtraKeys(topic string, params []string, payload any) {');
+    lines.push('\tif len(params) == 0 {');
+    lines.push('\t\treturn');
+    lines.push('\t}');
+    lines.push('\tobject, isObject := payload.(map[string]any)');
+    lines.push('\tif !isObject {');
+    lines.push('\t\treturn');
+    lines.push('\t}');
+    lines.push('\tif len(params) == 1 {');
+    lines.push('\t\tif _, named := object[params[0]]; !named {');
+    lines.push('\t\t\t// jobInput hands the whole payload to the single parameter, so');
+    lines.push('\t\t\t// nothing is dropped and there is nothing to report.');
+    lines.push('\t\t\treturn');
+    lines.push('\t\t}');
+    lines.push('\t}');
+    lines.push('\tdeclared := make(map[string]bool, len(params))');
+    lines.push('\tfor _, name := range params {');
+    lines.push('\t\tdeclared[name] = true');
+    lines.push('\t}');
+    lines.push('\textra := make([]string, 0, len(object))');
+    lines.push('\tfor key := range object {');
+    lines.push('\t\tif !declared[key] {');
+    lines.push('\t\t\textra = append(extra, key)');
+    lines.push('\t\t}');
+    lines.push('\t}');
+    lines.push('\tif len(extra) == 0 {');
+    lines.push('\t\treturn');
+    lines.push('\t}');
+    lines.push('\tsort.Strings(extra)');
+    lines.push('\tlog.Printf("queue %s: payload carries %s beyond the declared parameters; the job does not receive them", topic, strings.Join(extra, ", "))');
     lines.push('}');
     lines.push('');
     lines.push('// jobInput maps a payload onto the parameters a job declares, as the');

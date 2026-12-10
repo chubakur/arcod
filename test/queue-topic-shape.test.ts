@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { QUEUE_SOURCE, consumerSource } from '../src/emit/queue.ts';
+import { goMain } from '../src/emit/go.ts';
+import { pythonMain } from '../src/emit/python.ts';
 
 const spec = [
   'module pubs @0.1.0 {}',
@@ -116,6 +118,26 @@ test('a literal that names exactly the declared parameters is silent, shorthand 
 test('a payload variable or a spread says nothing: the shape is not in the literal', () => {
   assert.deepEqual(shape(body('io.queuePublish("ping", payload)')), []);
   assert.deepEqual(shape(body('io.queuePublish("ping", { ...input, seq: input.seq })')), []);
+});
+
+// B300: the check only sees a literal in this module. A publisher outside it,
+// or a service built before W057, still loses the field, so the Go and Python
+// consumers print the same one line the Node consumer does. The live broker
+// case is in queue-message-id.test.ts; this pins the shape of the emitted code.
+test('the emitted Go and Python consumers name the extra keys as Node does', () => {
+  const mod = parse(spec, 'main.arc');
+  const svc = mod.services[0]!;
+  const go = goMain(mod, svc);
+  assert.match(go, /func warnExtraKeys\(topic string, params \[\]string, payload any\)/);
+  assert.match(go, /warnExtraKeys\(topic, \[\]string\{"seq"\}, envelope\.Payload\)/);
+  assert.match(go, /sort\.Strings\(extra\)/, 'map order is not a log order');
+  assert.match(go, /log\.Printf\("queue %s: payload carries %s[^"]*", topic, strings\.Join\(extra, ", "\)\)/, 'the line prints the names and nothing else');
+
+  const py = pythonMain(mod, svc);
+  assert.match(py, /def warn_extra_keys\(topic, params, payload\):/);
+  assert.match(py, /warn_extra_keys\(topic, params, payload\)/);
+  assert.match(py, /file=sys\.stderr\)/, 'one line on stderr, as every queue line');
+  assert.match(py, /print\("arcod: queue " \+ topic[^\n]*\.join\(extra\)[^\n]*file=sys\.stderr\)/, 'the line prints the joined names');
 });
 
 test('an unknown topic is left to the verb check, and a nested object key is not a top-level key', () => {
