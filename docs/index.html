@@ -321,57 +321,58 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-08.</h2>
+      <h2>Three things shipped on 2026-12-09.</h2>
       <p class="sub">Each one has a test behind it in the repository, not only a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-08 &middot; VECTOR STORE</span>
-          <h3>Ranking by distance is the database's job</h3>
-          <p>A body could embed text, but a search had to fetch the rows and sort them
-          in JavaScript. <code>uses vectors: vector</code> now binds pgvector: one table
-          <code>arcod_vectors(collection, id, embedding, metadata)</code> with an HNSW
-          index over cosine distance, created on first use.
-          <code>io.vectorUpsert</code> is one <code>INSERT … ON CONFLICT</code>;
-          <code>io.vectorSearch</code> asks for the nearest ids with a
-          <code>topK</code> (default 10, capped at 1000) and an optional metadata
-          filter, and the store returns them already ordered. A vector of the wrong
-          width is <code>Invalid</code> before the statement leaves, a missing
-          binding is <code>Unavailable</code>, and <code>/healthz</code> answers
-          <code>503</code> with <code>vector: down</code> when pgvector stops
-          answering. <code>examples/notes-vector</code> runs on an in-process driver
-          with the same order and score, so <code>arcod test</code> needs no
-          container.</p>
+          <span class="num">2026-12-09 &middot; GEOMETRY</span>
+          <h3>A place is a type, and a filter compares shapes</h3>
+          <p>A delivery zone used to keep its polygon as a string the body had to read
+          itself. <code>geometry</code> is now a builtin scalar: the seven WKT types and
+          their GeoJSON twins, an optional <code>SRID=</code> prefix, <code>Z</code>/<code>M</code>
+          dimensions, and a ring that must close. A record field or an op argument is
+          <code>400 Invalid</code> with the field and the reason, a non-geometry
+          <code>default</code> is <code>A060</code>, and OpenAPI publishes
+          <code>x-arcod-geometry</code> so a client knows what to send. The column is
+          <code>TEXT</code> in MySQL and Postgres — no extension needed to store a shape —
+          while a <code>where</code> filter compares them: <code>contains</code> asks
+          which zone holds a point, <code>intersects</code> which zone an area touches.
+          On MySQL that is <code>ST_Contains(ST_GeomFromText(...))</code>; on
+          <code>kv</code> and in <code>arcod test</code> the same predicate runs in
+          memory from the rule the compiler carries; Postgres without PostGIS is
+          <code>400 Invalid</code> naming the missing extension instead of an empty page.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-08 &middot; MIGRATION LEDGER</span>
-          <h3>Two services, one database, two changelogs</h3>
-          <p>The migration ledger was module-wide, so a second SQL service read its
-          neighbour's <code>0001</code> as its own and failed on a checksum. The
-          ledger row is now <code>(service, version)</code>: each service numbers its
-          plan from <code>0001</code>, applies only its own migrations, and a failure
-          names all three — <code>migration 0002 (rotation) failed on service
-          Rotation: …</code> — in the log <code>arcod run</code> streams, including
-          <code>--detach</code>. <code>check</code> refuses one table built by two
-          services with different columns (<code>A141</code>) before anything runs,
-          and <code>examples/crew-rotation</code> is the live case: a Node service and
-          a Python one on a single MySQL, both plans starting at <code>0001</code>.</p>
+          <span class="num">2026-12-09 &middot; LEASES</span>
+          <h3>A claim can be handed back</h3>
+          <p><code>io.claim</code> takes a raw key, while <code>io.del</code> and
+          <code>io.has</code> read the record space — so a body that refused a job after
+          claiming it could not free the claim, and the station stayed blocked for the
+          whole <code>ttl</code>. <code>io.release(id)</code> deletes the key
+          <code>claim</code> wrote and answers whether it was held, in the Node facade
+          and in the Go (<code>KV.Release</code>) and Python kits. The verb is declared
+          (<code>store.release</code>), so a body that never asked for it is refused by
+          <code>check</code>. A test walks claim &rarr; release &rarr; claim across Node,
+          Go and Python against a live store, and holds the edge case: releasing a free
+          key answers <code>false</code>, and <code>del</code> still does not free a claim.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-08 &middot; GO MIGRATIONS</span>
-          <h3>A Go service no longer starts on an empty base</h3>
-          <p><code>build</code> wrote a changelog for a Go SQL service that nothing
-          applied, so the binary came up against tables that did not exist.
-          <code>arcodio/pg.go</code> now carries <code>MIGRATIONS</code> and
-          <code>PG.ApplyMigrations</code>: an <code>arcod_migrations (service,
-          version)</code> ledger, a session advisory lock, a skip for a version
-          already applied, and a call from the generated <code>init()</code> before
-          <code>main()</code>. A failed migration is <code>log.Fatal</code> with the
-          reason and a non-zero exit instead of a service that answers on missing
-          tables. The interim <code>W055</code> warning that named this gap is gone
-          with the gap.</p>
+          <span class="num">2026-12-09 &middot; PYTHON CSV</span>
+          <h3>A Python body writes CSV without a file</h3>
+          <p><code>csv</code> was already on the Python allow-list, but
+          <code>csv.writer</code> needs an object with <code>write()</code> and
+          <code>io.StringIO</code> could not be imported, so the module had nowhere to
+          write. A body may now carry <code>from io import StringIO</code> (also
+          <code>BytesIO</code>, <code>SEEK_*</code>), and the build still refuses
+          <code>io.open</code>, <code>FileIO</code> and the builtin <code>open()</code>
+          with the file and the line. A bare <code>import io</code> is refused with a
+          hint, because a body's second parameter is already the <code>io</code> facade.
+          <code>examples/export-csv</code> is the case: a report rendered into
+          <code>StringIO</code>, <code>io.digest</code> as the ETag, and
+          <code>arcod test</code> green with no store at all.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-07: a Go service writes what a Node service reads (rows, olap, mail), blobs stream in 8 MiB parts, and a counter can expire on its own. 2026-12-06: <code>check</code> parses every body in its own language with a file and a line, a failed build leaves the previous tree in place, and an import in a body is parsed without shifting the reported line.</p>
+      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-08: a vector store that ranks in Postgres, a per-service migration ledger, and a Go binary that applies its own changelog. 2026-12-07: a Go service writes what a Node service reads (rows, olap, mail), blobs stream in 8 MiB parts, and a counter can expire on its own.</p>
     </div>
   </section>
 
@@ -608,6 +609,18 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           is a 400 on insert and on update.</p>
         </div>
         <div class="card">
+          <h3>Shapes the store can compare</h3>
+          <p><code>geometry</code> is a declared scalar, not free text: WKT or GeoJSON, an
+          optional <code>SRID=</code> and a closed ring are checked on the way in, and a
+          filter compares shapes instead of characters — <code>where { boundary:
+          { contains: "POINT (0.5 0.5)" } }</code> is <code>ST_Contains</code> over
+          <code>ST_GeomFromText</code> on MySQL, the same predicate in memory on
+          <code>kv</code>, and a named <code>Invalid</code> on a Postgres without PostGIS.
+          <code>eq</code>/<code>ne</code>/<code>in</code> keep comparing the stored text,
+          and order is refused on a shape: <code>gt</code>/<code>lt</code> are
+          <code>Invalid</code>, not a lexicographic accident.</p>
+        </div>
+        <div class="card">
           <h3>One model, two SQL dialects</h3>
           <p><code>arcod build --dialect postgres</code> emits a <code>PgStore</code> and
           Postgres migrations from the same model; MySQL remains the default output.
@@ -831,8 +844,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
   <section id="examples">
     <div class="wrap">
       <div class="kicker">examples that run</div>
-      <h2>Twenty-six services, all in the repository.</h2>
-      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-six.</p>
+      <h2>Twenty-eight services, all in the repository.</h2>
+      <p class="sub">Each one is a single <code>.arc</code> file with its bodies in <code>impl/</code>; <code>arcod check 'examples/**'</code> reads all twenty-eight.</p>
       <div class="examples">
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/onetimemessage">
           <span class="path">examples/onetimemessage</span>
@@ -990,6 +1003,18 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <p><code>language: go</code> with a <code>kv</code> store: set, read and bump a counter, built and tested by <code>arcod test</code>.</p>
           <div class="tags"><span class="tag">go</span><span class="tag">kv</span></div>
         </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/export-csv">
+          <span class="path">examples/export-csv</span>
+          <h3>A CSV report from a Python body</h3>
+          <p><code>csv.writer</code> writes into <code>StringIO</code>, <code>io.digest</code> is the ETag, and <code>arcod test</code> runs it with no store.</p>
+          <div class="tags"><span class="tag">python</span><span class="tag">hash</span><span class="tag">stdlib</span></div>
+        </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/telehealth">
+          <span class="path">examples/telehealth</span>
+          <h3>Two callers, one vendor</h3>
+          <p>A Node service and a Python one call the same external service; the environment binds its address once and both containers read <code>INSURER_URL</code>.</p>
+          <div class="tags"><span class="tag">external service</span><span class="tag">compose</span><span class="tag">python</span></div>
+        </a>
       </div>
     </div>
   </section>
@@ -1004,7 +1029,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>What does not work yet</h3>
           <ul>
             <li><b>Scaffold without bodies</b> answers <code>501 NotImplemented</code> for every operation; a build is contracts, routes and adapters until bodies come from <code>--impl</code> or your own code.</li>
-            <li><b>One demo, <code>crew-rotation</code>, puts two internal services in one module</b> — Node and Python on a single MySQL, each with a plan from <code>0001</code>. The other twenty-five demos are single-service, so a split in another pair of languages has tests but no example to copy.</li>
+            <li><b>One demo, <code>crew-rotation</code>, puts two internal services in one module</b> — Node and Python on a single MySQL, each with a plan from <code>0001</code>. The other twenty-seven demos are single-service, so a split in another pair of languages has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
             <li><b>A wildcard route is the Node router's.</b> <code>route: "ANY /gateway/*"</code> and <code>request()</code> are generated into the <code>node</code> runtime only; a <code>go</code> or <code>python</code> service that declares such a route is refused by name (<code>A129</code>) instead of building a matcher that would not match, and those kits expose no <code>request()</code> to read it from. A relay that passes the upstream's answer through declares <code>relay: status</code>: the numeric <code>status</code> of its own result becomes the transport code, and codes the contract does not name are published as a <code>default</code> response.</li>
@@ -1014,6 +1039,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b><code>find</code> on <code>kv</code> is a scan with a filter</b>, not a query planner: one entity namespace matched in memory. On <code>sql</code> the same <code>find</code> is pushed into <code>WHERE</code>/<code>ORDER BY</code>/<code>LIMIT</code>. Indexes are single-field (<code>index Task.dueAt</code>); composite and partial indexes are not generated.</li>
             <li><b>A Python <code>kv</code> <code>find</code> compares equality only.</b> Operator filters (<code>gt</code>, <code>in</code>, …) and an opaque cursor are <code>Invalid</code> in the Python kit rather than ignored, so a body that needs them stays in <code>node</code> until the kit grows the query.</li>
             <li><b>The <code>vector</code> store is Postgres with pgvector only.</b> A Go or Python service that names it is refused by build; the table and its HNSW index are created per process on first use, so a cold start pays for them. Each call is one upsert or one search — there is no batch upsert — and <code>arcod test</code> replaces pgvector with an in-process driver that keeps every vector in memory. <code>examples/vector</code> still ranks in the body over <code>kv</code>; <code>examples/notes-vector</code> is the adapter-backed one.</li>
+            <li><b>A geometry is stored as text.</b> The column is <code>TEXT</code> on both dialects, so there is no spatial index and no <code>GiST</code>: <code>contains</code>/<code>intersects</code> are computed by the database per row, and on Postgres they need PostGIS installed or the store answers <code>400</code> naming it. A <code>GEOMETRYCOLLECTION</code> has no single shape to compare in memory, so <code>kv</code> refuses it by name.</li>
             <li><b>SSR embeds one first screen.</b> A page whose operations all need input cannot fill it and gets <code>W030</code>; later changes still come from the generated form, not from streamed updates.</li>
             <li><b><code>datetime</code> keeps milliseconds on SQL.</b> A datetime column is <code>DATETIME(3)</code>, so a timestamp written with six fractional digits reads back trimmed on MySQL while <code>kv</code> keeps the string as sent; sub-millisecond precision is not preserved across drivers.</li>
             <li><b>A unique claim on <code>kv</code> outlives the record</b>: the claim key has no TTL, so an expired record holds its value until removed or updated. On <code>sql</code>, uniqueness is the table constraint, so nothing to clean up.</li>
