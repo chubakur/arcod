@@ -102,6 +102,57 @@ test('fmt keeps the include lines as written', () => {
   assert.equal(result.code, 0, result.out);
 });
 
+const SQL_A = block(
+  'module shop {',
+  '}',
+  '',
+  'use capability arcod.std.sql @1',
+  '',
+  'type Item = { id: string, title: string }',
+  '',
+  'error Conflict',
+  '',
+  'service A : http {',
+  '  uses store: sql',
+  '  effects { allow store.insert, store.set }',
+  '  rules { unique Item.title }',
+  '  contract {',
+  '    public op create(title: string) -> Item { route: "POST /v1/a" }',
+  '  }',
+  '}',
+);
+
+const SQL_B = block(
+  'module shop {',
+  '}',
+  '',
+  'use capability arcod.std.sql @1',
+  '',
+  'service B : http {',
+  '  uses store: sql',
+  '  effects { allow store.insert, store.set }',
+  '  contract {',
+  '    public op create(title: string) -> Item { route: "POST /v1/b" }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind store -> mysql(host: "db")',
+  '  deploy docker',
+  '}',
+);
+
+test('two sql services from different files that disagree on a table get A141 in the file that wrote the second', () => {
+  const root = project({
+    'main.arc': block('module shop {', '}', '', 'include "./a.arc"', 'include "./b.arc"'),
+    'a.arc': SQL_A,
+    'b.arc': SQL_B,
+  });
+  const result = arcod(['check', root]);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /b\.arc:\d+:\d+  error  A141  table item is created by both A and B/, result.out);
+  assert.equal(result.out.includes('main.arc:') && /main\.arc:\d+:\d+  error/.test(result.out), false, 'the error is not blamed on the entry');
+});
 test('an unknown module in an included file is refused', () => {
   const root = project({
     'main.arc': block('module shop @0.1.0 {', '}', 'include "./part.arc"'),
