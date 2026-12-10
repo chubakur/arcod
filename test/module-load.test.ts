@@ -175,6 +175,23 @@ test('an included file may omit the version of the entry', () => {
   const mod = parse(loaded.source, loaded.file);
   assert.deepEqual(mod.types.map((t) => t.name), ['Item']);
 });
+test('include without a quoted path is refused at the line', () => {
+  const root = temp();
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {', '}', 'include ./types.arc'));
+  assert.throws(
+    () => loadModule(entry, { label: 'main.arc' }),
+    (error: unknown) => error instanceof ModuleLoadError && error.message.includes('takes a quoted path'),
+  );
+});
+
+test('the parser records every include with its own line', () => {
+  const root = temp();
+  put(root, 'types.arc', TYPES);
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {', '}', 'include "./types.arc"', '', 'include "./types.arc"'));
+  const loaded = loadModule(entry, { label: 'main.arc' });
+  const mod = parse(loaded.source, loaded.file);
+  assert.deepEqual(mod.includes?.map((i) => i.loc.line), [3, 5]);
+});
 test('locate maps a line to the file that owns it', () => {
   const root = temp();
   put(root, 'types.arc', TYPES);
