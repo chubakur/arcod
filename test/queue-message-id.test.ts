@@ -110,12 +110,17 @@ type FakeStore = {
   port: number;
   data: Map<string, string>;
   lists: Map<string, string[]>;
+  // Every RPUSH'd value, kept after the consumer takes it: reading the id off
+  // the list itself races the consumer, which LPOPs the message as soon as it
+  // polls (CI lost that race and the list was empty).
+  pushed: Map<string, string[]>;
   close: () => Promise<void>;
 };
 
 function fakeStore(): Promise<FakeStore> {
   const data = new Map<string, string>();
   const lists = new Map<string, string[]>();
+  const pushed = new Map<string, string[]>();
   const crlf = String.fromCharCode(13, 10);
   const list = (key: string): string[] => {
     const found = lists.get(key);
@@ -169,7 +174,12 @@ function fakeStore(): Promise<FakeStore> {
           socket.write(':' + (data.has(args[0]!) ? 1 : 0) + '\r\n');
         } else if (name === 'RPUSH') {
           const target = list(args[0]!);
-          for (const value of args.slice(1)) target.push(value);
+          const kept = pushed.get(args[0]!) ?? [];
+          for (const value of args.slice(1)) {
+            target.push(value);
+            kept.push(value);
+          }
+          pushed.set(args[0]!, kept);
           socket.write(':' + target.length + '\r\n');
         } else if (name === 'LPUSH') {
           const target = list(args[0]!);
@@ -207,6 +217,7 @@ function fakeStore(): Promise<FakeStore> {
         port,
         data,
         lists,
+        pushed,
         close: () =>
           new Promise((done) => {
             server.close(() => done());
@@ -326,8 +337,8 @@ test(
       // competitors, and the faster one would starve the other -- so the id a
       // body must report is read off the wire of its own topic.
       const stamped = (topic: string): string => {
-        const queued = store.lists.get('arcod:q:' + topic) ?? [];
-        assert.equal(queued.length, 1, 'one message is on ' + topic + ': ' + JSON.stringify(queued));
+        const queued = store.pushed.get('arcod:q:' + topic) ?? [];
+        assert.equal(queued.length, 1, 'one message was published to ' + topic + ': ' + JSON.stringify(queued));
         const id = String(JSON.parse(queued[0]!).id);
         assert.match(id, /^[0-9a-f-]{36}$/, 'the publisher stamped a uuid on ' + topic + ': ' + id);
         return id;

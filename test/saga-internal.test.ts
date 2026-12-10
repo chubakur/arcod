@@ -26,7 +26,7 @@ const SPEC = [
   '  uses events: queue',
   '',
   '  effects {',
-  '    allow store.counter, events.publish',
+  '    allow store.get, store.set, events.publish',
   '  }',
   '',
   '  contract {',
@@ -36,12 +36,12 @@ const SPEC = [
   '    }',
   '',
   '    internal op charge(x: string) -> string {',
-  '      effects: store.counter',
+  '      effects: store.get, store.set',
   '    }',
   '',
   '    op seen() -> { value: string } {',
   '      route: "GET /v1/seen"',
-  '      effects: store.counter',
+  '      effects: store.get',
   '    }',
   '',
   '    job drive(x: string) {',
@@ -68,15 +68,21 @@ const START = [
   "  return { result: 'ok' };",
   '}',
 ].join(String.fromCharCode(10));
+// The step counts itself in a plain key. io.counter() counts on every call,
+// and the probe below is also a call: the first version polled
+// io.counter('charges') from /v1/seen, so the probe itself incremented and the
+// test only passed when the read won the race against the job (CI saw '101' --
+// one charge plus a hundred probes). A read must not move the number.
 const CHARGE = [
   'export async function charge(input, io) {',
-  "  await io.counter('charges');",
+  "  const before = Number((await io.get('charged')) ?? 0);",
+  "  await io.set('charged', String(before + 1));",
   '  return { result: input.x };',
   '}',
 ].join(String.fromCharCode(10));
 const SEEN = [
   'export async function seen(input, io) {',
-  "  const value = String(await io.counter('charges'));",
+  "  const value = String((await io.get('charged')) ?? '0');",
   '  return { result: { value } };',
   '}',
 ].join(String.fromCharCode(10));
@@ -98,7 +104,7 @@ test('internal op has no route, no OpenAPI path, and the formatter keeps it', ()
 
 test('a route clause on an internal op is an error', () => {
   const spec = SPEC.replace('    internal op charge(x: string) -> string {', '    internal op charge(x: string) -> string {');
-  const broken = SPEC.replace('      effects: store.counter', '      route: "POST /v1/charge"');
+  const broken = SPEC.replace('      effects: store.get, store.set', '      route: "POST /v1/charge"');
   const diags = check(parse(broken, 'main.arc'));
   assert.ok(diags.some((d) => d.code === 'A139'), JSON.stringify(diags.map((d) => d.code)));
   assert.ok(spec.length > 0);
