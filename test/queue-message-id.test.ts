@@ -80,8 +80,11 @@ const SEND_BODY = [
   'export async function send(input, io) {',
   // B300: the extra key is the point of the second half: a job declares only
   // msg, so both foreign consumers must name messageId once and print no value.
-  "  await io.queuePublish('goIds', { msg: input.msg, messageId: 'secret-extra' });",
-  "  await io.queuePublish('pyIds', { msg: input.msg, messageId: 'secret-extra' });",
+  // A publish of the sentinel message stays quiet, so the test also pins that
+  // the line is a disagreement, not a per-message notice.
+  "  const extra = input.msg === 'plain' ? {} : { messageId: 'secret-extra' };",
+  "  await io.queuePublish('goIds', { msg: input.msg, ...extra });",
+  "  await io.queuePublish('pyIds', { msg: input.msg, ...extra });",
   '  return { ok: true };',
   '}',
   '',
@@ -361,6 +364,20 @@ test(
         assert.match(said, /go: .*queue goIds: payload carries messageId/, 'the go consumer says it');
         assert.match(said, /py: .*arcod: queue pyIds: payload carries messageId/, 'the python consumer says it');
         assert.ok(!said.includes('secret-extra'), 'a payload value never reaches the log');
+
+        // A matching payload is silent: the second round declares no extra key.
+        const plain = await fetch(apiBase + '/v1/send', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ msg: 'plain' }),
+        });
+        assert.equal(plain.status, 201, 'the plain op answered ' + plain.status);
+        const goPlain = String(JSON.parse(store.pushed.get('arcod:q:goIds')![1]!).id);
+        const pyPlain = String(JSON.parse(store.pushed.get('arcod:q:pyIds')![1]!).id);
+        await waitFor('the go worker to record the plain id', async () => store.data.get('msg:seen:go') === record(goPlain));
+        await waitFor('the python worker to record the plain id', async () => store.data.get('msg:seen:py') === record(pyPlain));
+        const after = log.join('').match(/payload carries messageId beyond the declared parameters/g) ?? [];
+        assert.equal(after.length, 2, 'a matching payload adds no line: ' + log.join(''));
       } catch (error) {
         throw new Error(
           String(error) +
