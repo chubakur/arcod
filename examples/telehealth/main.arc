@@ -1,6 +1,13 @@
 module telehealth @0.1.0 {
 }
 
+// A module can be several files: the entry keeps the shared types, errors and
+// the vendor, and each service lives next to its own kit (B278). The line
+// numbers below stay the ones of the file that wrote them, so a diagnostic
+// points at coverage.arc, not at this wrapper.
+include "./coverage.arc"
+include "./claims.arc"
+
 use capability arcod.std.kv @1
 
 type Quote = { plan: string, cents: int }
@@ -14,72 +21,6 @@ external service Insurer : http {
   contract {
     op quote(plan: string) -> Quote {
       route: "POST /v1/quote"
-    }
-  }
-}
-
-service Coverage : http {
-  uses store: kv
-
-  effects {
-    allow store.set, Insurer.quote
-  }
-
-  contract {
-    public op price(plan: string) -> Quote {
-      route: "POST /v1/price"
-      effects: store.set, Insurer.quote
-      errors: Invalid, Unavailable
-      post: result != null
-      on error Invalid: plan != null
-      on error Unavailable: plan != null
-    }
-  }
-
-  examples {
-
-    // A missing plan is refused before the vendor is called.
-    example rejects_empty {
-      when {
-        let out = price("")
-      }
-      then {
-        out is Invalid
-      }
-    }
-  }
-}
-
-service Claims : http {
-  language: python
-
-  uses store: kv
-
-  effects {
-    allow store.set, Insurer.quote
-  }
-
-  contract {
-    public op file(plan: string) -> Quote {
-      route: "POST /v1/claim"
-      effects: store.set, Insurer.quote
-      errors: Invalid, Unavailable
-      post: result != null
-      on error Invalid: plan != null
-      on error Unavailable: plan != null
-    }
-  }
-
-  examples {
-
-    // The Python twin: no plan, no remote call, the declared refusal.
-    example rejects_empty {
-      when {
-        let out = file("")
-      }
-      then {
-        out is Invalid
-      }
     }
   }
 }

@@ -9,15 +9,18 @@ import { cp, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from '../src/parser.ts';
+import { loadExample } from './helpers/module.ts';
 import { check } from '../src/check.ts';
 import { composeYaml } from '../src/emit/compose.ts';
 import { buildExample, implBodiesFor, pythonBodiesFor } from '../src/build.ts';
 import { loadRegistry } from '../src/registry.ts';
 
 const dir = fileURLToPath(new URL('../examples/telehealth', import.meta.url));
-const source = await readFile(join(dir, 'main.arc'), 'utf8');
-const mod = parse(source, 'examples/telehealth/main.arc');
+// The example is a module of three files (entry, coverage.arc, claims.arc), so
+// the test loads it the same way the CLI does: parsing main.arc alone would
+// drop both services and the module would look empty (B278).
+const example = loadExample(dir, 'examples/telehealth/main.arc');
+const mod = example.mod;
 
 test('the demo checks clean, bodies included', async () => {
   const python = mod.services.filter((svc) => svc.language === 'python').map((svc) => svc.name);
@@ -59,4 +62,19 @@ test('the build writes the address into both kits and no voter for the vendor', 
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+});
+
+test('the shipped example is a module of three files and every service keeps its own file', () => {
+  const files = example.loaded.files.map((f) => f.file.split('/').pop());
+  assert.deepEqual(files, ['main.arc', 'coverage.arc', 'claims.arc']);
+  const internal = mod.services.filter((svc) => !svc.external);
+  assert.deepEqual(internal.map((svc) => svc.name).sort(), ['Claims', 'Coverage']);
+  for (const svc of internal) {
+    const written = example.locate(svc.loc.line);
+    assert.equal(written.file.split('/').pop(), svc.name === 'Coverage' ? 'coverage.arc' : 'claims.arc', svc.name);
+  }
+  // A diagnostic built on the concatenated source moves back to the file that
+  // wrote the line, so an editor opens coverage.arc, not the entry wrapper.
+  const moved = example.map({ code: 'W001', severity: 'warning', message: 'x', file: 'main.arc', range: { line: internal[0].loc.line, col: 1, endLine: internal[0].loc.line, endCol: 1 } });
+  assert.equal(moved.file.split('/').pop(), 'coverage.arc');
 });
