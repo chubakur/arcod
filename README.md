@@ -775,9 +775,10 @@ from `QUEUE_REDIS_URL` and falls back to the kv one. The consumer side is a
 job operation: a job with `on: events.<topic>` and a body gets a
 `consume<Name>` goroutine started before the http server. It drains
 `arcod:q:<topic>` with `LPOP`, parses the Node envelope
-(`{"payload":…,"attempts":n}`), maps the payload onto the declared
-parameters — one parameter takes the field of that name, or the whole payload
-when the payload has no such key — and runs the body. A failed attempt is
+(`{"payload":…,"attempts":n}`), maps the payload into the one
+`input` map the body takes (`func op<Job>(io *arcodio.IO, in map[string]any)`) —
+a single declared parameter is that field under its own name, or the whole
+payload under that key when the payload has no such field — and runs the body. A failed attempt is
 requeued with the Node backoff (250ms doubling, capped at 30s) and, once
 `retry` is spent, written to `arcod:q:<topic>:dead` with the payload, the
 attempt count and the last error: the same three places the Node runtime
