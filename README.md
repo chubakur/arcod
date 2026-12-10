@@ -349,7 +349,7 @@ the entry; the header is dropped and the declarations are as visible as if
 they had been written in `main.arc`. A diagnostic in an included file names
 that file and its own line, a missing file or a cycle is refused with the
 include chain, and `arcod build` emits one service from the whole module.
-`arcod fmt` treats the module as the unit: `--check` reports one line per file (an unformatted include fails the gate) and `--write` formats each file in place, so an include stays on its line instead of being folded into `main.arc`.
+`arcod fmt` treats the module as the unit: `--check` reports one line per file (an unformatted include fails the gate) and `--write` formats each file in place, so an include stays on its line instead of being folded into `main.arc`. `--to` still rewrites one file, so it refuses a multi-file module before writing anything rather than leaving the entry on a new version and the includes on the old one.
 
 A directory that holds several specs and no `main.arc`/`spec.arc`/`arcod.arc`
 reads the first by name but says so on stderr, listing the others; pass a path

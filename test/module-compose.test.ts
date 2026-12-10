@@ -190,3 +190,15 @@ test('fmt --write on a module rewrites the included file too', () => {
   assert.equal(again.files.length, 2);
   assert.deepEqual(again.files.map((item: { status: string }) => item.status), ['ok', 'ok']);
 });
+test('fmt --to refuses a module: migrating the entry alone would break the version', () => {
+  const root = project({
+    'main.arc': block('module shop @0.1.0 {', '}', '', 'include "./b.arc"'),
+    'b.arc': block('module shop @0.1.0 {', '}'),
+  });
+  const before = readFileSync(join(root, 'main.arc'), 'utf8');
+  const result = arcod(['fmt', 'main.arc', '--to', '0.2.0', '--write'], root);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.out, /fmt --to migrates one file/, result.out);
+  assert.match(result.out, /b\.arc/, 'the refusal names the include');
+  assert.equal(readFileSync(join(root, 'main.arc'), 'utf8'), before, 'nothing is written');
+});

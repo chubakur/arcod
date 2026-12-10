@@ -673,6 +673,24 @@ async function runFmt(flags: Flags): Promise<void> {
   // reformat, and writing the joined text here would fold every include into
   // main.arc (B278). The include lines survive as lines.
   let source = await readFile(loaded.specPath, 'utf8');
+  // --to rewrites one file. A module is several: migrating only the entry left
+  // the includes on the old version, and the loader then refused the module as
+  // mixed-version (B302). Refuse before a single byte is written instead of
+  // producing a tree that no longer loads.
+  if (flags.to && (loaded.lines?.includes.length ?? 0) > 0) {
+    const first = loaded.lines!.includes[0];
+    const message = 'arcod: fmt --to migrates one file, but ' + label + ' includes ' + specLabel(first.to) + '; migrate every file of the module (fmt --to --write takes one path) and run fmt again';
+    if (flags.json) console.log(JSON.stringify({
+      mode: flags.write ? 'write' : 'check',
+      ok: false,
+      files: [{ file: label, status: 'failed', error: message }],
+      changed: 0,
+      failed: 1,
+    }, null, 2));
+    else console.error(message);
+    process.exitCode = 1;
+    return;
+  }
   if (flags.to) {
     try {
       source = migrateSpec(source, declaredVersion(source, basename(loaded.specPath)), flags.to, basename(loaded.specPath));
