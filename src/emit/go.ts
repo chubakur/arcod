@@ -762,7 +762,9 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t// names the minimum instead of an absent field.');
   lines.push('\tif limit.Name != "" && !fromURL[limit.Name] {');
   lines.push('\t\traw, present := in[limit.Name]');
-  lines.push('\t\tif !present && !sawBody {');
+  lines.push('\t\t// B311: an empty body names the minimum only when the route declares');
+  lines.push('\t\t// one; bytes(max:) without min is a missing parameter, as in Node.');
+  lines.push('\t\tif !present && !sawBody && limit.Min > 0 {');
   lines.push('\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at least " + strconv.FormatInt(limit.Min, 10) + " bytes"}');
   lines.push('\t\t}');
   lines.push('\t\tif text, isText := raw.(string); isText {');

@@ -35,6 +35,10 @@ service Sized : http {
     public op pair(name: string, blob: bytes(min: 1, max: 256kb)) -> string {
       route: "POST /v1/pair"
     }
+
+    public op save(blob: bytes(min: 0, max: 256kb)) -> string {
+      route: "POST /v1/save"
+    }
   }
 }
 
@@ -86,7 +90,7 @@ test(
       await mkdir(implDir, { recursive: true });
       await writeFile(
         join(implDir, 'ops.go'),
-        opBody('Ping') + opBody('Snap') + opBody('Up') + opBody('Pair'),
+        opBody('Ping') + opBody('Snap') + opBody('Up') + opBody('Pair') + opBody('Save'),
         'utf8',
       );
       await buildExample(parse(spec, 'main.arc'), dir, { implDir });
@@ -182,6 +186,13 @@ test(
       const rawEmpty = await postRaw('/v1/snap', 'application/octet-stream', '');
       assert.equal(rawEmpty.status, 400, 'an empty raw body on bytes(min: 1) is described');
       assert.match(rawEmpty.text, /blob must be at least 1 bytes/);
+
+      // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
+      // parameter rather than a "at least 0 bytes" the contract never promised.
+      const noMin = await post('/v1/save', '');
+      assert.equal(noMin.status, 400, 'an empty body on bytes(max:) is a refusal');
+      assert.match(noMin.text, /missing parameter blob/);
+      assert.doesNotMatch(noMin.text, /must be at least 0 bytes/);
     } finally {
       service?.kill('SIGKILL');
       await rm(dir, { recursive: true, force: true });

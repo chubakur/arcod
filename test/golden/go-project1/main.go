@@ -191,7 +191,9 @@ func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, name
 	// names the minimum instead of an absent field.
 	if limit.Name != "" && !fromURL[limit.Name] {
 		raw, present := in[limit.Name]
-		if !present && !sawBody {
+		// B311: an empty body names the minimum only when the route declares
+		// one; bytes(max:) without min is a missing parameter, as in Node.
+		if !present && !sawBody && limit.Min > 0 {
 			return nil, &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at least " + strconv.FormatInt(limit.Min, 10) + " bytes"}
 		}
 		if text, isText := raw.(string); isText {

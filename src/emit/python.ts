@@ -924,7 +924,9 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            # 178 KiB passes bytes(max: 1mb), and an empty body names the minimum.');
   lines.push('            if limit and limit[2] not in from_url:');
   lines.push('                if limit[2] not in values:');
-  lines.push('                    if not length:');
+  lines.push('                    # B311: an empty body names a minimum only when the route');
+  lines.push('                    # declares one; bytes(max:) alone leaves a missing parameter.');
+  lines.push('                    if not length and limit[0] > 0:');
   lines.push('                        return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at least " + str(limit[0]) + " bytes"})');
   lines.push('                else:');
   lines.push('                    size = len(str(values[limit[2]]).encode())');

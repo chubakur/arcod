@@ -139,6 +139,9 @@ const afterPath = [
   '    op pair(name: string, content: bytes(min: 1, max: 256kb)) -> string {',
   '      route: "POST /v1/pair"',
   '    }',
+  '    op save(blob: bytes(min: 0, max: 256kb)) -> string {',
+  '      route: "POST /v1/save"',
+  '    }',
   '    op rename(roomId: string, content: bytes(min: 1, max: 256kb)) -> string {',
   '      route: "POST /v1/rooms/:roomId/rename"',
   '    }',
@@ -150,6 +153,7 @@ const afterPathBodies = {
   ingest: 'export async function ingest(input, io) { return { result: String(input.payload).length }; }',
   rename: 'export async function rename(input, io) { return { result: String(input.content).length }; }',
   pair: 'export async function pair(input, io) { return { result: String(input.content).length }; }',
+  save: 'export async function save(input, io) { return { result: String(input.blob).length }; }',
 };
 
 test('a bytes parameter after a path parameter still owns the ceiling', async () => {
@@ -204,6 +208,13 @@ test('a raw body fills the only missing parameter', async () => {
     const empty = await post('/v1/rooms/r1/ingest', 'application/octet-stream', '');
     assert.equal(empty.status, 400, 'an empty raw body on bytes(min: 1) is named');
     assert.match(empty.text, /payload must be at least 1 bytes/);
+
+    // B311: an explicit min: 0 has no minimum to name; an empty body is
+    // the missing parameter, the same answer Node gives on this route.
+    const noMin = await post('/v1/save', 'application/octet-stream', '');
+    assert.equal(noMin.status, 400, 'an empty body on bytes(max:) is a refusal');
+    assert.match(noMin.text, /missing parameter blob/);
+    assert.doesNotMatch(noMin.text, /must be at least 0 bytes/);
   } finally {
     await svc.stop();
   }
