@@ -37,6 +37,10 @@ const SPEC = [
   '    public op drop(id: string) -> { ok: boolean } {',
   '      route: "DELETE /v1/items/:id"',
   '    }',
+  '',
+  '    public op upload(file: bytes(min: 1, max: 2mb)) -> { ok: boolean } {',
+  '      route: "POST /v1/upload"',
+  '    }',
   '  }',
   '}',
   '',
@@ -139,6 +143,15 @@ function goKinds(block: string): Map<string, string> {
   return kinds;
 }
 
+// B309: the body ceiling is per operation in both emitters. A fixture whose
+// bytes(max: 2mb) became 64 KiB on one side would pass every route assertion
+// above and still be a fork; the tables are compared as tables.
+function bodyLimitRows(source: string, pattern: RegExp): Map<string, string> {
+  const rows = new Map<string, string>();
+  for (const match of source.matchAll(pattern)) rows.set(match[1]!, [match[2], match[3], match[4]].join(':'));
+  return rows;
+}
+
 test('Go and Python declare the same contract from one fixture', async () => {
   const goDir = await buildFor('go');
   const pyDir = await buildFor('python');
@@ -180,4 +193,9 @@ test('Go and Python declare the same contract from one fixture', async () => {
     assert.deepEqual([...goKind.entries()].sort(), irKinds, 'Go input kinds for ' + op.name);
     assert.deepEqual([...pyKind.entries()].sort(), irKinds, 'Python input kinds for ' + op.name);
   }
+
+  const goLimits = bodyLimitRows(go, /"([A-Za-z0-9_]+)": \{Min: (\d+), Max: (\d+), Name: "([A-Za-z0-9_]*)"\}/g);
+  const pyLimits = bodyLimitRows(py, /"([A-Za-z0-9_]+)": \((\d+), (\d+), "([A-Za-z0-9_]*)"\)/g);
+  assert.deepEqual([...goLimits.entries()].sort(), [...pyLimits.entries()].sort(), 'the body limit tables agree');
+  assert.equal(goLimits.get('upload'), '1:2097152:file', 'the fixture bytes(max: 2mb) is the upload ceiling on both sides');
 });
