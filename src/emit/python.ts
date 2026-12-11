@@ -8,7 +8,7 @@ import type { ModuleNode, OpNode, ServiceNode } from '../ast.ts';
 import { contractOps, inputKinds, successStatus, type ContractOp } from './contract.ts';
 import { storageKind } from '../capabilities.ts';
 import { endpointEnv, hostLocalUrl } from '../providers.ts';
-import { routeOf, storageTtlMs } from './service.ts';
+import { bodyLimits, bytesParamOf, routeOf, storageTtlMs } from './service.ts';
 import { baseType, fieldDefault } from '../migrate.ts';
 import { PYTHON_SQL_EFFECTS, pythonLiteral, pythonSqlDockerLine } from './python-sql.ts';
 import { pythonBlobSource } from './python-blob.ts';
@@ -679,6 +679,20 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('}');
   lines.push('');
+  // B309: the same per-operation ceiling the Node and Go runtimes apply.
+  // Only an operation whose bytes parameter is not the 64 KiB default gets
+  // an entry; a lookup miss keeps the default.
+  lines.push('BODY_LIMITS = {');
+  for (const op of ops) {
+    const declared = svc.contract.find((item) => item.kind === 'op' && item.name === op.name);
+    if (!declared) continue;
+    const lim = bodyLimits(mod, declared);
+    if (lim.min === 1 && lim.max === 64 * 1024) continue;
+    const name = bytesParamOf(mod, declared)?.name ?? '';
+    lines.push('    ' + pythonString(op.name) + ': (' + lim.min + ', ' + lim.max + ', ' + pythonString(name) + '),');
+  }
+  lines.push('}');
+  lines.push('');
   lines.push('');
   lines.push('def coerce(kind, value, from_url=True, name="parameter"):');
   lines.push('    if value is None:');
@@ -856,6 +870,14 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                values[key] = found[-1]');
   lines.push('                from_url.add(key)');
   lines.push('            length = int(self.headers.get("content-length") or 0)');
+  lines.push('            # B309: the route ceiling refuses the announced length before the');
+  lines.push('            # read; a route without bytes keeps the 64 KiB default.');
+  lines.push('            limit = BODY_LIMITS.get(name)');
+  lines.push('            ceiling = (limit[1] if limit else 64 * 1024) + 4096');
+  lines.push('            if length > ceiling:');
+  lines.push('                if limit:');
+  lines.push('                    return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at most " + str(limit[1]) + " bytes"})');
+  lines.push('                return self.reply(400, {"error": "Invalid"})');
   lines.push('            if length:');
   lines.push('                raw = self.rfile.read(length)');
   lines.push('                # GET, HEAD and DELETE carry their parameters in the URL, as the');
@@ -878,6 +900,18 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                            values[key] = value');
   lines.push('            # A required parameter is a promise of presence, not of value:');
   lines.push('            # ?q= is an empty string, an absent q is Invalid (B167).');
+  lines.push('            # B309: the value the contract sized is measured after parsing —');
+  lines.push('            # 178 KiB passes bytes(max: 1mb), and an empty body names the minimum.');
+  lines.push('            if limit and limit[2] not in from_url:');
+  lines.push('                if limit[2] not in values:');
+  lines.push('                    if not length:');
+  lines.push('                        return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at least " + str(limit[0]) + " bytes"})');
+  lines.push('                else:');
+  lines.push('                    size = len(str(values[limit[2]]).encode())');
+  lines.push('                    if size < limit[0]:');
+  lines.push('                        return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at least " + str(limit[0]) + " bytes"})');
+  lines.push('                    if size > limit[1]:');
+  lines.push('                        return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at most " + str(limit[1]) + " bytes"})');
   lines.push('            missing = [field for field in REQUIRED.get(name, []) if field not in values]');
   lines.push('            if missing:');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "missing parameter " + missing[0]})');
