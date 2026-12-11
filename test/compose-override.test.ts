@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
-import { composeArgv, COMPOSE_BASE, COMPOSE_OVERRIDE, readComposeFiles } from '../src/compose-files.ts';
+import { composeArgv, composeTreeProblem, COMPOSE_BASE, COMPOSE_OVERRIDE, readComposeFiles } from '../src/compose-files.ts';
 import { main } from '../src/cli.ts';
 
 const spec = `
@@ -85,6 +85,57 @@ test('the override is the second -f, after the base file', async () => {
     assert.deepEqual(composeArgv(plain, ['down']), ['compose', '-f', plain.base, 'down']);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an override beside the base file is a merged project, not a problem', async () => {
+  const dir = await tree();
+  try {
+    const build = join(dir, '.arcod', 'build');
+    await mkdir(build, { recursive: true });
+    await writeFile(join(build, COMPOSE_BASE), 'name: demo\nservices: {}\n', 'utf8');
+    await writeFile(join(build, COMPOSE_OVERRIDE), override, 'utf8');
+    assert.equal(await composeTreeProblem(build), null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('arcod run --down stops the project with both files', async () => {
+  const dir = await tree();
+  const bin = await tree();
+  const realPath = process.env.PATH;
+  const realLog = process.env.ARC_DOCKER_LOG;
+  try {
+    const build = join(dir, '.arcod', 'build');
+    await mkdir(build, { recursive: true });
+    await writeFile(join(build, COMPOSE_BASE), 'name: demo\nservices: {}\n', 'utf8');
+    await writeFile(join(build, COMPOSE_OVERRIDE), override, 'utf8');
+    const script = '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$ARC_DOCKER_LOG"\nexit 0\n';
+    await writeFile(join(bin, 'docker'), script, 'utf8');
+    await chmod(join(bin, 'docker'), 0o755);
+    const log = join(bin, 'calls.log');
+    process.env.ARC_DOCKER_LOG = log;
+    process.env.PATH = bin + ':' + (realPath ?? '');
+    const before = process.exitCode;
+    process.exitCode = 0;
+    const realError = console.error;
+    console.error = () => {};
+    try {
+      await main(['run', dir, '--down']);
+    } finally {
+      console.error = realError;
+      process.exitCode = before;
+    }
+    const calls = (await readFile(log, 'utf8')).trim().split('\n');
+    const down = calls.filter((line) => line.includes(' down ')).pop();
+    assert.equal(down, 'compose -f ' + join(build, COMPOSE_BASE) + ' -f ' + join(build, COMPOSE_OVERRIDE) + ' down --remove-orphans');
+  } finally {
+    process.env.PATH = realPath;
+    if (realLog === undefined) delete process.env.ARC_DOCKER_LOG;
+    else process.env.ARC_DOCKER_LOG = realLog;
+    await rm(dir, { recursive: true, force: true });
+    await rm(bin, { recursive: true, force: true });
   }
 });
 
