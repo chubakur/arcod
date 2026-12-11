@@ -3994,13 +3994,14 @@ function implHandlers(
   // CONFIG.maxBody was taken from one operation (create, or the first one with
   // a body) and applied to every route, so bytes(max: 1mb) on createSnapshot
   // was refused at 64 KiB. A parameter with its own bounds gets its own entry;
-  // the service-wide default stays for the rest.
+  // the service-wide default stays for the rest. The entry names the bytes
+  // parameter itself, not the first parameter of the signature (#115).
   const bodyLimitsByOp: Record<string, { min: number; max: number; name: string }> = {};
   for (const op of svc.contract) {
     if (op.kind !== 'op') continue;
     const lim = bodyLimits(mod, op);
     if (lim.min === 1 && lim.max === 64 * 1024) continue;
-    bodyLimitsByOp[op.name] = { min: lim.min, max: lim.max, name: op.params[0]?.name ?? '' };
+    bodyLimitsByOp[op.name] = { min: lim.min, max: lim.max, name: bytesParamOf(mod, op)?.name ?? '' };
   }
   parts.push(
     'const BODY_LIMITS = ' + JSON.stringify(bodyLimitsByOp, null, 2) + ';',
@@ -4648,8 +4649,19 @@ function sizeBytes(value: number, unit: string): number {
   return value;
 }
 
+// A bytes parameter is the body wherever it sits in the signature: a path
+// parameter usually comes first (`uploadDocument(roomId, content: bytes)`),
+// and reading only params[0] left the limit at 64 KiB and the name at
+// `roomId` (issue #115). The first bytes parameter owns the ceiling.
+function bytesParamOf(mod: ModuleNode, op: OpNode): OpNode['params'][number] | null {
+  return op.params.find((param) => {
+    const resolved = resolveType(mod, param.type);
+    return resolved.kind === 'named' && resolved.name === 'bytes';
+  }) ?? null;
+}
+
 function bodyLimits(mod: ModuleNode, op: OpNode): { min: number; max: number } {
-  const param = op.params[0];
+  const param = bytesParamOf(mod, op);
   if (!param) return { min: 1, max: 64 * 1024 };
   const resolved = resolveType(mod, param.type);
   if (resolved.kind !== 'named' || resolved.name !== 'bytes') return { min: 1, max: 64 * 1024 };

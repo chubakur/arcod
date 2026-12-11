@@ -124,3 +124,48 @@ test('a bytes parameter sets the ceiling of its own operation', async () => {
     await svc.stop();
   }
 });
+
+// #115: a path parameter usually comes before the file, so the bytes parameter
+// is not params[0] (`uploadDocument(roomId, content: bytes(max: 16mb))`). The
+// emitter read only params[0]: the ceiling stayed 64 KiB and the recorded name
+// was the path id, so the upload was refused with Invalid.
+const afterPath = [
+  'module afterPath @0.1.0 {}',
+  'service AfterPath : http {',
+  '  contract {',
+  '    op ingest(roomId: string, payload: bytes(min: 1, max: 1mb)) -> string {',
+  '      route: "POST /v1/rooms/:roomId/ingest"',
+  '    }',
+  '    op rename(roomId: string, content: bytes(min: 1, max: 256kb)) -> string {',
+  '      route: "POST /v1/rooms/:roomId/rename"',
+  '    }',
+  '  }',
+  '}',
+].join(String.fromCharCode(10));
+
+const afterPathBodies = {
+  ingest: 'export async function ingest(input, io) { return { result: String(input.payload).length }; }',
+  rename: 'export async function rename(input, io) { return { result: String(input.content).length }; }',
+};
+
+test('a bytes parameter after a path parameter still owns the ceiling', async () => {
+  const svc = await startService(afterPath, { impl: afterPathBodies });
+  try {
+    const big = await send(svc.base, '/v1/rooms/r1/ingest', JSON.stringify({ payload: 'x'.repeat(178 * 1024) }));
+    assert.ok(big === 200 || big === 201, 'bytes(max: 1mb) after roomId accepts 178 KiB: ' + big);
+    assert.equal(
+      await send(svc.base, '/v1/rooms/r1/ingest', JSON.stringify({ payload: 'x'.repeat(1200 * 1024) })),
+      400,
+      'the same route refuses a body over 1mb',
+    );
+    const allowed = await send(svc.base, '/v1/rooms/r1/rename', JSON.stringify({ content: 'x'.repeat(200 * 1024) }));
+    assert.ok(allowed === 200 || allowed === 201, 'bytes(max: 256kb) after roomId accepts 200 KiB, not 64 KiB: ' + allowed);
+    assert.equal(
+      await send(svc.base, '/v1/rooms/r1/rename', JSON.stringify({ content: 'x'.repeat(300 * 1024) })),
+      400,
+      'the declared 256kb still refuses 300 KiB',
+    );
+  } finally {
+    await svc.stop();
+  }
+});
