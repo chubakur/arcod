@@ -111,6 +111,9 @@ export function successStatus(op: OpNode): number {
 export interface ContractOp {
   name: string;
   route: RouteParts | null;
+  // Every parameter name in declaration order: a raw (non-JSON) body fills
+  // the one name the URL did not carry (B310).
+  params: string[];
   inputKinds: Record<string, string>;
   required: string[];
   strict: string[];
@@ -126,6 +129,7 @@ export function contractOps(mod: ModuleNode, ops: OpNode[]): ContractOp[] {
     .map((op) => ({
       name: op.name,
       route: parseRoute(op),
+      params: op.params.map((param) => param.name),
       inputKinds: inputKinds(mod, op),
       required: requiredParams(op),
       strict: strictParams(op),

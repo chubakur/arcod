@@ -31,6 +31,10 @@ service Sized : http {
     public op up(blob: bytes(min: 1, max: 256kb)) -> string {
       route: "POST /v1/up"
     }
+
+    public op pair(name: string, blob: bytes(min: 1, max: 256kb)) -> string {
+      route: "POST /v1/pair"
+    }
   }
 }
 
@@ -82,7 +86,7 @@ test(
       await mkdir(implDir, { recursive: true });
       await writeFile(
         join(implDir, 'ops.go'),
-        opBody('Ping') + opBody('Snap') + opBody('Up'),
+        opBody('Ping') + opBody('Snap') + opBody('Up') + opBody('Pair'),
         'utf8',
       );
       await buildExample(parse(spec, 'main.arc'), dir, { implDir });
@@ -103,6 +107,14 @@ test(
         const response = await fetch(url + path, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
+          body,
+        });
+        return { status: response.status, text: await response.text() };
+      };
+      const postRaw = async (path: string, type: string, body: string): Promise<{ status: number; text: string }> => {
+        const response = await fetch(url + path, {
+          method: 'POST',
+          headers: { 'content-type': type },
           body,
         });
         return { status: response.status, text: await response.text() };
@@ -155,6 +167,21 @@ test(
       const empty = await post('/v1/snap', '');
       assert.equal(empty.status, 400, 'an empty body on bytes(min: 1) is a described refusal');
       assert.match(empty.text, /blob must be at least 1 bytes/);
+
+      // B310: a raw body is a file upload, not a broken JSON document.
+      const rawOctet = await postRaw('/v1/snap', 'application/octet-stream', 'abc');
+      assert.equal(rawOctet.status, 201, 'octet-stream fills blob: ' + rawOctet.status + ' ' + rawOctet.text);
+      const rawText = await postRaw('/v1/snap', 'text/plain', 'hello');
+      assert.equal(rawText.status, 201, 'text/plain fills blob: ' + rawText.status + ' ' + rawText.text);
+      const rawOver = await postRaw('/v1/snap', 'application/octet-stream', 'x'.repeat(1200 * 1024));
+      assert.equal(rawOver.status, 400, 'a raw body over 1mb is refused');
+      assert.match(rawOver.text, /blob must be at most 1048576 bytes/);
+      const rawMulti = await postRaw('/v1/pair', 'application/octet-stream', 'abc');
+      assert.equal(rawMulti.status, 400, 'two missing parameters and a raw body stay Invalid');
+      assert.match(rawMulti.text, /"error":"Invalid"/);
+      const rawEmpty = await postRaw('/v1/snap', 'application/octet-stream', '');
+      assert.equal(rawEmpty.status, 400, 'an empty raw body on bytes(min: 1) is described');
+      assert.match(rawEmpty.text, /blob must be at least 1 bytes/);
     } finally {
       service?.kill('SIGKILL');
       await rm(dir, { recursive: true, force: true });

@@ -9,9 +9,11 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	arcodio "arcod/onetimemessage/arcodio"
 )
@@ -105,6 +107,16 @@ func overBound(limit bodyLimit) error {
 	return &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at most " + strconv.FormatInt(limit.Max, 10) + " bytes"}
 }
 
+// isJSONBody mirrors the Node runtime: only a JSON media type is a body of
+// named parameters; any other type can fill the one missing parameter (B310).
+func isJSONBody(r *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		return false
+	}
+	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
+}
+
 // input reads the path captures, the query string and the JSON body into
 // one map, then coerces the scalars a URL carries as text.
 func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any, limit bodyLimit) (map[string]any, error) {
@@ -120,6 +132,12 @@ func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, name
 			fromURL[name] = true
 		}
 	}
+	missing := []string{}
+	for _, name := range names {
+		if _, ok := in[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
 	sawBody := false
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
 		// B309: the operation ceiling is its declared bytes bound or the 64 KiB
@@ -133,22 +151,36 @@ func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, name
 			return nil, overBound(limit)
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, ceiling+4096)
-		var body map[string]any
-		decodeErr := json.NewDecoder(r.Body).Decode(&body)
+		// B310: the body is read once, then judged by its media type. A JSON
+		// body is an object of named parameters; anything else fills the one
+		// parameter the URL did not carry, as the Node runtime reads a file.
+		raw, readErr := io.ReadAll(r.Body)
 		var tooLarge *http.MaxBytesError
-		if decodeErr != nil && errors.As(decodeErr, &tooLarge) {
+		if readErr != nil && errors.As(readErr, &tooLarge) {
 			return nil, overBound(limit)
 		}
-		if decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
+		if readErr != nil {
 			return nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}
 		}
-		if decodeErr == nil {
+		if len(raw) > 0 {
 			sawBody = true
 		}
-		for name, value := range body {
-			if _, taken := in[name]; !taken {
-				in[name] = value
+		if isJSONBody(r) {
+			var body map[string]any
+			decodeErr := json.Unmarshal(raw, &body)
+			if decodeErr != nil && len(raw) > 0 {
+				return nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}
 			}
+			for name, value := range body {
+				if _, taken := in[name]; !taken {
+					in[name] = value
+				}
+			}
+		} else if len(raw) > 0 {
+			if len(missing) != 1 {
+				return nil, &OpError{Name: "Invalid", Status: 400}
+			}
+			in[missing[0]] = string(raw)
 		}
 	}
 	if err := coerce(in, kinds, fromURL); err != nil {

@@ -652,6 +652,15 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('}');
   lines.push('');
+  // B310: every parameter name in declaration order, so a raw body can fill
+  // the one name the URL did not carry.
+  lines.push('NAMES = {');
+  for (const op of ops) {
+    if (op.params.length === 0) continue;
+    lines.push('    ' + pythonString(op.name) + ': [' + op.params.map((name) => pythonString(name)).join(', ') + '],');
+  }
+  lines.push('}');
+  lines.push('');
   lines.push('REQUIRED = {');
   for (const op of ops) {
     if (op.required.length === 0) continue;
@@ -886,18 +895,29 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                if method in ("GET", "HEAD", "DELETE"):');
   lines.push('                    raw = b""');
   lines.push('                if raw:');
-  lines.push('                    try:');
-  lines.push('                        body = json.loads(raw)');
-  lines.push('                    except ValueError:');
-  lines.push('                        return self.reply(400, {"error": "Invalid", "message": "body is not JSON"})');
-  lines.push('                    if not isinstance(body, dict):');
-  lines.push('                        return self.reply(400, {"error": "Invalid", "message": "body must be a JSON object"})');
-  lines.push('                    # A path or query value wins over a body value, as in the');
-  lines.push('                    # Node and Go runtimes: only a name the URL did not carry');
-  lines.push('                    # is read from the JSON body (B234).');
-  lines.push('                    for key, value in body.items():');
-  lines.push('                        if key not in values:');
-  lines.push('                            values[key] = value');
+  lines.push('                    media = (self.headers.get("content-type") or "").split(";")[0].strip().lower()');
+  lines.push('                    if media == "application/json" or media.endswith("+json"):');
+  lines.push('                        try:');
+  lines.push('                            body = json.loads(raw)');
+  lines.push('                        except ValueError:');
+  lines.push('                            return self.reply(400, {"error": "Invalid", "message": "body is not JSON"})');
+  lines.push('                        if not isinstance(body, dict):');
+  lines.push('                            return self.reply(400, {"error": "Invalid", "message": "body must be a JSON object"})');
+  lines.push('                        # A path or query value wins over a body value, as in the');
+  lines.push('                        # Node and Go runtimes: only a name the URL did not carry');
+  lines.push('                        # is read from the JSON body (B234).');
+  lines.push('                        for key, value in body.items():');
+  lines.push('                            if key not in values:');
+  lines.push('                                values[key] = value');
+  lines.push('                    else:');
+  lines.push('                        # B310: a raw body fills the one parameter the URL did not');
+  lines.push('                        # carry, the way the Node runtime reads a file upload; two');
+  lines.push('                        # missing fields with a raw body stay a bare Invalid.');
+  lines.push('                        missing_fields = [field for field in NAMES.get(name, []) if field not in values]');
+  lines.push('                        if len(missing_fields) == 1:');
+  lines.push('                            values[missing_fields[0]] = raw.decode("utf-8", "replace")');
+  lines.push('                        else:');
+  lines.push('                            return self.reply(400, {"error": "Invalid"})');
   lines.push('            # A required parameter is a promise of presence, not of value:');
   lines.push('            # ?q= is an empty string, an absent q is Invalid (B167).');
   lines.push('            # B309: the value the contract sized is measured after parsing —');

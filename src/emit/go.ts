@@ -286,12 +286,14 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t"errors"');
   lines.push('\t"io"');
   lines.push('\t"log"');
+  lines.push('\t"mime"');
   lines.push('\t"net/http"');
   lines.push('\t"os"');
   // The queue consumer names the payload keys a job does not declare (B300).
   if (jobs.length > 0) lines.push('\t"sort"');
   lines.push('\t"strconv"');
-  if (jobs.length > 0) lines.push('\t"strings"');
+  // The raw-body branch reads the media type; jobs also name payload keys.
+  lines.push('\t"strings"');
   if (jobs.length > 0) lines.push('\t"time"');
   lines.push('');
   lines.push('\tarcodio ' + goString(goModulePath(svc) + '/arcodio'));
@@ -676,6 +678,16 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\treturn &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at most " + strconv.FormatInt(limit.Max, 10) + " bytes"}');
   lines.push('}');
   lines.push('');
+  lines.push('// isJSONBody mirrors the Node runtime: only a JSON media type is a body of');
+  lines.push('// named parameters; any other type can fill the one missing parameter (B310).');
+  lines.push('func isJSONBody(r *http.Request) bool {');
+  lines.push('	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))');
+  lines.push('	if err != nil {');
+  lines.push('		return false');
+  lines.push('	}');
+  lines.push('	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")');
+  lines.push('}');
+  lines.push('');
   lines.push('// input reads the path captures, the query string and the JSON body into');
   lines.push('// one map, then coerces the scalars a URL carries as text.');
   lines.push('func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any, limit bodyLimit) (map[string]any, error) {');
@@ -691,6 +703,12 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\tfromURL[name] = true');
   lines.push('\t\t}');
   lines.push('\t}');
+  lines.push('\tmissing := []string{}');
+  lines.push('\tfor _, name := range names {')
+  lines.push('\t\tif _, ok := in[name]; !ok {')
+  lines.push('\t\t\tmissing = append(missing, name)')
+  lines.push('\t\t}')
+  lines.push('\t}')
   lines.push('\tsawBody := false');
   lines.push('\tif r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {');
   lines.push('\t\t// B309: the operation ceiling is its declared bytes bound or the 64 KiB');
@@ -704,22 +722,36 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\treturn nil, overBound(limit)');
   lines.push('\t\t}');
   lines.push('\t\tr.Body = http.MaxBytesReader(w, r.Body, ceiling+4096)');
-  lines.push('\t\tvar body map[string]any');
-  lines.push('\t\tdecodeErr := json.NewDecoder(r.Body).Decode(&body)');
+  lines.push('\t\t// B310: the body is read once, then judged by its media type. A JSON');
+  lines.push('\t\t// body is an object of named parameters; anything else fills the one');
+  lines.push('\t\t// parameter the URL did not carry, as the Node runtime reads a file.');
+  lines.push('\t\traw, readErr := io.ReadAll(r.Body)');
   lines.push('\t\tvar tooLarge *http.MaxBytesError');
-  lines.push('\t\tif decodeErr != nil && errors.As(decodeErr, &tooLarge) {');
+  lines.push('\t\tif readErr != nil && errors.As(readErr, &tooLarge) {');
   lines.push('\t\t\treturn nil, overBound(limit)');
   lines.push('\t\t}');
-  lines.push('\t\tif decodeErr != nil && !errors.Is(decodeErr, io.EOF) {');
+  lines.push('\t\tif readErr != nil {');
   lines.push('\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}');
   lines.push('\t\t}');
-  lines.push('\t\tif decodeErr == nil {');
+  lines.push('\t\tif len(raw) > 0 {');
   lines.push('\t\t\tsawBody = true');
   lines.push('\t\t}');
-  lines.push('\t\tfor name, value := range body {');
-  lines.push('\t\t\tif _, taken := in[name]; !taken {');
-  lines.push('\t\t\t\tin[name] = value');
+  lines.push('\t\tif isJSONBody(r) {');
+  lines.push('\t\t\tvar body map[string]any');
+  lines.push('\t\t\tdecodeErr := json.Unmarshal(raw, &body)');
+  lines.push('\t\t\tif decodeErr != nil && len(raw) > 0 {');
+  lines.push('\t\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}');
   lines.push('\t\t\t}');
+  lines.push('\t\t\tfor name, value := range body {');
+  lines.push('\t\t\t\tif _, taken := in[name]; !taken {');
+  lines.push('\t\t\t\t\tin[name] = value');
+  lines.push('\t\t\t\t}');
+  lines.push('\t\t\t}');
+  lines.push('\t\t} else if len(raw) > 0 {');
+  lines.push('\t\t\tif len(missing) != 1 {');
+  lines.push('\t\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400}');
+  lines.push('\t\t\t}');
+  lines.push('\t\t\tin[missing[0]] = string(raw)');
   lines.push('\t\t}');
   lines.push('\t}');
   lines.push('\tif err := coerce(in, kinds, fromURL); err != nil {');

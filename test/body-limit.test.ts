@@ -136,6 +136,9 @@ const afterPath = [
   '    op ingest(roomId: string, payload: bytes(min: 1, max: 1mb)) -> string {',
   '      route: "POST /v1/rooms/:roomId/ingest"',
   '    }',
+  '    op pair(name: string, content: bytes(min: 1, max: 256kb)) -> string {',
+  '      route: "POST /v1/pair"',
+  '    }',
   '    op rename(roomId: string, content: bytes(min: 1, max: 256kb)) -> string {',
   '      route: "POST /v1/rooms/:roomId/rename"',
   '    }',
@@ -146,6 +149,7 @@ const afterPath = [
 const afterPathBodies = {
   ingest: 'export async function ingest(input, io) { return { result: String(input.payload).length }; }',
   rename: 'export async function rename(input, io) { return { result: String(input.content).length }; }',
+  pair: 'export async function pair(input, io) { return { result: String(input.content).length }; }',
 };
 
 test('a bytes parameter after a path parameter still owns the ceiling', async () => {
@@ -165,6 +169,41 @@ test('a bytes parameter after a path parameter still owns the ceiling', async ()
       400,
       'the declared 256kb still refuses 300 KiB',
     );
+  } finally {
+    await svc.stop();
+  }
+});
+
+// B310: a client that uploads a file as a raw body (application/octet-stream
+// or text/plain) used to work only on the Node runtime: Go and Python parsed
+// every body as JSON. The contract is the same as the Node reader's — a raw
+// body fills the single missing parameter, while two missing parameters stay
+// Invalid — so the test pins the Node half of that contract.
+test('a raw body fills the only missing parameter', async () => {
+  const svc = await startService(afterPath, { impl: afterPathBodies });
+  try {
+    const post = async (path: string, type: string, body: string): Promise<{ status: number; text: string }> => {
+      const response = await fetch(svc.base + path, {
+        method: 'POST',
+        headers: { 'content-type': type },
+        body,
+      });
+      return { status: response.status, text: await response.text() };
+    };
+
+    const binary = await post('/v1/rooms/r1/ingest', 'application/octet-stream', 'abc');
+    assert.ok(binary.status === 200 || binary.status === 201, 'octet-stream fills payload: ' + binary.status + ' ' + binary.text);
+
+    const plain = await post('/v1/rooms/r1/ingest', 'text/plain', 'hello');
+    assert.ok(plain.status === 200 || plain.status === 201, 'text/plain fills payload: ' + plain.status + ' ' + plain.text);
+
+    const multi = await post('/v1/pair', 'application/octet-stream', 'abc');
+    assert.equal(multi.status, 400, 'two missing parameters and a raw body stay Invalid: ' + multi.text);
+    assert.match(multi.text, /"error":"Invalid"/);
+
+    const empty = await post('/v1/rooms/r1/ingest', 'application/octet-stream', '');
+    assert.equal(empty.status, 400, 'an empty raw body on bytes(min: 1) is named');
+    assert.match(empty.text, /payload must be at least 1 bytes/);
   } finally {
     await svc.stop();
   }
