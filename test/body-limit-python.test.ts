@@ -54,7 +54,7 @@ async function freePort(): Promise<number> {
 }
 
 async function waitForHealth(url: string): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     try {
       const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) });
       if (response.ok) return;
@@ -85,14 +85,30 @@ test(
         if (files.includes('main.py')) serviceDir = join(built.dir, entry);
       }
       assert.ok(serviceDir, 'the build wrote main.py for the python service');
-      const port = await freePort();
-      const url = 'http://127.0.0.1:' + port;
-      service = spawn('python3', [join(serviceDir!, 'main.py')], {
-        cwd: serviceDir!,
-        env: { ...process.env, PORT: String(port) },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      await waitForHealth(url);
+      // A free port can be lost to another test file's child between the
+      // probe and the listen; a fresh port is cheaper than reporting the
+      // neighbour's EADDRINUSE as a missing health answer.
+      let url = '';
+      const log: string[] = [];
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const port = await freePort();
+        url = 'http://127.0.0.1:' + port;
+        const child = spawn('python3', [join(serviceDir!, 'main.py')], {
+          cwd: serviceDir!,
+          env: { ...process.env, PORT: String(port) },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        service = child;
+        child.stdout?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+        child.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+        try {
+          await waitForHealth(url);
+          break;
+        } catch (error) {
+          child.kill('SIGKILL');
+          if (attempt === 2) throw new Error((error as Error).message + ': ' + log.join(''));
+        }
+      }
 
       const post = async (path: string, payload: string): Promise<{ status: number; text: string }> => {
         const response = await fetch(url + path, {
