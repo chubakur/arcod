@@ -4653,14 +4653,14 @@ function sizeBytes(value: number, unit: string): number {
 // parameter usually comes first (`uploadDocument(roomId, content: bytes)`),
 // and reading only params[0] left the limit at 64 KiB and the name at
 // `roomId` (issue #115). The first bytes parameter owns the ceiling.
-function bytesParamOf(mod: ModuleNode, op: OpNode): OpNode['params'][number] | null {
+export function bytesParamOf(mod: ModuleNode, op: OpNode): OpNode['params'][number] | null {
   return op.params.find((param) => {
     const resolved = resolveType(mod, param.type);
     return resolved.kind === 'named' && resolved.name === 'bytes';
   }) ?? null;
 }
 
-function bodyLimits(mod: ModuleNode, op: OpNode): { min: number; max: number } {
+export function bodyLimits(mod: ModuleNode, op: OpNode): { min: number; max: number } {
   const param = bytesParamOf(mod, op);
   if (!param) return { min: 1, max: 64 * 1024 };
   const resolved = resolveType(mod, param.type);

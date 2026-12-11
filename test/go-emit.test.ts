@@ -70,8 +70,8 @@ test('a go service gets main.go with the contract routes and input kinds', async
     // required subset (a '?param' is read but not demanded, B167) and the fifth
     // every non-'?' parameter, which does not admit null (B171). The last argument
     // carries the declared defaults, nil when the operation has none.
-    assert.match(main, /input\(r, map\[string\]string\{"limit": "int"\}, \[\]string\{"limit"\}, \[\]string\{"limit"\}, \[\]string\{"limit"\}, nil\)/);
-    assert.match(main, /input\(r, nil, \[\]string\{"id"\}, \[\]string\{"id"\}, \[\]string\{"id"\}, nil\)/);
+    assert.match(main, /input\(w, r, map\[string\]string\{"limit": "int"\}, \[\]string\{"limit"\}, \[\]string\{"limit"\}, \[\]string\{"limit"\}, nil, bodyLimits\["list"\]\)/);
+    assert.match(main, /input\(w, r, nil, \[\]string\{"id"\}, \[\]string\{"id"\}, \[\]string\{"id"\}, nil, bodyLimits\["read"\]\)/);
     // A declared status wins; the default follows the method.
     assert.match(main, /writeJSON\(w, 200, out\)/);
     assert.match(main, /writeJSON\(w, 201, out\)/);

@@ -1,0 +1,146 @@
+// B309 live half: the Go runtime used to decode a JSON body of any size —
+// no MaxBytesReader, no per-operation ceiling, and bytes(min: 1) never named
+// the minimum. The table below is the same ladder the Node runtime walks:
+// 64 KiB by default, the declared bytes(max) per route, and the minimum on an
+// empty body. The Go toolchain is the only judge of the generated handler, so
+// this test builds and runs it; it is skipped on a checkout without Go.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { parse } from '../src/parser.ts';
+import { buildExample } from '../src/build.ts';
+
+const spec = `module gobodylimits @0.1.0 {}
+
+service Sized : http {
+  language: go
+
+  contract {
+    public op ping(text: string) -> string {
+      route: "POST /v1/ping"
+    }
+
+    public op snap(blob: bytes(min: 1, max: 1mb)) -> string {
+      route: "POST /v1/snap"
+    }
+
+    public op up(blob: bytes(min: 1, max: 256kb)) -> string {
+      route: "POST /v1/up"
+    }
+  }
+}
+
+environment dev {}
+`;
+
+const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
+
+function opBody(symbol: string): string {
+  return (
+    'func op' + symbol + '(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+    '\treturn "ok", nil\n' +
+    '}\n'
+  );
+}
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  return new Promise((resolve) => {
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForHealth(url: string): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    try {
+      const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) });
+      if (response.ok) return;
+    } catch {
+      // The socket is not up yet; retry until the budget runs out.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('the go service never answered /healthz at ' + url);
+}
+
+test(
+  'go applies the per-operation body ceiling and names the bytes bound',
+  { skip: hasGo ? false : 'no go toolchain on PATH' },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-gobodylimit-'));
+    let service: ReturnType<typeof spawn> | null = null;
+    try {
+      const implDir = join(dir, 'impl');
+      await mkdir(implDir, { recursive: true });
+      await writeFile(
+        join(implDir, 'ops.go'),
+        opBody('Ping') + opBody('Snap') + opBody('Up'),
+        'utf8',
+      );
+      await buildExample(parse(spec, 'main.arc'), dir, { implDir });
+      const serviceDir = join(dir, '.arcod', 'build', 'service');
+      const binary = join(dir, 'service');
+      const built = spawnSync('go', ['build', '-o', binary, '.'], {
+        cwd: serviceDir,
+        encoding: 'utf8',
+        env: { ...process.env, GOFLAGS: '-mod=mod' },
+      });
+      assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+      const port = await freePort();
+      const url = 'http://127.0.0.1:' + port;
+      service = spawn(binary, [], { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
+      await waitForHealth(url);
+
+      const post = async (path: string, body: string): Promise<{ status: number; text: string }> => {
+        const response = await fetch(url + path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body,
+        });
+        return { status: response.status, text: await response.text() };
+      };
+
+      const big = await post('/v1/snap', JSON.stringify({ blob: 'x'.repeat(178 * 1024) }));
+      assert.equal(big.status, 201, 'bytes(max: 1mb) accepts 178 KiB: ' + big.status + ' ' + big.text);
+
+      const tooBig = await post('/v1/snap', JSON.stringify({ blob: 'x'.repeat(1200 * 1024) }));
+      assert.equal(tooBig.status, 400, 'the same route refuses 1.2 MiB');
+      assert.match(tooBig.text, /blob must be at most 1048576 bytes/);
+
+      assert.equal(
+        (await post('/v1/up', JSON.stringify({ blob: 'x'.repeat(200 * 1024) }))).status,
+        201,
+        'bytes(max: 256kb) accepts 200 KiB',
+      );
+      const overUpload = await post('/v1/up', JSON.stringify({ blob: 'x'.repeat(300 * 1024) }));
+      assert.equal(overUpload.status, 400, 'bytes(max: 256kb) refuses 300 KiB');
+      assert.match(overUpload.text, /blob must be at most 262144 bytes/);
+
+      const unannounced = await post('/v1/ping', JSON.stringify({ text: 'x'.repeat(70 * 1024) }));
+      assert.equal(unannounced.status, 400, 'a route without bytes keeps the 64 KiB default');
+      assert.match(unannounced.text, /"error":"Invalid"/);
+      assert.doesNotMatch(unannounced.text, /must be at most/, 'no bytes parameter to name');
+
+      assert.equal(
+        (await post('/v1/ping', JSON.stringify({ text: 'x'.repeat(8 * 1024) }))).status,
+        201,
+        'a body under the default ceiling is accepted',
+      );
+
+      const empty = await post('/v1/snap', '');
+      assert.equal(empty.status, 400, 'an empty body on bytes(min: 1) is a described refusal');
+      assert.match(empty.text, /blob must be at least 1 bytes/);
+    } finally {
+      service?.kill('SIGKILL');
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);

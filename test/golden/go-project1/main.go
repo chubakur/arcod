@@ -55,8 +55,20 @@ func health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "OneTimeMessage"})
 }
 
+// bodyLimit is the bytes range one operation declares (B309); the zero
+// value keeps the 64 KiB default for every other route.
+type bodyLimit struct {
+	Min  int64
+	Max  int64
+	Name string
+}
+
+var bodyLimits = map[string]bodyLimit{
+	"create": {Min: 1, Max: 255, Name: "author"},
+}
+
 func handleCreate(w http.ResponseWriter, r *http.Request) {
-	in, err := input(r, nil, []string{"author", "body"}, []string{"author", "body"}, []string{"author", "body"}, nil)
+	in, err := input(w, r, nil, []string{"author", "body"}, []string{"author", "body"}, []string{"author", "body"}, nil, bodyLimits["create"])
 	if err != nil {
 		fail(w, err)
 		return
@@ -70,7 +82,7 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRead(w http.ResponseWriter, r *http.Request) {
-	in, err := input(r, nil, []string{"id"}, []string{"id"}, []string{"id"}, nil)
+	in, err := input(w, r, nil, []string{"id"}, []string{"id"}, []string{"id"}, nil, bodyLimits["read"])
 	if err != nil {
 		fail(w, err)
 		return
@@ -83,9 +95,19 @@ func handleRead(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// overBound answers a body past the route ceiling the way the Node runtime
+// does: a bare Invalid without a declared bytes parameter, else the name and
+// the byte count the contract publishes (B309).
+func overBound(limit bodyLimit) error {
+	if limit.Name == "" {
+		return &OpError{Name: "Invalid", Status: 400}
+	}
+	return &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at most " + strconv.FormatInt(limit.Max, 10) + " bytes"}
+}
+
 // input reads the path captures, the query string and the JSON body into
 // one map, then coerces the scalars a URL carries as text.
-func input(r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any) (map[string]any, error) {
+func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any, limit bodyLimit) (map[string]any, error) {
 	in := map[string]any{}
 	fromURL := map[string]bool{}
 	for _, name := range names {
@@ -98,10 +120,30 @@ func input(r *http.Request, kinds map[string]string, names, required, strict []s
 			fromURL[name] = true
 		}
 	}
+	sawBody := false
 	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+		// B309: the operation ceiling is its declared bytes bound or the 64 KiB
+		// default; Content-Length is refused before the read, MaxBytesReader
+		// catches a chunked body that lied about its size.
+		ceiling := int64(64 * 1024)
+		if limit.Max > 0 {
+			ceiling = limit.Max
+		}
+		if r.ContentLength > ceiling+4096 {
+			return nil, overBound(limit)
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, ceiling+4096)
 		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		decodeErr := json.NewDecoder(r.Body).Decode(&body)
+		var tooLarge *http.MaxBytesError
+		if decodeErr != nil && errors.As(decodeErr, &tooLarge) {
+			return nil, overBound(limit)
+		}
+		if decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
 			return nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}
+		}
+		if decodeErr == nil {
+			sawBody = true
 		}
 		for name, value := range body {
 			if _, taken := in[name]; !taken {
@@ -111,6 +153,23 @@ func input(r *http.Request, kinds map[string]string, names, required, strict []s
 	}
 	if err := coerce(in, kinds, fromURL); err != nil {
 		return nil, err
+	}
+	// B309: the value the contract sized is measured after parsing, so a
+	// 178 KiB JSON string passes a bytes(max: 1mb) route, and an empty body
+	// names the minimum instead of an absent field.
+	if limit.Name != "" && !fromURL[limit.Name] {
+		raw, present := in[limit.Name]
+		if !present && !sawBody {
+			return nil, &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at least " + strconv.FormatInt(limit.Min, 10) + " bytes"}
+		}
+		if text, isText := raw.(string); isText {
+			if int64(len(text)) < limit.Min {
+				return nil, &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at least " + strconv.FormatInt(limit.Min, 10) + " bytes"}
+			}
+			if int64(len(text)) > limit.Max {
+				return nil, overBound(limit)
+			}
+		}
 	}
 	for _, name := range required {
 		if _, ok := in[name]; !ok {

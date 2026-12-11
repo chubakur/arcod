@@ -4,7 +4,7 @@
 // and the two emitters cannot drift into two contracts.
 import type { ModuleNode, ServiceNode } from '../ast.ts';
 import { contractOps, successOutcomes, successStatus, type ContractOp, type ParamDefault } from './contract.ts';
-import { messageForError, routeOf, statusForError } from './service.ts';
+import { bodyLimits, bytesParamOf, messageForError, routeOf, statusForError } from './service.ts';
 import { endpointEnv } from '../providers.ts';
 import { goModulePath } from './arcodio.ts';
 
@@ -617,10 +617,32 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\treturn code, out, ""');
     lines.push('}');
   }
+  // B309: only an operation whose bytes parameter is not the 64 KiB default
+  // gets an entry; the zero value of the map keeps the default for the rest.
+  const limitedOps = ops.filter((op) => {
+    const lim = bodyLimits(mod, opOf(svc, op));
+    return !(lim.min === 1 && lim.max === 64 * 1024);
+  });
+  lines.push('');
+  lines.push('// bodyLimit is the bytes range one operation declares (B309); the zero');
+  lines.push('// value keeps the 64 KiB default for every other route.');
+  lines.push('type bodyLimit struct {');
+  lines.push('\tMin  int64');
+  lines.push('\tMax  int64');
+  lines.push('\tName string');
+  lines.push('}');
+  lines.push('');
+  lines.push('var bodyLimits = map[string]bodyLimit{');
+  for (const op of limitedOps) {
+    const lim = bodyLimits(mod, opOf(svc, op));
+    const name = bytesParamOf(mod, opOf(svc, op))?.name ?? '';
+    lines.push('\t' + goString(op.name) + ': {Min: ' + lim.min + ', Max: ' + lim.max + ', Name: ' + goString(name) + '},');
+  }
+  lines.push('}');
   for (const op of ops) {
     lines.push('');
     lines.push('func ' + handlerName(op.name) + '(w http.ResponseWriter, r *http.Request) {');
-    lines.push('\tin, err := input(r, ' + kindsLiteral(op) + ', ' + namesLiteral(op, svc) + ', ' + requiredLiteral(op) + ', ' + strictLiteral(op) + ', ' + defaultsLiteral(op) + ')');
+    lines.push('\tin, err := input(w, r, ' + kindsLiteral(op) + ', ' + namesLiteral(op, svc) + ', ' + requiredLiteral(op) + ', ' + strictLiteral(op) + ', ' + defaultsLiteral(op) + ', bodyLimits[' + goString(op.name) + '])');
     lines.push('\tif err != nil {');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
@@ -644,9 +666,19 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('}');
   }
   lines.push('');
+  lines.push('// overBound answers a body past the route ceiling the way the Node runtime');
+  lines.push('// does: a bare Invalid without a declared bytes parameter, else the name and');
+  lines.push('// the byte count the contract publishes (B309).');
+  lines.push('func overBound(limit bodyLimit) error {');
+  lines.push('\tif limit.Name == "" {');
+  lines.push('\t\treturn &OpError{Name: "Invalid", Status: 400}');
+  lines.push('\t}');
+  lines.push('\treturn &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at most " + strconv.FormatInt(limit.Max, 10) + " bytes"}');
+  lines.push('}');
+  lines.push('');
   lines.push('// input reads the path captures, the query string and the JSON body into');
   lines.push('// one map, then coerces the scalars a URL carries as text.');
-  lines.push('func input(r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any) (map[string]any, error) {');
+  lines.push('func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any, limit bodyLimit) (map[string]any, error) {');
   lines.push('\tin := map[string]any{}');
   lines.push('\tfromURL := map[string]bool{}');
   lines.push('\tfor _, name := range names {');
@@ -659,10 +691,30 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\tfromURL[name] = true');
   lines.push('\t\t}');
   lines.push('\t}');
+  lines.push('\tsawBody := false');
   lines.push('\tif r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {');
+  lines.push('\t\t// B309: the operation ceiling is its declared bytes bound or the 64 KiB');
+  lines.push('\t\t// default; Content-Length is refused before the read, MaxBytesReader');
+  lines.push('\t\t// catches a chunked body that lied about its size.');
+  lines.push('\t\tceiling := int64(64 * 1024)');
+  lines.push('\t\tif limit.Max > 0 {');
+  lines.push('\t\t\tceiling = limit.Max');
+  lines.push('\t\t}');
+  lines.push('\t\tif r.ContentLength > ceiling+4096 {');
+  lines.push('\t\t\treturn nil, overBound(limit)');
+  lines.push('\t\t}');
+  lines.push('\t\tr.Body = http.MaxBytesReader(w, r.Body, ceiling+4096)');
   lines.push('\t\tvar body map[string]any');
-  lines.push('\t\tif err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {');
+  lines.push('\t\tdecodeErr := json.NewDecoder(r.Body).Decode(&body)');
+  lines.push('\t\tvar tooLarge *http.MaxBytesError');
+  lines.push('\t\tif decodeErr != nil && errors.As(decodeErr, &tooLarge) {');
+  lines.push('\t\t\treturn nil, overBound(limit)');
+  lines.push('\t\t}');
+  lines.push('\t\tif decodeErr != nil && !errors.Is(decodeErr, io.EOF) {');
   lines.push('\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}');
+  lines.push('\t\t}');
+  lines.push('\t\tif decodeErr == nil {');
+  lines.push('\t\t\tsawBody = true');
   lines.push('\t\t}');
   lines.push('\t\tfor name, value := range body {');
   lines.push('\t\t\tif _, taken := in[name]; !taken {');
@@ -672,6 +724,23 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t}');
   lines.push('\tif err := coerce(in, kinds, fromURL); err != nil {');
   lines.push('\t\treturn nil, err');
+  lines.push('\t}');
+  lines.push('\t// B309: the value the contract sized is measured after parsing, so a');
+  lines.push('\t// 178 KiB JSON string passes a bytes(max: 1mb) route, and an empty body');
+  lines.push('\t// names the minimum instead of an absent field.');
+  lines.push('\tif limit.Name != "" && !fromURL[limit.Name] {');
+  lines.push('\t\traw, present := in[limit.Name]');
+  lines.push('\t\tif !present && !sawBody {');
+  lines.push('\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at least " + strconv.FormatInt(limit.Min, 10) + " bytes"}');
+  lines.push('\t\t}');
+  lines.push('\t\tif text, isText := raw.(string); isText {');
+  lines.push('\t\t\tif int64(len(text)) < limit.Min {');
+  lines.push('\t\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: limit.Name + " must be at least " + strconv.FormatInt(limit.Min, 10) + " bytes"}');
+  lines.push('\t\t\t}');
+  lines.push('\t\t\tif int64(len(text)) > limit.Max {');
+  lines.push('\t\t\t\treturn nil, overBound(limit)');
+  lines.push('\t\t\t}');
+  lines.push('\t\t}');
   lines.push('\t}');
   lines.push('\tfor _, name := range required {');
   lines.push('\t\tif _, ok := in[name]; !ok {');
