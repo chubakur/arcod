@@ -211,4 +211,6 @@ test('run --detach watches the override it started beside the base file', async 
   const calls = await readFile(fake.log, 'utf8');
   const ps = calls.split('\n').filter((line) => line.includes(' ps --format json')).pop() ?? '';
   assert.match(ps, /-f \S+docker-compose\.yml -f \S+docker-compose\.override\.yml ps --format json/, 'both -f flags, base first');
+  const logs = calls.split('\n').filter((line) => line.includes(' logs ')).pop() ?? '';
+  assert.match(logs, /-f \S+docker-compose\.yml -f \S+docker-compose\.override\.yml logs .* mock$/, 'the log tail reads the same merged list');
 });
