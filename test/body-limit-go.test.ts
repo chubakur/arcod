@@ -193,6 +193,12 @@ test(
       assert.equal(noMin.status, 400, 'an empty body on bytes(max:) is a refusal');
       assert.match(noMin.text, /missing parameter blob/);
       assert.doesNotMatch(noMin.text, /must be at least 0 bytes/);
+      // B311 follow-up: an explicit empty string is a zero-byte file.
+      const emptyFile = await post('/v1/save', JSON.stringify({ blob: '' }));
+      assert.equal(emptyFile.status, 201, 'an empty blob passes bytes(min: 0): ' + emptyFile.status + ' ' + emptyFile.text);
+      const shortFile = await post('/v1/snap', JSON.stringify({ blob: '' }));
+      assert.equal(shortFile.status, 400, 'an empty blob fails bytes(min: 1)');
+      assert.match(shortFile.text, /blob must be at least 1 bytes/);
     } finally {
       service?.kill('SIGKILL');
       await rm(dir, { recursive: true, force: true });

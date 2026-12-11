@@ -215,6 +215,13 @@ test('a raw body fills the only missing parameter', async () => {
     assert.equal(noMin.status, 400, 'an empty body on bytes(max:) is a refusal');
     assert.match(noMin.text, /missing parameter blob/);
     assert.doesNotMatch(noMin.text, /must be at least 0 bytes/);
+    // B311 follow-up: an explicit empty string is a zero-byte file — accepted
+    // where min: 0, refused with the minimum where min: 1.
+    const emptyFile = await post('/v1/save', 'application/json', JSON.stringify({ blob: '' }));
+    assert.ok(emptyFile.status === 200 || emptyFile.status === 201, 'an empty blob passes bytes(min: 0): ' + emptyFile.status + ' ' + emptyFile.text);
+    const shortFile = await post('/v1/rooms/r1/ingest', 'application/json', JSON.stringify({ payload: '' }));
+    assert.equal(shortFile.status, 400, 'an empty payload fails bytes(min: 1)');
+    assert.match(shortFile.text, /payload must be at least 1 bytes/);
   } finally {
     await svc.stop();
   }
