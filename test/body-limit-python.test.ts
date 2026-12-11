@@ -110,13 +110,24 @@ test(
         }
       }
 
+      // The generated handler is HTTP/1.0 (it closes the socket after each
+      // answer), while fetch keeps a pool: a reused closed socket fails as
+      // EPIPE before the request is read. Retrying is what a client does; the
+      // assertion is still about the service's answer, not about the pool.
       const post = async (path: string, payload: string): Promise<{ status: number; text: string }> => {
-        const response = await fetch(url + path, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: payload,
-        });
-        return { status: response.status, text: await response.text() };
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            const response = await fetch(url + path, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: payload,
+            });
+            return { status: response.status, text: await response.text() };
+          } catch (error) {
+            if (attempt >= 2) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        }
       };
 
       const big = await post('/v1/snap', JSON.stringify({ blob: 'x'.repeat(178 * 1024) }));
