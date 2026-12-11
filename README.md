@@ -200,7 +200,10 @@ Python service unchanged; a raw body with two missing parameters is
 `400 Invalid`, exactly as the Node reader answers it (B310). A body refused by that ceiling names the parameter and the number
 (`file must be at most 2097152 bytes`), and an empty body on a route with
 `min` is `file must be at least 1 bytes` rather than a missing parameter: an
-empty file is a value, not an omission. A `bytes` value travels as UTF-8 text
+empty file is a value, not an omission. An explicit `bytes(min: 0)` admits
+that empty value — `""` is a zero-byte file and passes — while an operation
+without `min` is a `bytes(min: 1)` route, so the same empty string is refused
+with the minimum named and an absent body stays a missing parameter (B311). A `bytes` value travels as UTF-8 text
 — the JSON string is the payload, with no base64 step — so `maxLength` in
 OpenAPI (the only length keyword JSON Schema has) counts characters while the
 runtime counts bytes; the document therefore carries `"x-arcod-unit":
