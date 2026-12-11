@@ -185,3 +185,30 @@ test('run --detach keeps its old answer when compose cannot list containers', as
   assert.match(r.out, /stop: arcod run .*--down/);
   assert.doesNotMatch(r.err, /not serving/);
 });
+
+test('run --detach watches the override it started beside the base file', async () => {
+  const dir = await project();
+  const onlyBase = JSON.stringify({ Service: 'web', State: 'running' });
+  const merged = [
+    JSON.stringify({ Service: 'web', State: 'running' }),
+    JSON.stringify({ Service: 'mock', State: 'exited', ExitCode: 2 }),
+  ].join('\n');
+  const fake = await fakeDocker(dir, [onlyBase, merged], 'mock: upstream refused the connection');
+  // The first run publishes the tree; the user then drops the override the
+  // build is supposed to carry across the next one.
+  const first = await detach(dir, fake.path);
+  assert.equal(first.code, 0, first.err);
+  await writeFile(
+    join(dir, '.arcod', 'build', 'docker-compose.override.yml'),
+    'services:\n  mock:\n    image: mockserver\n',
+    'utf8',
+  );
+  const second = await detach(dir, fake.path);
+
+  assert.equal(second.code, 1, second.out + second.err);
+  assert.match(second.err, /service mock is exited \(code 2\)/, 'the override-only mock is judged too');
+  assert.match(second.err, /upstream refused the connection/, 'its own log is the reason');
+  const calls = await readFile(fake.log, 'utf8');
+  const ps = calls.split('\n').filter((line) => line.includes(' ps --format json')).pop() ?? '';
+  assert.match(ps, /-f \S+docker-compose\.yml -f \S+docker-compose\.override\.yml ps --format json/, 'both -f flags, base first');
+});

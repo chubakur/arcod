@@ -1836,7 +1836,9 @@ async function runRun(flags: Flags): Promise<void> {
     // service whose migration failed is created and dead within a second. Ask
     // docker what the project looks like and print the dead one's own lines,
     // so the reason is on this terminal and not only in `docker compose logs`.
-    const health = await watchRun({ composeFile: result.composeFile, dir: result.dir });
+    // Health reads the same `-f` list as `up`: an override-only mock that
+    // died on its first second is the failure the run must report.
+    const health = await watchRun({ files });
     if (health.broken.length > 0) {
       process.exitCode = 1;
       return;

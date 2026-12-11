@@ -5,6 +5,7 @@
 // that are not serving, so the command can print the reason instead of only
 // pointing at `docker compose logs`.
 import { spawnSync } from 'node:child_process';
+import { composeArgv, type ComposeFiles } from './compose-files.ts';
 
 /** One row of `docker compose ps`, reduced to the facts a run needs. */
 export interface ContainerState {
@@ -75,9 +76,9 @@ export function pendingServices(states: ContainerState[]): ContainerState[] {
 }
 
 /** `docker compose ps` for the built project; null when docker cannot answer. */
-export function readServiceStates(composeFile: string, dir: string, spawn: Spawn = spawnSync): ContainerState[] | null {
-  const child = spawn('docker', ['compose', '-f', composeFile, 'ps', '--format', 'json'], {
-    cwd: dir,
+export function readServiceStates(files: ComposeFiles, spawn: Spawn = spawnSync): ContainerState[] | null {
+  const child = spawn('docker', composeArgv(files, ['ps', '--format', 'json']), {
+    cwd: files.dir,
     encoding: 'utf8',
     env: process.env,
   });
@@ -87,9 +88,9 @@ export function readServiceStates(composeFile: string, dir: string, spawn: Spawn
 }
 
 /** The last lines the dead container wrote; '' when docker has nothing to say. */
-export function serviceLogTail(composeFile: string, dir: string, service: string, spawn: Spawn = spawnSync, lines = 20): string {
-  const child = spawn('docker', ['compose', '-f', composeFile, 'logs', '--tail', String(lines), service], {
-    cwd: dir,
+export function serviceLogTail(files: ComposeFiles, service: string, spawn: Spawn = spawnSync, lines = 20): string {
+  const child = spawn('docker', composeArgv(files, ['logs', '--tail', String(lines), service]), {
+    cwd: files.dir,
     encoding: 'utf8',
     env: process.env,
   });
@@ -99,8 +100,8 @@ export function serviceLogTail(composeFile: string, dir: string, service: string
 }
 
 export interface WatchOptions {
-  composeFile: string;
-  dir: string;
+  /** The base file and the user's override; both `-f` flags, in that order. */
+  files: ComposeFiles;
   /** How long a state still on its way up is waited for. */
   waitMs?: number;
   /** How often the states are read while waiting. */
@@ -136,14 +137,14 @@ export async function watchRun(options: WatchOptions): Promise<WatchResult> {
   const write = options.write ?? ((line: string) => console.error(line));
   const started = Date.now();
 
-  let states = readServiceStates(options.composeFile, options.dir, spawn);
+  let states = readServiceStates(options.files, spawn);
   if (states === null) return { broken: [], report: [], known: false };
 
   // A container that is still being created has not failed yet; the crash we
   // are looking for happens a moment after compose returns.
   while (states.length > 0 && pendingServices(states).length > 0 && Date.now() - started < waitMs) {
     await sleep(pollMs);
-    const next = readServiceStates(options.composeFile, options.dir, spawn);
+    const next = readServiceStates(options.files, spawn);
     if (next === null) break;
     states = next;
   }
@@ -155,7 +156,7 @@ export async function watchRun(options: WatchOptions): Promise<WatchResult> {
   for (const service of broken) {
     const code = service.exitCode === undefined ? '' : ' (code ' + service.exitCode + ')';
     report.push('arcod run: service ' + service.service + ' is ' + service.state + code + ' — it is not serving');
-    const tail = serviceLogTail(options.composeFile, options.dir, service.service, spawn, options.logLines ?? 20);
+    const tail = serviceLogTail(options.files, service.service, spawn, options.logLines ?? 20);
     if (tail === '') {
       report.push('  (docker kept no log for it; `arcod run --down` and start again in the foreground for the full stream)');
     } else {
