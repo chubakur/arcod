@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { probeDocker } from './docker.ts';
+import { composeArgv, composeTreeProblem, readComposeFiles, type ComposeFiles } from './compose-files.ts';
 import { watchRun } from './run-health.ts';
 import { parse, ParseError } from './parser.ts';
 import { loadModule, mapLoc, ModuleLoadError, type LoadedModule } from './modules.ts';
@@ -1707,9 +1708,17 @@ async function stopProject(flags: Flags): Promise<number> {
   const info = await stat(target).catch(() => null);
   const dir = info?.isFile() ? join(target, '..') : target;
   const buildDir = join(dir, '.arcod', 'build');
-  const composeFile = join(buildDir, 'docker-compose.yml');
-  const exists = await stat(composeFile).catch(() => null);
+  const files = await readComposeFiles(buildDir);
+  const exists = await stat(files.base).catch(() => null);
   if (!exists) {
+    // An override without the base file is a broken tree, not an empty one:
+    // compose would only say "no such file", naming neither the missing base
+    // nor `arcod build`.
+    const problem = await composeTreeProblem(buildDir);
+    if (problem) {
+      console.error(problem);
+      return 1;
+    }
     console.log('arcod run: nothing to stop — no .arcod/build/docker-compose.yml');
     return 0;
   }
@@ -1718,7 +1727,7 @@ async function stopProject(flags: Flags): Promise<number> {
     console.error(docker.message);
     return 1;
   }
-  return compose({ composeFile, dir: buildDir }, ['down', '--remove-orphans'], flags);
+  return compose(files, ['down', '--remove-orphans'], flags);
 }
 
 async function runRun(flags: Flags): Promise<void> {
@@ -1786,6 +1795,10 @@ async function runRun(flags: Flags): Promise<void> {
     return;
   }
 
+  // The override sits beside the generated compose file; compose merges it
+  // only when it is named explicitly, so every `-f` list carries it after the
+  // base file (B304).
+  const files = await readComposeFiles(result.dir);
   const url = 'http://localhost:' + result.port;
   const stop = 'arcod run --down';
   // One published port per internal service: a multi-service module answers on
@@ -1804,6 +1817,7 @@ async function runRun(flags: Flags): Promise<void> {
       // Only a module with more than one service needs the list; a single one
       // keeps the object it has always had.
       ...(endpoints.length > 1 ? { services: endpoints } : {}),
+      ...(files.override ? { composeOverride: files.override } : {}),
       stop,
     }, null, 2));
   } else {
@@ -1813,12 +1827,13 @@ async function runRun(flags: Flags): Promise<void> {
     console.log('arcod run: ' + loaded.mod.name + '@' + loaded.mod.version);
     console.log('  build: ' + result.dir);
     console.log('  url:   ' + url);
+    if (files.override) console.log('  compose: ' + files.override + ' (override merged after the base file)');
     for (const endpoint of endpoints.slice(1)) console.log('  ' + endpoint.name + ': ' + endpoint.url);
     console.log('');
   }
 
   if (flags.detach) {
-    const code = compose(result, ['up', '--build', '-d'], flags);
+    const code = compose(files, ['up', '--build', '-d'], flags);
     if (code !== 0) {
       process.exitCode = code;
       return;
@@ -1839,16 +1854,16 @@ async function runRun(flags: Flags): Promise<void> {
     return;
   }
 
-  const code = compose(result, ['up', '--build'], flags);
+  const code = compose(files, ['up', '--build'], flags);
   process.exitCode = code;
 }
 
-function compose(result: { composeFile: string; dir: string }, args: string[], flags: Flags): number {
+function compose(files: ComposeFiles, args: string[], flags: Flags): number {
   // In --json mode stdout is the payload: compose's build log goes to stderr,
   // so the one object stays the only thing on stdout.
-  const child = spawnSync('docker', ['compose', '-f', result.composeFile, ...args], {
+  const child = spawnSync('docker', composeArgv(files, args), {
     stdio: flags.json ? ['ignore', 2, 2] : 'inherit',
-    cwd: result.dir,
+    cwd: files.dir,
     env: process.env,
   });
   if (child.error) {

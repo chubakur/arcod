@@ -266,7 +266,7 @@ memory, so kv refuses it by name.
 | `arcod build --reference` | the same plus bodies derived from the contract for the CRUD forms (`create`/`read`/`update`/`delete`/`list` over a record or the value store); any other operation is a named gap |
 | `arcod test [dir]` | boots every internal service that declares examples and runs the model's `examples` (a multi-service report prefixes each name with its service); `--json` prints the report (`{examples, rules}`, plus `diagnostics` when the spec does not pass check, `{error, missing, advice}` when a body is missing) and never prose; `--url <base>` skips build and spawn and runs the same examples against a running service (one `/healthz` probe, exit 2 when it does not answer; a `language: go` service is compiled and started with the same memory stores; without `go` on PATH its examples are reported as skipped; `--impl`/`--reference` cannot be combined, a module with several services needs `--service`) |
 | `arcod make [dir]` | the whole cycle in one command: check → prompts → bodies → build → test |
-| `arcod run [dir]` | build + `docker compose up --build`; the `docker info` probe gives up after 15 s and says the daemon is not answering instead of hanging |
+| `arcod run [dir]` | build + `docker compose up --build`; a `.arcod/build/docker-compose.override.yml` you wrote is kept across the rebuild and passed as the second `-f` (after the base file), so a mock can live beside the services instead of on the host — the run line names the merged override, and `--json` adds `composeOverride`; an override without `docker-compose.yml` beside it is refused by name (`arcod build` first); the `docker info` probe gives up after 15 s and says the daemon is not answering instead of hanging |
 | `arcod run --down` | stop what this project started (`docker compose down --remove-orphans`); no rebuild, the `.arcod/build` artifacts stay |
 | `arcod run --detach` | start in the background, then ask `docker compose ps` what actually happened: a container that exited or restarts ends the command with exit 1, the service name, its exit code and its last 20 log lines (`  | ...`), so a migration that failed on startup shows its reason on this terminal and not only in `docker compose logs`; containers still starting are given up to 10 s. A compose build that cannot list containers (`ps --format json` is a usage error there) keeps the old answer — the `stop:` hint and exit 0 |
 | `arcod run --detach --json` | one object instead of the start lines: `mode` (reference/scaffold/impl), `name`, `version`, `build`, `url`, `port`, `services` (name/port/url per service when the module has more than one), `stop`; the compose log goes to stderr, so stdout stays parseable. `--json` without `--detach` is a usage error (a foreground run never returns), and a failed start answers `{error}` |
@@ -697,6 +697,25 @@ wrapper imports both.
 
 Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
+
+A mock that a module may not declare lives beside the services instead: write
+`.arcod/build/docker-compose.override.yml` after the first build. `arcod build`
+carries it into the next tree untouched and `arcod run` merges it after the
+base file, so the mock joins the project network and the service calls it by
+its compose name (no `host.docker.internal` route):
+
+```yaml
+services:
+  mock:
+    image: hashicorp/http-echo
+    command: ["-listen", ":8080", "-text", "ok"]
+  service:
+    environment:
+      CUSTOMS_URL: http://mock:8080
+```
+
+The `environment` line is the second half: the address in the spec is baked
+into the image, and only the override can repoint it at the container.
 
 A module may declare more than one service: each one gets its own build
 context (`service`, then `service-<name>`), its own container, and only the
@@ -2499,6 +2518,11 @@ Routes, TTL, limits and infrastructure are identical.
   at boot, calls `createAdapter(io)` once and answers the capability's declared
   signatures through it, so a broken adapter fails startup with the provider
   named;
+- `.arcod/build/docker-compose.override.yml` — yours, not the build's: a
+  compose patch (a mock service, an extra network) that a rebuild carries into
+  the new tree untouched, and `arcod run` merges after the base file; a
+  container declared here answers the service by its compose name, so no
+  `host.docker.internal` route is needed (issue #143, #144);
 - `.arcod/build/docker-compose.yml` — providers + service + frontend, with
   content-addressed local image tags (`arcod/<module>-service:<hash>` over
   `service/`, `arcod/<module>-web:<hash>` over `web/`; `arcod build` prints

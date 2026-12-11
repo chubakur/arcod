@@ -15,6 +15,7 @@ import { arcodioPgSource } from './emit/arcodio-pg.ts';
 import { arcodioOlapSource } from './emit/arcodio-olap.ts';
 import { arcodioMailSource } from './emit/arcodio-mail.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
+import { COMPOSE_BASE, keepComposeOverride } from './compose-files.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
 import { entitiesFromBodies, migrationPlans, storesSql } from './migrate.ts';
@@ -656,11 +657,15 @@ export async function buildExample(mod: ModuleNode, exampleDir: string, options:
   await rm(staging, { recursive: true, force: true });
   try {
     const result = await buildInto(mod, exampleDir, staging, options);
+    // The override is the user's patch beside the generated compose file, not
+    // build output: a rebuild that dropped it would silently move a mock back
+    // onto the host (#144).
+    await keepComposeOverride(dir, staging);
     await publishTree(staging, dir);
     // The staging prefix never escapes: callers see the paths they will use.
     const rebase = (path: string): string =>
       path === staging ? dir : path.startsWith(staging + sep) ? join(dir, path.slice(staging.length + 1)) : path;
-    return { ...result, dir, composeFile: join(dir, 'docker-compose.yml'), files: result.files.map(rebase) };
+    return { ...result, dir, composeFile: join(dir, COMPOSE_BASE), files: result.files.map(rebase) };
   } catch (error) {
     // Nothing half-written survives a failed build; the previous tree (if any)
     // is still in place, so a rebuild that fails is a no-op on disk.
@@ -1243,7 +1248,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
 
   return {
     dir,
-    composeFile: join(dir, 'docker-compose.yml'),
+    composeFile: join(dir, COMPOSE_BASE),
     port,
     reference,
     dialect,
