@@ -1143,7 +1143,13 @@ gateway, and `notlocalhost` stays another machine. `network: "shared"` attaches 
 an existing network (`external: true`). A build that names the host this
 way also sets `dns.setDefaultResultOrder('ipv4first')`: Docker Desktop answers
 `host.docker.internal` with both families, and Node would otherwise pick the
-AAAA record while the host listener is IPv4-only. An external service never
+AAAA record while the host listener is IPv4-only. A Python service bound the
+same way pins the order too: the facade asks `getaddrinfo` for `AF_INET` first
+and falls back to every family when the name has no A record, a call that dies
+as `ENETUNREACH` retries once, and the error names the endpoint and the
+families the name answers with (`cannot reach http://host.docker.internal:9009
+(host.docker.internal, IPv4+IPv6): ...`), so a bare `Errno 101` never reaches
+the body. An external service never
 appears in the manifest's `services` and gets no scheduler tasks.
 
 When the other side is not an arcod service, the `endpoint` capability is the
