@@ -7,7 +7,7 @@
 import type { ModuleNode, OpNode, ServiceNode } from '../ast.ts';
 import { contractOps, inputKinds, successStatus, type ContractOp } from './contract.ts';
 import { storageKind } from '../capabilities.ts';
-import { endpointEnv } from '../providers.ts';
+import { endpointEnv, hostLocalUrl } from '../providers.ts';
 import { routeOf, storageTtlMs } from './service.ts';
 import { baseType, fieldDefault } from '../migrate.ts';
 import { PYTHON_SQL_EFFECTS, pythonLiteral, pythonSqlDockerLine } from './python-sql.ts';
@@ -1031,6 +1031,14 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   // read from endpointEnv(alias), so a body never builds a host name.
   const externals = mod.services.filter((item) => item.external);
   const hasRemote = externals.length > 0;
+  // A bind that reaches the host by name is the only case that needs the
+  // address order (issue #42 in Node, #143 here).
+  const hostLocalEndpoint = mod.environments.some((env) => env.binds.some((bind) => {
+    const key = bind.provider === 'endpoint' ? 'url' : bind.provider === 'openai' ? 'baseUrl' : null;
+    if (!key) return false;
+    const value = bind.args[key];
+    return !!value && value.kind === 'literal' && typeof value.value === 'string' && hostLocalUrl(value.value);
+  }));
   const remoteTable: Record<string, { method: string; path: string; env: string }> = {};
   for (const external of externals) {
     for (const op of external.contract) {
@@ -1068,6 +1076,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('import time');
   }
   if (hasRemote) {
+    lines.push('import errno');
     lines.push('import re');
     lines.push('import urllib.error');
     lines.push('import urllib.request');
@@ -1149,6 +1158,30 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('');
     lines.push('class RemoteError(RuntimeError):');
     lines.push('    pass');
+    lines.push('');
+    // The unpatched resolver, kept so an error can report the families a name
+    // actually answers with even after the order is pinned to IPv4.
+    lines.push('_GETADDRINFO = socket.getaddrinfo');
+    if (hostLocalEndpoint) {
+      // B303: Docker Desktop answers host.docker.internal with both families
+      // while the host listener is IPv4-only; Node sets ipv4first (#42), and
+      // python has no such switch, so getaddrinfo asks for A first and falls
+      // back to every family only when no A record exists.
+      lines.push('');
+      lines.push('def _ipv4_first(host, port, family=0, type=0, proto=0, flags=0):');
+      lines.push('    if family not in (0, socket.AF_UNSPEC):');
+      lines.push('        return _GETADDRINFO(host, port, family, type, proto, flags)');
+      lines.push('    try:');
+      lines.push('        resolved = _GETADDRINFO(host, port, socket.AF_INET, type, proto, flags)');
+      lines.push('    except socket.gaierror:');
+      lines.push('        # An IPv6-only name is not a failure: it has no A record.');
+      lines.push('        resolved = []');
+      lines.push('    if resolved:');
+      lines.push('        return resolved');
+      lines.push('    return _GETADDRINFO(host, port, family, type, proto, flags)');
+      lines.push('');
+      lines.push('socket.getaddrinfo = _ipv4_first');
+    }
   }
   lines.push('');
   lines.push('');
@@ -2068,6 +2101,26 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   }
 
   if (hasRemote) {
+    lines.push('def _remote_address(url):');
+    lines.push('    """The name a call targets and the families it answers with."""');
+    lines.push('    rest = url.split("://", 1)[-1].split("/", 1)[0]');
+    lines.push('    if rest.startswith("["):');
+    lines.push('        host = rest[1:rest.find("]")] if "]" in rest else rest');
+    lines.push('        return host, "IPv6"');
+    lines.push('    host = rest.rsplit(":", 1)[0] if ":" in rest else rest');
+    lines.push('    try:');
+    lines.push('        families = {entry[0] for entry in _GETADDRINFO(host, None)}');
+    lines.push('    except OSError:');
+    lines.push('        families = set()');
+    lines.push('    if socket.AF_INET6 in families and socket.AF_INET in families:');
+    lines.push('        return host, "IPv4+IPv6"');
+    lines.push('    if socket.AF_INET6 in families:');
+    lines.push('        return host, "IPv6"');
+    lines.push('    if socket.AF_INET in families:');
+    lines.push('        return host, "IPv4"');
+    lines.push('    return host, "unknown address family"');
+    lines.push('');
+    lines.push('');
     lines.push('def _query_value(value):');
     lines.push('    if value is True:');
     lines.push('        return \"true\"');
@@ -2106,21 +2159,34 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('        data = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")');
     lines.push('        headers["content-type"] = "application/json"');
     lines.push('    request = urllib.request.Request(url, data=data, headers=headers, method=route["method"])');
-    lines.push('    try:');
-    lines.push('        with urllib.request.urlopen(request, timeout=REMOTE_TIMEOUT_S) as response:');
-    lines.push('            raw = response.read().decode("utf-8")');
-    lines.push('            status = response.status');
-    lines.push('    except urllib.error.HTTPError as error:');
-    lines.push('        raw = error.read().decode("utf-8", "replace")');
+    lines.push('    # B303: one retry, because a host-gateway name can answer AAAA first');
+    lines.push('    # and a container without an IPv6 route dies as ENETUNREACH (101)');
+    lines.push('    # before the A record is tried. The second attempt runs after the');
+    lines.push('    # address order above, so the failing family is named in the error.');
+    lines.push('    attempts = 0');
+    lines.push('    while True:');
+    lines.push('        attempts += 1');
     lines.push('        try:');
-    lines.push('            rejected = json.loads(raw) if raw else None');
-    lines.push('        except ValueError:');
-    lines.push('            rejected = raw');
-    lines.push('        # B173: a JSON rejection is an answer the caller maps to a declared error;');
-    lines.push('        # only an unreadable body stays a transport failure.');
-    lines.push('        if isinstance(rejected, (dict, list)):');
-    lines.push('            return {"status": error.code, "body": rejected}');
-    lines.push('        raise RemoteError("remote: " + service + "." + op + " failed: " + str(error.code) + " " + raw[:200])');
+    lines.push('            with urllib.request.urlopen(request, timeout=REMOTE_TIMEOUT_S) as response:');
+    lines.push('                raw = response.read().decode("utf-8")');
+    lines.push('                status = response.status');
+    lines.push('            break');
+    lines.push('        except urllib.error.HTTPError as error:');
+    lines.push('            raw = error.read().decode("utf-8", "replace")');
+    lines.push('            try:');
+    lines.push('                rejected = json.loads(raw) if raw else None');
+    lines.push('            except ValueError:');
+    lines.push('                rejected = raw');
+    lines.push('            # B173: a JSON rejection is an answer the caller maps to a declared error;');
+    lines.push('            # only an unreadable body stays a transport failure.');
+    lines.push('            if isinstance(rejected, (dict, list)):');
+    lines.push('                return {"status": error.code, "body": rejected}');
+    lines.push('            raise RemoteError("remote: " + service + "." + op + " failed: " + str(error.code) + " " + raw[:200])');
+    lines.push('        except OSError as error:');
+    lines.push('            if getattr(error, "errno", None) == errno.ENETUNREACH and attempts < 2:');
+    lines.push('                continue');
+    lines.push('            target, family = _remote_address(url)');
+    lines.push('            raise RemoteError("remote: " + service + "." + op + " cannot reach " + url + " (" + target + ", " + family + "): " + str(error))');
     lines.push('    try:');
     lines.push('        parsed = json.loads(raw) if raw else None');
     lines.push('    except ValueError:');
