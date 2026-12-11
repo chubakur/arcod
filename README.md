@@ -268,7 +268,7 @@ memory, so kv refuses it by name.
 | `arcod make [dir]` | the whole cycle in one command: check → prompts → bodies → build → test |
 | `arcod run [dir]` | build + `docker compose up --build`; a `.arcod/build/docker-compose.override.yml` you wrote is kept across the rebuild and passed as the second `-f` (after the base file), so a mock can live beside the services instead of on the host — the run line names the merged override, and `--json` adds `composeOverride`; an override without `docker-compose.yml` beside it is refused by name (`arcod build` first); the `docker info` probe gives up after 15 s and says the daemon is not answering instead of hanging |
 | `arcod run --down` | stop what this project started (`docker compose down --remove-orphans`); no rebuild, the `.arcod/build` artifacts stay |
-| `arcod run --detach` | start in the background, then ask `docker compose ps` what actually happened: a container that exited or restarts ends the command with exit 1, the service name, its exit code and its last 20 log lines (`  | ...`), so a migration that failed on startup shows its reason on this terminal and not only in `docker compose logs`; containers still starting are given up to 10 s. A compose build that cannot list containers (`ps --format json` is a usage error there) keeps the old answer — the `stop:` hint and exit 0 |
+| `arcod run --detach` | start in the background, then ask `docker compose ps` what actually happened: a container that exited or restarts ends the command with exit 1, the service name, its exit code and its last 20 log lines (`  | ...`), so a migration that failed on startup shows its reason on this terminal and not only in `docker compose logs`; containers still starting are given up to 10 s. The question goes through the same `-f` list as `up`, so a mock that lives only in the override is judged by the same run — a dead mock names itself and its own log. A compose build that cannot list containers (`ps --format json` is a usage error there) keeps the old answer — the `stop:` hint and exit 0 |
 | `arcod run --detach --json` | one object instead of the start lines: `mode` (reference/scaffold/impl), `name`, `version`, `build`, `url`, `port`, `services` (name/port/url per service when the module has more than one), `stop`; the compose log goes to stderr, so stdout stays parseable. `--json` without `--detach` is a usage error (a foreground run never returns), and a failed start answers `{error}` |
 | `arcod providers` | capability and provider table with ports and the declaring package (`origin`, `-` for built-ins); `--json` also carries each provider's declared bind `options`; `--plugins` lists manifests found on `ARC_PLUGIN_PATH`, `./.arcod/plugins`, `~/.arcod/plugins` |
 | `arcod deploy [dir]` | deployment target and `deploy.<env>.json` manifest; `--env`, `--json` (a refusal — no environment, no target, unknown provider — answers `{error}`, not a stderr line) |
@@ -702,7 +702,8 @@ A mock that a module may not declare lives beside the services instead: write
 `.arcod/build/docker-compose.override.yml` after the first build. `arcod build`
 carries it into the next tree untouched and `arcod run` merges it after the
 base file, so the mock joins the project network and the service calls it by
-its compose name (no `host.docker.internal` route):
+its compose name (no `host.docker.internal` route); `arcod run --detach`
+watches the same merged list, so a mock that died is reported by name:
 
 ```yaml
 services:
