@@ -251,9 +251,10 @@
       <div class="eyebrow">specification → working service</div>
       <h1>Describe the service.<br><span class="grad">Get the service.</span></h1>
       <p class="lede">
-        Arcod is a language and a compiler for agent-built services. You write one
-        <code>.arc</code> file — types, operations, errors, rules, effects, bindings —
-        and get routes, adapters, an OpenAPI contract, a UI, tests, deploy manifests and
+        Arcod is a language and a compiler for agent-built services. You write the
+        spec — one <code>.arc</code> file, or several linked with <code>include</code>:
+        types, operations, errors, rules, effects, bindings — and get routes,
+        adapters, an OpenAPI contract, a UI, tests, deploy manifests and
         <strong>prompts a small local model can actually follow</strong>.
         No library shopping, no drift between the model and the code.
       </p>
@@ -321,58 +322,56 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-09.</h2>
+      <h2>Three things shipped on 2026-12-10.</h2>
       <p class="sub">Each one has a test behind it in the repository, not only a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-09 &middot; GEOMETRY</span>
-          <h3>A place is a type, and a filter compares shapes</h3>
-          <p>A delivery zone used to keep its polygon as a string the body had to read
-          itself. <code>geometry</code> is now a builtin scalar: the seven WKT types and
-          their GeoJSON twins, an optional <code>SRID=</code> prefix, <code>Z</code>/<code>M</code>
-          dimensions, and a ring that must close. A record field or an op argument is
-          <code>400 Invalid</code> with the field and the reason, a non-geometry
-          <code>default</code> is <code>A060</code>, and OpenAPI publishes
-          <code>x-arcod-geometry</code> so a client knows what to send. The column is
-          <code>TEXT</code> in MySQL and Postgres — no extension needed to store a shape —
-          while a <code>where</code> filter compares them: <code>contains</code> asks
-          which zone holds a point, <code>intersects</code> which zone an area touches.
-          On MySQL that is <code>ST_Contains(ST_GeomFromText(...))</code>; on
-          <code>kv</code> and in <code>arcod test</code> the same predicate runs in
-          memory from the rule the compiler carries; Postgres without PostGIS is
-          <code>400 Invalid</code> naming the missing extension instead of an empty page.</p>
+          <span class="num">2026-12-10 &middot; MODULES</span>
+          <h3>A project outgrows one file</h3>
+          <p>One entry file was the ceiling: every service, type and error in one place.
+          A top-level <code>include "./claims.arc"</code> now pulls another file into the
+          same module. Each file repeats the module header — same name, same version —
+          and the loader joins them once: a repeated include is read once, and a cycle
+          is refused with the chain it walked
+          (<code>main.arc &rarr; a.arc &rarr; main.arc</code>). <code>check</code>,
+          <code>build</code>, <code>test</code> and <code>deploy</code> follow the
+          chain, and a diagnostic keeps the file and line that wrote it: an unknown
+          type in an included file is <code>claims.arc:38:20 A088</code>, not an
+          error at the entry.
+          <code>examples/telehealth</code> is now three files — <code>main.arc</code>
+          with the shared types, the vendor and the environment,
+          <code>coverage.arc</code> and <code>claims.arc</code> — and still builds both
+          services.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-09 &middot; LEASES</span>
-          <h3>A claim can be handed back</h3>
-          <p><code>io.claim</code> takes a raw key, while <code>io.del</code> and
-          <code>io.has</code> read the record space — so a body that refused a job after
-          claiming it could not free the claim, and the station stayed blocked for the
-          whole <code>ttl</code>. <code>io.release(id)</code> deletes the key
-          <code>claim</code> wrote and answers whether it was held, in the Node facade
-          and in the Go (<code>KV.Release</code>) and Python kits. The verb is declared
-          (<code>store.release</code>), so a body that never asked for it is refused by
-          <code>check</code>. A test walks claim &rarr; release &rarr; claim across Node,
-          Go and Python against a live store, and holds the edge case: releasing a free
-          key answers <code>false</code>, and <code>del</code> still does not free a claim.</p>
+          <span class="num">2026-12-10 &middot; FORMATTER</span>
+          <h3>fmt checks the whole module, not only its entry</h3>
+          <p><code>arcod fmt</code> formatted <code>main.arc</code> and stopped there,
+          so an included file could stay unformatted and <code>fmt --check</code> still
+          answered ok. It now walks the include chain: one verdict per file,
+          <code>--json</code> listing every file, and <code>--write</code> rewriting
+          each one that changes — while the <code>include</code> line stays where the
+          author put it instead of being inlined. The entry keeps its own
+          <code>formatted</code> verdict, so a script that reads one line still works.
+          Version migration is the one place it refuses honestly:
+          <code>fmt --to</code> names the included file and stops before writing,
+          because that command migrates a single file.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-09 &middot; PYTHON CSV</span>
-          <h3>A Python body writes CSV without a file</h3>
-          <p><code>csv</code> was already on the Python allow-list, but
-          <code>csv.writer</code> needs an object with <code>write()</code> and
-          <code>io.StringIO</code> could not be imported, so the module had nowhere to
-          write. A body may now carry <code>from io import StringIO</code> (also
-          <code>BytesIO</code>, <code>SEEK_*</code>), and the build still refuses
-          <code>io.open</code>, <code>FileIO</code> and the builtin <code>open()</code>
-          with the file and the line. A bare <code>import io</code> is refused with a
-          hint, because a body's second parameter is already the <code>io</code> facade.
-          <code>examples/export-csv</code> is the case: a report rendered into
-          <code>StringIO</code>, <code>io.digest</code> as the ETag, and
-          <code>arcod test</code> green with no store at all.</p>
+          <span class="num">2026-12-10 &middot; QUEUES</span>
+          <h3>A payload means the same thing to every consumer</h3>
+          <p>A topic has no type, so a key the job never declared was dropped in silence
+          and the message was acked. <code>check</code> now compares a literal publish
+          payload with the job's parameters (<code>W057</code>), and a consumer writes
+          one line naming each extra key — never the value. That line existed in Node
+          only, and so did the delivery id: a Go or Python service lost the field
+          silently. Both kits now name the extra keys in the same sentence and read the
+          id as <code>io.MessageID()</code> in Go and <code>io.message_id</code> in
+          Python, tested with one Node publisher and both consumers against one fake
+          broker.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-08: a vector store that ranks in Postgres, a per-service migration ledger, and a Go binary that applies its own changelog. 2026-12-07: a Go service writes what a Node service reads (rows, olap, mail), blobs stream in 8 MiB parts, and a counter can expire on its own.</p>
+      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-09: <code>geometry</code> as a builtin type compared by <code>contains</code>/<code>intersects</code>, <code>io.release</code> handing a claim back, and a Python body writing CSV into <code>StringIO</code>. 2026-12-08: a vector store that ranks in Postgres, a per-service migration ledger, and a Go binary that applies its own changelog.</p>
     </div>
   </section>
 
@@ -681,6 +680,19 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           not a race; two services may both own an operation named <code>list</code>,
           because a body is keyed by its service folder and one does not shadow the
           other.</p>
+        </div>
+        <div class="card">
+          <h3>One project, several files</h3>
+          <p>A module can be split along the service that owns each part:
+          <code>include "./claims.arc"</code> at the top level, and every included file
+          opens with the same <code>module telehealth @0.1.0 {</code> header. The loader
+          joins them into one module with one version, one build and one
+          <code>openapi</code> document, and resolves a nested include from its own
+          folder. A repeated
+          include is read once, a cycle is refused with the chain it walked, and a
+          missing file is an error on the <code>include</code> line. Diagnostics keep
+          the file that wrote them, so <code>claims.arc:38:20 A088</code> points at the
+          type, not at the wrapper.</p>
         </div>
         <div class="card">
           <h3>Observable without a stack</h3>
@@ -1029,7 +1041,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <h3>What does not work yet</h3>
           <ul>
             <li><b>Scaffold without bodies</b> answers <code>501 NotImplemented</code> for every operation; a build is contracts, routes and adapters until bodies come from <code>--impl</code> or your own code.</li>
-            <li><b>One demo, <code>crew-rotation</code>, puts two internal services in one module</b> — Node and Python on a single MySQL, each with a plan from <code>0001</code>. The other twenty-seven demos are single-service, so a split in another pair of languages has tests but no example to copy.</li>
+            <li><b>Two demos put two internal services in one module</b> — <code>crew-rotation</code> (Node and Python on a single MySQL, each with a plan from <code>0001</code>) and <code>telehealth</code> (Node and Python over <code>kv</code>, now in three files joined by <code>include</code>). The other twenty-six demos are single-service, so a split in another pair of languages has tests but no example to copy.</li>
             <li><b>In a <code>node</code> service a body is <code>impl/&lt;op&gt;.mjs</code>, or <code>impl/&lt;service&gt;/&lt;op&gt;.mjs</code> in a module with several services.</b> A body written in a <code>.js</code> or <code>.ts</code> file next to the <code>.mjs</code> ones is not read: <code>W051</code> names that file, so it is not mistaken for a silent <code>W050</code>.</li>
             <li><b>The Postgres runtime is proven against a fake wire backend, an end-to-end example and a live <code>postgres:16</code> in CI</b> running the same five examples as MySQL; a managed cloud instance is still not part of CI. MySQL remains the default build.</li>
             <li><b>A wildcard route is the Node router's.</b> <code>route: "ANY /gateway/*"</code> and <code>request()</code> are generated into the <code>node</code> runtime only; a <code>go</code> or <code>python</code> service that declares such a route is refused by name (<code>A129</code>) instead of building a matcher that would not match, and those kits expose no <code>request()</code> to read it from. A relay that passes the upstream's answer through declares <code>relay: status</code>: the numeric <code>status</code> of its own result becomes the transport code, and codes the contract does not name are published as a <code>default</code> response.</li>
@@ -1045,7 +1057,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>A unique claim on <code>kv</code> outlives the record</b>: the claim key has no TTL, so an expired record holds its value until removed or updated. On <code>sql</code>, uniqueness is the table constraint, so nothing to clean up.</li>
             <li><b>Workflows</b> are parsed, described and validated — no runner is generated (<code>W022</code>); a job runs only when it declares an <code>on:</code> queue consumer (<code>W017</code>).</li>
             <li><b>Streams and queues are in-process</b> until you bind them to Redis; only then do replicas share events. OpenAPI publishes a <code>bearerAuth</code> scheme for a service that uses <code>auth: identity</code>, and the token requirement is listed only on operations that need it; a <code>public</code> operation opts out with <code>security: []</code>.</li>
-            <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not.</li>
+            <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not. Version migration stays single-file: on a module <code>fmt --to</code> names the included file and refuses before writing, so a bump is done file by file.</li>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
             <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), carries <code>kv</code>, postgres <code>sql</code> (rows as well as the kv facade, and a changelog it applies itself before <code>main()</code>), <code>olap</code>, <code>mail</code>, <code>queue</code> and <code>blob</code>, but refuses a mysql <code>sql</code> store, <code>stream</code>, <code>graphql</code>, an <code>llm</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
