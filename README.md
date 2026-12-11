@@ -188,7 +188,10 @@ parameter on an operation is also that operation's request ceiling: a body
 over its `max` is `400 Invalid` on that route only, so `bytes(max: 1mb)` on
 `createSnapshot` accepts 178 KiB while `bytes(max: 256kb)` next to it still
 refuses 300 KiB; an operation with no declared bound keeps the 64 KiB default
-(B266). A body refused by that ceiling names the parameter and the number
+(B266). The Go runtime measures the same way: a Content-Length past the
+route ceiling is refused before the read and `http.MaxBytesReader` caps a
+chunked body, so a generated Go service cannot be fed an unbounded request
+(B309). A body refused by that ceiling names the parameter and the number
 (`file must be at most 2097152 bytes`), and an empty body on a route with
 `min` is `file must be at least 1 bytes` rather than a missing parameter: an
 empty file is a value, not an omission. A `bytes` value travels as UTF-8 text

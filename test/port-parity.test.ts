@@ -130,7 +130,7 @@ function pythonKinds(source: string, op: string): Map<string, string> {
 
 function goKinds(block: string): Map<string, string> {
   const kinds = new Map<string, string>();
-  const start = block.indexOf('input(r, map[string]string{');
+  const start = block.indexOf('input(w, r, map[string]string{');
   if (start < 0) return kinds;
   const end = block.indexOf('}', start);
   for (const match of block.slice(start, end).matchAll(/"([A-Za-z0-9_]+)": "([a-z]+)"/g)) {
