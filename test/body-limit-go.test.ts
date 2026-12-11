@@ -135,6 +135,23 @@ test(
         'a body under the default ceiling is accepted',
       );
 
+      // A chunked body has no Content-Length to refuse, so the reader itself
+      // must stop it: MaxBytesReader answers 400 instead of parsing forever.
+      const chunked = await fetch(url + '/v1/snap', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify({ blob: 'x'.repeat(1200 * 1024) })));
+            controller.close();
+          },
+        }),
+        duplex: 'half',
+      } as RequestInit & { duplex: 'half' });
+      const chunkedText = await chunked.text();
+      assert.equal(chunked.status, 400, 'a chunked body over 1mb is refused: ' + chunkedText);
+      assert.match(chunkedText, /blob must be at most 1048576 bytes/);
+
       const empty = await post('/v1/snap', '');
       assert.equal(empty.status, 400, 'an empty body on bytes(min: 1) is a described refusal');
       assert.match(empty.text, /blob must be at least 1 bytes/);
