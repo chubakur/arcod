@@ -214,3 +214,24 @@ test('run --detach watches the override it started beside the base file', async 
   const logs = calls.split('\n').filter((line) => line.includes(' logs ')).pop() ?? '';
   assert.match(logs, /-f \S+docker-compose\.yml -f \S+docker-compose\.override\.yml logs .* mock$/, 'the log tail reads the same merged list');
 });
+
+test('a healthy mock in the override does not make --detach fail', async () => {
+  const dir = await project();
+  const first = JSON.stringify({ Service: 'web', State: 'running' });
+  const healthy = [
+    JSON.stringify({ Service: 'web', State: 'running' }),
+    JSON.stringify({ Service: 'mock', State: 'running' }),
+  ].join('\n');
+  const fake = await fakeDocker(dir, [first, healthy]);
+  assert.equal((await detach(dir, fake.path)).code, 0);
+  await writeFile(
+    join(dir, '.arcod', 'build', 'docker-compose.override.yml'),
+    'services:\n  mock:\n    image: mockserver\n',
+    'utf8',
+  );
+  const r = await detach(dir, fake.path);
+
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.match(r.out, /stop: arcod run .*--down/, 'the stop hint is still printed');
+  assert.doesNotMatch(r.err, /not serving/);
+});
