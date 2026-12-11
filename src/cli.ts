@@ -1433,15 +1433,9 @@ async function runImplCmd(flags: Flags): Promise<void> {
     return;
   }
   // impl writes one body per operation in the service's own language: .mjs for
-  // node, .py for python (B108.7). A Go service would get code its kit cannot
-  // splice, after paying the model for it, so it is refused by name.
-  const unsupported = loaded.mod.services.find(
-    (svc) => !svc.external && svc.language && svc.language !== 'node' && svc.language !== 'python',
-  );
-  if (unsupported) {
-    throw new BuildError('service ' + unsupported.name + ' is language: ' + unsupported.language + '; impl writes node and python bodies only');
-  }
-
+  // node, .py for python (B108.7). A go body is hand-written and the runner
+  // reports it as skipped, so a mixed module still gets its other bodies
+  // (B306).
   const { results, options } = await runImpl(loaded.mod, loaded.dir, {
     endpoint: flags.endpoint,
     model: flags.model,
@@ -1455,7 +1449,7 @@ async function runImplCmd(flags: Flags): Promise<void> {
   } else {
     console.log(formatImplReport(results, options));
   }
-  if (results.some((item) => !item.ok)) process.exitCode = 1;
+  if (results.some((item) => !item.ok && !item.skipped)) process.exitCode = 1;
 }
 
 // --dialect names a dialect the same way `arcod migrate` does. An unknown

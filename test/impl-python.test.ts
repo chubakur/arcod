@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -304,12 +304,16 @@ test('validatePythonBody names the escape it refuses', () => {
   assert.equal(validatePythonBody('def ping(input, io):\n    return "pong"\n', 'ping'), null);
 });
 
-test('go is still refused by name: impl has no Go body template', async () => {
+test('a go body is skipped by name: impl has no Go body template', async () => {
+  // B306: a go service no longer stops the run; its tasks are reported as
+  // skipped and no .mjs is written under a go label.
   const dir = await project(GO_SPEC);
-  await assert.rejects(
-    runImpl(parse(GO_SPEC, 'main.arc'), dir, { endpoint: 'http://127.0.0.1:1', cache: false }),
-    /service Go is language: go; impl writes node and python bodies only/,
-  );
+  const { results } = await runImpl(parse(GO_SPEC, 'main.arc'), dir, { endpoint: 'http://127.0.0.1:1', cache: false });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].ok, false);
+  assert.equal(results[0].skipped, 'go body is hand-written');
+  assert.equal(results[0].file, '', 'a skipped go op names no file');
+  assert.deepEqual(await readdir(join(dir, 'impl')), [], 'nothing is written for a go op');
 });
 
 // B108.8: a Python service whose store is sql is told about the arcodsql

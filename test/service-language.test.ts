@@ -5,6 +5,7 @@
 // generating the wrong runtime.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -150,24 +151,29 @@ test('impl takes a python service: dry run plans impl/<op>.py, not a refusal', a
   }
 });
 
-test('impl refuses a non-node service before calling the model', async () => {
+test('impl names a go body as skipped and writes nothing for it', async () => {
+  // B306: a go service no longer aborts the command; the run says which op it
+  // left alone, and a module whose only service is go is not an error.
   const dir = await mkdtemp(join(tmpdir(), 'arcod-impl-lang-'));
   try {
     const file = join(dir, 'main.arc');
     await writeFile(file, spec('  language: go'), 'utf8');
-    const err: string[] = [];
-    const realError = console.error;
+    const out: string[] = [];
+    const realLog = console.log;
     const before = process.exitCode;
     process.exitCode = 0;
-    console.error = (...args: unknown[]) => { err.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')); };
+    console.log = (...args: unknown[]) => { out.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')); };
     try {
       await main(['impl', file, '--dry-run']);
-      assert.equal(Number(process.exitCode ?? 0), 2);
+      // The node body is a dry run (a failure); the go op is only skipped.
+      assert.equal(Number(process.exitCode ?? 0), 1);
     } finally {
-      console.error = realError;
+      console.log = realLog;
       process.exitCode = before;
     }
-    assert.match(err.join('\n'), /service Front is language: go; impl writes node and python bodies only/);
+    assert.match(out.join('\n'), /skip ping\s+go body is hand-written/);
+    assert.match(out.join('\n'), /impl: 0\/2 bodies, 1 skipped/);
+    assert.equal(existsSync(join(dir, 'impl', 'ping.mjs')), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

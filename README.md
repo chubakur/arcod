@@ -2412,7 +2412,10 @@ expects: `impl/<op>.mjs` for one service, `impl/<service>/<op>.mjs` for
 several (`.py` for a `language: python` service), and `arcod impl` writes the
 body where the prompt says — the build
 reads the per-service folders, so a multi-service module is generated like any
-other.
+other. A `language: go` service is hand-written: its tasks are reported as
+`skipped: go body is hand-written`, no file is written under the go service,
+and the node and python bodies beside it are still generated; the command
+ends with exit 0 when at least one body was written.
 
 A prompt is a function signature, not a service description:
 

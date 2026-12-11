@@ -55,6 +55,10 @@ export interface ImplResult {
   tokens: number;
   bytes: number;
   error?: string;
+  // A task the runner deliberately did not send: a go body is spliced by the
+  // go kit and impl cannot write one, so the operation is reported apart from
+  // a failure instead of stopping the whole module (B306).
+  skipped?: string;
 }
 
 const SYSTEM =
@@ -513,12 +517,12 @@ export async function runImpl(mod: ModuleNode, dir: string, partial: Partial<Imp
   // prompts' file paths are written as they are. Two services that declare the
   // same operation name would produce one file per service but one body key:
   // the build refuses the pair by name (A107), so impl does not need to guess.
-  // A Go body is spliced by the Go kit, but impl does not write one yet: the
-  // refusal names the service, not a silent .mjs body under a go label.
-  const unsupported = mod.services.find((svc) => !svc.external && svc.language && svc.language !== 'node' && svc.language !== 'python');
-  if (unsupported) {
-    throw new Error('service ' + unsupported.name + ' is language: ' + unsupported.language + '; impl writes node and python bodies only');
-  }
+  // A Go body is spliced by the Go kit, but impl does not write one yet. A
+  // module that declares go must not lose the node and python bodies beside
+  // it: the go tasks are skipped and named, and the run continues (B306).
+  const goServices = new Set(
+    mod.services.filter((svc) => !svc.external && svc.language === 'go').map((svc) => svc.name),
+  );
   const set = buildPrompts(mod);
   // Bodies live next to the spec so they can be committed and reviewed; the
   // cache keeps the model responses separately.
@@ -529,6 +533,16 @@ export async function runImpl(mod: ModuleNode, dir: string, partial: Partial<Imp
 
   const results: ImplResult[] = [];
   for (const task of set.tasks) {
+    if (goServices.has(task.service)) {
+      // No file: a go body lives in the service's own .go source, and writing
+      // an .mjs under a go label is the silent wrong-runtime bug the emitter
+      // gate refuses elsewhere.
+      results.push({
+        id: task.id, op: task.op, file: '', ok: false, skipped: 'go body is hand-written',
+        cached: false, tokens: task.tokens, bytes: 0,
+      });
+      continue;
+    }
     results.push(await runTask(task, outDir, cacheDir, options));
   }
   return { results, options };
@@ -587,14 +601,18 @@ async function runTask(task: PromptTask, outDir: string, cacheDir: string, optio
 
 export function formatImplReport(results: ImplResult[], options: ImplOptions): string {
   const ok = results.filter((item) => item.ok).length;
+  const skipped = results.filter((item) => item.skipped).length;
   const lines = [
-    'impl: ' + ok + '/' + results.length + ' bodies, model ' + options.model,
+    'impl: ' + ok + '/' + results.length + ' bodies' +
+      (skipped > 0 ? ', ' + skipped + ' skipped' : '') + ', model ' + options.model,
     'context: num_ctx=' + options.numCtx + ', temperature=' + options.temperature + ', seed=' + options.seed,
   ];
   for (const item of results) {
-    const mark = item.ok ? 'ok  ' : 'fail';
+    const mark = item.skipped ? 'skip' : item.ok ? 'ok  ' : 'fail';
     const cached = item.cached ? ' cached' : '';
-    const detail = item.error ? '  ' + item.error : '  ' + item.bytes + ' bytes, ' + estimateTokens(String(item.bytes)) + '~ tokens out';
+    const detail = item.skipped
+      ? '  ' + item.skipped
+      : item.error ? '  ' + item.error : '  ' + item.bytes + ' bytes, ' + estimateTokens(String(item.bytes)) + '~ tokens out';
     lines.push('  ' + mark + ' ' + item.op + cached + detail);
   }
   return lines.join('\n');
