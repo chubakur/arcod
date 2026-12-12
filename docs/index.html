@@ -322,56 +322,53 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-10.</h2>
+      <h2>Three things shipped on 2026-12-11.</h2>
       <p class="sub">Each one has a test behind it in the repository, not only a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-10 &middot; MODULES</span>
-          <h3>A project outgrows one file</h3>
-          <p>One entry file was the ceiling: every service, type and error in one place.
-          A top-level <code>include "./claims.arc"</code> now pulls another file into the
-          same module. Each file repeats the module header — same name, same version —
-          and the loader joins them once: a repeated include is read once, and a cycle
-          is refused with the chain it walked
-          (<code>main.arc &rarr; a.arc &rarr; main.arc</code>). <code>check</code>,
-          <code>build</code>, <code>test</code> and <code>deploy</code> follow the
-          chain, and a diagnostic keeps the file and line that wrote it: an unknown
-          type in an included file is <code>claims.arc:38:20 A088</code>, not an
-          error at the entry.
-          <code>examples/telehealth</code> is now three files — <code>main.arc</code>
-          with the shared types, the vendor and the environment,
-          <code>coverage.arc</code> and <code>claims.arc</code> — and still builds both
-          services.</p>
+          <span class="num">2026-12-11 &middot; BODY LIMITS</span>
+          <h3>A declared ceiling the service enforces</h3>
+          <p><code>bytes(max: 1mb)</code> was a promise only the Node service kept. The Go
+          and Python kits read the body whole, so a 1.2 MiB upload to a
+          <code>bytes(max: 1mb)</code> route was accepted and the only limit left was
+          the process's memory. The ceiling is now per operation in all three runtimes:
+          the declared <code>max</code>, or the 64 KiB default for a route that declares
+          no <code>bytes</code>. A <code>Content-Length</code> over it is refused before
+          the body is read, a chunked body is caught by the reader itself
+          (<code>MaxBytesReader</code> in Go), and the answer is one
+          <code>400</code> naming the parameter and the number of bytes —
+          <code>blob must be at most 1048576 bytes</code> — instead of a bare
+          <code>Invalid</code>. An empty body on <code>bytes(min: 1)</code> names the
+          minimum the same way.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-10 &middot; FORMATTER</span>
-          <h3>fmt checks the whole module, not only its entry</h3>
-          <p><code>arcod fmt</code> formatted <code>main.arc</code> and stopped there,
-          so an included file could stay unformatted and <code>fmt --check</code> still
-          answered ok. It now walks the include chain: one verdict per file,
-          <code>--json</code> listing every file, and <code>--write</code> rewriting
-          each one that changes — while the <code>include</code> line stays where the
-          author put it instead of being inlined. The entry keeps its own
-          <code>formatted</code> verdict, so a script that reads one line still works.
-          Version migration is the one place it refuses honestly:
-          <code>fmt --to</code> names the included file and stops before writing,
-          because that command migrates a single file.</p>
+          <span class="num">2026-12-11 &middot; RAW BODIES</span>
+          <h3>A file upload is not a broken JSON parse</h3>
+          <p>A <code>bytes</code> parameter sent as <code>application/octet-stream</code>
+          or <code>text/plain</code> was read as a file by Node only; Go answered
+          <code>invalid JSON body</code> and Python <code>body is not JSON</code>, so the
+          same upload worked in one kit and failed in two. All three now decide by
+          <code>Content-Type</code>: a JSON body fills the parameters as before, any
+          other body fills the one parameter that is not in the path or the query — and
+          only when exactly one is missing, because two candidates is an answer the
+          compiler will not derive and stays a <code>400</code>. A raw body over the
+          declared ceiling is refused by the same limit, not after the read.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-10 &middot; QUEUES</span>
-          <h3>A payload means the same thing to every consumer</h3>
-          <p>A topic has no type, so a key the job never declared was dropped in silence
-          and the message was acked. <code>check</code> now compares a literal publish
-          payload with the job's parameters (<code>W057</code>), and a consumer writes
-          one line naming each extra key — never the value. That line existed in Node
-          only, and so did the delivery id: a Go or Python service lost the field
-          silently. Both kits now name the extra keys in the same sentence and read the
-          id as <code>io.MessageID()</code> in Go and <code>io.message_id</code> in
-          Python, tested with one Node publisher and both consumers against one fake
-          broker.</p>
+          <span class="num">2026-12-11 &middot; EMPTY VALUES</span>
+          <h3>An empty string is a zero-byte file, or it is missing</h3>
+          <p><code>bytes(min: 0)</code> says a file may be empty, and the three kits
+          disagreed about <code>{"blob": ""}</code>: Node stored the zero-byte file,
+          Go and Python answered <code>must be at least 0 bytes</code> — a minimum of
+          zero that nothing had declared. An explicit empty value is now a zero-length
+          file in Node, Go and Python alike, while an absent body is still
+          <code>missing parameter</code>: the two cases keep different answers.
+          <code>bytes(max:)</code> without a <code>min</code> is still
+          <code>bytes(min: 1)</code>, and there <code>{"blob": ""}</code> is refused
+          with the minimum it breaks.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-09: <code>geometry</code> as a builtin type compared by <code>contains</code>/<code>intersects</code>, <code>io.release</code> handing a claim back, and a Python body writing CSV into <code>StringIO</code>. 2026-12-08: a vector store that ranks in Postgres, a per-service migration ledger, and a Go binary that applies its own changelog.</p>
+      <p class="sub" style="margin:22px 0 0">Earlier, 2026-12-10: <code>include</code> joining several files into one module, <code>fmt</code> walking the whole include chain, and one queue payload meaning the same to Node, Go and Python consumers. 2026-12-09: <code>geometry</code> as a builtin type compared by <code>contains</code>/<code>intersects</code>, <code>io.release</code> handing a claim back, and a Python body writing CSV into <code>StringIO</code>.</p>
     </div>
   </section>
 
@@ -538,6 +535,19 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <p><code>email</code>, <code>url</code> and declared enums carry
           <code>format</code> into OpenAPI and a validator into the generated service:
           a value that breaks the declaration never reaches the operation body.</p>
+        </div>
+        <div class="card">
+          <h3>A body ceiling that travels with the operation</h3>
+          <p><code>bytes(max: 1mb)</code> is enforced by the generated service in
+          <code>node</code>, <code>go</code> and <code>python</code> alike: a
+          <code>Content-Length</code> over the declared bound is refused before the
+          body is read, a chunked body is caught by the reader, and the answer is a
+          <code>400</code> naming the parameter and the ceiling
+          (<code>blob must be at most 1048576 bytes</code>). A route that declares no
+          <code>bytes</code> parameter keeps the 64 KiB default. The parameter keeps its
+          shape as well: a raw <code>octet-stream</code> or <code>text/plain</code> body
+          fills it, and <code>bytes(min: 0)</code> admits an empty value as a zero-byte
+          file while an absent body stays <code>missing parameter</code>.</p>
         </div>
         <div class="card">
           <h3>An error names its status once</h3>
@@ -1062,6 +1072,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), carries <code>kv</code>, postgres <code>sql</code> (rows as well as the kv facade, and a changelog it applies itself before <code>main()</code>), <code>olap</code>, <code>mail</code>, <code>queue</code> and <code>blob</code>, but refuses a mysql <code>sql</code> store, <code>stream</code>, <code>graphql</code>, an <code>llm</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
             <li><b>A body syntax probe needs the toolchain on the host.</b> <code>check</code> and <code>build</code> parse a Python file with the host's <code>python3</code> and a Go one with <code>gofmt -e</code>; a host without either skips that probe instead of failing, so there a broken body still waits for the container. The Node probe needs nothing beyond <code>node</code>.</li>
+            <li><b>A chunked upload is not read by the Python kit.</b> Python reads a body by its <code>Content-Length</code>; a raw file sent with <code>Transfer-Encoding: chunked</code> and no length is a <code>400</code> (<code>blob must be at least 1 bytes</code>), while Node and Go store the same bytes. A client that streams without a length stays on <code>node</code> or <code>go</code>.</li>
           </ul>
         </div>
         <div class="card">
