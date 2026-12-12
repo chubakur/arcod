@@ -457,6 +457,22 @@ test(
       const zeroOnly = await rawAnswer(chunkHead + '0\r\n');
       assert.equal(codeOf(zeroOnly), '400', 'the zero chunk needs its blank line: ' + JSON.stringify(zeroOnly.slice(0, 80)));
 
+      // B319: Transfer-Encoding next to Content-Length is the classic request
+      // smuggling pair. llhttp and net/http refuse the request outright;
+      // Python preferred chunked and read a body it had announced twice, and
+      // a transfer coding it does not decode (gzip) fell back to reading
+      // Content-Length bytes as the body.
+      const tePlusCl = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nContent-Length: 100\r\n\r\n3\r\nabc\r\n0\r\n\r\n');
+      assert.equal(codeOf(tePlusCl), '400', 'Transfer-Encoding with Content-Length is a 400: ' + JSON.stringify(tePlusCl.slice(0, 80)));
+      assert.match(tePlusCl, /content-length with transfer-encoding/);
+
+      const teUndecoded = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc');
+      assert.equal(codeOf(teUndecoded), '400', 'an undecoded transfer coding is a 400: ' + JSON.stringify(teUndecoded.slice(0, 80)));
+      assert.match(teUndecoded, /unsupported transfer-encoding/);
+
+      const plainCl = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\nabc');
+      assert.equal(codeOf(plainCl), '201', 'Content-Length alone is still the ordinary body: ' + JSON.stringify(plainCl.slice(0, 80)));
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');

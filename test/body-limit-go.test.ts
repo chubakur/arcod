@@ -267,6 +267,15 @@ test(
       assert.equal(goCode(goNoColon), '400', 'a trailer line without a colon is a 400: ' + JSON.stringify(goNoColon.slice(0, 80)));
       const goLfSize = await goAnswer(goHead + '3\nabc\r\n0\r\n\r\n');
       assert.equal(goCode(goLfSize), '400', 'a chunk-size line needs CRLF: ' + JSON.stringify(goLfSize.slice(0, 80)));
+      // B319: llhttp refuses Transfer-Encoding next to Content-Length, Go
+      // overrides Content-Length with the chunked stream (RFC 9112 makes the
+      // choice the server's) and answers 201, and an undecoded coding is a
+      // 501. Python used to read the body either way; the answer it gives now
+      // (400 for both, the llhttp shape) is recorded in DECISIONS.md.
+      const goTePlusCl = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nContent-Length: 100\r\n\r\n3\r\nabc\r\n0\r\n\r\n');
+      assert.equal(goCode(goTePlusCl), '201', 'Go overrides Content-Length with chunked: ' + JSON.stringify(goTePlusCl.slice(0, 80)));
+      const goUndecoded = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc');
+      assert.equal(goCode(goUndecoded), '501', 'an undecoded transfer coding is a 501: ' + JSON.stringify(goUndecoded.slice(0, 80)));
     } finally {
       service?.kill('SIGKILL');
       await rm(dir, { recursive: true, force: true });

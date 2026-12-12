@@ -333,3 +333,43 @@ test('a chunked stream with a broken trailer section is refused', async () => {
     await svc.stop();
   }
 });
+
+// B319: llhttp refuses a request that carries Transfer-Encoding and
+// Content-Length at once (the classic smuggling pair) and any transfer coding
+// it cannot decode. The Python handler used to prefer chunked and read a body
+// the caller had announced twice, and read Content-Length bytes for a coding
+// it does not decode; this pins the reference answers next to the python cases.
+test('a request that announces its body twice is refused', async () => {
+  const svc = await startService(source, { reference: true });
+  try {
+    const parsed = new URL(svc.base);
+    const answer = (payload: string): Promise<string> =>
+      new Promise((resolve) => {
+        const socket = connect(Number(parsed.port), parsed.hostname);
+        let text = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          text += chunk;
+        });
+        socket.on('end', () => resolve(text));
+        socket.on('error', () => resolve(text));
+        socket.setTimeout(4000, () => {
+          socket.destroy();
+          resolve(text);
+        });
+        socket.on('connect', () => socket.end(payload));
+      });
+    const codeOf = (raw: string): string => raw.split(' ')[1] ?? '';
+
+    const twice = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nContent-Length: 100\r\n\r\n3\r\nabc\r\n0\r\n\r\n');
+    assert.equal(codeOf(twice), '400', 'Transfer-Encoding with Content-Length is a 400: ' + JSON.stringify(twice.slice(0, 80)));
+
+    const undecoded = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc');
+    assert.equal(codeOf(undecoded), '400', 'an undecoded transfer coding is a 400: ' + JSON.stringify(undecoded.slice(0, 80)));
+
+    const plain = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\nabc');
+    assert.equal(codeOf(plain), '201', 'Content-Length alone is still the ordinary body: ' + JSON.stringify(plain.slice(0, 80)));
+  } finally {
+    await svc.stop();
+  }
+});

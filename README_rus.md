@@ -212,7 +212,10 @@ Invalid`, а не оборванный сокет; битый размер ча�
 секция трейлеров ограничена как заголовки — 16 КиБ трейлеров дают `431
 Request Header Fields Too Large`, строка не вида `name: value` и поток,
 оборванный внутри секции, — `400 malformed chunked body` (B309, B312, B313,
-B314, B315, B316, B317, B318).
+B314, B315, B316, B317, B318). Запрос с `Transfer-Encoding` рядом с
+`Content-Length` — `400 Invalid` (пара для request smuggling, которую llhttp
+отвергает; Go отдаёт приоритет chunked), неизвестный transfer coding — тоже
+`400 Invalid` (B319).
 
 `geometry` — отдельный встроенный тип: значение это текст WKT или GeoJSON, и
 объявление говорит об этом везде. `type Zone = { id: uuid, boundary: geometry }`

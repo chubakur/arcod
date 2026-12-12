@@ -887,6 +887,15 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            # read that stream; Python read only content-length, so an');
   lines.push('            # uploaded file looked empty ("blob must be at least 1 bytes").');
   lines.push('            chunked = "chunked" in (self.headers.get("transfer-encoding") or "").lower()');
+  lines.push('            # B319: Transfer-Encoding next to Content-Length is the classic');
+  lines.push('            # smuggling pair: llhttp and net/http refuse the request outright,');
+  lines.push('            # while Python preferred chunked and read a body the caller had');
+  lines.push('            # announced twice - and a transfer coding it does not decode');
+  lines.push('            # (gzip) fell back to Content-Length and read that as the body.');
+  lines.push('            if chunked and self.headers.get("content-length") is not None:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "content-length with transfer-encoding"})');
+  lines.push('            if not chunked and self.headers.get("transfer-encoding"):');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "unsupported transfer-encoding"})');
   lines.push('            # A content-length that is not a number used to raise ValueError');
   lines.push('            # out of the handler and drop the socket; Node and Go answer 400.');
   lines.push('            try:');

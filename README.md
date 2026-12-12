@@ -206,7 +206,10 @@ bounded like a header section (16 KiB of trailer fields answer `431 Request
 Header Fields Too Large`, and a trailer line that is not `name: value` or a
 stream that stops inside the section are `400 malformed chunked body`), and
 the same post-parse check names the bound (B309, B312, B313, B314, B315, B316,
-B317, B318). All
+B317, B318), a request that carries `Transfer-Encoding` next to
+`Content-Length` is `400 Invalid` — the smuggling pair llhttp refuses, while
+Go overrides Content-Length with the chunked stream — and a transfer coding
+Python does not decode is `400 Invalid` too (B319). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or
