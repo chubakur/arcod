@@ -295,6 +295,28 @@ test(
       assert.match(rawChunked, /^HTTP\/1\.[01] 201/, 'a chunk extension and trailer fill blob: ' + JSON.stringify(rawChunked.slice(0, 80)));
       assert.match(rawChunked, /"ok"/);
 
+      // A broken chunk size after a good chunk must not become a successful
+      // truncated upload: the client is told the framing was bad.
+      const brokenChunk = await new Promise<string>((resolve, reject) => {
+        const parsed = new URL(url);
+        const socket = connect(Number(parsed.port), parsed.hostname, () => {
+          socket.write('POST /v1/snap HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\nzz\r\n');
+        });
+        let answer = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          answer += chunk;
+        });
+        socket.on('end', () => resolve(answer));
+        socket.on('error', reject);
+        socket.setTimeout(3000, () => {
+          socket.destroy();
+          resolve(answer);
+        });
+      });
+      assert.match(brokenChunk, /^HTTP\/1\.[01] 400/, 'a broken chunk size is a 400: ' + JSON.stringify(brokenChunk.slice(0, 80)));
+      assert.match(brokenChunk, /malformed chunked body/);
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');

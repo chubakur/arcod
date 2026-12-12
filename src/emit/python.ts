@@ -901,14 +901,17 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                return self.reply(400, {"error": "Invalid"})');
   lines.push('            raw = b""');
   lines.push('            over = False');
+  lines.push('            bad = False');
   lines.push('            if chunked:');
-  lines.push('                raw, over = self.read_chunked(ceiling)');
+  lines.push('                raw, over, bad = self.read_chunked(ceiling)');
   lines.push('            elif length:');
   lines.push('                raw = self.rfile.read(length)');
   lines.push('            if over:');
   lines.push('                if limit:');
   lines.push('                    return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at most " + str(limit[1]) + " bytes"})');
   lines.push('                return self.reply(400, {"error": "Invalid"})');
+  lines.push('            if bad:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "malformed chunked body"})');
   lines.push('            # GET, HEAD and DELETE carry their parameters in the URL, as the');
   lines.push('            # Node and Go runtimes and the generated client already do; a body');
   lines.push('            # is drained so keep-alive stays correct, then ignored.');
@@ -1007,9 +1010,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('    def read_chunked(self, ceiling):');
   lines.push('        """B312: decode a Transfer-Encoding: chunked body up to the ceiling.');
   lines.push('        Bytes past it are dropped as they arrive, so the 400 still travels');
-  lines.push('        on a socket the peer is writing to; an over-limit body is (b"", True)."""');
+  lines.push('        on a socket the peer is writing to; an over-limit body is (b"", True,');
+  lines.push('        False) and broken framing is (raw, False, True)."""');
   lines.push('        raw = b""');
   lines.push('        over = False');
+  lines.push('        bad = False');
   lines.push('        while True:');
   lines.push('            line = self.rfile.readline(65536)');
   lines.push('            if not line:');
@@ -1018,6 +1023,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            try:');
   lines.push('                size = int(size_text, 16)');
   lines.push('            except ValueError:');
+  lines.push('                bad = True');
   lines.push('                break');
   lines.push('            if size == 0:');
   lines.push('                while True:');
@@ -1034,7 +1040,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                raw = b""');
   lines.push('            else:');
   lines.push('                raw += data');
-  lines.push('        return raw, over');
+  lines.push('        return raw, over, bad');
   lines.push('');
   lines.push('    def log_message(self, fmt, *args):');
   lines.push('        sys.stderr.write("arcod: " + (fmt % args) + "\\n")');
