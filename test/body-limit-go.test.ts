@@ -39,6 +39,10 @@ service Sized : http {
     public op save(blob: bytes(min: 0, max: 256kb)) -> string {
       route: "POST /v1/save"
     }
+
+    public op read(text: string) -> string {
+      route: "GET /v1/read"
+    }
   }
 }
 
@@ -90,7 +94,7 @@ test(
       await mkdir(implDir, { recursive: true });
       await writeFile(
         join(implDir, 'ops.go'),
-        opBody('Ping') + opBody('Snap') + opBody('Up') + opBody('Pair') + opBody('Save'),
+        opBody('Ping') + opBody('Snap') + opBody('Up') + opBody('Pair') + opBody('Save') + opBody('Read'),
         'utf8',
       );
       await buildExample(parse(spec, 'main.arc'), dir, { implDir });
@@ -288,6 +292,12 @@ test(
       // (400 for both, the llhttp shape) is recorded in DECISIONS.md.
       const goTePlusCl = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nContent-Length: 100\r\n\r\n3\r\nabc\r\n0\r\n\r\n');
       assert.equal(goCode(goTePlusCl), '201', 'Go overrides Content-Length with chunked: ' + JSON.stringify(goTePlusCl.slice(0, 80)));
+      // B322: Go reads a body only for POST, PUT and PATCH; a GET carries
+      // its parameters in the URL and a body-sized Content-Length is ignored,
+      // not refused. The same request answers 200 in Node and Python.
+      const goGetBody = await goAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 200000\r\n\r\n');
+      assert.equal(goCode(goGetBody), '200', 'a GET body is ignored: ' + JSON.stringify(goGetBody.slice(0, 80)));
+
       const goUndecoded = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc');
       assert.equal(goCode(goUndecoded), '501', 'an undecoded transfer coding is a 501: ' + JSON.stringify(goUndecoded.slice(0, 80)));
     } finally {
