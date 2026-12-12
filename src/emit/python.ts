@@ -1017,9 +1017,14 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        False) and broken framing is (raw, False, True)."""');
   lines.push('        raw = b""');
   lines.push('        bad = False');
+  lines.push('        saw_frame = False');
   lines.push('        while True:');
   lines.push('            line = self.rfile.readline(65536)');
   lines.push('            if not line:');
+  // B317: EOF in the middle of the framing is a truncated upload, not the end
+  // of a body. A stream that stopped after a good chunk without its CRLF or
+  // without the terminating zero chunk used to be accepted as complete.
+  lines.push('                bad = saw_frame');
   lines.push('                break');
   lines.push('            size_text = line.split(b";", 1)[0].strip()');
   lines.push('            try:');
@@ -1045,11 +1050,14 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   // where Node and Go stop at the bound and answer 400.
   lines.push('            if size > ceiling:');
   lines.push('                return b"", True, False');
+  lines.push('            saw_frame = True');
   lines.push('            data = self.rfile.read(size)');
   lines.push('            if len(data) < size:');
   lines.push('                bad = True');
   lines.push('                break');
-  lines.push('            self.rfile.read(2)');
+  lines.push('            if self.rfile.read(2) != b"\\r\\n":');
+  lines.push('                bad = True');
+  lines.push('                break');
   lines.push('            raw += data');
   lines.push('            if len(raw) > ceiling:');
   lines.push('                return b"", True, False');

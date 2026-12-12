@@ -371,6 +371,33 @@ test(
         assert.match(oddSize, /malformed chunked body/);
       }
 
+      // B317: a stream that ends inside the framing is a truncated upload. The
+      // handler dropped the CRLF after the data and stopped at EOF with no
+      // terminating zero chunk, so three bytes were stored as a whole file:
+      // Go's io.ReadAll answers 400 on the same unexpected EOF.
+      const cutChunk = await new Promise<string>((resolve, reject) => {
+        const parsed = new URL(url);
+        const socket = connect(Number(parsed.port), parsed.hostname, () => {
+          socket.end('POST /v1/snap HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc');
+        });
+        let answer = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          answer += chunk;
+        });
+        socket.on('end', () => resolve(answer));
+        socket.on('error', (error) => {
+          if (answer) resolve(answer);
+          else reject(error);
+        });
+        socket.setTimeout(3000, () => {
+          socket.destroy();
+          resolve(answer);
+        });
+      });
+      assert.match(cutChunk, /^HTTP\/1\.[01] 400/, 'a chunk stream cut inside the framing is a 400: ' + JSON.stringify(cutChunk.slice(0, 80)));
+      assert.match(cutChunk, /malformed chunked body/);
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');
