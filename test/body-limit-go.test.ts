@@ -267,6 +267,14 @@ test(
       assert.equal(goCode(goNoColon), '400', 'a trailer line without a colon is a 400: ' + JSON.stringify(goNoColon.slice(0, 80)));
       const goLfSize = await goAnswer(goHead + '3\nabc\r\n0\r\n\r\n');
       assert.equal(goCode(goLfSize), '400', 'a chunk-size line needs CRLF: ' + JSON.stringify(goLfSize.slice(0, 80)));
+      // B320: Go also reads a Content-Length as digits only: '+3' and '1_0'
+      // are 400, '03' is three bytes.
+      const goPlusLength = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: +3\r\n\r\nabc');
+      assert.equal(goCode(goPlusLength), '400', 'Content-Length +3 is a 400: ' + JSON.stringify(goPlusLength.slice(0, 80)));
+      const goUnderLength = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 1_0\r\n\r\nabc');
+      assert.equal(goCode(goUnderLength), '400', 'Content-Length 1_0 is a 400: ' + JSON.stringify(goUnderLength.slice(0, 80)));
+      const goPadded = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 03\r\n\r\nabc');
+      assert.equal(goCode(goPadded), '201', 'a zero-padded length is digits: ' + JSON.stringify(goPadded.slice(0, 80)));
       // B319: llhttp refuses Transfer-Encoding next to Content-Length, Go
       // overrides Content-Length with the chunked stream (RFC 9112 makes the
       // choice the server's) and answers 201, and an undecoded coding is a

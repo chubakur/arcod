@@ -215,7 +215,8 @@ Request Header Fields Too Large`, строка не вида `name: value` и п
 B314, B315, B316, B317, B318). Запрос с `Transfer-Encoding` рядом с
 `Content-Length` — `400 Invalid` (пара для request smuggling, которую llhttp
 отвергает; Go отдаёт приоритет chunked), неизвестный transfer coding — тоже
-`400 Invalid` (B319).
+`400 Invalid` (B319); Content-Length — только ASCII-цифры (`+3` и `1_0` —
+`400 Invalid`, окружающие пробелы срезаются, `03` — три байта) (B320).
 
 `geometry` — отдельный встроенный тип: значение это текст WKT или GeoJSON, и
 объявление говорит об этом везде. `type Zone = { id: uuid, boundary: geometry }`

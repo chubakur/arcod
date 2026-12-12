@@ -209,7 +209,9 @@ the same post-parse check names the bound (B309, B312, B313, B314, B315, B316,
 B317, B318), a request that carries `Transfer-Encoding` next to
 `Content-Length` is `400 Invalid` — the smuggling pair llhttp refuses, while
 Go overrides Content-Length with the chunked stream — and a transfer coding
-Python does not decode is `400 Invalid` too (B319). All
+Python does not decode is `400 Invalid` too (B319), and a `Content-Length`
+is a run of ASCII digits (`+3` and `1_0` are `400 Invalid`, surrounding
+whitespace is trimmed, `03` is three bytes) (B320). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or

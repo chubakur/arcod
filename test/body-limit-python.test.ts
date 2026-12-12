@@ -473,6 +473,19 @@ test(
       const plainCl = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\nabc');
       assert.equal(codeOf(plainCl), '201', 'Content-Length alone is still the ordinary body: ' + JSON.stringify(plainCl.slice(0, 80)));
 
+      // B320: a Content-Length is a run of ASCII digits. Python's int() also
+      // read '+3' and '1_0' as numbers, so a length llhttp and net/http both
+      // refuse became a real body; surrounding whitespace is still trimmed.
+      for (const header of ['+3', '1_0']) {
+        const oddLength = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: ' + header + '\r\n\r\nabc');
+        assert.equal(codeOf(oddLength), '400', 'Content-Length ' + header + ' is malformed: ' + JSON.stringify(oddLength.slice(0, 80)));
+        assert.match(oddLength, /invalid content-length/);
+      }
+      const paddedLength = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length:  3\r\n\r\nabc');
+      assert.equal(codeOf(paddedLength), '201', 'surrounding whitespace in Content-Length is trimmed: ' + JSON.stringify(paddedLength.slice(0, 80)));
+      const zeroPaddedLength = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 03\r\n\r\nabc');
+      assert.equal(codeOf(zeroPaddedLength), '201', 'a zero-padded length is still digits: ' + JSON.stringify(zeroPaddedLength.slice(0, 80)));
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');

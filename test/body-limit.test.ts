@@ -367,6 +367,15 @@ test('a request that announces its body twice is refused', async () => {
     const undecoded = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc');
     assert.equal(codeOf(undecoded), '400', 'an undecoded transfer coding is a 400: ' + JSON.stringify(undecoded.slice(0, 80)));
 
+
+    // B320: a Content-Length is digits only; llhttp refuses '+3' and '1_0'
+    // and trims the surrounding whitespace of '03'.
+    const plusLength = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: +3\r\n\r\nabc');
+    assert.equal(codeOf(plusLength), '400', 'Content-Length +3 is a 400: ' + JSON.stringify(plusLength.slice(0, 80)));
+    const underLength = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 1_0\r\n\r\nabc');
+    assert.equal(codeOf(underLength), '400', 'Content-Length 1_0 is a 400: ' + JSON.stringify(underLength.slice(0, 80)));
+    const padded = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 03\r\n\r\nabc');
+    assert.equal(codeOf(padded), '201', 'a zero-padded length is digits: ' + JSON.stringify(padded.slice(0, 80)));
     const plain = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\nabc');
     assert.equal(codeOf(plain), '201', 'Content-Length alone is still the ordinary body: ' + JSON.stringify(plain.slice(0, 80)));
   } finally {
