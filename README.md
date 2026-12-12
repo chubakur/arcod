@@ -217,7 +217,10 @@ one body, as in Go (B321). A body is read only for `POST`, `PUT` and `PATCH`:
 `GET`, `HEAD` and `DELETE` carry their parameters in the URL and their body is
 ignored, as in Node and Go — the same request answered 400 in Python when its
 `Content-Length` was over the route ceiling, and one under the ceiling waited
-for bytes the caller never sent (B322). All
+for bytes the caller never sent (B322). An HTTP/1.1 request without a
+`Host` field is `400 Invalid` (RFC 9112 3.2; llhttp and net/http answer the
+same), while an empty `Host` stays accepted; HTTP/1.0 keeps its no-Host form
+(B323). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or
