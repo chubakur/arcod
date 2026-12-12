@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,6 +157,35 @@ test(
         }
       };
 
+      // B312: no content-length, Transfer-Encoding: chunked. Node's http client
+      // frames each write as its own chunk; the generated Python handler used
+      // to read only content-length and answered the minimum for a real file.
+      const postChunked = async (path: string, type: string, pieces: string[]): Promise<{ status: number; text: string }> => {
+        const parsed = new URL(url);
+        return new Promise((resolve, reject) => {
+          const req = httpRequest(
+            {
+              host: parsed.hostname,
+              port: Number(parsed.port),
+              path,
+              method: 'POST',
+              headers: { 'content-type': type, 'transfer-encoding': 'chunked' },
+            },
+            (response) => {
+              let text = '';
+              response.setEncoding('utf8');
+              response.on('data', (chunk: string) => {
+                text += chunk;
+              });
+              response.on('end', () => resolve({ status: response.statusCode ?? 0, text }));
+            },
+          );
+          req.on('error', reject);
+          for (const piece of pieces) req.write(piece);
+          req.end();
+        });
+      };
+
       const big = await post('/v1/snap', JSON.stringify({ blob: 'x'.repeat(178 * 1024) }));
       assert.equal(big.status, 201, 'bytes(max: 1mb) accepts 178 KiB: ' + big.status + ' ' + big.text);
 
@@ -201,6 +231,19 @@ test(
       const rawEmpty = await postRaw('/v1/snap', 'application/octet-stream', '');
       assert.equal(rawEmpty.status, 400, 'an empty raw body on bytes(min: 1) is described');
       assert.match(rawEmpty.text, /blob must be at least 1 bytes/);
+
+      // B312: a chunked stream without content-length is the same file as an
+      // announced one, and an empty stream is the same empty file.
+      const chunkedRaw = await postChunked('/v1/snap', 'application/octet-stream', ['ab', 'c']);
+      assert.equal(chunkedRaw.status, 201, 'a chunked raw body fills blob: ' + chunkedRaw.status + ' ' + chunkedRaw.text);
+      const chunkedText = await postChunked('/v1/snap', 'text/plain', ['hello']);
+      assert.equal(chunkedText.status, 201, 'a chunked text body fills blob: ' + chunkedText.status + ' ' + chunkedText.text);
+      const chunkedOver = await postChunked('/v1/up', 'application/octet-stream', ['x'.repeat(200 * 1024), 'x'.repeat(100 * 1024)]);
+      assert.equal(chunkedOver.status, 400, 'a chunked body over 256kb is refused');
+      assert.match(chunkedOver.text, /blob must be at most 262144 bytes/);
+      const chunkedEmpty = await postChunked('/v1/snap', 'application/octet-stream', []);
+      assert.equal(chunkedEmpty.status, 400, 'an empty chunked body on bytes(min: 1) is described');
+      assert.match(chunkedEmpty.text, /blob must be at least 1 bytes/);
 
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.

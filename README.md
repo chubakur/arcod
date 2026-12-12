@@ -192,7 +192,9 @@ refuses 300 KiB; an operation with no declared bound keeps the 64 KiB default
 route ceiling is refused before the read and `http.MaxBytesReader` caps a
 chunked body, so a generated Go service cannot be fed an unbounded request.
 The Python runtime refuses a Content-Length past the route ceiling before
-`rfile.read`, and the same post-parse check names the bound (B309). All
+`rfile.read`, reads a `Transfer-Encoding: chunked` body up to that same
+ceiling (a chunked stream with no Content-Length is a real request, not an
+empty body), and the same post-parse check names the bound (B309, B312). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or
