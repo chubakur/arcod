@@ -566,6 +566,23 @@ test(
       const oldVersion = await rawAnswer('GET /v1/read?text=hi HTTP/1.0\r\n\r\n');
       assert.equal(codeOf(oldVersion), '200', 'HTTP/1.0 has no Host requirement: ' + JSON.stringify(oldVersion.slice(0, 80)));
 
+      // B324: one request carries one Host field (RFC 9112 3.2). net/http
+      // answers 400 to a repeat in either HTTP version; llhttp accepted the
+      // second line and Python read only the first. Two Host lines are
+      // ambiguous in HTTP/1.0 too, so the check does not ask the version.
+      for (const version of ['HTTP/1.1', 'HTTP/1.0']) {
+        const twoHosts = await rawAnswer('GET /v1/read?text=hi ' + version + '\r\nHost: a\r\nHost: b\r\n\r\n');
+        assert.equal(codeOf(twoHosts), '400', 'two Host lines in ' + version + ' are a 400: ' + JSON.stringify(twoHosts.slice(0, 80)));
+        assert.match(twoHosts, /multiple Host headers/);
+      }
+
+      // B324: Transfer-Encoding is one field. llhttp answers 400 to a repeated
+      // field and net/http 501; Python read the first "chunked" and decoded a
+      // stream the header had named twice.
+      const twoEncodings = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n');
+      assert.equal(codeOf(twoEncodings), '400', 'two Transfer-Encoding lines are a 400: ' + JSON.stringify(twoEncodings.slice(0, 80)));
+      assert.match(twoEncodings, /multiple transfer-encoding headers/);
+
       const getChunked = await rawAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nffffffff\r\n');
       assert.equal(codeOf(getChunked), '200', 'a chunked GET body is ignored, not decoded: ' + JSON.stringify(getChunked.slice(0, 80)));
 

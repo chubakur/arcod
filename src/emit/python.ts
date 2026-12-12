@@ -843,6 +843,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   // elsewhere. An empty Host stays accepted, as llhttp accepts it.
   lines.push('        if self.request_version != "HTTP/1.0" and self.headers.get("host") is None:');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "missing Host header"})');
+  // B324: one request carries one Host field. RFC 9112 3.2 makes a repeat a
+  // 400, and net/http answers 400 for one in either HTTP version; llhttp
+  // accepted the second line and Python read only the first, so a proxy that
+  // appended a Host reached a route the Go kit had already refused. The check
+  // does not ask the version: two Host lines are ambiguous in HTTP/1.0 too.
+  lines.push('        if len(self.headers.get_all("host") or []) > 1:');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "multiple Host headers"})');
   lines.push('        parsed = urlparse(self.path)');
   // B208: a route value may carry %2F — the body names an object key with a
   // slash, and Node/Go read exactly that key. Unquoting the path before the
@@ -892,6 +899,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            # Transfer-Encoding: chunked and no content-length. Node and Go');
   lines.push('            # read that stream; Python read only content-length, so an');
   lines.push('            # uploaded file looked empty ("blob must be at least 1 bytes").');
+  // B324: Transfer-Encoding is one field naming one coding chain. llhttp
+  // answers 400 to a repeated field and net/http 501; Python read the first
+  // "chunked" and decoded a stream the header had named twice. The repeat is
+  // refused before any coding is inspected.
+  lines.push('            encodings = self.headers.get_all("transfer-encoding") or []');
+  lines.push('            if len(encodings) > 1:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "multiple transfer-encoding headers"})');
   lines.push('            chunked = "chunked" in (self.headers.get("transfer-encoding") or "").lower()');
   lines.push('            # B319: Transfer-Encoding next to Content-Length is the classic');
   lines.push('            # smuggling pair: llhttp and net/http refuse the request outright,');

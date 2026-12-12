@@ -220,7 +220,11 @@ ignored, as in Node and Go — the same request answered 400 in Python when its
 for bytes the caller never sent (B322). An HTTP/1.1 request without a
 `Host` field is `400 Invalid` (RFC 9112 3.2; llhttp and net/http answer the
 same), while an empty `Host` stays accepted; HTTP/1.0 keeps its no-Host form
-(B323). All
+(B323). Two `Host` lines are `400 Invalid` in either HTTP version, as net/http
+answers them (llhttp keeps the first; RFC 9112 3.2 makes the repeat a 400), and
+two `Transfer-Encoding` lines are `400 Invalid` too — llhttp refuses the
+repeat, net/http answers `501`, Python decoded the stream the header had named
+twice (B324). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or
