@@ -8,6 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { connect } from 'node:net';
 import { startService } from './harness.ts';
 
 const source = await readFile(new URL('../examples/onetimemessage/main.arc', import.meta.url), 'utf8');
@@ -255,6 +256,35 @@ test('a raw body fills the only missing parameter', async () => {
     const shortFile = await post('/v1/rooms/r1/ingest', 'application/json', JSON.stringify({ payload: '' }));
     assert.equal(shortFile.status, 400, 'an empty payload fails bytes(min: 1)');
     assert.match(shortFile.text, /payload must be at least 1 bytes/);
+  } finally {
+    await svc.stop();
+  }
+});
+
+// B317: the python handler used to store a stream that stopped inside the
+// chunk framing as a whole file. This pins the Node runtime's answer to the
+// same truncated stream, so the three runtimes stay comparable.
+test('a chunked stream cut inside the framing is a 400', async () => {
+  const svc = await startService(source, { reference: true });
+  try {
+    const parsed = new URL(svc.base);
+    const answer = await new Promise<string>((resolve) => {
+      const socket = connect(Number(parsed.port), parsed.hostname, () => {
+        socket.end('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc');
+      });
+      let text = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (chunk: string) => {
+        text += chunk;
+      });
+      socket.on('end', () => resolve(text));
+      socket.on('error', () => resolve(text));
+      socket.setTimeout(4000, () => {
+        socket.destroy();
+        resolve(text);
+      });
+    });
+    assert.match(answer, /^HTTP\/1\.[01] 400/, 'a truncated chunk stream is a 400: ' + JSON.stringify(answer.slice(0, 80)));
   } finally {
     await svc.stop();
   }
