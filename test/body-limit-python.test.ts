@@ -273,6 +273,28 @@ test(
       assert.match(badLength, /^HTTP\/1\.[01] 400/, 'a non-numeric content-length is a 400: ' + JSON.stringify(badLength.slice(0, 80)));
       assert.match(badLength, /"error": "Invalid"/);
 
+      // A chunk extension and a trailer are part of the framing, not of the
+      // file: the parser must skip both and hand the three bytes on.
+      const rawChunked = await new Promise<string>((resolve, reject) => {
+        const parsed = new URL(url);
+        const socket = connect(Number(parsed.port), parsed.hostname, () => {
+          socket.write('POST /v1/snap HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n3;note=1\r\nabc\r\n0\r\nX-Trailer: y\r\n\r\n');
+        });
+        let answer = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          answer += chunk;
+        });
+        socket.on('end', () => resolve(answer));
+        socket.on('error', reject);
+        socket.setTimeout(3000, () => {
+          socket.destroy();
+          resolve(answer);
+        });
+      });
+      assert.match(rawChunked, /^HTTP\/1\.[01] 201/, 'a chunk extension and trailer fill blob: ' + JSON.stringify(rawChunked.slice(0, 80)));
+      assert.match(rawChunked, /"ok"/);
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');
