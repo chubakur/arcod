@@ -917,7 +917,15 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid content-length"})');
   lines.push('            if length < 0:');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid content-length"})');
-  lines.push('            if length > ceiling:');
+  // B322: GET, HEAD and DELETE carry their parameters in the URL, and Node
+  // and Go never read their body. Python judged the announced length and read
+  // it: a GET with a 200000-byte Content-Length answered 400 where the same
+  // request answered the route in Node and Go, and a length under the ceiling
+  // made the handler wait for bytes the caller never sent. The body of a
+  // bodiless method is neither input nor a size to judge; the header-shape
+  // checks above still run, because llhttp refuses them at parse time.
+  lines.push('            bodiless = method in ("GET", "HEAD", "DELETE")');
+  lines.push('            if not bodiless and length > ceiling:');
   lines.push('                if limit:');
   lines.push('                    return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at most " + str(limit[1]) + " bytes"})');
   lines.push('                return self.reply(400, {"error": "Invalid"})');
@@ -925,9 +933,9 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            over = False');
   lines.push('            bad = False');
   lines.push('            trailer_over = False');
-  lines.push('            if chunked:');
+  lines.push('            if chunked and not bodiless:');
   lines.push('                raw, over, bad, trailer_over = self.read_chunked(ceiling)');
-  lines.push('            elif length:');
+  lines.push('            elif length and not bodiless:');
   lines.push('                raw = self.rfile.read(length)');
   lines.push('            if over:');
   lines.push('                if limit:');

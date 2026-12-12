@@ -39,6 +39,10 @@ service Sized : http {
     public op save(blob: bytes(min: 0, max: 256kb)) -> string {
       route: "POST /v1/save"
     }
+
+    public op read(text: string) -> string {
+      route: "GET /v1/read"
+    }
   }
 }
 
@@ -89,6 +93,7 @@ test(
       await writeFile(join(implDir, 'up.py'), body('up'), 'utf8');
       await writeFile(join(implDir, 'pair.py'), body('pair'), 'utf8');
       await writeFile(join(implDir, 'save.py'), body('save'), 'utf8');
+      await writeFile(join(implDir, 'read.py'), body('read'), 'utf8');
       const built = await buildExample(parse(spec, 'main.arc'), dir, { implDir: join(dir, 'impl') });
       let serviceDir: string | null = null;
       for (const entry of await readdir(built.dir)) {
@@ -494,6 +499,51 @@ test(
       assert.match(diffLengths, /invalid content-length/);
       const sameLengths = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc');
       assert.equal(codeOf(sameLengths), '201', 'an identical repeat is still one length: ' + JSON.stringify(sameLengths.slice(0, 80)));
+
+      // B322: GET, HEAD and DELETE carry their parameters in the URL. Node and
+      // Go never read a request body for them; Python read the announced
+      // length anyway, so a GET that announced a body nobody sent blocked the
+      // handler until the socket closed, and a GET body over the route
+      // ceiling answered 400 where the same request answered the route in
+      // Node and Go. The body of a bodiless method is not input and not a
+      // size to judge.
+      const heldAnswer = (payload: string): Promise<string> =>
+        new Promise((resolve, reject) => {
+          const parsed = new URL(url);
+          const socket = connect(Number(parsed.port), parsed.hostname);
+          let answer = '';
+          socket.setEncoding('utf8');
+          // Resolve on the first bytes: the point is that the answer arrives
+          // without the body, not that the service closes the socket.
+          socket.on('data', (chunk: string) => {
+            answer += chunk;
+            socket.destroy();
+            resolve(answer);
+          });
+          socket.on('error', (error) => {
+            if (answer) resolve(answer);
+            else reject(error);
+          });
+          socket.setTimeout(3000, () => {
+            socket.destroy();
+            resolve(answer);
+          });
+          socket.on('connect', () => socket.write(payload));
+        });
+
+      // Under the ceiling the old handler waited for all 60000 bytes, so the
+      // answer only came when the client gave up; over it, the length check
+      // answered 400 before reading. Both are the body the route never reads.
+      for (const length of [60000, 200000]) {
+        const getHeld = await heldAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: ' + length + '\r\n\r\n');
+        assert.equal(codeOf(getHeld), '200', 'a GET body of ' + length + ' is not awaited: ' + JSON.stringify(getHeld.slice(0, 80)));
+      }
+
+      const getBody = await rawAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 70000\r\n\r\n' + 'x'.repeat(70000));
+      assert.equal(codeOf(getBody), '200', 'a GET body over the route ceiling is still ignored: ' + JSON.stringify(getBody.slice(0, 80)));
+
+      const getChunked = await rawAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nffffffff\r\n');
+      assert.equal(codeOf(getChunked), '200', 'a chunked GET body is ignored, not decoded: ' + JSON.stringify(getChunked.slice(0, 80)));
 
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.

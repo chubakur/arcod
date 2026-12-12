@@ -386,3 +386,52 @@ test('a request that announces its body twice is refused', async () => {
     await svc.stop();
   }
 });
+
+
+// B322: a GET, HEAD or DELETE carries its parameters in the URL; the Node
+// runtime never reads a request body for those methods, so a GET that
+// announces a body-sized Content-Length is answered at once. The handler is
+// the parity target for the same request against the Python service.
+test('a GET body is not read: the answer does not wait for its bytes', async () => {
+  const source = [
+    'module getbody @0.1.0 {}',
+    'service Read : http {',
+    '  contract {',
+    '    op read(text: string) -> string {',
+    '      route: "GET /v1/read"',
+    '    }',
+    '  }',
+    '}',
+  ].join(String.fromCharCode(10));
+  const svc = await startService(source, {
+    impl: { read: 'export async function read(input, io) { return { result: String(input.text) }; }' },
+  });
+  try {
+    const answer = await new Promise<string>((resolve, reject) => {
+      const parsed = new URL(svc.base);
+      const socket = connect(Number(parsed.port), parsed.hostname, () => {
+        socket.write('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 200000\r\n\r\n');
+      });
+      let text = '';
+      socket.setEncoding('utf8');
+      // Resolve on the first bytes: the point is that the answer arrives
+      // without the body, not that the service closes the socket.
+      socket.on('data', (chunk: string) => {
+        text += chunk;
+        socket.destroy();
+        resolve(text);
+      });
+      socket.on('error', (error) => {
+        if (text) resolve(text);
+        else reject(error);
+      });
+      socket.setTimeout(3000, () => {
+        socket.destroy();
+        resolve(text);
+      });
+    });
+    assert.match(answer, /^HTTP\/1\.[01] 200/, 'a GET is answered without its body: ' + JSON.stringify(answer.slice(0, 80)));
+  } finally {
+    await svc.stop();
+  }
+});

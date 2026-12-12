@@ -213,7 +213,11 @@ Python does not decode is `400 Invalid` too (B319), and a `Content-Length`
 is a run of ASCII digits (`+3` and `1_0` are `400 Invalid`, surrounding
 whitespace is trimmed, `03` is three bytes), and two `Content-Length`
 values that disagree are `400 Invalid` — a repeated identical length stays
-one body, as in Go (B321). All
+one body, as in Go (B321). A body is read only for `POST`, `PUT` and `PATCH`:
+`GET`, `HEAD` and `DELETE` carry their parameters in the URL and their body is
+ignored, as in Node and Go — the same request answered 400 in Python when its
+`Content-Length` was over the route ceiling, and one under the ceiling waited
+for bytes the caller never sent (B322). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or
