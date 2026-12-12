@@ -267,6 +267,12 @@ test(
       assert.equal(goCode(goNoColon), '400', 'a trailer line without a colon is a 400: ' + JSON.stringify(goNoColon.slice(0, 80)));
       const goLfSize = await goAnswer(goHead + '3\nabc\r\n0\r\n\r\n');
       assert.equal(goCode(goLfSize), '400', 'a chunk-size line needs CRLF: ' + JSON.stringify(goLfSize.slice(0, 80)));
+      // B321: Go refuses two Content-Length values that disagree and accepts
+      // an identical repeat (unlike llhttp, which refuses any repeat).
+      const goDiffLengths = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabc');
+      assert.equal(goCode(goDiffLengths), '400', 'differing Content-Length values are a 400: ' + JSON.stringify(goDiffLengths.slice(0, 80)));
+      const goSameLengths = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc');
+      assert.equal(goCode(goSameLengths), '201', 'an identical repeat is still one length: ' + JSON.stringify(goSameLengths.slice(0, 80)));
       // B320: Go also reads a Content-Length as digits only: '+3' and '1_0'
       // are 400, '03' is three bytes.
       const goPlusLength = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: +3\r\n\r\nabc');

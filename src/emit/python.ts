@@ -896,6 +896,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "content-length with transfer-encoding"})');
   lines.push('            if not chunked and self.headers.get("transfer-encoding"):');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "unsupported transfer-encoding"})');
+  lines.push('            # B321: two Content-Length values that disagree make the body');
+  lines.push('            # ambiguous - llhttp refuses any repeat, Go refuses a differing');
+  lines.push('            # one, and Python read the first as the body while a proxy might');
+  lines.push('            # read the second. Identical repeats stay accepted, as in Go.');
+  lines.push('            lengths = self.headers.get_all("content-length") or []');
+  lines.push('            if len({value.strip() for value in lengths}) > 1:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid content-length"})');
   lines.push('            # B320: a Content-Length is a run of ASCII digits. int() also');
   lines.push('            # read +3, 1_0 and a bare space as numbers, so a length llhttp');
   lines.push('            # and net/http both refuse became a real body here.');

@@ -486,6 +486,15 @@ test(
       const zeroPaddedLength = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 03\r\n\r\nabc');
       assert.equal(codeOf(zeroPaddedLength), '201', 'a zero-padded length is still digits: ' + JSON.stringify(zeroPaddedLength.slice(0, 80)));
 
+      // B321: two Content-Length values that disagree make the body ambiguous:
+      // llhttp refuses any repeat, Go a differing one, and Python read the
+      // first value as the body while a proxy might read the second.
+      const diffLengths = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabc');
+      assert.equal(codeOf(diffLengths), '400', 'differing Content-Length values are a 400: ' + JSON.stringify(diffLengths.slice(0, 80)));
+      assert.match(diffLengths, /invalid content-length/);
+      const sameLengths = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc');
+      assert.equal(codeOf(sameLengths), '201', 'an identical repeat is still one length: ' + JSON.stringify(sameLengths.slice(0, 80)));
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');

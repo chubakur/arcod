@@ -368,6 +368,10 @@ test('a request that announces its body twice is refused', async () => {
     assert.equal(codeOf(undecoded), '400', 'an undecoded transfer coding is a 400: ' + JSON.stringify(undecoded.slice(0, 80)));
 
 
+
+    // B321: llhttp refuses any repeated Content-Length, even an identical one.
+    const repeated = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabc');
+    assert.equal(codeOf(repeated), '400', 'differing Content-Length values are a 400: ' + JSON.stringify(repeated.slice(0, 80)));
     // B320: a Content-Length is digits only; llhttp refuses '+3' and '1_0'
     // and trims the surrounding whitespace of '03'.
     const plusLength = await answer('POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: +3\r\n\r\nabc');
