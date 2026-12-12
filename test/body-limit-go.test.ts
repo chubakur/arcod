@@ -187,6 +187,37 @@ test(
       assert.equal(rawEmpty.status, 400, 'an empty raw body on bytes(min: 1) is described');
       assert.match(rawEmpty.text, /blob must be at least 1 bytes/);
 
+      // B312: the same raw upload without a content-length. Go decodes the
+      // chunked stream below net/http, so the reader must fill blob and an
+      // empty stream must stay the ordinary empty body.
+      const chunkedRaw = await fetch(url + '/v1/snap', {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode('ab'));
+            controller.enqueue(new TextEncoder().encode('c'));
+            controller.close();
+          },
+        }),
+        duplex: 'half',
+      } as RequestInit & { duplex: 'half' });
+      const chunkedRawText = await chunkedRaw.text();
+      assert.equal(chunkedRaw.status, 201, 'a chunked raw body fills blob: ' + chunkedRawText);
+      const chunkedEmpty = await fetch(url + '/v1/snap', {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        }),
+        duplex: 'half',
+      } as RequestInit & { duplex: 'half' });
+      const chunkedEmptyText = await chunkedEmpty.text();
+      assert.equal(chunkedEmpty.status, 400, 'an empty chunked body is described');
+      assert.match(chunkedEmptyText, /blob must be at least 1 bytes/);
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');
