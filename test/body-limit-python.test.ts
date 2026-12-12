@@ -346,6 +346,31 @@ test(
       assert.match(hugeChunk, /^HTTP\/1\.[01] 400/, 'a chunk over the route ceiling is a 400, not a hang: ' + JSON.stringify(hugeChunk.slice(0, 80)));
       assert.match(hugeChunk, /blob must be at most 262144 bytes/);
 
+      // B316: a chunk size is hex digits only. int(text, 16) also read 0x3,
+      // +3 and 1_0, so a frame llhttp and net/http refuse as malformed was a
+      // real three-byte chunk here.
+      for (const header of ['0x3', '+3', '1_0']) {
+        const oddSize = await new Promise<string>((resolve, reject) => {
+          const parsed = new URL(url);
+          const socket = connect(Number(parsed.port), parsed.hostname, () => {
+            socket.write('POST /v1/snap HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n' + header + '\r\nabc\r\n0\r\n\r\n');
+          });
+          let answer = '';
+          socket.setEncoding('utf8');
+          socket.on('data', (chunk: string) => {
+            answer += chunk;
+          });
+          socket.on('end', () => resolve(answer));
+          socket.on('error', reject);
+          socket.setTimeout(3000, () => {
+            socket.destroy();
+            resolve(answer);
+          });
+        });
+        assert.match(oddSize, /^HTTP\/1\.[01] 400/, 'a chunk size ' + header + ' is malformed: ' + JSON.stringify(oddSize.slice(0, 80)));
+        assert.match(oddSize, /malformed chunked body/);
+      }
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');

@@ -1023,6 +1023,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                break');
   lines.push('            size_text = line.split(b";", 1)[0].strip()');
   lines.push('            try:');
+  // B316: int(text, 16) also reads 0x3, +3 and 1_0, so a frame llhttp and
+  // net/http both refuse as malformed became a real three-byte chunk here.
+  // A chunk size is hex digits and nothing else.
+  lines.push('                if not size_text or any(byte not in b"0123456789abcdefABCDEF" for byte in size_text):');
+  lines.push('                    raise ValueError(size_text)');
   lines.push('                size = int(size_text, 16)');
   lines.push('            except ValueError:');
   lines.push('                bad = True');

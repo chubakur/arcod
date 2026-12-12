@@ -198,8 +198,9 @@ empty body), a malformed `Content-Length` is `400 Invalid` rather than a
 dropped socket, a broken chunk size is `400 Invalid` instead of a truncated
 upload accepted as complete, a chunk that announces more than the route
 ceiling is refused before its bytes (a `ffffffff` header cannot make the
-handler wait for 4 GiB it may never receive), and the same post-parse check
-names the bound (B309, B312, B313, B314, B315). All
+handler wait for 4 GiB it may never receive), a chunk size that is not hex
+digits (`0x3`, `+3`) is malformed framing rather than a smaller chunk, and the
+same post-parse check names the bound (B309, B312, B313, B314, B315, B316). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or
