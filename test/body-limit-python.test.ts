@@ -43,6 +43,10 @@ service Sized : http {
     public op read(text: string) -> string {
       route: "GET /v1/read"
     }
+
+    public op remove(text: string) -> string {
+      route: "DELETE /v1/read"
+    }
   }
 }
 
@@ -94,6 +98,7 @@ test(
       await writeFile(join(implDir, 'pair.py'), body('pair'), 'utf8');
       await writeFile(join(implDir, 'save.py'), body('save'), 'utf8');
       await writeFile(join(implDir, 'read.py'), body('read'), 'utf8');
+      await writeFile(join(implDir, 'remove.py'), body('remove'), 'utf8');
       const built = await buildExample(parse(spec, 'main.arc'), dir, { implDir: join(dir, 'impl') });
       let serviceDir: string | null = null;
       for (const entry of await readdir(built.dir)) {
@@ -534,13 +539,20 @@ test(
       // Under the ceiling the old handler waited for all 60000 bytes, so the
       // answer only came when the client gave up; over it, the length check
       // answered 400 before reading. Both are the body the route never reads.
-      for (const length of [60000, 200000]) {
-        const getHeld = await heldAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: ' + length + '\r\n\r\n');
-        assert.equal(codeOf(getHeld), '200', 'a GET body of ' + length + ' is not awaited: ' + JSON.stringify(getHeld.slice(0, 80)));
+      // HEAD answers the GET route and DELETE has its own route: both are
+      // bodiless methods, and route() takes the verb, so the check reads the
+      // request line (self.command), not the route verb.
+      for (const [verb, expected] of [['GET', '200'], ['HEAD', '200'], ['DELETE', '201']]) {
+        for (const length of [60000, 200000]) {
+          const held = await heldAnswer(verb + ' /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: ' + length + '\r\n\r\n');
+          assert.equal(codeOf(held), expected, verb + ' body of ' + length + ' is not awaited: ' + JSON.stringify(held.slice(0, 80)));
+        }
       }
 
-      const getBody = await rawAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 70000\r\n\r\n' + 'x'.repeat(70000));
-      assert.equal(codeOf(getBody), '200', 'a GET body over the route ceiling is still ignored: ' + JSON.stringify(getBody.slice(0, 80)));
+      for (const [verb, expected] of [['GET', '200'], ['DELETE', '201']]) {
+        const sentBody = await rawAnswer(verb + ' /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 70000\r\n\r\n' + 'x'.repeat(70000));
+        assert.equal(codeOf(sentBody), expected, 'a ' + verb + ' body over the route ceiling is still ignored: ' + JSON.stringify(sentBody.slice(0, 80)));
+      }
 
       const getChunked = await rawAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nffffffff\r\n');
       assert.equal(codeOf(getChunked), '200', 'a chunked GET body is ignored, not decoded: ' + JSON.stringify(getChunked.slice(0, 80)));
