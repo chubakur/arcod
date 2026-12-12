@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -230,6 +230,43 @@ test(
       const shortFile = await post('/v1/snap', JSON.stringify({ blob: '' }));
       assert.equal(shortFile.status, 400, 'an empty blob fails bytes(min: 1)');
       assert.match(shortFile.text, /blob must be at least 1 bytes/);
+      // B318: the trailer section of a chunked body is header fields. Go's
+      // net/http answers 400 to a section past its budget ("suspiciously long
+      // trailer after chunked body"), to a trailer line without a colon
+      // ("malformed MIME header") and to a bare LF after a chunk size; it
+      // accepts a short trailer field. The python handler used to answer 201
+      // to every one of these, so this pins the reference answers.
+      const goAnswer = (payload: string): Promise<string> =>
+        new Promise((resolve, reject) => {
+          const parsed = new URL(url);
+          const socket = connect(Number(parsed.port), parsed.hostname);
+          let answer = '';
+          socket.setEncoding('utf8');
+          socket.on('data', (chunk: string) => {
+            answer += chunk;
+          });
+          socket.on('end', () => resolve(answer));
+          socket.on('error', (error) => {
+            if (answer) resolve(answer);
+            else reject(error);
+          });
+          socket.setTimeout(4000, () => {
+            socket.destroy();
+            resolve(answer);
+          });
+          socket.on('connect', () => socket.end(payload));
+        });
+      const goHead = 'POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n';
+      const goCode = (answer: string): string => answer.split(' ')[1] ?? '';
+
+      const goTrailer = await goAnswer(goHead + '3\r\nabc\r\n0\r\nX: y\r\n\r\n');
+      assert.equal(goCode(goTrailer), '201', 'a trailer field is allowed: ' + JSON.stringify(goTrailer.slice(0, 80)));
+      const goHugeTrailer = await goAnswer(goHead + '3\r\nabc\r\n0\r\nX: ' + 'y'.repeat(100 * 1024) + '\r\n\r\n');
+      assert.equal(goCode(goHugeTrailer), '400', 'a trailer section past the budget is a 400: ' + JSON.stringify(goHugeTrailer.slice(0, 80)));
+      const goNoColon = await goAnswer(goHead + '3\r\nabc\r\n0\r\ngarbage\r\n\r\n');
+      assert.equal(goCode(goNoColon), '400', 'a trailer line without a colon is a 400: ' + JSON.stringify(goNoColon.slice(0, 80)));
+      const goLfSize = await goAnswer(goHead + '3\nabc\r\n0\r\n\r\n');
+      assert.equal(goCode(goLfSize), '400', 'a chunk-size line needs CRLF: ' + JSON.stringify(goLfSize.slice(0, 80)));
     } finally {
       service?.kill('SIGKILL');
       await rm(dir, { recursive: true, force: true });

@@ -398,6 +398,65 @@ test(
       assert.match(cutChunk, /^HTTP\/1\.[01] 400/, 'a chunk stream cut inside the framing is a 400: ' + JSON.stringify(cutChunk.slice(0, 80)));
       assert.match(cutChunk, /malformed chunked body/);
 
+      // B318: the trailer section of a chunked body is header fields. A peer
+      // could send megabytes of trailers (Node's llhttp answers 431 past its
+      // 16 KiB header budget, Go answers 400), a trailer line without a colon,
+      // or stop after the zero chunk; Python read that section until a blank
+      // line or EOF with no bound and no shape and answered 201 for all three.
+      const rawAnswer = (payload: string): Promise<string> =>
+        new Promise((resolve, reject) => {
+          const parsed = new URL(url);
+          const socket = connect(Number(parsed.port), parsed.hostname);
+          let answer = '';
+          socket.setEncoding('utf8');
+          socket.on('data', (chunk: string) => {
+            answer += chunk;
+          });
+          socket.on('end', () => resolve(answer));
+          socket.on('error', (error) => {
+            if (answer) resolve(answer);
+            else reject(error);
+          });
+          socket.setTimeout(3000, () => {
+            socket.destroy();
+            resolve(answer);
+          });
+          socket.on('connect', () => socket.end(payload));
+        });
+      const chunkHead = 'POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n';
+      const codeOf = (answer: string): string => answer.split(' ')[1] ?? '';
+
+      const validTrailer = await rawAnswer(chunkHead + '3\r\nabc\r\n0\r\nX: y\r\n\r\n');
+      assert.equal(codeOf(validTrailer), '201', 'a trailer field is allowed: ' + JSON.stringify(validTrailer.slice(0, 80)));
+
+      const hugeTrailer = await rawAnswer(chunkHead + '3\r\nabc\r\n0\r\nX: ' + 'y'.repeat(100 * 1024) + '\r\n\r\n');
+      assert.equal(codeOf(hugeTrailer), '431', 'a trailer section past 16 KiB is a 431: ' + JSON.stringify(hugeTrailer.slice(0, 80)));
+      assert.match(hugeTrailer, /trailer section too large/);
+
+      const manyTrailers = await rawAnswer(chunkHead + '3\r\nabc\r\n0\r\n' + 'X: y\r\n'.repeat(5000) + '\r\n');
+      assert.equal(codeOf(manyTrailers), '431', 'many trailer fields are still one header budget: ' + JSON.stringify(manyTrailers.slice(0, 80)));
+
+      const noColon = await rawAnswer(chunkHead + '3\r\nabc\r\n0\r\ngarbage\r\n\r\n');
+      assert.equal(codeOf(noColon), '400', 'a trailer line without a colon is malformed: ' + JSON.stringify(noColon.slice(0, 80)));
+      assert.match(noColon, /malformed chunked body/);
+
+      const spaceBeforeColon = await rawAnswer(chunkHead + '3\r\nabc\r\n0\r\nX : y\r\n\r\n');
+      assert.equal(codeOf(spaceBeforeColon), '400', 'a space before the colon is not a field name: ' + JSON.stringify(spaceBeforeColon.slice(0, 80)));
+
+      // llhttp refuses a bare LF as the end of a chunk-size line, and Python
+      // readline accepted one: '3' plus LF began a real three-byte chunk.
+      const bareLfSize = await rawAnswer(chunkHead + '3\nabc\r\n0\r\n\r\n');
+      assert.equal(codeOf(bareLfSize), '400', 'a chunk-size line ends in CRLF: ' + JSON.stringify(bareLfSize.slice(0, 80)));
+      assert.match(bareLfSize, /malformed chunked body/);
+
+      // A stream that stops inside the trailer section no longer looks whole.
+      const cutTrailer = await rawAnswer(chunkHead + '3\r\nabc\r\n0\r\nX: y\r\n');
+      assert.equal(codeOf(cutTrailer), '400', 'a cut trailer section is malformed: ' + JSON.stringify(cutTrailer.slice(0, 80)));
+      assert.match(cutTrailer, /malformed chunked body/);
+
+      const zeroOnly = await rawAnswer(chunkHead + '0\r\n');
+      assert.equal(codeOf(zeroOnly), '400', 'the zero chunk needs its blank line: ' + JSON.stringify(zeroOnly.slice(0, 80)));
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');

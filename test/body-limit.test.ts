@@ -289,3 +289,47 @@ test('a chunked stream cut inside the framing is a 400', async () => {
     await svc.stop();
   }
 });
+
+// B318: the trailer section of a chunked upload is header fields, and llhttp
+// bounds the whole section at 16 KiB: a trailer line without a colon, a
+// section past the budget and a stream cut after the zero chunk are all
+// refusals here. The Python handler used to answer 201 to each; this pins the
+// reference answers next to the python cases.
+test('a chunked stream with a broken trailer section is refused', async () => {
+  const svc = await startService(source, { reference: true });
+  try {
+    const parsed = new URL(svc.base);
+    const answer = (payload: string): Promise<string> =>
+      new Promise((resolve) => {
+        const socket = connect(Number(parsed.port), parsed.hostname);
+        let text = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          text += chunk;
+        });
+        socket.on('end', () => resolve(text));
+        socket.on('error', () => resolve(text));
+        socket.setTimeout(4000, () => {
+          socket.destroy();
+          resolve(text);
+        });
+        socket.on('connect', () => socket.end(payload));
+      });
+    const head = 'POST /api/messages HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n';
+    const codeOf = (raw: string): string => raw.split(' ')[1] ?? '';
+
+    const validTrailer = await answer(head + '3\r\nabc\r\n0\r\nX: y\r\n\r\n');
+    assert.equal(codeOf(validTrailer), '201', 'a trailer field is allowed: ' + JSON.stringify(validTrailer.slice(0, 80)));
+
+    const hugeTrailer = await answer(head + '3\r\nabc\r\n0\r\nX: ' + 'y'.repeat(100 * 1024) + '\r\n\r\n');
+    assert.equal(codeOf(hugeTrailer), '431', 'a trailer section past 16 KiB is a 431: ' + JSON.stringify(hugeTrailer.slice(0, 80)));
+
+    const noColon = await answer(head + '3\r\nabc\r\n0\r\ngarbage\r\n\r\n');
+    assert.equal(codeOf(noColon), '400', 'a trailer line without a colon is a 400: ' + JSON.stringify(noColon.slice(0, 80)));
+
+    const cutTrailer = await answer(head + '3\r\nabc\r\n0\r\nX: y\r\n');
+    assert.equal(codeOf(cutTrailer), '400', 'a cut trailer section is a 400: ' + JSON.stringify(cutTrailer.slice(0, 80)));
+  } finally {
+    await svc.stop();
+  }
+});

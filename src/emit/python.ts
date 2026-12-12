@@ -902,14 +902,17 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            raw = b""');
   lines.push('            over = False');
   lines.push('            bad = False');
+  lines.push('            trailer_over = False');
   lines.push('            if chunked:');
-  lines.push('                raw, over, bad = self.read_chunked(ceiling)');
+  lines.push('                raw, over, bad, trailer_over = self.read_chunked(ceiling)');
   lines.push('            elif length:');
   lines.push('                raw = self.rfile.read(length)');
   lines.push('            if over:');
   lines.push('                if limit:');
   lines.push('                    return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at most " + str(limit[1]) + " bytes"})');
   lines.push('                return self.reply(400, {"error": "Invalid"})');
+  lines.push('            if trailer_over:');
+  lines.push('                return self.reply(431, {"error": "Too Large", "message": "trailer section too large"})');
   lines.push('            if bad:');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "malformed chunked body"})');
   lines.push('            # GET, HEAD and DELETE carry their parameters in the URL, as the');
@@ -1008,16 +1011,20 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            self.wfile.write(raw)');
   lines.push('');
   lines.push('    def read_chunked(self, ceiling):');
-  lines.push('        """B312: decode a Transfer-Encoding: chunked body up to the ceiling.');
-  lines.push('        A chunk that announces more than the ceiling is refused before its');
-  lines.push('        bytes: reading the 4 GiB such a header claims waited for data the');
-  lines.push('        peer may never send and never answered (B315). Bytes past the');
-  lines.push('        ceiling are dropped as they arrive, so the 400 still travels on a');
-  lines.push('        socket the peer is writing to; an over-limit body is (b"", True,');
-  lines.push('        False) and broken framing is (raw, False, True)."""');
+  lines.push('        """B312: decode a chunked body up to the ceiling; (raw, over, bad, long_trailer).');
+  lines.push('');
+  lines.push('        A chunk larger than the ceiling is refused before its bytes (B315):');
+  lines.push('        an over-limit body is (b"", True, False, False). Broken framing is');
+  lines.push('        (raw, False, True, False). B318: the trailer section is a header');
+  lines.push('        section - every line is name: value ending in CRLF, the whole');
+  lines.push('        section stays inside the 16 KiB llhttp header budget, and a');
+  lines.push('        stream that stops inside it is a cut upload. A section past the');
+  lines.push('        budget is (b"", False, False, True) and the handler answers 431.');
+  lines.push('        """');
   lines.push('        raw = b""');
   lines.push('        bad = False');
   lines.push('        saw_frame = False');
+  lines.push('        crlf = bytes((13, 10))');
   lines.push('        while True:');
   lines.push('            line = self.rfile.readline(65536)');
   lines.push('            if not line:');
@@ -1025,6 +1032,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   // of a body. A stream that stopped after a good chunk without its CRLF or
   // without the terminating zero chunk used to be accepted as complete.
   lines.push('                bad = saw_frame');
+  lines.push('                break');
+  // B318: a chunk-size line ends in CRLF. llhttp refuses a bare LF there, and
+  // readline() took one: '3\\n' began a real three-byte chunk in Python.
+  lines.push('            if not line.endswith(crlf):');
+  lines.push('                bad = True');
   lines.push('                break');
   lines.push('            size_text = line.split(b";", 1)[0].strip()');
   lines.push('            try:');
@@ -1038,9 +1050,25 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                bad = True');
   lines.push('                break');
   lines.push('            if size == 0:');
+  // B318: the trailer section used to be read until a blank line or EOF with
+  // no bound and no shape: a peer could send megabytes of trailers (Node's
+  // llhttp answers 431 past its 16 KiB header budget, Go answers 400) and a
+  // stream cut after the zero chunk was accepted as a whole file (Node: 400).
+  // The header budget and the name: value shape both apply here.
+  lines.push('                trailer_bytes = 0');
   lines.push('                while True:');
   lines.push('                    trailer = self.rfile.readline(65536)');
-  lines.push('                    if not trailer or trailer in (b"\\r\\n", b"\\n"):');
+  lines.push('                    if not trailer:');
+  lines.push('                        bad = True');
+  lines.push('                        break');
+  lines.push('                    trailer_bytes += len(trailer)');
+  lines.push('                    if trailer_bytes > 16384:');
+  lines.push('                        return b"", False, False, True');
+  lines.push('                    if trailer == crlf:');
+  lines.push('                        break');
+  lines.push('                    name, colon, _rest = trailer.partition(b":")');
+  lines.push('                    if not colon or not name or name.strip() != name or not trailer.endswith(crlf):');
+  lines.push('                        bad = True');
   lines.push('                        break');
   lines.push('                break');
   // B315: a chunk larger than the route ceiling cannot fit even as one
@@ -1049,19 +1077,19 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   // a peer that sent 300 KiB and kept the socket open got no answer at all,
   // where Node and Go stop at the bound and answer 400.
   lines.push('            if size > ceiling:');
-  lines.push('                return b"", True, False');
+  lines.push('                return b"", True, False, False');
   lines.push('            saw_frame = True');
   lines.push('            data = self.rfile.read(size)');
   lines.push('            if len(data) < size:');
   lines.push('                bad = True');
   lines.push('                break');
-  lines.push('            if self.rfile.read(2) != b"\\r\\n":');
+  lines.push('            if self.rfile.read(2) != crlf:');
   lines.push('                bad = True');
   lines.push('                break');
   lines.push('            raw += data');
   lines.push('            if len(raw) > ceiling:');
-  lines.push('                return b"", True, False');
-  lines.push('        return raw, False, bad');
+  lines.push('                return b"", True, False, False');
+  lines.push('        return raw, False, bad, False');
   lines.push('');
   lines.push('    def log_message(self, fmt, *args):');
   lines.push('        sys.stderr.write("arcod: " + (fmt % args) + "\\n")');
