@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -249,6 +249,29 @@ test(
       const chunkedNoMin = await postChunked('/v1/save', 'application/octet-stream', []);
       assert.equal(chunkedNoMin.status, 400, 'an empty chunked body on bytes(min: 0) is a refusal');
       assert.match(chunkedNoMin.text, /missing parameter blob/);
+
+      // A Content-Length that is not a number used to raise ValueError out of
+      // the handler: the client saw a dropped socket, while the Node and Go
+      // runtimes answer 400. Send the header by hand; fetch refuses to.
+      const badLength = await new Promise<string>((resolve, reject) => {
+        const parsed = new URL(url);
+        const socket = connect(Number(parsed.port), parsed.hostname, () => {
+          socket.write('POST /v1/snap HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: abc\r\n\r\n');
+        });
+        let answer = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          answer += chunk;
+        });
+        socket.on('end', () => resolve(answer));
+        socket.on('error', reject);
+        socket.setTimeout(3000, () => {
+          socket.destroy();
+          resolve(answer);
+        });
+      });
+      assert.match(badLength, /^HTTP\/1\.[01] 400/, 'a non-numeric content-length is a 400: ' + JSON.stringify(badLength.slice(0, 80)));
+      assert.match(badLength, /"error": "Invalid"/);
 
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.

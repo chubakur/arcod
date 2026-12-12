@@ -887,7 +887,14 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            # read that stream; Python read only content-length, so an');
   lines.push('            # uploaded file looked empty ("blob must be at least 1 bytes").');
   lines.push('            chunked = "chunked" in (self.headers.get("transfer-encoding") or "").lower()');
-  lines.push('            length = 0 if chunked else int(self.headers.get("content-length") or 0)');
+  lines.push('            # A content-length that is not a number used to raise ValueError');
+  lines.push('            # out of the handler and drop the socket; Node and Go answer 400.');
+  lines.push('            try:');
+  lines.push('                length = 0 if chunked else int(self.headers.get("content-length") or 0)');
+  lines.push('            except ValueError:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid content-length"})');
+  lines.push('            if length < 0:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid content-length"})');
   lines.push('            if length > ceiling:');
   lines.push('                if limit:');
   lines.push('                    return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at most " + str(limit[1]) + " bytes"})');

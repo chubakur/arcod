@@ -194,7 +194,9 @@ chunked body, so a generated Go service cannot be fed an unbounded request.
 The Python runtime refuses a Content-Length past the route ceiling before
 `rfile.read`, reads a `Transfer-Encoding: chunked` body up to that same
 ceiling (a chunked stream with no Content-Length is a real request, not an
-empty body), and the same post-parse check names the bound (B309, B312). All
+empty body), a malformed `Content-Length` is `400 Invalid` rather than a
+dropped socket, and the same post-parse check names the bound (B309, B312,
+B313). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or
