@@ -198,6 +198,26 @@ test('a raw body fills the only missing parameter', async () => {
     const binary = await post('/v1/rooms/r1/ingest', 'application/octet-stream', 'abc');
     assert.ok(binary.status === 200 || binary.status === 201, 'octet-stream fills payload: ' + binary.status + ' ' + binary.text);
 
+    // B312: the same upload may arrive chunked, without a content-length. The
+    // Node reader consumed the stream already; this pins it next to the Go
+    // and Python cases, so a future reader change cannot regress one kit.
+    const chunked = await fetch(svc.base + '/v1/rooms/r1/ingest', {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('ab'));
+          controller.enqueue(new TextEncoder().encode('c'));
+          controller.close();
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    assert.ok(
+      chunked.status === 200 || chunked.status === 201,
+      'a chunked octet-stream fills payload: ' + chunked.status + ' ' + (await chunked.text()),
+    );
+
     const plain = await post('/v1/rooms/r1/ingest', 'text/plain', 'hello');
     assert.ok(plain.status === 200 || plain.status === 201, 'text/plain fills payload: ' + plain.status + ' ' + plain.text);
 
@@ -208,6 +228,19 @@ test('a raw body fills the only missing parameter', async () => {
     const empty = await post('/v1/rooms/r1/ingest', 'application/octet-stream', '');
     assert.equal(empty.status, 400, 'an empty raw body on bytes(min: 1) is named');
     assert.match(empty.text, /payload must be at least 1 bytes/);
+
+    const chunkedEmpty = await fetch(svc.base + '/v1/rooms/r1/ingest', {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: new ReadableStream({
+        start(controller) {
+          controller.close();
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    assert.equal(chunkedEmpty.status, 400, 'an empty chunked body on bytes(min: 1) is named');
+    assert.match(await chunkedEmpty.text(), /payload must be at least 1 bytes/);
 
     // B311: an explicit min: 0 has no minimum to name; an empty body is
     // the missing parameter, the same answer Node gives on this route.

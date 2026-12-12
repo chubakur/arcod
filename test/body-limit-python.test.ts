@@ -238,12 +238,17 @@ test(
       assert.equal(chunkedRaw.status, 201, 'a chunked raw body fills blob: ' + chunkedRaw.status + ' ' + chunkedRaw.text);
       const chunkedText = await postChunked('/v1/snap', 'text/plain', ['hello']);
       assert.equal(chunkedText.status, 201, 'a chunked text body fills blob: ' + chunkedText.status + ' ' + chunkedText.text);
+      const chunkedJson = await postChunked('/v1/snap', 'application/json', [JSON.stringify({ blob: 'abc' })]);
+      assert.equal(chunkedJson.status, 201, 'a chunked JSON body fills blob: ' + chunkedJson.status + ' ' + chunkedJson.text);
       const chunkedOver = await postChunked('/v1/up', 'application/octet-stream', ['x'.repeat(200 * 1024), 'x'.repeat(100 * 1024)]);
       assert.equal(chunkedOver.status, 400, 'a chunked body over 256kb is refused');
       assert.match(chunkedOver.text, /blob must be at most 262144 bytes/);
       const chunkedEmpty = await postChunked('/v1/snap', 'application/octet-stream', []);
       assert.equal(chunkedEmpty.status, 400, 'an empty chunked body on bytes(min: 1) is described');
       assert.match(chunkedEmpty.text, /blob must be at least 1 bytes/);
+      const chunkedNoMin = await postChunked('/v1/save', 'application/octet-stream', []);
+      assert.equal(chunkedNoMin.status, 400, 'an empty chunked body on bytes(min: 0) is a refusal');
+      assert.match(chunkedNoMin.text, /missing parameter blob/);
 
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
