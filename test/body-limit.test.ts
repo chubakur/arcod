@@ -431,6 +431,29 @@ test('a GET body is not read: the answer does not wait for its bytes', async () 
       });
     });
     assert.match(answer, /^HTTP\/1\.[01] 200/, 'a GET is answered without its body: ' + JSON.stringify(answer.slice(0, 80)));
+    // B323: the same request without a Host is a parse error in llhttp, the
+    // shape the Python handler now follows.
+    const noHost = await new Promise<string>((resolve, reject) => {
+      const parsed = new URL(svc.base);
+      const socket = connect(Number(parsed.port), parsed.hostname, () => {
+        socket.end('GET /v1/read?text=hi HTTP/1.1\r\n\r\n');
+      });
+      let text = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (chunk: string) => {
+        text += chunk;
+      });
+      socket.on('end', () => resolve(text));
+      socket.on('error', (error) => {
+        if (text) resolve(text);
+        else reject(error);
+      });
+      socket.setTimeout(3000, () => {
+        socket.destroy();
+        resolve(text);
+      });
+    });
+    assert.match(noHost, /^HTTP\/1\.[01] 400/, 'a request without Host is a 400: ' + JSON.stringify(noHost.slice(0, 80)));
   } finally {
     await svc.stop();
   }

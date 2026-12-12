@@ -554,6 +554,18 @@ test(
         assert.equal(codeOf(sentBody), expected, 'a ' + verb + ' body over the route ceiling is still ignored: ' + JSON.stringify(sentBody.slice(0, 80)));
       }
 
+      // B323: an HTTP/1.1 request needs a Host field (RFC 9112 3.2). llhttp and
+      // net/http answer 400 without one; Python read the path as usual. An
+      // empty Host stays accepted (llhttp accepts it), and HTTP/1.0 has no
+      // such requirement.
+      const noHost = await rawAnswer('GET /v1/read?text=hi HTTP/1.1\r\n\r\n');
+      assert.equal(codeOf(noHost), '400', 'an HTTP/1.1 request without Host is a 400: ' + JSON.stringify(noHost.slice(0, 80)));
+      assert.match(noHost, /missing Host header/);
+      const emptyHost = await rawAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost:\r\n\r\n');
+      assert.equal(codeOf(emptyHost), '200', 'an empty Host is still a Host: ' + JSON.stringify(emptyHost.slice(0, 80)));
+      const oldVersion = await rawAnswer('GET /v1/read?text=hi HTTP/1.0\r\n\r\n');
+      assert.equal(codeOf(oldVersion), '200', 'HTTP/1.0 has no Host requirement: ' + JSON.stringify(oldVersion.slice(0, 80)));
+
       const getChunked = await rawAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nffffffff\r\n');
       assert.equal(codeOf(getChunked), '200', 'a chunked GET body is ignored, not decoded: ' + JSON.stringify(getChunked.slice(0, 80)));
 

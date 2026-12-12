@@ -837,6 +837,12 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        self.route("DELETE")');
   lines.push('');
   lines.push('    def route(self, method):');
+  // B323: HTTP/1.1 requires a Host field (RFC 9112 3.2). llhttp and net/http
+  // answer 400 for a request without one; Python's handler read the path as
+  // usual, so a proxy that strips Host reached the route it could not reach
+  // elsewhere. An empty Host stays accepted, as llhttp accepts it.
+  lines.push('        if self.request_version != "HTTP/1.0" and self.headers.get("host") is None:');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "missing Host header"})');
   lines.push('        parsed = urlparse(self.path)');
   // B208: a route value may carry %2F — the body names an object key with a
   // slash, and Node/Go read exactly that key. Unquoting the path before the
