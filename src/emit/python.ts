@@ -1009,11 +1009,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('    def read_chunked(self, ceiling):');
   lines.push('        """B312: decode a Transfer-Encoding: chunked body up to the ceiling.');
-  lines.push('        Bytes past it are dropped as they arrive, so the 400 still travels');
-  lines.push('        on a socket the peer is writing to; an over-limit body is (b"", True,');
+  lines.push('        A chunk that announces more than the ceiling is refused before its');
+  lines.push('        bytes: reading the 4 GiB such a header claims waited for data the');
+  lines.push('        peer may never send and never answered (B315). Bytes past the');
+  lines.push('        ceiling are dropped as they arrive, so the 400 still travels on a');
+  lines.push('        socket the peer is writing to; an over-limit body is (b"", True,');
   lines.push('        False) and broken framing is (raw, False, True)."""');
   lines.push('        raw = b""');
-  lines.push('        over = False');
   lines.push('        bad = False');
   lines.push('        while True:');
   lines.push('            line = self.rfile.readline(65536)');
@@ -1031,16 +1033,22 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                    if not trailer or trailer in (b"\\r\\n", b"\\n"):');
   lines.push('                        break');
   lines.push('                break');
+  // B315: a chunk larger than the route ceiling cannot fit even as one
+  // frame, so the declared size is refused before its bytes. The old
+  // rfile.read(size) waited for the whole 4 GiB a 'ffffffff' header claims:
+  // a peer that sent 300 KiB and kept the socket open got no answer at all,
+  // where Node and Go stop at the bound and answer 400.
+  lines.push('            if size > ceiling:');
+  lines.push('                return b"", True, False');
   lines.push('            data = self.rfile.read(size)');
+  lines.push('            if len(data) < size:');
+  lines.push('                bad = True');
+  lines.push('                break');
   lines.push('            self.rfile.read(2)');
-  lines.push('            if over:');
-  lines.push('                continue');
-  lines.push('            if len(raw) + len(data) > ceiling:');
-  lines.push('                over = True');
-  lines.push('                raw = b""');
-  lines.push('            else:');
-  lines.push('                raw += data');
-  lines.push('        return raw, over, bad');
+  lines.push('            raw += data');
+  lines.push('            if len(raw) > ceiling:');
+  lines.push('                return b"", True, False');
+  lines.push('        return raw, False, bad');
   lines.push('');
   lines.push('    def log_message(self, fmt, *args):');
   lines.push('        sys.stderr.write("arcod: " + (fmt % args) + "\\n")');

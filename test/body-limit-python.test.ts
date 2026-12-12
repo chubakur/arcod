@@ -317,6 +317,35 @@ test(
       assert.match(brokenChunk, /^HTTP\/1\.[01] 400/, 'a broken chunk size is a 400: ' + JSON.stringify(brokenChunk.slice(0, 80)));
       assert.match(brokenChunk, /malformed chunked body/);
 
+      // B315: a chunk header that announces more than the route ceiling is a
+      // refusal before its bytes. rfile.read(0xffffffff) used to wait for the
+      // whole 4 GiB the header claims, so a peer that sent a little data and
+      // kept the socket open got no answer at all; Node and Go stop at the
+      // bound and answer 400.
+      const hugeChunk = await new Promise<string>((resolve, reject) => {
+        const parsed = new URL(url);
+        const socket = connect(Number(parsed.port), parsed.hostname, () => {
+          socket.write('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\nffffffff\r\n');
+          socket.write('x'.repeat(8 * 1024));
+        });
+        let answer = '';
+        socket.setEncoding('utf8');
+        socket.on('data', (chunk: string) => {
+          answer += chunk;
+        });
+        socket.on('end', () => resolve(answer));
+        socket.on('error', (error) => {
+          if (answer) resolve(answer);
+          else reject(error);
+        });
+        socket.setTimeout(3000, () => {
+          socket.destroy();
+          resolve(answer);
+        });
+      });
+      assert.match(hugeChunk, /^HTTP\/1\.[01] 400/, 'a chunk over the route ceiling is a 400, not a hang: ' + JSON.stringify(hugeChunk.slice(0, 80)));
+      assert.match(hugeChunk, /blob must be at most 262144 bytes/);
+
       // B311: an explicit min: 0 declares no minimum, so an empty body is the missing
       // parameter rather than a "at least 0 bytes" the contract never promised.
       const noMin = await post('/v1/save', '');
