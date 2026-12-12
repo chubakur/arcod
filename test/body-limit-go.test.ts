@@ -298,6 +298,18 @@ test(
       const goGetBody = await goAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 200000\r\n\r\n');
       assert.equal(goCode(goGetBody), '200', 'a GET body is ignored: ' + JSON.stringify(goGetBody.slice(0, 80)));
 
+      // B324: one Host field per request (RFC 9112 3.2). net/http answers 400
+      // to a repeat in either HTTP version, and Python now follows it; llhttp
+      // keeps the first line, which is why the rule needed a decision.
+      for (const version of ['HTTP/1.1', 'HTTP/1.0']) {
+        const goTwoHosts = await goAnswer('GET /v1/read?text=hi ' + version + '\r\nHost: a\r\nHost: b\r\n\r\n');
+        assert.equal(goCode(goTwoHosts), '400', 'two Host lines in ' + version + ' are a 400 in Go: ' + JSON.stringify(goTwoHosts.slice(0, 80)));
+      }
+      // B324: a repeated Transfer-Encoding is a 501 in net/http ("too many
+      // transfer encodings"), a 400 in llhttp; Python answers 400.
+      const goTwoEncodings = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n');
+      assert.equal(goCode(goTwoEncodings), '501', 'a repeated Transfer-Encoding is a 501 in Go: ' + JSON.stringify(goTwoEncodings.slice(0, 80)));
+
       const goUndecoded = await goAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc');
       assert.equal(goCode(goUndecoded), '501', 'an undecoded transfer coding is a 501: ' + JSON.stringify(goUndecoded.slice(0, 80)));
     } finally {
