@@ -480,6 +480,28 @@ test('a GET body is not read: the answer does not wait for its bytes', async () 
     });
     assert.match(badHost, /^HTTP[/]1[.][01] 400/, 'a Host with a space is a 400: ' + JSON.stringify(badHost.slice(0, 80)));
     assert.match(badHost, /malformed Host header/);
+    // The Host check runs before the probe and the route table.
+    const badProbe = await new Promise<string>((resolve, reject) => {
+      const parsed = new URL(svc.base);
+      const socket = connect(Number(parsed.port), parsed.hostname, () => {
+        socket.end('GET /healthz HTTP/1.1' + crlf + 'Host: a b' + crlf + crlf);
+      });
+      let text = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (chunk: string) => {
+        text += chunk;
+      });
+      socket.on('end', () => resolve(text));
+      socket.on('error', (error) => {
+        if (text) resolve(text);
+        else reject(error);
+      });
+      socket.setTimeout(3000, () => {
+        socket.destroy();
+        resolve(text);
+      });
+    });
+    assert.match(badProbe, /^HTTP[/]1[.][01] 400/, 'a probe behind a malformed Host is a 400: ' + JSON.stringify(badProbe.slice(0, 80)));
   } finally {
     await svc.stop();
   }

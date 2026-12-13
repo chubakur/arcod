@@ -577,6 +577,10 @@ test(
         assert.equal(codeOf(badHost), '400', 'a Host with a space is a 400 in ' + version + ': ' + JSON.stringify(badHost.slice(0, 80)));
         assert.match(badHost, /malformed Host header/);
       }
+      // The Host check sits before the probe and the route table: a malformed
+      // Host on /healthz is a 400, not a green 200 ok.
+      const badProbe = await rawAnswer('GET /healthz HTTP/1.1' + crlf + 'Host: a b' + crlf + crlf);
+      assert.equal(codeOf(badProbe), '400', 'the probe is behind the Host check: ' + JSON.stringify(badProbe.slice(0, 80)));
       const slashHost = await rawAnswer('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: a/b' + crlf + crlf);
       assert.equal(codeOf(slashHost), '400', 'a slash is outside the host grammar: ' + JSON.stringify(slashHost.slice(0, 80)));
       // A host net/http accepts keeps the route: sub-delims and a port.
