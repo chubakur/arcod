@@ -1283,6 +1283,12 @@ expectation the kit does not understand (`Expect: magic`) is a
 `417 Expectation Failed` before the route runs in all three kits; python used to
 process the request and answer the route.
 
+`CONNECT` names an authority (`example.com:443`), not a path this service
+serves: it is a `400 Invalid` (`invalid request target`) in node, python and go,
+the same answer the asterisk-form gets. It used to be three answers at once —
+node closed the socket without one, net/http fell through to `404 page not
+found`, and python answered `501` with the stdlib HTML page.
+
 An operation with named parameters takes a JSON object: an array, a scalar or
 `null` as the whole body is a 400 `Invalid`, not a call with every parameter
 missing (python and go always refused it; node used to answer 201 with nulls).
