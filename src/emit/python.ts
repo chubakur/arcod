@@ -957,16 +957,23 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            encodings = self.headers.get_all("transfer-encoding") or []');
   lines.push('            if len(encodings) > 1:');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "multiple transfer-encoding headers"})');
-  lines.push('            chunked = "chunked" in (self.headers.get("transfer-encoding") or "").lower()');
+  // B328: the coding chain is a list, and chunked is the only coding this kit
+  // decodes. net/http answers 501 to any other coding; Python used a substring
+  // test, so "gzip, chunked" decoded the frames and handed gzip bytes to the
+  // route as its body. A coding it does not decode is refused before the body
+  // is read - 501 as in net/http, not the 400 the first half of B319 chose.
+  lines.push('            codings = [item.strip().lower() for item in (self.headers.get("transfer-encoding") or "").split(",") if item.strip()]');
+  lines.push('            chunked = "chunked" in codings');
+  lines.push('            if any(coding != "chunked" for coding in codings):');
+  lines.push('                return self.reply(501, {"error": "NotImplemented", "message": "unsupported transfer-encoding"})');
   lines.push('            # B319: Transfer-Encoding next to Content-Length is the classic');
-  lines.push('            # smuggling pair: llhttp and net/http refuse the request outright,');
-  lines.push('            # while Python preferred chunked and read a body the caller had');
-  lines.push('            # announced twice - and a transfer coding it does not decode');
-  lines.push('            # (gzip) fell back to Content-Length and read that as the body.');
+  lines.push('            # smuggling pair. llhttp refuses the pair outright; net/http drops');
+  lines.push('            # Content-Length and reads the chunked stream (probed 2026-12-13: 200),');
+  lines.push('            # so this kit takes the safe reading llhttp has and answers 400.');
+  lines.push('            # B328 turned the undecoded-coding branch into the 501 net/http answers.');
   lines.push('            if chunked and self.headers.get("content-length") is not None:');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "content-length with transfer-encoding"})');
-  lines.push('            if not chunked and self.headers.get("transfer-encoding"):');
-  lines.push('                return self.reply(400, {"error": "Invalid", "message": "unsupported transfer-encoding"})');
+
   lines.push('            # B321: two Content-Length values that disagree make the body');
   lines.push('            # ambiguous - llhttp refuses any repeat, Go refuses a differing');
   lines.push('            # one, and Python read the first as the body while a proxy might');

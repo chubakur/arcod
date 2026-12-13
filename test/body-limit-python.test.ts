@@ -477,7 +477,9 @@ test(
       assert.match(tePlusCl, /content-length with transfer-encoding/);
 
       const teUndecoded = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: gzip\r\nContent-Length: 3\r\n\r\nabc');
-      assert.equal(codeOf(teUndecoded), '400', 'an undecoded transfer coding is a 400: ' + JSON.stringify(teUndecoded.slice(0, 80)));
+      // B328: net/http answers 501 to a coding it does not decode, and this
+      // branch is that status now - 400 belongs to the smuggling pair above.
+      assert.equal(codeOf(teUndecoded), '501', 'an undecoded transfer coding is a 501: ' + JSON.stringify(teUndecoded.slice(0, 80)));
       assert.match(teUndecoded, /unsupported transfer-encoding/);
 
       const plainCl = await rawAnswer('POST /v1/up HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\nabc');

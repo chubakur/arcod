@@ -230,6 +230,19 @@ function validHostValue(value) {
   return true;
 }
 
+// B328: net/http answers 501 \"Unsupported transfer encoding\" to a coding it
+// does not decode (gzip, identity, \"gzip, chunked\"). llhttp decodes the
+// chunked part of \"gzip, chunked\" and hands the compressed bytes to this
+// handler as a plain body, so the runtime refuses any coding but chunked
+// before it reads a byte of it.
+function onlyChunkedCoding(value) {
+  for (const item of String(value).split(',')) {
+    const coding = item.trim().toLowerCase();
+    if (coding && coding !== 'chunked') return false;
+  }
+  return true;
+}
+
 const METRICS = {
   requests: new Map(),
   durations: new Map(),
@@ -2246,6 +2259,18 @@ async function handleRequest(req, res, start) {
     send(res, 400, JSON.stringify({ error: 'Invalid', message: 'malformed Host header' }));
     metricError('invalid');
     finish('invalid_host', '', 400, start, req);
+    return;
+  }
+
+  // B328: a transfer coding other than chunked is one this kit does not
+  // decode. llhttp refuses a bare coding (400) before this handler sees it,
+  // but \"gzip, chunked\" passes parse and used to reach the route with the
+  // compressed bytes as its body; net/http answers 501 in both cases.
+  const transferEncoding = req.headers['transfer-encoding'];
+  if (transferEncoding !== undefined && !onlyChunkedCoding(transferEncoding)) {
+    send(res, 501, JSON.stringify({ error: 'NotImplemented', message: 'unsupported transfer-encoding' }));
+    metricError('not_implemented');
+    finish('unsupported_te', '', 501, start, req);
     return;
   }
 

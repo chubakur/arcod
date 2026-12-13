@@ -214,8 +214,11 @@ Request Header Fields Too Large`, строка не вида `name: value` и п
 оборванный внутри секции, — `400 malformed chunked body` (B309, B312, B313,
 B314, B315, B316, B317, B318). Запрос с `Transfer-Encoding` рядом с
 `Content-Length` — `400 Invalid` (пара для request smuggling, которую llhttp
-отвергает; Go отдаёт приоритет chunked), неизвестный transfer coding — тоже
-`400 Invalid` (B319); Content-Length — только ASCII-цифры (`+3` и `1_0` —
+отвергает; Go отдаёт приоритет chunked), transfer coding кроме `chunked` —
+`501 NotImplemented` (B328): net/http отвечает `501 Unsupported transfer
+encoding` на `gzip`, `identity` и `gzip, chunked`, а llhttp декодировал
+chunked-половину цепочки и отдавал сжатые байты маршруту как тело, как и Python
+(B319); теперь оба кита отбивают незнакомый coding до чтения тела. Content-Length — только ASCII-цифры (`+3` и `1_0` —
 `400 Invalid`, окружающие пробелы срезаются, `03` — три байта); два разных значения Content-Length — `400 Invalid`, а
 повтор одинакового остаётся одним телом, как в Go (B321). Тело читается только
 у `POST`, `PUT` и `PATCH`: `GET`, `HEAD` и `DELETE` несут параметры в URL, а
