@@ -39,7 +39,7 @@ func main() {
 	mux.HandleFunc("GET /healthz", health)
 	mux.HandleFunc("POST /v1/orders", handlePlace)
 	log.Printf("arcod go service %s listening on %s", "Orders", addr())
-	log.Fatal(http.ListenAndServe(addr(), mux))
+	log.Fatal(http.ListenAndServe(addr(), connectReject(mux)))
 }
 
 func addr() string {
@@ -297,4 +297,16 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		log.Printf("write response: %v", err)
 	}
+}
+
+// connectReject refuses the authority-form CONNECT target before the mux,
+// as the Node kit refuses an invalid request target (B333).
+func connectReject(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "Invalid", "message": "invalid request target"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
