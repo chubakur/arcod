@@ -871,6 +871,18 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        self.route("OPTIONS")');
   lines.push('');
   lines.push('    def route(self, method):');
+  // B332: an expectation this kit does not understand is 417, as llhttp and
+  // net/http answer before the route runs. Python never looked at the field,
+  // so a POST with "Expect: magic" answered 201 instead of 417. The response
+  // carries no body and closes the connection, as net/http does.
+  lines.push('        expect = (self.headers.get("expect") or "").strip().lower()');
+  lines.push('        if expect and expect != "100-continue":');
+  lines.push('            self.send_response(417)');
+  lines.push('            self.send_header("content-length", "0")');
+  lines.push('            self.send_header("connection", "close")');
+  lines.push('            self.end_headers()');
+  lines.push('            self.close_connection = True');
+  lines.push('            return');
   // B323: HTTP/1.1 requires a Host field (RFC 9112 3.2). llhttp and net/http
   // answer 400 for a request without one; Python's handler read the path as
   // usual, so a proxy that strips Host reached the route it could not reach
@@ -1007,6 +1019,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('                if limit:');
   lines.push('                    return self.reply(400, {"error": "Invalid", "message": limit[2] + " must be at most " + str(limit[1]) + " bytes"})');
   lines.push('                return self.reply(400, {"error": "Invalid"})');
+  // B332: a 100-continue expectation is answered before the body is read, the
+  // way net/http does it. Without the interim response a client that waits for
+  // it keeps the connection open and the body never comes; curl waits a second
+  // and sends anyway, but a strict client hangs. The interim line names HTTP/1.1
+  // because the expectation only exists in that version.
+  lines.push('            if expect == "100-continue" and self.request_version >= "HTTP/1.1" and not bodiless and (chunked or length):');
+  lines.push('                self.wfile.write(b"HTTP/1.1 100 Continue\\r\\n\\r\\n")');
   lines.push('            raw = b""');
   lines.push('            over = False');
   lines.push('            bad = False');

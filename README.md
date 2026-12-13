@@ -1275,6 +1275,14 @@ parameter does not change the media type: `application/json; charset` (no
 now (it used to hand the JSON text to the route as a raw body). A repeated
 `content-type` is read by its first value in all three.
 
+A client that sends `Expect: 100-continue` is answered before its body is read:
+node and go send the interim `100 Continue` when the body is read, and the python
+kit does now too (it used to read the body without answering, so a client that
+waits for the interim held the connection and the body never came). An
+expectation the kit does not understand (`Expect: magic`) is a
+`417 Expectation Failed` before the route runs in all three kits; python used to
+process the request and answer the route.
+
 An operation with named parameters takes a JSON object: an array, a scalar or
 `null` as the whole body is a 400 `Invalid`, not a call with every parameter
 missing (python and go always refused it; node used to answer 201 with nulls).
