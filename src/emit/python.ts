@@ -810,6 +810,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     }
   }
   lines.push('');
+  // B325: net/http refuses a Host value with a byte outside the host grammar
+  // (RFC 3986 3.2.2) as 400 "malformed Host header"; llhttp and the python
+  // handler took any value, so a proxy that spliced a second name into Host
+  // reached a route the Go kit had already refused. The set is the one
+  // net/http accepts: alnum, the sub-delims, '%', ':' and the IPv6 brackets.
+  lines.push(String.raw`HOST_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&'()*+,-.:;=[]_~")`);
+  lines.push('');
   lines.push('');
   lines.push('class Handler(BaseHTTPRequestHandler):');
   lines.push('    server_version = "arcod/python"');
@@ -850,6 +857,14 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   // does not ask the version: two Host lines are ambiguous in HTTP/1.0 too.
   lines.push('        if len(self.headers.get_all("host") or []) > 1:');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "multiple Host headers"})');
+  // B325: the value itself has to be a host. net/http answers 400 "malformed
+  // Host header" for a byte outside RFC 3986 3.2.2; llhttp kept the value and
+  // so did this handler, so "Host: good.example attacker.example" reached a
+  // route net/http had refused. HTTP/1.0 is checked too, and an empty Host
+  // stays accepted.
+  lines.push('        host_line = (self.headers.get_all("host") or [""])[0]');
+  lines.push('        if any(ch not in HOST_CHARS for ch in host_line):');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "malformed Host header"})');
   lines.push('        parsed = urlparse(self.path)');
   // B208: a route value may carry %2F — the body names an object key with a
   // slash, and Node/Go read exactly that key. Unquoting the path before the

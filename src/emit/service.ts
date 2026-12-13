@@ -220,6 +220,16 @@ function requestSnapshot(req) {
 
 const HISTO_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
 
+// B325: the bytes net/http accepts in a Host value (RFC 3986 3.2.2): alnum,
+// the sub-delims, '%', ':' and the IPv6 brackets. llhttp keeps any value, so a
+// Node service checks what its parser leaves through.
+const HOST_CHARS = new Set("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&'()*+,-.:;=[]_~");
+
+function validHostValue(value) {
+  for (const ch of value) if (!HOST_CHARS.has(ch)) return false;
+  return true;
+}
+
 const METRICS = {
   requests: new Map(),
   durations: new Map(),
@@ -2210,6 +2220,19 @@ async function handleRequest(req, res, start) {
     }
     inFlight++;
     res.on('close', () => { inFlight--; });
+  }
+
+  // B325: net/http answers 400 "malformed Host header" for a Host value with a
+  // byte outside the host grammar; llhttp passes the same value to this
+  // handler. A proxy that splices a second name into Host reached a route the
+  // Go kit had already refused, so the runtime applies the same rule here.
+  // An absent Host stays the parser's HTTP/1.1 decision.
+  const hostHeader = req.headers.host;
+  if (hostHeader !== undefined && !validHostValue(String(hostHeader))) {
+    send(res, 400, JSON.stringify({ error: 'Invalid', message: 'malformed Host header' }));
+    metricError('invalid');
+    finish('invalid_host', '', 400, start, req);
+    return;
   }
 
   let routeName = 'unknown';

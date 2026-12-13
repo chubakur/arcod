@@ -224,7 +224,10 @@ same), while an empty `Host` stays accepted; HTTP/1.0 keeps its no-Host form
 answers them (llhttp keeps the first; RFC 9112 3.2 makes the repeat a 400), and
 two `Transfer-Encoding` lines are `400 Invalid` too — llhttp refuses the
 repeat, net/http answers `501`, Python decoded the stream the header had named
-twice (B324). All
+twice (B324). A `Host` value with a byte outside the host grammar (RFC 3986 3.2.2)
+is `400 Invalid` in all three runtimes: net/http answers `malformed Host
+header`, while llhttp and the Python handler kept any value, so a Host with a
+spliced second name reached a route (B325). All
 three runtimes read a non-JSON body the same way: a request whose
 `content-type` is not JSON (`application/octet-stream`, `text/plain`) fills
 the single parameter the URL did not carry, so a file upload reaches a Go or

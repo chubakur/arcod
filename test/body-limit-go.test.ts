@@ -298,6 +298,15 @@ test(
       const goGetBody = await goAnswer('GET /v1/read?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 200000\r\n\r\n');
       assert.equal(goCode(goGetBody), '200', 'a GET body is ignored: ' + JSON.stringify(goGetBody.slice(0, 80)));
 
+      // B325: the Host value itself has to be a host (RFC 3986 3.2.2).
+      // net/http answers 400 "malformed Host header", and the Python and Node
+      // kits apply the same rule, so all three refuse a spliced second name.
+      const crlf = String.fromCharCode(13, 10);
+      const goBadHost = await goAnswer('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: good.example attacker.example' + crlf + crlf);
+      assert.equal(goCode(goBadHost), '400', 'a Host with a space is a 400 in Go: ' + JSON.stringify(goBadHost.slice(0, 80)));
+      const goOddHost = await goAnswer('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: a_b~c:8080' + crlf + crlf);
+      assert.equal(goCode(goOddHost), '200', 'a legal odd host still routes in Go: ' + JSON.stringify(goOddHost.slice(0, 80)));
+
       // B324: one Host field per request (RFC 9112 3.2). net/http answers 400
       // to a repeat in either HTTP version, and Python now follows it; llhttp
       // keeps the first line, which is why the rule needed a decision.

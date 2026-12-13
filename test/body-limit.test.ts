@@ -454,6 +454,32 @@ test('a GET body is not read: the answer does not wait for its bytes', async () 
       });
     });
     assert.match(noHost, /^HTTP\/1\.[01] 400/, 'a request without Host is a 400: ' + JSON.stringify(noHost.slice(0, 80)));
+    // B325: the Host value itself has to be a host (RFC 3986 3.2.2). llhttp
+    // keeps any value, so the runtime applies the rule net/http applies and
+    // refuses a spliced second name before the route match.
+    const crlf = String.fromCharCode(13, 10);
+    const badHost = await new Promise<string>((resolve, reject) => {
+      const parsed = new URL(svc.base);
+      const socket = connect(Number(parsed.port), parsed.hostname, () => {
+        socket.end('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: good.example attacker.example' + crlf + crlf);
+      });
+      let text = '';
+      socket.setEncoding('utf8');
+      socket.on('data', (chunk: string) => {
+        text += chunk;
+      });
+      socket.on('end', () => resolve(text));
+      socket.on('error', (error) => {
+        if (text) resolve(text);
+        else reject(error);
+      });
+      socket.setTimeout(3000, () => {
+        socket.destroy();
+        resolve(text);
+      });
+    });
+    assert.match(badHost, /^HTTP[/]1[.][01] 400/, 'a Host with a space is a 400: ' + JSON.stringify(badHost.slice(0, 80)));
+    assert.match(badHost, /malformed Host header/);
   } finally {
     await svc.stop();
   }

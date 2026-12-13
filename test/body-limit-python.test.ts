@@ -566,6 +566,23 @@ test(
       const oldVersion = await rawAnswer('GET /v1/read?text=hi HTTP/1.0\r\n\r\n');
       assert.equal(codeOf(oldVersion), '200', 'HTTP/1.0 has no Host requirement: ' + JSON.stringify(oldVersion.slice(0, 80)));
 
+      // B325: the Host value itself has to be a host (RFC 3986 3.2.2).
+      // net/http answers 400 "malformed Host header"; llhttp and this handler
+      // kept any value, so a proxy that spliced a space-separated second name
+      // into Host reached the route. The Go rule runs before the route match,
+      // in HTTP/1.0 too, and leaves an empty Host alone.
+      const crlf = String.fromCharCode(13, 10);
+      for (const version of ['HTTP/1.1', 'HTTP/1.0']) {
+        const badHost = await rawAnswer('GET /v1/read?text=hi ' + version + crlf + 'Host: good.example attacker.example' + crlf + crlf);
+        assert.equal(codeOf(badHost), '400', 'a Host with a space is a 400 in ' + version + ': ' + JSON.stringify(badHost.slice(0, 80)));
+        assert.match(badHost, /malformed Host header/);
+      }
+      const slashHost = await rawAnswer('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: a/b' + crlf + crlf);
+      assert.equal(codeOf(slashHost), '400', 'a slash is outside the host grammar: ' + JSON.stringify(slashHost.slice(0, 80)));
+      // A host net/http accepts keeps the route: sub-delims and a port.
+      const oddHost = await rawAnswer('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: a_b~c:8080' + crlf + crlf);
+      assert.equal(codeOf(oddHost), '200', 'a legal odd host still routes: ' + JSON.stringify(oddHost.slice(0, 80)));
+
       // B324: one request carries one Host field (RFC 9112 3.2). net/http
       // answers 400 to a repeat in either HTTP version; llhttp accepted the
       // second line and Python read only the first. Two Host lines are
