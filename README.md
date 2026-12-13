@@ -1281,7 +1281,11 @@ kit does now too (it used to read the body without answering, so a client that
 waits for the interim held the connection and the body never came). An
 expectation the kit does not understand (`Expect: magic`) is a
 `417 Expectation Failed` before the route runs in all three kits; python used to
-process the request and answer the route.
+process the request and answer the route. The interim answer belongs to the body,
+not to the request head: a `GET` is never read for one and a write no route
+claims is answered `404` directly, so no `100` precedes those answers. Node used
+to write the interim on the head for every method, inviting bytes for a body no
+handler reads (B335).
 
 `CONNECT` names an authority (`example.com:443`), not a path this service
 serves: it is a `400 Invalid` (`invalid request target`) in node, python and go,

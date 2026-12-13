@@ -43,6 +43,13 @@ const CONTINUE_HEAD =
 const MAGIC_POST =
   'POST /v1/echo HTTP/1.1\r\nHost: x\r\nExpect: magic\r\nContent-Type: application/json\r\nContent-Length: 13\r\n\r\n';
 const MAGIC_GET = 'GET /healthz HTTP/1.1\r\nHost: x\r\nExpect: magic\r\n\r\n';
+// B335: the expectation belongs to the body. A GET is never read for a body by
+// any of the three kits, so the route answer is the first reply; a write that
+// no route claims answers 404 the same way, and the body it announced stays
+// unsent.
+const GET_EXPECT = 'GET /healthz HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 5\r\n\r\n';
+const MISS_POST =
+  'POST /v1/nope HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Type: application/json\r\nContent-Length: 13\r\n\r\n';
 
 async function freePort(): Promise<number> {
   const probe = createServer();
@@ -136,6 +143,14 @@ function checkKit(label: string, base: string): Promise<void> {
 
     const magicGet = await exchange(base, MAGIC_GET, null, 1200);
     assert.equal(statusOf(magicGet.final), '417', label + ' GET magic: ' + JSON.stringify(magicGet.final.slice(0, 160)));
+
+    const getExpect = await exchange(base, GET_EXPECT, null, 1200);
+    assert.equal(getExpect.interim, '', label + ' GET interim: ' + JSON.stringify(getExpect.interim));
+    assert.equal(statusOf(getExpect.final), '200', label + ' GET final: ' + JSON.stringify(getExpect.final.slice(0, 160)));
+
+    const missPost = await exchange(base, MISS_POST, null, 1200);
+    assert.equal(missPost.interim, '', label + ' unrouted POST interim: ' + JSON.stringify(missPost.interim));
+    assert.equal(statusOf(missPost.final), '404', label + ' unrouted POST: ' + JSON.stringify(missPost.final.slice(0, 160)));
   })();
 }
 

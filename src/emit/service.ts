@@ -2127,6 +2127,18 @@ function findRoute(method, pathname) {
 // body is kept, so the memory ceiling holds.
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
+    // B335: the interim 100 belongs to the body, not to the request head.
+    // Node's http server wrote "100 Continue" before the handler ran, so a GET
+    // (whose body this kit never reads) got a 100 that net/http and the Python
+    // kit never send, and the answer invited bytes for a body nobody reads:
+    // they stay on a keep-alive socket and become the next request. The
+    // expectation is answered here instead, at the first read — the same place
+    // net/http answers it — so a route that never reads a body never sends it
+    // and a write still sees the 100 before its payload.
+    if (req.expectsContinue && !req.continueSent) {
+      req.continueSent = true;
+      if (req.expectResponse && !req.expectResponse.headersSent) req.expectResponse.writeContinue();
+    }
     const chunks = [];
     let size = 0;
     let over = false;
@@ -2230,11 +2242,23 @@ async function pageWithData(page) {
   return page.html.replace(marker, () => JSON.stringify(data === undefined ? null : data).split('<').join('\\u003c'));
 }
 
-const server = http.createServer((req, res) => {
+function onRequest(req, res) {
   const start = Date.now();
   const requestId = String(req.headers['x-request-id'] || '').slice(0, 128) || randomUUID();
   res.setHeader('x-request-id', requestId);
   requestCtx.run({ id: requestId, actor: null, request: requestSnapshot(req) }, () => handleRequest(req, res, start));
+}
+
+const server = http.createServer(onRequest);
+
+// B335: registering a checkContinue listener takes the expectation away from
+// http.Server, which would otherwise answer "100 Continue" on the request head
+// for every method. The request is dispatched as usual and readBody answers the
+// expectation when (and only if) the route reads the body.
+server.on('checkContinue', (req, res) => {
+  req.expectsContinue = true;
+  req.expectResponse = res;
+  onRequest(req, res);
 });
 
 // B333: CONNECT names an authority, not a path this service serves. Without a
