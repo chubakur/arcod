@@ -223,7 +223,7 @@ const HISTO_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
 // B325: the bytes net/http accepts in a Host value (RFC 3986 3.2.2): alnum,
 // the sub-delims, '%', ':' and the IPv6 brackets. llhttp keeps any value, so a
 // Node service checks what its parser leaves through.
-const HOST_CHARS = new Set("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&'()*+,-.:;=[]_~");
+const HOST_CHARS = new Set("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!$%&'()*+,-.:;=[]_~");
 
 function validHostValue(value) {
   for (const ch of value) if (!HOST_CHARS.has(ch)) return false;

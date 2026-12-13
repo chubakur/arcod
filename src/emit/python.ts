@@ -815,7 +815,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   // handler took any value, so a proxy that spliced a second name into Host
   // reached a route the Go kit had already refused. The set is the one
   // net/http accepts: alnum, the sub-delims, '%', ':' and the IPv6 brackets.
-  lines.push(String.raw`HOST_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!#$%&'()*+,-.:;=[]_~")`);
+  lines.push(String.raw`HOST_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!$%&'()*+,-.:;=[]_~")`);
   lines.push('');
   lines.push('');
   lines.push('class Handler(BaseHTTPRequestHandler):');

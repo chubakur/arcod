@@ -583,6 +583,8 @@ test(
       assert.equal(codeOf(badProbe), '400', 'the probe is behind the Host check: ' + JSON.stringify(badProbe.slice(0, 80)));
       const slashHost = await rawAnswer('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: a/b' + crlf + crlf);
       assert.equal(codeOf(slashHost), '400', 'a slash is outside the host grammar: ' + JSON.stringify(slashHost.slice(0, 80)));
+      const hashHost = await rawAnswer('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: a#b' + crlf + crlf);
+      assert.equal(codeOf(hashHost), '400', 'a fragment delimiter is outside the host grammar: ' + JSON.stringify(hashHost.slice(0, 80)));
       // A host net/http accepts keeps the route: sub-delims and a port.
       const oddHost = await rawAnswer('GET /v1/read?text=hi HTTP/1.1' + crlf + 'Host: a_b~c:8080' + crlf + crlf);
       assert.equal(codeOf(oddHost), '200', 'a legal odd host still routes: ' + JSON.stringify(oddHost.slice(0, 80)));
