@@ -47,9 +47,11 @@ test('a lowercase route method still reaches its operation', async () => {
     const peeked = await fetch(svc.base + '/v1/peek', { method: 'GET' });
     assert.equal(peeked.status, 200, 'the declared "Get" answers a GET');
 
-    // The casing is normalized, not loosened: the other method stays a miss.
+    // The casing is normalized, not loosened: the other method is refused.
+    // B326: the path exists, so the answer is 405 with Allow, not 404.
     const wrong = await fetch(svc.base + '/v1/poke', { method: 'GET' });
-    assert.equal(wrong.status, 404);
+    assert.equal(wrong.status, 405);
+    assert.equal(wrong.headers.get('allow'), 'POST');
   } finally {
     await svc.stop();
   }
@@ -64,9 +66,11 @@ test('a HEAD probe is answered by the GET route without a body', async () => {
     assert.equal(head.status, 200);
     assert.equal(await head.text(), '', 'HEAD carries no body');
 
-    // A route that exists only as POST is still a miss for HEAD.
+    // A route that exists only as POST does not answer HEAD, but the path
+    // exists: B326 answers 405 with Allow rather than a 404.
     const missing = await fetch(svc.base + '/v1/poke', { method: 'HEAD' });
-    assert.equal(missing.status, 404);
+    assert.equal(missing.status, 405);
+    assert.equal(missing.headers.get('allow'), 'POST');
   } finally {
     await svc.stop();
   }

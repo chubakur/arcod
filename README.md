@@ -2559,7 +2559,11 @@ Routes, TTL, limits and infrastructure are identical.
   broker is bound);
 - the router matches a path by segment: a `:name` capture is a position, not a
   name, the method is case-insensitive, and a `HEAD` request is answered by the
-  `GET` route with the same headers and no body (RFC 9110);
+  `GET` route with the same headers and no body (RFC 9110); a method the path
+  does not declare is a `405 MethodNotAllowed` with `Allow` naming the methods
+  it does (`GET` implies `HEAD`, `/healthz` and `/metrics` are reads), while a
+  path nobody declared stays a `404 NotFound` — the same answer in all three
+  kits, as `net/http` gives it;
 - `.arcod/build/web/` — a static frontend and nginx proxying the roots of
   declared routes (`/api`, `/v1`) and `/ws` when `stream` is used (only when a
   `ui` block is declared);

@@ -87,8 +87,10 @@ test('a required field refuses null on insert and update, an optional one does n
     const body = await blank.json();
     assert.match(String(body.message), /name is not nullable/);
 
+    // B326: the path is declared (POST only), so a GET is a 405 with Allow.
     const still = await send(svc.base + '/v1/rows', 'GET', undefined);
-    assert.equal(still.status, 404, 'the failed update changed nothing (no GET route is declared)');
+    assert.equal(still.status, 405, 'no GET route is declared on the collection');
+    assert.equal(still.headers.get('allow'), 'POST');
 
     const note = await send(svc.base + '/v1/rows/' + row.id + '/note', 'PATCH', { note: 'hello' });
     assert.equal(note.status, 201, 'an optional field takes a value');

@@ -59,10 +59,13 @@ for (const store of ['kv', 'sql'] as const) {
       });
       assert.equal(Object.prototype.hasOwnProperty.call(body, store === 'kv' ? 'sql' : 'kv'), false, 'the other store is not named');
 
+      // B326: both paths exist, so a POST is a 405 with Allow, not a 404.
       const posted = await fetch(svc.base + '/healthz', { method: 'POST' });
-      assert.equal(posted.status, 404, 'a probe is a read; a POST is not answered by it');
+      assert.equal(posted.status, 405, 'a probe is a read; a POST is not answered by it');
+      assert.equal(posted.headers.get('allow'), 'GET, HEAD', 'the probe names its methods');
       const scraped = await fetch(svc.base + '/metrics', { method: 'POST' });
-      assert.equal(scraped.status, 404, 'a scrape is a read too');
+      assert.equal(scraped.status, 405, 'a scrape is a read too');
+      assert.equal(scraped.headers.get('allow'), 'GET, HEAD');
       const metrics = await fetch(svc.base + '/metrics');
       assert.equal(metrics.status, 200, 'GET /metrics still answers');
     } finally {
