@@ -2563,7 +2563,8 @@ Routes, TTL, limits and infrastructure are identical.
   does not declare is a `405 MethodNotAllowed` with `Allow` naming the methods
   it does (`GET` implies `HEAD`, `/healthz` and `/metrics` are reads), while a
   path nobody declared stays a `404 NotFound` — the same answer in all three
-  kits, as `net/http` gives it;
+  kits, as `net/http` gives it; the asterisk-form target answers a bare `200`
+  to `OPTIONS *` and a `400` to any other method, again like `net/http`;
 - `.arcod/build/web/` — a static frontend and nginx proxying the roots of
   declared routes (`/api`, `/v1`) and `/ws` when `stream` is used (only when a
   `ui` block is declared);

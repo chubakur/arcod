@@ -2252,6 +2252,20 @@ async function handleRequest(req, res, start) {
   let routeName = 'unknown';
   let opName = '';
   try {
+    // B327: asterisk-form is not a path. net/http answers OPTIONS * with a
+    // bare 200 and GET * with 400; Node parsed '*' as '/*' and answered 404.
+    if (req.url === '*') {
+      if (req.method === 'OPTIONS') {
+        res.statusCode = 200;
+        res.setHeader('content-length', '0');
+        res.end();
+        finish('options', '', 200, start, req);
+      } else {
+        send(res, 400, JSON.stringify({ error: 'Invalid', message: 'invalid request target' }));
+        finish('invalid_target', '', 400, start, req);
+      }
+      return;
+    }
     const url = new URL(req.url || '/', 'http://localhost');
     const page = PAGES.find((item) => item.route === url.pathname);
     if (page && (req.method === 'GET' || req.method === 'HEAD')) {

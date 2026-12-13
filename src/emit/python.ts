@@ -898,6 +898,15 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   // match turned 'conformance%2Freport.csv' into two segments, so [^/]+ missed
   // it and check-clean service answered 404 for an object both other kits
   // served. Match the raw path, unquote the captured value.
+  // B327: asterisk-form is not a path. net/http answers OPTIONS * with a
+  // bare 200 and GET * with 400; Python matched nothing and answered 404.
+  lines.push('        if self.path == "*":');
+  lines.push('            if method == "OPTIONS":');
+  lines.push('                self.send_response(200)');
+  lines.push('                self.send_header("content-length", "0")');
+  lines.push('                self.end_headers()');
+  lines.push('                return');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request target"})');
   lines.push('        path = parsed.path');
   lines.push('        if method == "GET" and path == "/healthz":');
   if (hasSql) {

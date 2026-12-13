@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -77,6 +77,24 @@ function assertAllow(allow: string | null, expected: string[], label: string): v
   assert.deepEqual(got.slice().sort(), expected.slice().sort(), label + ': Allow was ' + JSON.stringify(allow));
 }
 
+
+async function raw(base: string, request: string): Promise<string> {
+  const url = new URL(base);
+  return new Promise((resolve, reject) => {
+    let reply = '';
+    // net/http keeps the connection open after 200/400 with no body, so the
+    // answer is one read, not an end of stream.
+    const socket = connect(Number(url.port), '127.0.0.1', () => socket.write(request));
+    socket.once('data', (chunk: Buffer) => { reply += chunk.toString('utf8'); socket.destroy(); resolve(reply); });
+    socket.on('error', reject);
+    setTimeout(() => { socket.destroy(); resolve(reply); }, 2000);
+  });
+}
+
+function statusOf(reply: string): string {
+  return reply.split(' ')[1] ?? '';
+}
+
 test('node: a wrong method on a declared path is a 405 with Allow', async () => {
   const svc = await startService(spec, {
     impl: {
@@ -101,6 +119,12 @@ test('node: a wrong method on a declared path is a 405 with Allow', async () => 
 
     const missing = await fetch(svc.base + '/v1/missing', { method: 'OPTIONS' });
     assert.equal(missing.status, 404, 'an undeclared path stays 404');
+
+    // B327: asterisk-form is not a path; net/http answers OPTIONS * with 200.
+    const star = await raw(svc.base, 'OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n');
+    assert.equal(statusOf(star), '200', 'OPTIONS * is a bare 200: ' + JSON.stringify(star.slice(0, 40)));
+    const starGet = await raw(svc.base, 'GET * HTTP/1.1\r\nHost: x\r\n\r\n');
+    assert.equal(statusOf(starGet), '400', 'GET * is a 400: ' + JSON.stringify(starGet.slice(0, 40)));
 
     const ok = await fetch(svc.base + '/v1/read?text=hi');
     assert.equal(ok.status, 200, 'the declared method still routes: ' + ok.status);
@@ -156,6 +180,9 @@ test(
 
       const missing = await fetch(url + '/v1/missing', { method: 'OPTIONS' });
       assert.equal(missing.status, 404, 'an undeclared path stays 404');
+
+      const star = await raw(url, 'OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n');
+      assert.equal(statusOf(star), '200', 'OPTIONS * is a bare 200: ' + JSON.stringify(star.slice(0, 60)));
     } finally {
       service?.kill('SIGKILL');
     }
@@ -209,6 +236,11 @@ test(
 
       const missing = await fetch(url + '/v1/missing', { method: 'OPTIONS' });
       assert.equal(missing.status, 404, 'an undeclared path stays 404');
+
+      const star = await raw(url, 'OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n');
+      assert.equal(statusOf(star), '200', 'OPTIONS * is a bare 200: ' + JSON.stringify(star.slice(0, 60)));
+      const starGet = await raw(url, 'GET * HTTP/1.1\r\nHost: x\r\n\r\n');
+      assert.equal(statusOf(starGet), '400', 'GET * is a 400 in net/http');
     } finally {
       service?.kill('SIGKILL');
     }
