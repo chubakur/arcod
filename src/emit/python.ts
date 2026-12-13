@@ -631,6 +631,27 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   for (const op of ops) lines.push('    (' + pythonString(op.route!.method) + ', re.compile(' + pythonString(pathPattern(op.route!.path)) + '), ' + pythonString(op.name) + '),');
   lines.push(']');
   lines.push('');
+  // B326: the methods a path declares, in net/http's order. A HEAD is implied
+  // by a GET route and the built-in probe and scrape are reads under the same
+  // rule, so OPTIONS on an existing path is a 405 with Allow everywhere.
+  lines.push('def allowed_for(path):');
+  lines.push('    allowed = []');
+  lines.push('    builtin = path in BUILTIN_PATHS');
+  lines.push('    for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):');
+  lines.push('        if builtin and method in ("GET", "HEAD"):');
+  lines.push('            allowed.append(method)');
+  lines.push('            continue');
+  lines.push('        for verb, pattern, _name in ROUTES:');
+  lines.push('            if method == "HEAD" and verb == "GET" and pattern.match(path):');
+  lines.push('                allowed.append("HEAD")');
+  lines.push('                break');
+  lines.push('            if verb == method and pattern.match(path):');
+  lines.push('                allowed.append(method)');
+  lines.push('                break');
+  lines.push('    return allowed');
+  lines.push('');
+  lines.push('BUILTIN_PATHS = ["/healthz", "/metrics"]');
+  lines.push('');
   lines.push('SUCCESS = {');
   for (const op of ops) lines.push('    ' + pythonString(op.name) + ': ' + (status.get(op.name) ?? 200) + ',');
   lines.push('}');
@@ -842,6 +863,12 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('    def do_DELETE(self):');
   lines.push('        self.route("DELETE")');
+  // B326: without do_OPTIONS this handler answered 501 "Unsupported method",
+  // while net/http answered 405 with Allow for a path that exists and 404 for
+  // one that does not. The route below makes the same two answers.
+  lines.push('');
+  lines.push('    def do_OPTIONS(self):');
+  lines.push('        self.route("OPTIONS")');
   lines.push('');
   lines.push('    def route(self, method):');
   // B323: HTTP/1.1 requires a Host field (RFC 9112 3.2). llhttp and net/http
@@ -1064,12 +1091,17 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('            except Exception:');
   lines.push('                return self.reply(500, {"error": "Internal", "message": "internal error"})');
   lines.push('            return self.reply(SUCCESS.get(name, 200), result)');
+  lines.push('        allow = allowed_for(path)');
+  lines.push('        if allow:');
+  lines.push('            return self.reply(405, {"error": "MethodNotAllowed", "message": "method not allowed"}, {"allow": ", ".join(allow)})');
   lines.push('        return self.reply(404, {"error": "NotFound", "message": "no such route"})');
   lines.push('');
-  lines.push('    def reply(self, code, value):');
+  lines.push('    def reply(self, code, value, headers=None):');
   lines.push('        raw = json.dumps(value).encode("utf-8")');
   lines.push('        self.send_response(code)');
   lines.push('        self.send_header("content-type", "application/json")');
+  lines.push('        for name, header_value in (headers or {}).items():');
+  lines.push('            self.send_header(name, header_value)');
   lines.push('        self.send_header("content-length", str(len(raw)))');
   lines.push('        self.end_headers()');
   lines.push('        if not self.head_only:');

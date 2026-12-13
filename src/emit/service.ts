@@ -2051,6 +2051,20 @@ function matchRoute(method, pathname) {
   return found;
 }
 
+function allowedMethods(pathname) {
+  // B326: the methods a path declares, in net/http's order. A HEAD is implied
+  // by a GET route (Go answers GET, HEAD for one GET pattern), and the built-in
+  // probe and scrape are reads under the same rule.
+  const order = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
+  const allowed = [];
+  const builtin = PAGES.some((page) => page.route === pathname) || pathname === '/healthz' || pathname === '/metrics';
+  for (const method of order) {
+    if (builtin && (method === 'GET' || method === 'HEAD')) { allowed.push(method); continue; }
+    if (findRoute(method, pathname) || (method === 'HEAD' && findRoute('GET', pathname))) allowed.push(method);
+  }
+  return allowed;
+}
+
 function safeDecode(segment) {
   try {
     return decodeURIComponent(segment);
@@ -2268,6 +2282,17 @@ __HEALTH_CHECK__
 
     const route = matchRoute(req.method || 'GET', url.pathname);
     if (!route) {
+      // B326: a path that exists is not a missing route. net/http answers 405
+      // with an Allow header for a method the path does not declare, Node
+      // answered 404 and Python 501 (BaseHTTPRequestHandler's own "Unsupported
+      // method"), so the same OPTIONS probe saw three different servers.
+      const allow = allowedMethods(url.pathname);
+      if (allow.length) {
+        res.setHeader('allow', allow.join(', '));
+        send(res, 405, JSON.stringify({ error: 'MethodNotAllowed', message: 'method not allowed' }));
+        finish('method_not_allowed', '', 405, start, req);
+        return;
+      }
       send(res, 404, JSON.stringify({ error: 'NotFound', message: 'not found' }));
       finish('not_found', '', 404, start, req);
       return;
