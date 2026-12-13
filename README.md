@@ -1278,6 +1278,10 @@ now (it used to hand the JSON text to the route as a raw body). A repeated
 An operation with named parameters takes a JSON object: an array, a scalar or
 `null` as the whole body is a 400 `Invalid`, not a call with every parameter
 missing (python and go always refused it; node used to answer 201 with nulls).
+A write reads its body even when every parameter came from the path or the
+query: a non-JSON payload with nothing left to fill is a 400 `Invalid` in all
+three kits, and the bytes are drained (node used to answer 201 and leave them
+on a keep-alive socket, where they became the next request).
 
 Every parameter without `?` is required: a request that carries it neither in
 the path, the query string nor the JSON body is a 400 `Invalid` naming it
