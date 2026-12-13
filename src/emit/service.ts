@@ -2237,6 +2237,21 @@ const server = http.createServer((req, res) => {
   requestCtx.run({ id: requestId, actor: null, request: requestSnapshot(req) }, () => handleRequest(req, res, start));
 });
 
+// B333: CONNECT names an authority, not a path this service serves. Without a
+// connect listener Node closed the socket without answering at all, while
+// net/http answered 404 "page not found" and the Python kit 501 with the
+// stdlib HTML page. The authority-form target is refused as an invalid
+// request target, the same 400 the asterisk-form got in B327.
+const CONNECT_REFUSAL = JSON.stringify({ error: 'Invalid', message: 'invalid request target' });
+server.on('connect', (req, socket) => {
+  socket.end(
+    'HTTP/1.1 400 Bad Request\\r\\ncontent-type: application/json\\r\\ncontent-length: ' +
+      Buffer.byteLength(CONNECT_REFUSAL) +
+      '\\r\\nconnection: close\\r\\n\\r\\n' +
+      CONNECT_REFUSAL,
+  );
+});
+
 async function handleRequest(req, res, start) {
   if (CONFIG.concurrency) {
     if (inFlight >= CONFIG.concurrency) {

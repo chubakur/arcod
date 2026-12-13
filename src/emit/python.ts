@@ -869,8 +869,18 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('    def do_OPTIONS(self):');
   lines.push('        self.route("OPTIONS")');
+  // B333: CONNECT names an authority, not a path. Without do_CONNECT the
+  // stdlib answered 501 with an HTML page, while llhttp's kit answered 400 and
+  // net/http fell through to its mux and answered 404. One request, three
+  // servers; the authority-form target is refused as an invalid target, the
+  // same rule the asterisk-form got in B327.
+  lines.push('');
+  lines.push('    def do_CONNECT(self):');
+  lines.push('        self.route("CONNECT")');
   lines.push('');
   lines.push('    def route(self, method):');
+  lines.push('        if method == "CONNECT":');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request target"})');
   // B332: an expectation this kit does not understand is 417, as llhttp and
   // net/http answer before the route runs. Python never looked at the field,
   // so a POST with "Expect: magic" answered 201 instead of 417. The response

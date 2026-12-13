@@ -362,7 +362,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\tgo consume' + pascal(job.name) + '(arc)');
   }
   lines.push('\tlog.Printf("arcod go service %s listening on %s", ' + goString(svc.name) + ', addr())');
-  lines.push('\tlog.Fatal(http.ListenAndServe(addr(), mux))');
+  lines.push('\tlog.Fatal(http.ListenAndServe(addr(), connectReject(mux)))');
   lines.push('}');
   lines.push('');
   lines.push('func addr() string {');
@@ -885,6 +885,22 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\tif err := json.NewEncoder(w).Encode(body); err != nil {');
   lines.push('\t\tlog.Printf("write response: %v", err)');
   lines.push('\t}');
+  lines.push('}');
+  lines.push('');
+  // B333: CONNECT names an authority, not a path. net/http handed it to the
+  // mux, which answered 404 page not found in text/plain, while the Node kit
+  // answered 400 Invalid and Python 501 with an HTML page. The authority-form
+  // target is refused as an invalid target before the mux sees it.
+  lines.push('// connectReject refuses the authority-form CONNECT target before the mux,');
+  lines.push('// as the Node kit refuses an invalid request target (B333).');
+  lines.push('func connectReject(next http.Handler) http.Handler {');
+  lines.push('\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {');
+  lines.push('\t\tif r.Method == http.MethodConnect {');
+  lines.push('\t\t\twriteJSON(w, http.StatusBadRequest, map[string]any{"error": "Invalid", "message": "invalid request target"})');
+  lines.push('\t\t\treturn');
+  lines.push('\t\t}');
+  lines.push('\t\tnext.ServeHTTP(w, r)');
+  lines.push('\t})');
   lines.push('}');
   lines.push('');
   return lines.join('\n');
