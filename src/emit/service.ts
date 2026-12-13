@@ -2270,6 +2270,17 @@ async function handleRequest(req, res, start) {
   // Go kit had already refused, so the runtime applies the same rule here.
   // An absent Host stays the parser's HTTP/1.1 decision.
   const hostHeader = req.headers.host;
+  // B334: one request carries one Host field (RFC 9112 3.2). llhttp keeps the
+  // first value and let a repeated field through, so the route ran where
+  // net/http answers 400 and the Python kit already answered 400 (B324). The
+  // repeat is refused before the host value is judged.
+  const hostCount = req.rawHeaders.reduce((count, name) => (name.toLowerCase() === 'host' ? count + 1 : count), 0);
+  if (hostCount > 1) {
+    send(res, 400, JSON.stringify({ error: 'Invalid', message: 'multiple Host headers' }));
+    metricError('invalid');
+    finish('invalid_host', '', 400, start, req);
+    return;
+  }
   if (hostHeader !== undefined && !validHostValue(String(hostHeader))) {
     send(res, 400, JSON.stringify({ error: 'Invalid', message: 'malformed Host header' }));
     metricError('invalid');

@@ -1289,6 +1289,10 @@ the same answer the asterisk-form gets. It used to be three answers at once —
 node closed the socket without one, net/http fell through to `404 page not
 found`, and python answered `501` with the stdlib HTML page.
 
+One request carries one `Host` field: a repeated `Host` is a `400 Invalid`
+(`multiple Host headers`) in all three kits. net/http and the python kit already
+refused it; llhttp kept the first value and let node reach the route.
+
 An operation with named parameters takes a JSON object: an array, a scalar or
 `null` as the whole body is a 400 `Invalid`, not a call with every parameter
 missing (python and go always refused it; node used to answer 201 with nulls).
