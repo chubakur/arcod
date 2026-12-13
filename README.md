@@ -1269,7 +1269,11 @@ parameter never reaches the store's own message. Send JSON types in a body.
 The body is decoded as JSON when `content-type` names it: the comparison ignores
 case and a structured `+json` suffix counts (`Application/JSON`,
 `application/vnd.api+json`), because a media type carries no case and the suffix
-still names JSON (RFC 9110, RFC 6839); any other type is a 400.
+still names JSON (RFC 9110, RFC 6839); any other type is a 400. A broken
+parameter does not change the media type: `application/json; charset` (no
+`=value`) still names JSON in all three kits, and the Go kit reads it that way
+now (it used to hand the JSON text to the route as a raw body). A repeated
+`content-type` is read by its first value in all three.
 
 An operation with named parameters takes a JSON object: an array, a scalar or
 `null` as the whole body is a 400 `Invalid`, not a call with every parameter

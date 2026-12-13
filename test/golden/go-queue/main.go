@@ -93,9 +93,14 @@ func overBound(limit bodyLimit) error {
 // isJSONBody mirrors the Node runtime: only a JSON media type is a body of
 // named parameters; any other type can fill the one missing parameter (B310).
 func isJSONBody(r *http.Request) bool {
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	raw := r.Header.Get("Content-Type")
+	mediaType, _, err := mime.ParseMediaType(raw)
+	// B330: a parameter without a value ("application/json; charset") is
+	// a parse error for mime.ParseMediaType, but a malformed parameter never
+	// changes the media type: the token before the first semicolon is the
+	// type, the way the Node and Python kits read the field.
 	if err != nil {
-		return false
+		mediaType = strings.ToLower(strings.TrimSpace(strings.SplitN(raw, ";", 2)[0]))
 	}
 	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
 }

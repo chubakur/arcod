@@ -681,9 +681,14 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('// isJSONBody mirrors the Node runtime: only a JSON media type is a body of');
   lines.push('// named parameters; any other type can fill the one missing parameter (B310).');
   lines.push('func isJSONBody(r *http.Request) bool {');
-  lines.push('	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))');
+  lines.push('	raw := r.Header.Get("Content-Type")');
+  lines.push('	mediaType, _, err := mime.ParseMediaType(raw)');
+  lines.push('	// B330: a parameter without a value ("application/json; charset") is');
+  lines.push('	// a parse error for mime.ParseMediaType, but a malformed parameter never');
+  lines.push('	// changes the media type: the token before the first semicolon is the');
+  lines.push('	// type, the way the Node and Python kits read the field.');
   lines.push('	if err != nil {');
-  lines.push('		return false');
+  lines.push('		mediaType = strings.ToLower(strings.TrimSpace(strings.SplitN(raw, ";", 2)[0]))');
   lines.push('	}');
   lines.push('	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")');
   lines.push('}');
