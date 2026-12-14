@@ -286,6 +286,52 @@ export function pythonJobs(mod: ModuleNode, svc: ServiceNode): PythonJob[] {
   return jobs;
 }
 
+export interface PythonSchedule {
+  name: string;
+  everySeconds: number;
+  cron: string | null;
+}
+
+// B271: jobs with every/cron are started as daemon threads by main(); the
+// handler is the same body function the consumer calls.
+export function pythonSchedules(svc: ServiceNode): PythonSchedule[] {
+  const units: Record<string, number> = { ms: 0.001, s: 1, m: 60, h: 3600, d: 86400 };
+  const out: PythonSchedule[] = [];
+  for (const op of svc.contract) {
+    if (op.kind !== 'job') continue;
+    const every = op.clauses.find((clause) => clause.kind === 'every');
+    const cron = op.clauses.find((clause) => clause.kind === 'cron');
+    if (!every && !cron) continue;
+    out.push({
+      name: op.name,
+      everySeconds: every && every.kind === 'every' ? every.value * (units[every.unit] ?? 0) : 0,
+      cron: cron && cron.kind === 'cron' ? cron.value : null,
+    });
+  }
+  return out;
+}
+
+function pythonScheduler(schedule: PythonSchedule): string {
+  const lines: string[] = [];
+  const fn = 'schedule_' + schedule.name;
+  lines.push('def ' + fn + '():');
+  lines.push('    while True:');
+  if (schedule.everySeconds > 0) {
+    lines.push('        try:');
+    lines.push('            ' + schedule.name + '({}, IO)');
+    lines.push('        except Exception as error:');
+    lines.push('            sys.stderr.write("arcod: scheduled job ' + schedule.name + ' failed: " + str(error) + "\\n")');
+    lines.push('        time.sleep(' + schedule.everySeconds + ')');
+  } else {
+    lines.push('        time.sleep(_next_cron_delay(' + pythonString(schedule.cron ?? '') + '))');
+    lines.push('        try:');
+    lines.push('            ' + schedule.name + '({}, IO)');
+    lines.push('        except Exception as error:');
+    lines.push('            sys.stderr.write("arcod: scheduled job ' + schedule.name + ' failed: " + str(error) + "\\n")');
+  }
+  return lines.join('\n');
+}
+
 function pathPattern(path: string): string {
   const parts = path.split('/').map((part) => {
     if (part.startsWith(':')) return '(?P<' + part.slice(1) + '>[^/]+)';
@@ -408,6 +454,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const hasMixedKv = hasSql && svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv'));
   const hasQueue = queueBound(svc);
   const jobs = pythonJobs(mod, svc);
+  const schedules = pythonSchedules(svc);
   const hasRemote = mod.services.some((item) => item.external);
   const hasIds = svc.uses.some((use) => use.capability === 'ids' || use.capability.endsWith('.ids'));
   const hasHash = svc.uses.some((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
@@ -440,7 +487,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   // A job consumer runs beside the http server: one thread per job, so a
   // slow body does not stop health checks or other routes.
-  if (jobs.length > 0) {
+  if (jobs.length > 0 || schedules.length > 0) {
     lines.push('import threading');
     lines.push('import time');
   }
@@ -624,6 +671,16 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
       continue;
     }
     lines.push('def ' + job.name + '(input, io):');
+    lines.push('    raise ArcError("NotImplemented")');
+  }
+  for (const schedule of schedules) {
+    lines.push('');
+    const body = bodies[schedule.name];
+    if (body !== undefined) {
+      lines.push(body.trimEnd());
+      continue;
+    }
+    lines.push('def ' + schedule.name + '(input, io):');
     lines.push('    raise ArcError("NotImplemented")');
   }
   lines.push('');
@@ -828,6 +885,52 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
       lines.push('');
       lines.push('');
       lines.push(pythonConsumer(job));
+    }
+  }
+  if (schedules.length > 0) {
+    if (schedules.some((item) => item.cron !== null)) {
+      lines.push('');
+      lines.push('');
+      lines.push(String.raw`def _cron_field_matches(field, index, value):
+    bounds = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7))[index]
+    for part in field.split(","):
+        pieces = part.split("/")
+        step = int(pieces[1]) if len(pieces) > 1 else 1
+        if pieces[0] == "*":
+            low, high = bounds
+        else:
+            ends = [int(item) for item in pieces[0].split("-")]
+            low = ends[0]
+            high = ends[1] if len(ends) > 1 else low
+        for at in range(low, high + 1, step):
+            wanted = 0 if index == 4 and at == 7 else at
+            if wanted == value:
+                return True
+    return False
+
+
+def _cron_matches(expr, when):
+    fields = expr.split()
+    return (_cron_field_matches(fields[0], 0, when.minute)
+            and _cron_field_matches(fields[1], 1, when.hour)
+            and _cron_field_matches(fields[2], 2, when.day)
+            and _cron_field_matches(fields[3], 3, when.month)
+            and _cron_field_matches(fields[4], 4, (when.weekday() + 1) % 7))
+
+
+def _next_cron_delay(expr):
+    now = datetime.datetime.now()
+    start = now.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
+    for step in range(366 * 24 * 60 * 2):
+        at = start + datetime.timedelta(minutes=step)
+        if _cron_matches(expr, at):
+            return max(0.0, (at - datetime.datetime.now()).total_seconds())
+    return 60.0`);
+    }
+    for (const schedule of schedules) {
+      lines.push('');
+      lines.push('');
+      lines.push(pythonScheduler(schedule));
     }
   }
   lines.push('');
@@ -1239,10 +1342,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('');
   lines.push('def main():');
   lines.push('    port = int(os.environ.get("PORT") or 3000)');
-  if (jobs.length > 0) {
-    // The consumers start with the service and keep draining while it serves:
-    // a job does not wait for an http request to exist.
-    lines.push('    for worker in (' + jobs.map((job) => 'consume_' + job.name).join(', ') + (jobs.length === 1 ? ',):' : '):'));
+  if (jobs.length > 0 || schedules.length > 0) {
+    // The consumers and scheduled jobs start with the service and keep running
+    // while it serves: a job does not wait for an http request to exist.
+    const workers = [...jobs.map((job) => 'consume_' + job.name), ...schedules.map((item) => 'schedule_' + item.name)];
+    lines.push('    for worker in (' + workers.join(', ') + (workers.length === 1 ? ',):' : '):'));
     lines.push('        threading.Thread(target=worker, daemon=True).start()');
   }
   lines.push('    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)');

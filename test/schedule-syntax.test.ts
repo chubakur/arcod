@@ -55,6 +55,13 @@ test('A146 refuses a zero or unknown-unit interval and a malformed cron', () => 
   }
 });
 
+test('python allows a schedule and go refuses it until its slice', () => {
+  const base = moduleWith('      every: 30s').replace('service Tick : http {', 'service Tick : http {\n  language: python');
+  assert.equal(check(parse(base, 'sched.arc')).some((item) => item.code === 'A146'), false);
+  const go = moduleWith('      every: 30s').replace('service Tick : http {', 'service Tick : http {\n  language: go');
+  assert.ok(check(parse(go, 'sched.arc')).some((item) => item.code === 'A146' && /go runtime/.test(item.message)));
+});
+
 test('A146 refuses two schedules on one job and a schedule on an operation', () => {
   assert.ok(codes('      every: 30s\n      cron: "0 3 * * *"').includes('A146'));
   const spec = [

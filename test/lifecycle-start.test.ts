@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from '../src/parser.ts';
@@ -44,8 +44,8 @@ const COUNT = [
   '',
 ].join(String.fromCharCode(10));
 
-async function startService(entry: string, port: number) {
-  const child = spawn(process.execPath, [entry], {
+async function startService(entry: string, port: number, interpreter: string = process.execPath) {
+  const child = spawn(interpreter, [entry], {
     env: { ...process.env, PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -109,6 +109,68 @@ test('a scheduled job runs on boot and after a restart without external HTTP', a
   try {
     const restarted = await waitTicks(second.base, 1, second.child, second.stderrTail);
     assert.equal(restarted, 1, 'a restarted service starts its chain with one tick');
+  } finally {
+    await stop(second.child);
+  }
+});
+
+const hasPython = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
+
+const PY_SPEC = [
+  'module lifecyclepy @0.1.0 {}',
+  'service TickerPy : http {',
+  '  language: python',
+  '  contract {',
+  '    public op count() -> { count: int } {',
+  '      route: "GET /v1/count"',
+  '    }',
+  '    job tick() {',
+  '      every: 500ms',
+  '    }',
+  '  }',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+const PY_TICK = [
+  'TICKS = 0',
+  '',
+  'def tick(input, io):',
+  '    global TICKS',
+  '    TICKS += 1',
+  '    return {}',
+  '',
+].join(String.fromCharCode(10));
+
+const PY_COUNT = [
+  'def count(input, io):',
+  '    return {"count": TICKS}',
+  '',
+].join(String.fromCharCode(10));
+
+test('a python scheduled job runs on boot and restarts', { skip: hasPython ? false : 'no python3 on PATH' }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-lifecycle-py-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), PY_SPEC, 'utf8');
+  await writeFile(join(dir, 'impl', 'tick.py'), PY_TICK, 'utf8');
+  await writeFile(join(dir, 'impl', 'count.py'), PY_COUNT, 'utf8');
+  const built = await buildExample(parse(PY_SPEC, 'main.arc'), dir);
+  const entry = join(built.dir, 'service', 'main.py');
+  const port = await freePort();
+  const first = await startService(entry, port, 'python3');
+  try {
+    const booted = await waitTicks(first.base, 1, first.child, first.stderrTail);
+    assert.equal(booted, 1, 'the python boot tick runs once');
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const later = await ticks(first.base);
+    assert.ok(later >= 2, 'the python interval runs again, saw ' + later);
+  } finally {
+    await stop(first.child);
+  }
+  const second = await startService(entry, port, 'python3');
+  try {
+    const restarted = await waitTicks(second.base, 1, second.child, second.stderrTail);
+    assert.equal(restarted, 1, 'a restarted python service starts its chain');
   } finally {
     await stop(second.child);
   }

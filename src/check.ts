@@ -2099,10 +2099,11 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         }
         continue;
       }
-      if ((svc.language ?? 'node') !== 'node') {
+      const language = svc.language ?? 'node';
+      if (language !== 'node' && language !== 'python') {
         diags.push(diag('A146', 'error', mod.file, schedules[0]!.loc, where,
-          'scheduled job ' + op.name + ' is not supported in the ' + svc.language + ' runtime yet',
-          'use the node runtime for a scheduled job; the go/python scheduler is the next B271 slice'));
+          'scheduled job ' + op.name + ' is not supported in the ' + language + ' runtime yet',
+          'use the node or python runtime for a scheduled job; the go scheduler is the next B271 slice'));
         continue;
       }
       if (schedules.length > 1) {
