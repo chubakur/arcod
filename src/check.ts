@@ -3587,6 +3587,44 @@ export function checkSharedSqlBase(mod: ModuleNode, diags: Diagnostic[]): void {
         'make one service on ' + alias + ' its writer (uses store: sql) or bind a different alias'));
     }
   }
+  // A144 — a read-only use still carries write effects in its declarations.
+  // The flag empties the plan and takes the migrations away, but it does not
+  // take the verb away: the body stays free to call insert, the database role
+  // may still allow it, and a table the reader was never given would change
+  // shape behind the writer's back. The declaration is the part check can see,
+  // so it names it before the flag becomes a promise the module cannot keep.
+  const SQL_WRITE_METHODS = new Set(['insert', 'set', 'del', 'takeIf', 'update', 'updateWhere', 'remove', 'incr']);
+  for (const svc of mod.services) {
+    if (svc.external) continue;
+    const readOnly = new Set(
+      svc.uses.filter((use) => isSqlUse(use) && readOnlySqlUse(use)).map((use) => use.alias),
+    );
+    if (readOnly.size === 0) continue;
+    const seen = new Set<string>();
+    const report = (alias: string, method: string, loc: Loc, path: string) => {
+      const name = alias + '.' + method;
+      if (seen.has(name)) return;
+      seen.add(name);
+      diags.push(diag('A144', 'error', mod.file, loc, path,
+        svc.name + ' reads database ' + alias + ' read-only but declares the write ' + name + ': the flag empties the plan, not the verb',
+        'drop ' + name + ' from effects and from the body, or make this service a writer with uses ' + alias + ': sql'));
+    };
+    const allow = svc.effects?.allow ?? [];
+    for (let i = 0; i < allow.length; i++) {
+      const [alias, method] = allow[i]!.split('.');
+      if (!alias || !method || !readOnly.has(alias) || !SQL_WRITE_METHODS.has(method)) continue;
+      report(alias, method, svc.effects?.nameLocs?.allow[i] ?? svc.effects!.loc, 'services.' + svc.name + '.uses.' + alias);
+    }
+    for (const op of svc.contract) {
+      const clause = op.clauses.find((entry) => entry.kind === 'effects');
+      if (!clause || clause.kind !== 'effects') continue;
+      for (const name of clause.names) {
+        const [alias, method] = name.split('.');
+        if (!alias || !method || !readOnly.has(alias) || !SQL_WRITE_METHODS.has(method)) continue;
+        report(alias, method, clause.loc, 'services.' + svc.name + '.contract.' + op.name + '.effects');
+      }
+    }
+  }
   for (const [alias, list] of owners) {
     // The tables a plan in this base creates, with the service that wrote the
     // DDL. A service with several sql aliases has one plan per alias; with a

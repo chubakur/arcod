@@ -308,3 +308,43 @@ test('build writes a changelog for the writer and none for the reader', async ()
   const py = await readFile(sqlFile, 'utf8');
   assert.match(py, /MIGRATIONS = \[\]/);
 });
+
+// A144: the flag empties the plan, not the verb. A read-only service that
+// still lists a write on the alias it reads is named at check time, whether the
+// name sits in its service block or in one operation's effects clause.
+test('A144 names a write declared on a read-only service block', () => {
+  const source = reader('readOnly: true', '    unique Assignment.slot', 'read', 'Assignment')
+    .replace('    allow store.find\n', '    allow store.insert, store.find\n');
+  const mod = parse(source, 'main.arc');
+  const diags = check(mod, { environment: 'dev' }).filter((diag) => diag.code === 'A144');
+  assert.equal(diags.length, 1, JSON.stringify(diags));
+  const first = diags[0]!;
+  assert.match(first.message, /Beta reads database store read-only but declares the write store\.insert/);
+  assert.match(first.path ?? '', /services\.Beta\.uses\.store/);
+  assert.match(first.hint ?? '', /make this service a writer/);
+});
+
+test('A144 names a write in one operation and does not repeat it', () => {
+  const source = reader('readOnly: true', '    unique Assignment.slot', 'drop', 'Assignment')
+    // Both the op and the service block spell the write; the reader hears it
+    // once, because it is one declaration of one effect.
+    .replace('      effects: store.find', '      effects: store.remove')
+    .replace('    allow store.find\n', '    allow store.remove, store.find\n');
+  const diags = check(parse(source, 'main.arc'), { environment: 'dev' })
+    .filter((diag) => diag.code === 'A144');
+  assert.equal(diags.length, 1, JSON.stringify(diags));
+  assert.match(diags[0]!.message, /store\.remove/);
+  assert.match(diags[0]!.path ?? '', /services\.Beta\.uses\.store/);
+});
+
+test('A144 leaves writers and reads alone', () => {
+  // The writer's insert is the point of the module; readOnly: false is a
+  // writer too, and a read-only service that only reads stays clean.
+  const readerOnly = reader('readOnly: true', '    unique Assignment.slot', 'read', 'Assignment');
+  assert.equal(codes(readerOnly).includes('A144'), false);
+  const writer = reader('readOnly: false', '    unique Assignment.slot', 'read', 'Assignment')
+    .replace('    allow store.find\n', '    allow store.insert, store.find\n');
+  const found = codes(writer);
+  assert.equal(found.includes('A144'), false);
+  assert.equal(found.includes('A142'), false);
+});
