@@ -1016,6 +1016,13 @@ def _next_cron_delay(expr):
   // answer 400 to a control byte in the target, while Python routed it.
   lines.push('        if any(ord(ch) < 32 or ord(ch) == 127 for ch in self.requestline):');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
+  // B348: the request line has no leading or trailing space: RFC 9112 3.1
+  // spells it method SP target SP version, and llhttp and net/http answer
+  // 400 when a space precedes the method or follows the version. The Python
+  // parser split on any whitespace and stripped both, so " POST ..." and
+  // "... HTTP/1.1 " reached the operation.
+  lines.push('        if self.requestline[:1] == " " or self.requestline[-1:] == " ":');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
   // B347: HTTP-version is exactly HTTP/ plus one digit, a dot and one digit
   // (RFC 9112 2.3). llhttp and net/http answer 400 to HTTP/1.10 and HTTP/01.1,
   // while BaseHTTPRequestHandler compared the version strings and routed the

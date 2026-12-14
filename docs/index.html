@@ -580,6 +580,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>Transfer-Encoding:</code> field is <code>400</code> in python too (B346).
           A multi-digit HTTP version such as <code>HTTP/1.10</code> is
           <code>400</code> in all three kits (B347).
+          A leading or trailing space in the request line is <code>400</code> as well (B348).
           <code>Expect: 100-continue</code> gets its interim <code>100</code> when the body
           is actually read — never before a <code>GET</code> — and an expectation the kit does
           not know is <code>417</code>. Your body only ever sees a request that passed all of
