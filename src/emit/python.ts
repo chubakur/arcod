@@ -1010,7 +1010,11 @@ def _next_cron_delay(expr):
   // str.split() accepted it and routed the request. A header line with no
   // name (`: v`) is dropped by the email parser and recorded as a defect;
   // node and go refuse the same line with 400, so the defect is named here.
-  lines.push('        if "\\t" in self.requestline:');
+  // B344: the request line is a method, SP, target, SP, version; no control
+  // byte or DEL belongs in it (RFC 9110 5.5 allows only SP and HTAB as
+  // whitespace, and HTAB is not the SP this line names). llhttp and net/http
+  // answer 400 to a control byte in the target, while Python routed it.
+  lines.push('        if any(ord(ch) < 32 or ord(ch) == 127 for ch in self.requestline):');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
   lines.push('        if self.headers.defects:');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid header line"})');

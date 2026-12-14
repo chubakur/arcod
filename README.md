@@ -1329,7 +1329,9 @@ defines; every other token now reaches the route lookup too.
 A tab between the request-line parts and a header line with no field name
 (`: v`) are `400 Invalid` in all three kits (B340). llhttp and net/http refused
 both; the Python handler split the line on any whitespace and the email parser
-dropped the nameless header, so the request reached the route.
+dropped the nameless header, so the request reached the route. Any other
+control byte or DEL in the request line — a `\x01` in the target, say — is
+`400 Invalid` in all three kits too (B344); Python only checked for a tab.
 
 A header field name is a token and its value may not carry NUL, DEL or another
 control byte: a space inside a name (`X Y: v`) or a control byte in a value is

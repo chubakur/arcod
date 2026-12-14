@@ -351,8 +351,9 @@
           declared path and <code>404</code> elsewhere — the Python kit had no
           <code>do_TRACE</code> and the stdlib answered <code>501</code> with an HTML page;
           any other method token such as <code>PROPFIND</code> takes the same lookup too (B343).
-          A tab-separated request line and a nameless header (<code>: v</code>) are
-          <code>400 Invalid</code> in all three kits; Python used to accept both and route them.
+          A tab-separated request line, a control byte in the target and a nameless
+          header (<code>: v</code>) are <code>400 Invalid</code> in all three kits; Python used
+          to accept them and route them.
           A space in a header field name or a control byte in its value is <code>400</code>
           in all three too.
           The test sends the wrong verb to all three kits and reads the header back.</p>
