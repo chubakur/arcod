@@ -219,7 +219,8 @@ twice (`Transfer-Encoding: chunked, chunked`) is `400 Invalid` (B342): RFC 9112
 the word and decode the stream; net/http answers `501` (a documented difference).
 A `Content-Length`
 is a run of ASCII digits (`+3` and `1_0` are `400 Invalid`, surrounding
-whitespace is trimmed, `03` is three bytes), and two `Content-Length`
+whitespace is trimmed, `03` is three bytes), an empty or blank `Content-Length:`
+is `400 Invalid` in all three kits (B345), and two `Content-Length`
 values that disagree are `400 Invalid` — a repeated identical length stays
 one body, as in Go (B321). A body is read only for `POST`, `PUT` and `PATCH`:
 `GET`, `HEAD` and `DELETE` carry their parameters in the URL and their body is

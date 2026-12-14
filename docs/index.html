@@ -355,7 +355,7 @@
           header (<code>: v</code>) are <code>400 Invalid</code> in all three kits; Python used
           to accept them and route them.
           A space in a header field name or a control byte in its value is <code>400</code>
-          in all three too.
+          in all three too, and so is an empty <code>Content-Length:</code> (B345).
           The test sends the wrong verb to all three kits and reads the header back.</p>
         </div>
         <div class="card">

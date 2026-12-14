@@ -1152,8 +1152,10 @@ def _next_cron_delay(expr):
   lines.push('            # B320: a Content-Length is a run of ASCII digits. int() also');
   lines.push('            # read +3, 1_0 and a bare space as numbers, so a length llhttp');
   lines.push('            # and net/http both refuse became a real body here.');
-  lines.push('            length_text = (self.headers.get("content-length") or "").strip()');
-  lines.push('            if length_text and not all(ch in "0123456789" for ch in length_text):');
+  // B345: Content-Length is 1*DIGIT, so a present but empty (or blank)
+  // field is invalid. llhttp and net/http answer 400; this kit skipped the
+  // digit check when the stripped text was empty and read a length of 0.
+  lines.push('            if any(not value.strip() or any(ch not in "0123456789" for ch in value.strip()) for value in lengths):');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid content-length"})');
   lines.push('            # A content-length that is not a number used to raise ValueError');
   lines.push('            # out of the handler and drop the socket; Node and Go answer 400.');
