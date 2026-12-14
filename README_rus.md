@@ -791,7 +791,7 @@ Node (`ID`, `Name`, `Email`, `Admin`, `Roles`, `HasRole(role)`). Сервис с
 Свою строку `import` тело добавить не может: в Go импорты
 живут в файле, и импорты `main.go` в `ops.go` не видны. Сборка сама
 добавляет те stdlib-пакеты, чьи имена тело действительно пишет:
-`encoding/json`, `errors`, `fmt`, `regexp`, `sort`, `strconv`, `strings`, `time`;
+`encoding/csv`, `encoding/json`, `errors`, `fmt`, `regexp`, `sort`, `strconv`, `strings`, `time`;
 неупомянутый пакет не подключается (неиспользуемый импорт — ошибка
 компиляции), а `net`/`os`/`os/exec` в списке нет — контракт запрещает эти
 эффекты. Тело со своей строкой `import` отклоняется по имени на сборке.

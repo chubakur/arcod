@@ -1010,6 +1010,9 @@ const BODY_IMPORTS: Array<[string, string]> = [
   // and reaches no network, file or process, so a body that verifies an
   // HMAC need not fall back to ==.
   ['crypto/subtle', 'subtle'],
+  // B338: encoding/csv parses quoted fields; a CSV validator no longer has
+  // to split lines on commas by hand.
+  ['encoding/csv', 'csv'],
   ['encoding/json', 'json'],
   ['errors', 'errors'],
   ['fmt', 'fmt'],
