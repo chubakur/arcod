@@ -940,6 +940,10 @@ def _next_cron_delay(expr):
   // reached a route the Go kit had already refused. The set is the one
   // net/http accepts: alnum, the sub-delims, '%', ':' and the IPv6 brackets.
   lines.push(String.raw`HOST_CHARS = frozenset("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!$%&'()*+,-.:;=[]_~")`);
+  // B341: a field-name is a token (RFC 9110 5.1), so a space inside it is not
+  // one; llhttp and net/http answer 400. The value may hold HTAB, SP, visible
+  // ASCII or obs-text, but not NUL, DEL or another control byte.
+  lines.push("TOKEN_CHARS = frozenset(\"!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\");");
   lines.push('');
   lines.push('');
   lines.push('class Handler(BaseHTTPRequestHandler):');
@@ -998,8 +1002,12 @@ def _next_cron_delay(expr):
   // node and go refuse the same line with 400, so the defect is named here.
   lines.push('        if "\\t" in self.requestline:');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
-  lines.push('        if any(type(defect).__name__ == "InvalidHeaderDefect" for defect in (self.headers.defects or [])):');
+  lines.push('        if self.headers.defects:');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid header line"})');
+  lines.push('        if any(any(ch not in TOKEN_CHARS for ch in name) for name, _ in self.headers.raw_items()):');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid header name"})');
+  lines.push('        if any(ch != "\\t" and (ord(ch) < 32 or ord(ch) == 127) for _, value in self.headers.raw_items() for ch in value):');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid header value"})');
   // B332: an expectation this kit does not understand is 417, as llhttp and
   // net/http answer before the route runs. Python never looked at the field,
   // so a POST with "Expect: magic" answered 201 instead of 417. The response

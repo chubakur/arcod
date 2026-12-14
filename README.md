@@ -1323,6 +1323,12 @@ A tab between the request-line parts and a header line with no field name
 both; the Python handler split the line on any whitespace and the email parser
 dropped the nameless header, so the request reached the route.
 
+A header field name is a token and its value may not carry NUL, DEL or another
+control byte: a space inside a name (`X Y: v`) or a control byte in a value is
+`400 Invalid` in all three kits (B341). Node and go refused those lines; the
+Python email parser kept the value and folded the spaced name into a defect the
+handler ignored.
+
 One request carries one `Host` field: a repeated `Host` is a `400 Invalid`
 (`multiple Host headers`) in all three kits. net/http and the python kit already
 refused it; llhttp kept the first value and let node reach the route.
