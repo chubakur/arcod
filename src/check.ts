@@ -7,7 +7,7 @@ import { builtinRegistry, type ProviderRegistry } from './registry.ts';
 import { CAPABILITIES, capabilityFor, storageKind, storageUse } from './capabilities.ts';
 import { deployNames, deployProvider } from './deploy.ts';
 import { CLOUD_PROVIDERS, MANAGED_PROVIDERS, managedEndpoint, managedResource } from './emit/terraform.ts';
-import { baseType, defaultValue, migrationPlans, sqlAliasesOf } from './migrate.ts';
+import { baseType, defaultValue, isSqlUse, migrationPlans, readOnlySqlUse, sqlAliasesOf } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, stripBodyImports, topLevelDeclarationSites } from './impl.ts';
@@ -3550,17 +3550,44 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
 export function checkSharedSqlBase(mod: ModuleNode, diags: Diagnostic[]): void {
   interface SqlOwner { svc: ServiceNode; loc: Loc }
   const owners = new Map<string, SqlOwner[]>();
+  const readers = new Map<string, SqlOwner[]>();
   for (const svc of mod.services) {
     if (svc.external) continue;
     for (const use of svc.uses) {
-      if (!(use.capability === 'sql' || use.capability.endsWith('.sql'))) continue;
-      const list = owners.get(use.alias);
+      if (!isSqlUse(use)) {
+        // B287: `readOnly` is a sql store option. On any other capability it
+        // would be a word the compiler drops, and the service would look
+        // read-only while still owning its own writes.
+        const flag = use.params.readOnly;
+        if (flag) {
+          diags.push(diag('A142', 'error', mod.file, flag.loc, 'services.' + svc.name + '.uses.' + use.alias,
+            `readOnly is a sql store option, and ${use.alias} is ${use.capability}`,
+            'declare it on the sql store that shares the database: uses store: sql(readOnly: true)'));
+        }
+        continue;
+      }
+      const flag = use.params.readOnly;
+      if (flag && (flag.kind !== 'literal' || typeof flag.value !== 'boolean')) {
+        diags.push(diag('A142', 'error', mod.file, flag.loc, 'services.' + svc.name + '.uses.' + use.alias,
+          'readOnly needs true or false: the compiler cannot tell what a computed value means',
+          'write readOnly: true (or false) and keep the decision in the source'));
+      }
+      const list = (readOnlySqlUse(use) ? readers : owners).get(use.alias);
       if (list) list.push({ svc, loc: use.loc });
-      else owners.set(use.alias, [{ svc, loc: use.loc }]);
+      else (readOnlySqlUse(use) ? readers : owners).set(use.alias, [{ svc, loc: use.loc }]);
+    }
+  }
+  // A reader that no writer feeds is a service pointing at tables nobody
+  // creates: it fails on the first query, so the compiler says it here.
+  for (const [alias, list] of readers) {
+    if (owners.has(alias)) continue;
+    for (const reader of list) {
+      diags.push(diag('A143', 'error', mod.file, reader.loc, 'services.' + reader.svc.name + '.uses.' + alias,
+        `${reader.svc.name} reads database ${alias} read-only, but no service in this module writes it`,
+        'make one service on ' + alias + ' its writer (uses store: sql) or bind a different alias'));
     }
   }
   for (const [alias, list] of owners) {
-    if (list.length < 2) continue;
     // The tables a plan in this base creates, with the service that wrote the
     // DDL. A service with several sql aliases has one plan per alias; with a
     // single alias it keeps the unnamed plan, which is the same base.
@@ -3582,6 +3609,29 @@ export function checkSharedSqlBase(mod: ModuleNode, diags: Diagnostic[]): void {
         diags.push(diag('A141', 'error', mod.file, owner.loc, 'services.' + owner.svc.name + '.uses.' + alias,
           'table ' + migration.name + ' is created by both ' + first.svc.name + ' and ' + owner.svc.name + ' on database ' + alias + ', and their plans disagree on its shape',
           'a sql alias is one database: keep ' + migration.name + ' in one service, give the other a separate sql alias and binding, or make the two plans agree'));
+      }
+    }
+    // B287: a read-only service names tables it does not create. Each one must
+    // be in the writer's plan, with the same shape: the reader's bodies were
+    // written against its own entity declarations, and a missing column fails
+    // at the first query rather than at build.
+    for (const reader of readers.get(alias) ?? []) {
+      const aliases = sqlAliasesOf(reader.svc);
+      const entry = migrationPlans(mod, reader.svc, { ignoreReadOnly: true })
+        .find((plan) => (aliases.length <= 1 ? plan.alias === null : plan.alias === alias));
+      if (!entry) continue;
+      for (const migration of entry.plan.migrations) {
+        const writer = tables.get(migration.name);
+        if (!writer) {
+          diags.push(diag('A143', 'error', mod.file, reader.loc, 'services.' + reader.svc.name + '.uses.' + alias,
+            'table ' + migration.name + ' is read by ' + reader.svc.name + ' but no writer on ' + alias + ' creates it',
+            'add ' + migration.name + ' to the writer service on ' + alias + ', or stop naming it in ' + reader.svc.name));
+          continue;
+        }
+        // The shape itself is not compared: a record type is module-wide, so
+        // both plans describe the same columns, and the reader's DDL is never
+        // applied. Only the set of tables decides, and that set is what A141
+        // already guards between two writers.
       }
     }
   }

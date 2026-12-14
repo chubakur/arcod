@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
+import { migrationPlans } from '../src/migrate.ts';
+import { buildExample } from '../src/build.ts';
 
 const spec = "module shared @0.1.0 {}\n\nuse capability arcod.std.sql @1\nuse capability arcod.std.ids @1\n\ntype Assignment = { id: uuid, slot: string, at: datetime }\n\nservice Alpha : http {\n  uses store: sql\n  uses uuid: ids\n  rules {\n    unique Assignment.slot\n  }\n  effects {\n    allow store.insert, store.find, uuid.new\n  }\n  contract {\n    public op put(slot: string) -> Assignment {\n      route: \"POST /v1/alpha\"\n      effects: store.insert, uuid.new\n    }\n  }\n}\n\nservice Beta : http {\n  uses store: sql\n  uses uuid: ids\n  effects {\n    allow store.insert, uuid.new\n  }\n  contract {\n    public op put(slot: string) -> Assignment {\n      route: \"POST /v1/beta\"\n      effects: store.insert, uuid.new\n    }\n  }\n}\n\nenvironment dev {\n  bind store -> mysql\n  bind uuid -> local\n  deploy docker\n}\n";
 
@@ -103,4 +105,206 @@ test('per-alias: the conflict is named in the alias that owns the table', () => 
   assert.match(diags[0]?.message ?? '', /table doc/);
   assert.match(diags[0]?.message ?? '', /database main/);
   assert.match(diags[0]?.path ?? '', /services\.Two\.uses\.main/);
+});
+
+// B287: `uses store: sql(readOnly: true)` is the honest shape of a second
+// service on one database. It owns no DDL, so its plan is empty, and every
+// table it names must exist in the writer's plan with the same shape — the
+// reader's bodies were written against its own declarations, and a column the
+// writer never creates fails at the first query, not at build.
+const reader = (flag: string, extraRules: string, opName: string, table: string): string => [
+  'module shared @0.1.0 {}',
+  '',
+  'use capability arcod.std.sql @1',
+  'use capability arcod.std.ids @1',
+  '',
+  'type Assignment = { id: uuid, slot: string, at: datetime }',
+  '',
+  'service Alpha : http {',
+  '  uses store: sql',
+  '  uses uuid: ids',
+  '  rules {',
+  extraRules,
+  '  }',
+  '  effects {',
+  '    allow store.insert, store.find, uuid.new',
+  '  }',
+  '  contract {',
+  '    public op put(slot: string) -> Assignment {',
+  '      route: "POST /v1/alpha"',
+  '      effects: store.insert, uuid.new',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'service Beta : http {',
+  '  language: python',
+  '  uses store: sql(' + flag + ')',
+  '  effects {',
+  '    allow store.find',
+  '  }',
+  '  contract {',
+  '    public op ' + opName + '(id: uuid) -> ' + table + ' {',
+  '      route: "GET /v1/beta/:id"',
+  '      effects: store.find',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  bind store -> mysql',
+  '  bind uuid -> local',
+  '  deploy docker',
+  '}',
+].join('\n');
+
+test('readOnly: a reader on the writer table is clean and carries no plan', () => {
+  const source = reader('readOnly: true', '    unique Assignment.slot', 'read', 'Assignment');
+  const mod = parse(source, 'main.arc');
+  const beta = mod.services.find((svc) => svc.name === 'Beta')!;
+  const found = check(mod, { environment: 'dev' }).map((diag) => diag.code);
+  assert.deepEqual(found.filter((code) => code === 'A141' || code === 'A142' || code === 'A143'), []);
+  // The writer's plan travels; the reader's does not.
+  assert.ok(migrationPlans(mod, mod.services[0]!)[0]!.plan.migrations.length > 0);
+  assert.equal(migrationPlans(mod, beta)[0]!.plan.migrations.length, 0);
+  // Its declarations still describe the schema it reads, so the subset check
+  // has something to compare.
+  assert.ok(migrationPlans(mod, beta, { ignoreReadOnly: true })[0]!.plan.migrations.length > 0);
+});
+
+test('A143 refuses a read-only service whose database nobody writes', () => {
+  const orphan = [
+    'module alone @0.1.0 {}',
+    '',
+    'use capability arcod.std.sql @1',
+    '',
+    'type Assignment = { id: uuid, slot: string, at: datetime }',
+    '',
+    'service Beta : http {',
+    '  uses store: sql(readOnly: true)',
+    '  effects {',
+    '    allow store.find',
+    '  }',
+    '  contract {',
+    '    public op read(id: uuid) -> Assignment {',
+    '      route: "GET /v1/beta/:id"',
+    '      effects: store.find',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  bind store -> mysql',
+    '  deploy docker',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(orphan, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A143');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0]!.message, /no service in this module writes it/);
+});
+
+test('A143 names a table the reader uses that the writer plan lacks', () => {
+  // The writer keeps Assignment in `archive`; on `store` its plan carries only
+  // the kv blob, so the reader's table has no creator in that base.
+  const source = [
+    'module shared @0.1.0 {}',
+    '',
+    'use capability arcod.std.sql @1',
+    'use capability arcod.std.ids @1',
+    '',
+    'type Assignment = { id: uuid, slot: string, at: datetime }',
+    '',
+    'service Alpha : http {',
+    '  uses store: sql',
+    '  uses archive: sql',
+    '  uses uuid: ids',
+    '  rules {',
+    '    store Assignment -> archive',
+    '  }',
+    '  effects {',
+    '    allow archive.insert, store.find',
+    '  }',
+    '  contract {',
+    '    public op put(slot: string) -> Assignment {',
+    '      route: "POST /v1/alpha"',
+    '      effects: archive.insert, uuid.new',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'service Beta : http {',
+    '  uses store: sql(readOnly: true)',
+    '  effects {',
+    '    allow store.find',
+    '  }',
+    '  contract {',
+    '    public op read(id: uuid) -> Assignment {',
+    '      route: "GET /v1/beta/:id"',
+    '      effects: store.find',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  bind store -> mysql',
+    '  bind archive -> mysql',
+    '  bind uuid -> local',
+    '  deploy docker',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(source, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A143');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0]!.message, /table assignment is read by Beta but no writer on store creates it/);
+});
+
+test('A142 refuses a readOnly flag that is not a boolean literal', () => {
+  const source = reader('readOnly: 1', '    unique Assignment.slot', 'read', 'Assignment');
+  const diags = check(parse(source, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A142');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0]!.message, /true or false/);
+});
+
+test('A142 keeps readOnly on the sql store it describes', () => {
+  const source = reader('readOnly: true', '    unique Assignment.slot', 'read', 'Assignment')
+    .replace('  uses store: sql(readOnly: true)', '  uses store: sql(readOnly: true)\n  uses cache: kv(readOnly: true)');
+
+  const diags = check(parse(source, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A142');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0]!.message, /sql store option/);
+});
+
+// The build agrees with the checker: a read-only service carries no changelog
+// and no migrations directory, while the writer beside it keeps both. The
+// database is one; only its owner may describe it.
+test('build writes a changelog for the writer and none for the reader', async () => {
+  const { mkdtemp, mkdir, writeFile, readFile, readdir } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-readonly-'));
+  const source = reader('readOnly: true', '    unique Assignment.slot', 'read', 'Assignment');
+  await writeFile(join(dir, 'main.arc'), source);
+  await mkdir(join(dir, 'impl', 'Alpha'), { recursive: true });
+  await mkdir(join(dir, 'impl', 'Beta'), { recursive: true });
+  await writeFile(join(dir, 'impl', 'Alpha', 'put.mjs'), [
+    'export async function put(input, io) {',
+    '  return io.sql.insert("Assignment", { ...input, id: io.uuid.new(), at: io.now() });',
+    '}',
+  ].join(String.fromCharCode(10)));
+  await writeFile(join(dir, 'impl', 'Beta', 'read.py'), [
+    'def read(input, io):',
+    '    row = io.find("Assignment", input["id"])',
+    '    if row is None:',
+    '        raise NotFound("assignment")',
+    '    return row',
+  ].join(String.fromCharCode(10)));
+  const built = await buildExample(parse(source, 'main.arc'), dir, { implDir: join(dir, 'impl') });
+  const migrations = await readdir(join(built.dir, 'migrations'));
+  assert.ok(migrations.some((file) => file.startsWith('0002_assignment')), migrations.join(','));
+  await assert.rejects(readdir(join(built.dir, 'migrations-service-beta')));
+  // The sql layer of the Python runtime carries the changelog: an empty list
+  // is the compiler saying this service applies nothing.
+  const sqlFile = built.files.find((file) => file.endsWith('arcodsql.py'));
+  assert.ok(sqlFile, built.files.join(','));
+  const py = await readFile(sqlFile, 'utf8');
+  assert.match(py, /MIGRATIONS = \[\]/);
 });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Expr, ModuleNode, Param, ServiceNode, TypeDecl, TypeExpr } from './ast.ts';
+import type { CapUse, Expr, ModuleNode, Param, ServiceNode, TypeDecl, TypeExpr } from './ast.ts';
 import { MYSQL, type SqlDialect } from './dialects.ts';
 import { storageUse } from './capabilities.ts';
 import { lengthBoundsOf } from './constraints.ts';
@@ -277,13 +277,37 @@ export function storesSql(svc: ServiceNode): boolean {
   return svc.uses.some((use) => use.capability === 'sql' || use.capability.endsWith('.sql'));
 }
 
+// B287: a sql alias is one database, so a second service on it used to fight
+// the first over the shape of the shared tables (A141). `readOnly: true`
+// declares the honest case instead: this service reads a schema another
+// service owns. It writes no DDL of its own — its plan is empty — and `check`
+// requires every table it names to be created by a writer on the same alias.
+export function isSqlUse(use: CapUse): boolean {
+  return use.capability === 'sql' || use.capability.endsWith('.sql');
+}
+
+export function readOnlySqlUse(use: CapUse): boolean {
+  const value = use.params.readOnly;
+  return value !== undefined && value.kind === 'literal' && value.value === true;
+}
+
 export function migrationPlan(
   mod: ModuleNode,
   svc: ServiceNode,
-  options: { dialect?: SqlDialect; entities?: string[] | null } = {},
+  options: { dialect?: SqlDialect; entities?: string[] | null; alias?: string | null; ignoreReadOnly?: boolean } = {},
 ): MigrationPlan {
   const dialect = options.dialect ?? MYSQL;
   const migrations: Migration[] = [];
+
+  // B287: a read-only sql service owns no DDL. The database belongs to the
+  // service that writes it, so a plan here would be a second changelog against
+  // someone else's schema — every CREATE TABLE a no-op at best and a checksum
+  // mismatch at worst. The table list is still computed (with ignoreReadOnly)
+  // so `check` can prove it is a subset of the writer's plan.
+  if (!options.ignoreReadOnly && svc.uses.some((use) => isSqlUse(use) && readOnlySqlUse(use)
+    && (options.alias === undefined || options.alias === null || use.alias === options.alias))) {
+    return { service: svc.name, migrations };
+  }
 
   // A service with no storage capability has nothing to migrate: no kv blob,
   // no entity table, no outbox. An empty plan is the honest answer, and it
@@ -418,12 +442,12 @@ export function aliasEntities(mod: ModuleNode, svc: ServiceNode, alias: string, 
 export function migrationPlans(
   mod: ModuleNode,
   svc: ServiceNode,
-  options: { dialect?: SqlDialect; entities?: string[] | null } = {},
+  options: { dialect?: SqlDialect; entities?: string[] | null; ignoreReadOnly?: boolean } = {},
 ): Array<{ alias: string | null; plan: MigrationPlan }> {
   const aliases = sqlAliasesOf(svc);
-  if (aliases.length <= 1) return [{ alias: null, plan: migrationPlan(mod, svc, options) }];
+  if (aliases.length <= 1) return [{ alias: null, plan: migrationPlan(mod, svc, { ...options, alias: null }) }];
   return aliases.map((alias) => ({
     alias,
-    plan: migrationPlan(mod, svc, { ...options, entities: aliasEntities(mod, svc, alias, options.entities ?? null) }),
+    plan: migrationPlan(mod, svc, { ...options, alias, entities: aliasEntities(mod, svc, alias, options.entities ?? null) }),
   }));
 }
