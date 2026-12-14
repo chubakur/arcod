@@ -33,7 +33,7 @@ const SPEC = [
 ].join('\n');
 
 const BODY = [
-  'func opPing(in map[string]any) (any, error) {',
+  'func opPing(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '  return "ok", nil',
   '}',
   'func broken( {',

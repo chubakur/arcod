@@ -23,7 +23,7 @@ const SPEC = [
 ].join(String.fromCharCode(10));
 
 const WITH_REGEXP = [
-  'func opCheck(input map[string]any, io *arcodio.IO) (any, error) {',
+  'func opCheck(io *arcodio.IO, input map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tname, _ := input["name"].(string)',
   '\tok, err := regexp.MatchString("^[a-z]+$", name)',
   '\tif err != nil {',
@@ -34,7 +34,7 @@ const WITH_REGEXP = [
 ].join(String.fromCharCode(10));
 
 const PLAIN = [
-  'func opCheck(input map[string]any, io *arcodio.IO) (any, error) {',
+  'func opCheck(io *arcodio.IO, input map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tname, _ := input["name"].(string)',
   '\treturn strings.ToUpper(name) != "", nil',
   '}',
