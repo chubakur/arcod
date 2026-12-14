@@ -44,11 +44,12 @@ const COUNT = [
   '',
 ].join(String.fromCharCode(10));
 
-async function startService(entry: string, port: number, interpreter: string = process.execPath) {
-  const child = spawn(interpreter, [entry], {
+async function startService(entry: string, port: number, interpreter: string | null = process.execPath) {
+  const options = {
     env: { ...process.env, PORT: String(port) },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+    stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'],
+  };
+  const child = interpreter === null ? spawn(entry, [], options) : spawn(interpreter, [entry], options);
   const stderrTail = drainStderr(child);
   const base = 'http://127.0.0.1:' + port;
   for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -173,5 +174,64 @@ test('a python scheduled job runs on boot and restarts', { skip: hasPython ? fal
     assert.equal(restarted, 1, 'a restarted python service starts its chain');
   } finally {
     await stop(second.child);
+  }
+});
+
+const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
+
+const GO_SPEC = [
+  'module lifecyclego @0.1.0 {}',
+  'service TickerGo : http {',
+  '  language: go',
+  '  contract {',
+  '    public op count() -> { count: int } {',
+  '      route: "GET /v1/count"',
+  '    }',
+  '    job tick() {',
+  '      every: 500ms',
+  '    }',
+  '  }',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+const GO_TICK = [
+  'var ticks int',
+  '',
+  'func opTick(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+  '  ticks++',
+  '  return nil, nil',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+const GO_COUNT = [
+  'func opCount(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+  '  return map[string]any{"count": ticks}, nil',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+test('a go scheduled job builds and runs on boot', { skip: hasGo ? false : 'no go toolchain on PATH' }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-lifecycle-go-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), GO_SPEC, 'utf8');
+  await writeFile(join(dir, 'impl', 'tick.go'), GO_TICK, 'utf8');
+  await writeFile(join(dir, 'impl', 'count.go'), GO_COUNT, 'utf8');
+  const built = await buildExample(parse(GO_SPEC, 'main.arc'), dir, { reference: true });
+  const serviceDir = join(built.dir, 'service');
+  const binary = join(dir, 'service-bin');
+  const result = spawnSync('go', ['build', '-o', binary, '.'], { cwd: serviceDir, encoding: 'utf8', env: { ...process.env, GOFLAGS: '-mod=mod' } });
+  assert.equal(result.status, 0, 'go build failed: ' + result.stderr);
+  const port = await freePort();
+  const first = await startService(binary, port, null);
+  try {
+    const booted = await waitTicks(first.base, 1, first.child, first.stderrTail);
+    assert.equal(booted, 1, 'the go boot tick runs once');
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const later = await ticks(first.base);
+    assert.ok(later >= 2, 'the go interval runs again, saw ' + later);
+  } finally {
+    await stop(first.child);
   }
 });

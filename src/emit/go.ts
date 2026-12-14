@@ -150,6 +150,31 @@ export function goJobs(svc: ServiceNode): GoJob[] {
   return jobs;
 }
 
+export interface GoSchedule {
+  name: string;
+  everyMs: number;
+  cron: string | null;
+}
+
+// B271: scheduled jobs are owned by the runtime like queue consumers; the
+// handler is the same op<Name> body function.
+export function goSchedules(svc: ServiceNode): GoSchedule[] {
+  const units: Record<string, number> = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 };
+  const out: GoSchedule[] = [];
+  for (const op of svc.contract) {
+    if (op.kind !== 'job') continue;
+    const every = op.clauses.find((clause) => clause.kind === 'every');
+    const cron = op.clauses.find((clause) => clause.kind === 'cron');
+    if (!every && !cron) continue;
+    out.push({
+      name: op.name,
+      everyMs: every && every.kind === 'every' ? every.value * (units[every.unit] ?? 0) : 0,
+      cron: cron && cron.kind === 'cron' ? cron.value : null,
+    });
+  }
+  return out;
+}
+
 function goString(value: string): string {
   return JSON.stringify(value);
 }
@@ -281,6 +306,7 @@ function statusLiteral(op: ContractOp, svc: ServiceNode): string {
 export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   const ops = contractOps(mod, svc.contract).filter((op) => op.route !== null);
   const jobs = goJobs(svc);
+  const schedules = goSchedules(svc);
   const errors = errorsIn(svc);
   const hasIdentity = goIdentityBound(svc);
   const authzByOp = new Map<string, { auth: boolean; roles: string[]; owner: string | null }>();
@@ -315,7 +341,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t"strconv"');
   // The raw-body branch reads the media type; jobs also name payload keys.
   lines.push('\t"strings"');
-  if (jobs.length > 0) lines.push('\t"time"');
+  if (jobs.length > 0 || schedules.length > 0) lines.push('\t"time"');
   lines.push('');
   lines.push('\tarcodio ' + goString(goModulePath(svc) + '/arcodio'));
   lines.push(')');
@@ -381,6 +407,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\t// The consumer starts with the service: a message that arrived while');
     lines.push('\t// the process was down waits in the topic, not in memory.');
     lines.push('\tgo consume' + pascal(job.name) + '(arc)');
+  }
+  for (const schedule of schedules) {
+    lines.push('\t// The scheduled job starts with the service; the runtime owns the timer.');
+    lines.push('\tgo schedule' + pascal(schedule.name) + '(arc)');
   }
   lines.push('\tlog.Printf("arcod go service %s listening on %s", ' + goString(svc.name) + ', addr())');
   lines.push('\tlog.Fatal(http.ListenAndServe(addr(), connectReject(mux)))');
@@ -1004,6 +1034,109 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\tnext.ServeHTTP(w, r)');
   lines.push('\t})');
   lines.push('}');
+  if (schedules.length > 0) {
+    lines.push('');
+    lines.push('// B271: scheduled jobs run in one goroutine each; the runtime owns the timer.');
+    if (schedules.some((item) => item.cron !== null)) {
+    lines.push('// cronBounds is the valid range of the five fields minute hour day month weekday.');
+    lines.push('var cronBounds = [5][2]int{{0, 59}, {0, 23}, {1, 31}, {1, 12}, {0, 7}}');
+    lines.push('');
+    lines.push('func cronFieldMatches(field string, index int, value int) bool {');
+    lines.push('\tfor _, part := range strings.Split(field, ",") {');
+    lines.push('\t\tpieces := strings.SplitN(part, "/", 2)');
+    lines.push('\t\tstep := 1');
+    lines.push('\t\tif len(pieces) > 1 {');
+    lines.push('\t\t\tparsed, err := strconv.Atoi(pieces[1])');
+    lines.push('\t\t\tif err != nil || parsed <= 0 {');
+    lines.push('\t\t\t\treturn false');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\tstep = parsed');
+    lines.push('\t\t}');
+    lines.push('\t\tlow, high := cronBounds[index][0], cronBounds[index][1]');
+    lines.push('\t\tif pieces[0] != "*" {');
+    lines.push('\t\t\tends := strings.Split(pieces[0], "-")');
+    lines.push('\t\t\tfirst, err := strconv.Atoi(ends[0])');
+    lines.push('\t\t\tif err != nil {');
+    lines.push('\t\t\t\treturn false');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\tlow, high = first, first');
+    lines.push('\t\t\tif len(ends) > 1 {');
+    lines.push('\t\t\t\tsecond, err := strconv.Atoi(ends[1])');
+    lines.push('\t\t\t\tif err != nil {');
+    lines.push('\t\t\t\t\treturn false');
+    lines.push('\t\t\t\t}');
+    lines.push('\t\t\t\thigh = second');
+    lines.push('\t\t\t}');
+    lines.push('\t\t}');
+    lines.push('\t\tfor at := low; at <= high; at += step {');
+    lines.push('\t\t\twanted := at');
+    lines.push('\t\t\tif index == 4 && wanted == 7 {');
+    lines.push('\t\t\t\twanted = 0');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\tif wanted == value {');
+    lines.push('\t\t\t\treturn true');
+    lines.push('\t\t\t}');
+    lines.push('\t\t}');
+    lines.push('\t}');
+    lines.push('\treturn false');
+    lines.push('}');
+    lines.push('');
+    lines.push('func cronMatches(expr string, when time.Time) bool {');
+    lines.push('\tfields := strings.Fields(expr)');
+    lines.push('\tif len(fields) != 5 {');
+    lines.push('\t\treturn false');
+    lines.push('\t}');
+    lines.push('\treturn cronFieldMatches(fields[0], 0, when.Minute()) &&');
+    lines.push('\t\tcronFieldMatches(fields[1], 1, when.Hour()) &&');
+    lines.push('\t\tcronFieldMatches(fields[2], 2, when.Day()) &&');
+    lines.push('\t\tcronFieldMatches(fields[3], 3, int(when.Month())) &&');
+    lines.push('\t\tcronFieldMatches(fields[4], 4, int(when.Weekday()))');
+    lines.push('}');
+    lines.push('');
+    lines.push('func nextCronDelay(expr string) time.Duration {');
+    lines.push('\tnow := time.Now()');
+    lines.push('\tstart := now.Truncate(time.Minute).Add(time.Minute)');
+    lines.push('\tfor step := 0; step < 366*24*60*2; step += 1 {');
+    lines.push('\t\tat := start.Add(time.Duration(step) * time.Minute)');
+    lines.push('\t\tif cronMatches(expr, at) {');
+    lines.push('\t\t\tif delay := time.Until(at); delay > 0 {');
+    lines.push('\t\t\t\treturn delay');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\treturn 0');
+    lines.push('\t\t}');
+    lines.push('\t}');
+    lines.push('\treturn time.Minute');
+    lines.push('}');
+    }
+    for (const schedule of schedules) {
+      const name = pascal(schedule.name);
+      lines.push('');
+      if (schedule.everyMs > 0) {
+      lines.push('func schedule' + name + '(arc *arcodio.IO) {');
+      lines.push("\trun := func() {");
+      lines.push('\t\tif _, err := op' + name + '(arc, map[string]any{}, nil); err != nil {');
+      lines.push('\t\t\tlog.Printf(\"scheduled job ' + schedule.name + ' failed: %v\", err)');
+      lines.push('\t\t}');
+      lines.push('\t}');
+      lines.push('\trun()');
+      lines.push('\tticker := time.NewTicker(' + schedule.everyMs + ' * time.Millisecond)');
+      lines.push('\tdefer ticker.Stop()');
+      lines.push('\tfor range ticker.C {');
+      lines.push('\t\trun()');
+      lines.push('\t}');
+      lines.push('}');
+      } else {
+      lines.push('func schedule' + name + '(arc *arcodio.IO) {');
+      lines.push('\tfor {');
+      lines.push('\t\ttime.Sleep(nextCronDelay(' + goString(schedule.cron ?? '') + '))');
+      lines.push('\t\tif _, err := op' + name + '(arc, map[string]any{}, nil); err != nil {');
+      lines.push('\t\t\tlog.Printf(\"scheduled job ' + schedule.name + ' failed: %v\", err)');
+      lines.push('\t\t}');
+      lines.push('\t}');
+      lines.push('}');
+      }
+    }
+  }
   lines.push('');
   return lines.join('\n');
 }
@@ -1063,6 +1196,7 @@ function goOpEntries(mod: ModuleNode, svc: ServiceNode): GoOpEntry[] {
       .filter((op) => op.route !== null)
       .map((op) => ({ name: op.name, comment: 'implements ' + op.route!.method + ' ' + op.route!.path })),
     ...goJobs(svc).map((job) => ({ name: job.name, comment: 'implements job ' + job.name + ' off queue ' + job.topic })),
+    ...goSchedules(svc).map((job) => ({ name: job.name, comment: 'implements scheduled job ' + job.name })),
   ];
 }
 

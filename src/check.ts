@@ -2099,13 +2099,6 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         }
         continue;
       }
-      const language = svc.language ?? 'node';
-      if (language !== 'node' && language !== 'python') {
-        diags.push(diag('A146', 'error', mod.file, schedules[0]!.loc, where,
-          'scheduled job ' + op.name + ' is not supported in the ' + language + ' runtime yet',
-          'use the node or python runtime for a scheduled job; the go scheduler is the next B271 slice'));
-        continue;
-      }
       if (schedules.length > 1) {
         diags.push(diag('A146', 'error', mod.file, schedules[1]!.loc, where,
           'job ' + op.name + ' declares more than one schedule',

@@ -1941,8 +1941,7 @@ with no external HTTP call. One timer per job and an in-flight guard mean a
 slow body is never launched twice; a failing body is logged and the timer stays
 armed. `every` accepts `ms`/`s`/`m`/`h`/`d`; `cron` is five fields (minute
 hour day month weekday). The check validates both (`A146`), refuses two
-schedules on one job and an operation with a schedule; the scheduler lives in
-the node and python runtimes (go scheduled jobs are refused until their slice).
+schedules on one job and an operation with a schedule; the scheduler lives in all three runtimes (node, python, go).
 
 ### A saga: multi-step with compensation
 
