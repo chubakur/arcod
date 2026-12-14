@@ -1318,6 +1318,11 @@ answers `405` with `Allow` and an unknown path `404` in all three kits (B339).
 The Python kit had no `do_TRACE`, so the stdlib answered `501` with an HTML
 error page, while node and go went through the same route lookup as `OPTIONS`.
 
+A tab between the request-line parts and a header line with no field name
+(`: v`) are `400 Invalid` in all three kits (B340). llhttp and net/http refused
+both; the Python handler split the line on any whitespace and the email parser
+dropped the nameless header, so the request reached the route.
+
 One request carries one `Host` field: a repeated `Host` is a `400 Invalid`
 (`multiple Host headers`) in all three kits. net/http and the python kit already
 refused it; llhttp kept the first value and let node reach the route.

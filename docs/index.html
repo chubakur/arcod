@@ -350,6 +350,8 @@
           <code>TRACE</code> takes the same lookup: <code>405</code> with <code>Allow</code> on a
           declared path and <code>404</code> elsewhere — the Python kit had no
           <code>do_TRACE</code> and the stdlib answered <code>501</code> with an HTML page.
+          A tab-separated request line and a nameless header (<code>: v</code>) are
+          <code>400 Invalid</code> in all three kits; Python used to accept both and route them.
           The test sends the wrong verb to all three kits and reads the header back.</p>
         </div>
         <div class="card">
@@ -366,7 +368,7 @@
           <code>application/json; charset</code> still names JSON, not a raw file.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">2026-12-14: <code>TRACE</code> on a declared path is <code>405</code> with <code>Allow</code> in all three runtimes (the Python stdlib used to answer <code>501</code> with HTML). Earlier this week, 2026-12-12: a <code>chunked</code> upload with no <code>Content-Length</code> reaches a <code>bytes</code> parameter instead of looking empty, framing that lies (a chunk over the route ceiling, a decimal size, a stream cut mid-chunk, <code>Transfer-Encoding</code> beside <code>Content-Length</code>) is one <code>400</code> instead of a <code>201</code> with a truncated file, and a <code>GET</code>, <code>HEAD</code> or <code>DELETE</code> body is not read at all. 2026-12-11: a per-operation body ceiling in all three runtimes, a raw <code>octet-stream</code> body filling a single <code>bytes</code> parameter, and <code>bytes(min: 0)</code> as a zero-byte file.</p>
+      <p class="sub" style="margin:22px 0 0">2026-12-14: <code>TRACE</code> on a declared path is <code>405</code> with <code>Allow</code> in all three runtimes (the Python stdlib used to answer <code>501</code> with HTML), and a tab-separated request line or nameless header is <code>400</code> in all three. Earlier this week, 2026-12-12: a <code>chunked</code> upload with no <code>Content-Length</code> reaches a <code>bytes</code> parameter instead of looking empty, framing that lies (a chunk over the route ceiling, a decimal size, a stream cut mid-chunk, <code>Transfer-Encoding</code> beside <code>Content-Length</code>) is one <code>400</code> instead of a <code>201</code> with a truncated file, and a <code>GET</code>, <code>HEAD</code> or <code>DELETE</code> body is not read at all. 2026-12-11: a per-operation body ceiling in all three runtimes, a raw <code>octet-stream</code> body filling a single <code>bytes</code> parameter, and <code>bytes(min: 0)</code> as a zero-byte file.</p>
     </div>
   </section>
 

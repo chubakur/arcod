@@ -991,6 +991,15 @@ def _next_cron_delay(expr):
   lines.push('    def route(self, method):');
   lines.push('        if method == "CONNECT":');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request target"})');
+  // B340: a tab between the request-line parts is not the SP RFC 9112 3.1
+  // names; llhttp and net/http answer 400, while BaseHTTPRequestHandler's
+  // str.split() accepted it and routed the request. A header line with no
+  // name (`: v`) is dropped by the email parser and recorded as a defect;
+  // node and go refuse the same line with 400, so the defect is named here.
+  lines.push('        if "\\t" in self.requestline:');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
+  lines.push('        if any(type(defect).__name__ == "InvalidHeaderDefect" for defect in (self.headers.defects or [])):');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid header line"})');
   // B332: an expectation this kit does not understand is 417, as llhttp and
   // net/http answer before the route runs. Python never looked at the field,
   // so a POST with "Expect: magic" answered 201 instead of 417. The response
