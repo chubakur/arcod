@@ -322,55 +322,48 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-12.</h2>
-      <p class="sub">Each one has a test behind it in the repository, not only a sentence on this page.</p>
+      <h2>Three things shipped on 2026-12-13.</h2>
+      <p class="sub">Each one is pinned by a test that drives three runtimes over a raw socket, not only by a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-12 &middot; CHUNKED UPLOADS</span>
-          <h3>A file that streams without a length is still a file</h3>
-          <p>A <code>bytes</code> parameter sent with <code>Transfer-Encoding: chunked</code>
-          and no <code>Content-Length</code> looked empty to the Python kit: a three-byte
-          upload to <code>bytes(min: 1)</code> answered
-          <code>400 blob must be at least 1 bytes</code>, while Node and Go stored the same
-          bytes. The Python handler now decodes the chunk stream itself — chunk sizes, chunk
-          extensions, a trailer section drained for keep-alive — and stops at the route
-          ceiling as the bytes arrive, so a chunked body over <code>bytes(max: 256kb)</code>
-          is the same <code>400</code> naming the parameter and the bound. An empty chunked
-          body is an empty body: the minimum, or <code>missing parameter</code>, not a decode
-          error.</p>
+          <span class="num">2026-12-13 &middot; REQUEST TARGETS</span>
+          <h3>One request line, one answer in three kits</h3>
+          <p><code>CONNECT example.com:443</code> is authority-form — not a path a service
+          serves — and it used to see three different servers: <code>node</code> closed the
+          socket without answering a byte, <code>net/http</code> fell through to
+          <code>404 page not found</code> as <code>text/plain</code>, and the Python stdlib
+          answered <code>501</code> with an HTML page. All three answer
+          <code>400 invalid request target</code> now. The same rule decides the other
+          shapes: <code>OPTIONS *</code> is a bare <code>200</code>, <code>GET *</code> is
+          <code>400</code>, and a proxy-style <code>GET http://host/path</code> routes on its
+          path in every kit, while a space in the authority is <code>400</code>.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-12 &middot; BROKEN FRAMING</span>
-          <h3>A half-read upload is a refusal, not a file</h3>
-          <p>When the framing lied, the Python kit kept what it had: a chunk announcing more
-          than the route ceiling, a chunk size written in decimal, a stream cut inside the
-          chunk framing, <code>Transfer-Encoding: chunked</code> beside a
-          <code>Content-Length</code> — each one answered <code>201</code> with a truncated
-          file where Node answered <code>400</code>. A proxy that reads the other header sees
-          a different body, which is the shape of a request-smuggling bug. All of it is now
-          one <code>400 Invalid</code> with a message: <code>malformed chunked body</code>, or
-          the parameter and the ceiling it broke. A <code>Content-Length</code> must be ASCII
-          digits that agree with each other, so <code>+3</code>, <code>1_0</code>,
-          <code>3, 3</code> and two differing values are refused as well, and two
-          <code>Host</code> or two <code>Transfer-Encoding</code> lines are named. Node and
-          Go hold the same answers in their own raw-socket tests.</p>
+          <span class="num">2026-12-13 &middot; METHODS</span>
+          <h3>A method the path does not declare is 405 with Allow</h3>
+          <p><code>POST</code> on a <code>GET</code> route answered
+          <code>404 NotFound</code> in <code>node</code> and <code>501 Unsupported method</code>
+          from the Python stdlib, so one probe saw three different servers. A declared path
+          now answers <code>405 MethodNotAllowed</code> with <code>Allow: GET, HEAD</code>:
+          <code>HEAD</code> rides on <code>GET</code>, and <code>/healthz</code> and
+          <code>/metrics</code> are reads. A path nobody declared is still <code>404</code>.
+          The test sends the wrong verb to all three kits and reads the header back.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-12 &middot; METHODS AND HOST</span>
-          <h3>GET has no body, and HTTP/1.1 has a Host</h3>
-          <p>A <code>Content-Length</code> on <code>GET</code>, <code>HEAD</code> or
-          <code>DELETE</code> made the Python kit read and bound a body the route never
-          wanted: <code>200000</code> declared bytes were a <code>400</code> on a
-          <code>GET</code>, and <code>60000</code> blocked the handler until the client
-          closed the socket. The declared length is read only for <code>POST</code>,
-          <code>PUT</code> and <code>PATCH</code> now, while the shape checks stay on every
-          method. And an HTTP/1.1 request without a <code>Host</code> used to reach the
-          route: it is <code>400 missing Host header</code>, an empty <code>Host</code>
-          passes, HTTP/1.0 without one still works — the answers llhttp and
-          <code>net/http</code> already give.</p>
+          <span class="num">2026-12-13 &middot; HEADER EDGES</span>
+          <h3>Repeated Host, odd Expect, broken parameter</h3>
+          <p>A second <code>Host</code> line kept its first value and reached the route in
+          <code>node</code>, while <code>net/http</code> and the Python kit refused it: now
+          <code>400 Invalid multiple Host headers</code> in all three, before the value is
+          judged. <code>Expect: 100-continue</code> drew an interim <code>100</code> from
+          <code>node</code> on the head of any method, even a <code>GET</code> that reads no
+          body; the <code>100</code> now belongs to the first body read, so a <code>GET</code>
+          and a route nobody claims get none, and <code>Expect: magic</code> is
+          <code>417</code>. A <code>Content-Type</code> of
+          <code>application/json; charset</code> still names JSON, not a raw file.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">2026-12-13: a wrong method on a declared path is <code>405 MethodNotAllowed</code> with <code>Allow</code> in all three runtimes, <code>OPTIONS *</code> answers a bare <code>200</code>, and a <code>Host</code> value outside the host grammar (a space, a slash, a spliced second name) is <code>400 malformed Host header</code> in all three runtimes, a broken <code>Content-Type</code> parameter (<code>application/json; charset</code>) still names JSON in all three, and <code>Expect: 100-continue</code> is answered with the interim <code>100</code> before the body is read in all three, and <code>CONNECT</code> is <code>400 invalid request target</code> in all three, and a repeated <code>Host</code> field is a <code>400</code> in all three. Earlier, 2026-12-11: a per-operation body ceiling in all three runtimes, raw non-JSON bodies filling a single <code>bytes</code> parameter, and <code>bytes(min: 0)</code> as a zero-byte file. 2026-12-10: <code>include</code> joining several files into one module, <code>fmt</code> walking the whole include chain, and one queue payload meaning the same to Node, Go and Python consumers.</p>
+      <p class="sub" style="margin:22px 0 0">Earlier this week, 2026-12-12: a <code>chunked</code> upload with no <code>Content-Length</code> reaches a <code>bytes</code> parameter instead of looking empty, framing that lies (a chunk over the route ceiling, a decimal size, a stream cut mid-chunk, <code>Transfer-Encoding</code> beside <code>Content-Length</code>) is one <code>400</code> instead of a <code>201</code> with a truncated file, and a <code>GET</code>, <code>HEAD</code> or <code>DELETE</code> body is not read at all. 2026-12-11: a per-operation body ceiling in all three runtimes, a raw <code>octet-stream</code> body filling a single <code>bytes</code> parameter, and <code>bytes(min: 0)</code> as a zero-byte file.</p>
     </div>
   </section>
 
@@ -562,6 +555,20 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>python</code>. A <code>GET</code>, <code>HEAD</code> or <code>DELETE</code>
           body is not read at all, and HTTP/1.1 without a <code>Host</code> is refused before
           the route is matched.</p>
+        </div>
+        <div class="card">
+          <h3>HTTP answers before your operation runs</h3>
+          <p>The wire is judged once, the same way in <code>node</code>, <code>go</code> and
+          <code>python</code>: a method the path does not declare is <code>405</code> with
+          <code>Allow</code>, <code>OPTIONS *</code> is a bare <code>200</code> while any
+          other method on it is <code>400</code>, <code>CONNECT</code> is
+          <code>400 invalid request target</code>, a second <code>Host</code> line is
+          <code>400</code>, and a transfer coding other than <code>chunked</code> is
+          <code>501</code> instead of compressed bytes handed to a body.
+          <code>Expect: 100-continue</code> gets its interim <code>100</code> when the body
+          is actually read — never before a <code>GET</code> — and an expectation the kit does
+          not know is <code>417</code>. Your body only ever sees a request that passed all of
+          that.</p>
         </div>
         <div class="card">
           <h3>An error names its status once</h3>
@@ -1086,12 +1093,7 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), carries <code>kv</code>, postgres <code>sql</code> (rows as well as the kv facade, and a changelog it applies itself before <code>main()</code>), <code>olap</code>, <code>mail</code>, <code>queue</code> and <code>blob</code>, but refuses a mysql <code>sql</code> store, <code>stream</code>, <code>graphql</code>, an <code>llm</code>, a ui page, roles and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
             <li><b>A body syntax probe needs the toolchain on the host.</b> <code>check</code> and <code>build</code> parse a Python file with the host's <code>python3</code> and a Go one with <code>gofmt -e</code>; a host without either skips that probe instead of failing, so there a broken body still waits for the container. The Node probe needs nothing beyond <code>node</code>.</li>
-            <li><b>A transfer coding other than <code>chunked</code> is <code>501</code>.</b> net/http answers <code>501 Unsupported transfer encoding</code> to <code>gzip</code>, <code>identity</code> and <code>gzip, chunked</code>; llhttp decoded the chunked half of a chain and handed the compressed bytes to the route as a plain body, and so did the Python kit (B319). Node and Python now refuse any coding they do not decode before reading a byte (B328) — the body never reaches an operation.</li>
-            <li><b>A write reads its body even when nothing is missing.</b> Both parameters can arrive in the query string, and a raw payload then has no parameter to fill: <code>node</code> used to skip the read, answer <code>201</code> and leave the bytes on a keep-alive socket, where llhttp read them as the next request, while <code>python</code> and <code>go</code> answered <code>400 Invalid</code> (B331). All three read and refuse it now.</li>
-            <li><b>A repeated <code>Host</code> field is a <code>400</code>.</b> One request carries one <code>Host</code> (RFC 9112 3.2): net/http and the Python kit refused a repeat, while llhttp kept the first value and handed the request to the route (B334). All three answer <code>400 Invalid</code> <code>multiple Host headers</code> before the host value is judged; one <code>Host</code> still reaches the route.</li>
-            <li><b><code>CONNECT</code> is an invalid request target.</b> The authority-form target (<code>example.com:443</code>) is not a path this service serves; the three kits answered it three ways — <code>node</code> closed the socket without a byte, net/http fell through to <code>404 page not found</code> in <code>text/plain</code>, and the Python kit had no <code>do_CONNECT</code> so the stdlib answered <code>501</code> with an HTML page (B333). All three answer <code>400 Invalid</code> <code>invalid request target</code> now, the rule B327 set for the asterisk-form.</li>
-            <li><b>An expectation is answered before the body is read.</b> A client sends <code>Expect: 100-continue</code> and holds the body until the server answers; <code>node</code> and <code>go</code> send the interim <code>100 Continue</code> when the body is read, and the <code>python</code> kit now does too (B332) — it left <code>protocol_version</code> at <code>HTTP/1.0</code>, so <code>BaseHTTPRequestHandler</code> ignored the field and the handler waited for a body the client was holding. An expectation the kit does not understand (<code>Expect: magic</code>) is <code>417 Expectation Failed</code> before the route runs in all three; python used to answer the route. The interim belongs to the body, not to the head: a <code>GET</code> reads no body in any kit and a write no route claims answers <code>404</code>, so no <code>100</code> precedes those answers — <code>node</code> used to write it on the head for every method (B335).</li>
-            <li><b>A malformed <code>Content-Type</code> parameter does not change the media type.</b> <code>application/json; charset</code> (no <code>=value</code>) is a parse error for Go's <code>mime.ParseMediaType</code>, so the <code>go</code> kit read the JSON body as a raw file and answered the route with the JSON text as the parameter, while <code>node</code> and <code>python</code> read the token before the semicolon and parsed it (B330). The media type is that token in all three kits now, and a repeated <code>content-type</code> is read by its first value.</li>
+            <li><b>No transfer coding beyond <code>chunked</code>.</b> <code>gzip</code>, <code>identity</code> and <code>gzip, chunked</code> are <code>501 Unsupported transfer encoding</code> before a byte of the body is read, in all three kits; a service cannot declare a compressed request body.</li>
             <li><b>The three transports differ where HTTP itself leaves room.</b> A request carrying both <code>Transfer-Encoding: chunked</code> and a <code>Content-Length</code> is refused with <code>400</code> by the <code>node</code> and <code>python</code> kits, while the <code>go</code> kit follows the chunked framing and answers the route (<code>201</code>) — a choice RFC 9112 leaves to the server. The <code>go</code> kit also accepts a space before a trailer line's colon where llhttp answers <code>400</code>. The contract is the same on all three; the edges of the wire are not.</li>
           </ul>
         </div>
