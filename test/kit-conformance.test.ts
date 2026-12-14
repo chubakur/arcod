@@ -470,7 +470,7 @@ const GO_KV_SPEC = [
 // body names the row the way the entity key is written (item:<id>) and the two
 // runtimes meet on one key.
 const GO_KV_IMPL = [
-  'func opRead(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '  id, _ := in["id"].(string)',
   '  value, ok, err := io.KV.GetValue("item:" + id)',
   '  if err != nil {',
@@ -575,7 +575,7 @@ const GO_SCAN_SPEC = [
 ].join(NL);
 
 const GO_SCAN_IMPL = [
-  'func opScan(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opScan(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tbody, found, err := io.BlobGet(key)',
   '\tif err != nil {',

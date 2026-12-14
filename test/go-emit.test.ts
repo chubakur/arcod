@@ -81,10 +81,10 @@ test('a go service gets main.go with the contract routes and input kinds', async
 
     const ops = await readFile(join(dir, '.arcod', 'build', 'service', 'ops.go'), 'utf8');
     // The body receives the facade and the inputs; one signature for every op.
-    assert.match(ops, /func opRead\(io \*arcodio\.IO, in map\[string\]any\) \(any, error\)/);
-    assert.match(ops, /func opRename\(io \*arcodio\.IO, in map\[string\]any\) \(any, error\)/);
+    assert.match(ops, /func opRead\(io \*arcodio\.IO, in map\[string\]any, actor \*arcodio\.Actor\) \(any, error\)/);
+    assert.match(ops, /func opRename\(io \*arcodio\.IO, in map\[string\]any, actor \*arcodio\.Actor\) \(any, error\)/);
     assert.match(ops, /import arcodio "arcod\/catalog\/arcodio"/);
-    assert.match(main, /out, err := opRead\(arc, in\)/);
+    assert.match(main, /out, err := opRead\(arc, in, nil\)/);
     // The facade is package-level: every handler closure reads it, and a
     // service with no op keeps it unused (legal for a package var, not a local).
     assert.match(main, /var arc = arcodio\.Connect\(\)/);
@@ -199,7 +199,7 @@ environment dev {
     assert.match(queue, /func \(io \*IO\) QueuePublish\(topic string, message any\) \(bool, error\)/);
     // The body reaches it through the facade it already receives.
     const ops = await readFile(join(dir, '.arcod', 'build', 'service', 'ops.go'), 'utf8');
-    assert.match(ops, /func opPlace\(io \*arcodio\.IO, in map\[string\]any\)/);
+    assert.match(ops, /func opPlace\(io \*arcodio\.IO, in map\[string\]any, actor \*arcodio\.Actor\)/);
     // Still no Node runtime beside the Go one.
     assert.equal(result.files.some((file) => file.endsWith(join('service', 'index.mjs'))), false);
     assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'queue.go'))));
@@ -308,7 +308,7 @@ test('every go body is spliced into ops.go once, and a missing one fails the bui
     const implDir = join(dir, 'impl');
     await mkdir(implDir, { recursive: true });
     const body = (symbol: string, value: string): string =>
-      'func op' + symbol + '(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn map[string]any{"name": "' + value + '"}, nil\n}\n';
+      'func op' + symbol + '(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"name": "' + value + '"}, nil\n}\n';
     // One file may carry every body: the operation is the func, not the file.
     await writeFile(
       join(implDir, 'read.go'),

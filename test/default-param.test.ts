@@ -61,9 +61,9 @@ const bodies = {
     'keep.py': 'def keep(input, io):\n    return "null" if input.get("note") is None else str(input.get("note"))\n',
   },
   go: {
-    'pick.go': 'func opPick(io *arcodio.IO, in map[string]any) (any, error) {\n\tv, _ := in["currency"].(string)\n\treturn v, nil\n}\n',
-    'page.go': 'func opPage(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn in["limit"], nil\n}\n',
-    'keep.go': 'func opKeep(io *arcodio.IO, in map[string]any) (any, error) {\n\tif in["note"] == nil {\n\t\treturn "null", nil\n\t}\n\treturn in["note"], nil\n}\n',
+    'pick.go': 'func opPick(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tv, _ := in["currency"].(string)\n\treturn v, nil\n}\n',
+    'page.go': 'func opPage(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn in["limit"], nil\n}\n',
+    'keep.go': 'func opKeep(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tif in["note"] == nil {\n\t\treturn "null", nil\n\t}\n\treturn in["note"], nil\n}\n',
   },
 };
 

@@ -65,7 +65,7 @@ const SPEC = [
 ].join('\n');
 
 const putBody = [
-  'func opPut(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opPut(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tvalue, _ := in["value"].(string)',
   '\tif err := io.KV.Set(key, value, 0); err != nil {',
@@ -77,7 +77,7 @@ const putBody = [
 ].join('\n');
 
 const readBody = [
-  'func opRead(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tvalue, ok, err := io.KV.Get(key)',
   '\tif err != nil {',

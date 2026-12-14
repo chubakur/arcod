@@ -1,4 +1,4 @@
-func opCharge(io *arcodio.IO, in map[string]any) (any, error) {
+func opCharge(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	order, _ := in["order"].(string)
 	// An `int` parameter arrives coerced: the generated runtime turns the JSON
 	// number into int64 (main.go coerce), not float64. Reading float64 here

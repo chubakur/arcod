@@ -65,7 +65,7 @@ environment dev {
 }
 `;
 
-const readBody = `func opRead(io *arcodio.IO, in map[string]any) (any, error) {
+const readBody = `func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	key, _ := in["key"].(string)
 	body, found, err := io.StoreGet(key)
 	if err != nil {
@@ -78,7 +78,7 @@ const readBody = `func opRead(io *arcodio.IO, in map[string]any) (any, error) {
 }
 `;
 
-const writeBody = `func opWrite(io *arcodio.IO, in map[string]any) (any, error) {
+const writeBody = `func opWrite(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	key, _ := in["key"].(string)
 	body, _ := in["body"].(string)
 	if err := io.StoreSet(key, body, 0); err != nil {
@@ -88,7 +88,7 @@ const writeBody = `func opWrite(io *arcodio.IO, in map[string]any) (any, error) 
 }
 `;
 
-const dropBody = `func opDrop(io *arcodio.IO, in map[string]any) (any, error) {
+const dropBody = `func opDrop(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	key, _ := in["key"].(string)
 	removed, err := io.StoreDel(key)
 	if err != nil {
@@ -98,7 +98,7 @@ const dropBody = `func opDrop(io *arcodio.IO, in map[string]any) (any, error) {
 }
 `;
 
-const listBody = `func opList(io *arcodio.IO, in map[string]any) (any, error) {
+const listBody = `func opList(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	items, err := io.StoreScan("")
 	if err != nil {
 		return nil, err
@@ -609,7 +609,7 @@ environment dev {
 }
 `;
 
-const createRecordBody = `func opCreate(io *arcodio.IO, in map[string]any) (any, error) {
+const createRecordBody = `func opCreate(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	title, _ := in["title"].(string)
 	_, err := io.StoreInsert("tasks", arcodio.StoreRecord{"id": id, "title": title, "done": false})
@@ -623,7 +623,7 @@ const createRecordBody = `func opCreate(io *arcodio.IO, in map[string]any) (any,
 }
 `;
 
-const readRecordBody = `func opRead(io *arcodio.IO, in map[string]any) (any, error) {
+const readRecordBody = `func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	task, found, err := io.StoreFetch("tasks", id)
 	if err != nil {
@@ -636,7 +636,7 @@ const readRecordBody = `func opRead(io *arcodio.IO, in map[string]any) (any, err
 }
 `;
 
-const finishRecordBody = `func opFinish(io *arcodio.IO, in map[string]any) (any, error) {
+const finishRecordBody = `func opFinish(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	task, err := io.StoreUpdate("tasks", id, arcodio.StoreRecord{"done": true})
 	if err != nil {
@@ -654,7 +654,7 @@ const finishRecordBody = `func opFinish(io *arcodio.IO, in map[string]any) (any,
 }
 `;
 
-const removeRecordBody = `func opRemove(io *arcodio.IO, in map[string]any) (any, error) {
+const removeRecordBody = `func opRemove(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	removed, err := io.StoreRemove("tasks", id)
 	if err != nil {

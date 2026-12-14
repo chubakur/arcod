@@ -170,7 +170,7 @@ test(
 );
 
 function goImpl(): string {
-  return 'func opEcho(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn in["text"], nil\n}\n';
+  return 'func opEcho(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn in["text"], nil\n}\n';
 }
 
 test(

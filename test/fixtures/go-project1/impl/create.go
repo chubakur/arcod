@@ -1,7 +1,7 @@
 // The author's Go body for create. It is spliced into ops.go verbatim, so it
 // has no package clause and no import block: the kit adds the stdlib imports
 // whose identifiers the body spells (encoding/json, strconv here).
-func opCreate(io *arcodio.IO, in map[string]any) (any, error) {
+func opCreate(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	author, _ := in["author"].(string)
 	body, _ := in["body"].(string)
 	if len(author) < 1 || len(author) > 255 {

@@ -193,7 +193,7 @@ function goOps(): string {
   return ['Read', 'Write', 'OnlyRead']
     .map(
       (symbol) =>
-        'func op' + symbol + '(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn "ok", nil\n}\n',
+        'func op' + symbol + '(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn "ok", nil\n}\n',
     )
     .join('');
 }

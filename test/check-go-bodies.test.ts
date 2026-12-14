@@ -99,8 +99,8 @@ test('check: a go-only module with its bodies is clean', async () => {
   try {
     await writeFile(join(dir, 'main.arc'), GO_SOURCE, 'utf8');
     await mkdir(join(dir, 'impl', 'Ledger'), { recursive: true });
-    await writeFile(join(dir, 'impl', 'Ledger', 'ledger.go'), 'func ledger(io *arcodio.IO, in map[string]any) (any, error) { return nil, nil }\n', 'utf8');
-    await writeFile(join(dir, 'impl', 'Ledger', 'record.go'), 'func record(io *arcodio.IO, in map[string]any) (any, error) { return nil, nil }\n', 'utf8');
+    await writeFile(join(dir, 'impl', 'Ledger', 'ledger.go'), 'func ledger(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) { return nil, nil }\n', 'utf8');
+    await writeFile(join(dir, 'impl', 'Ledger', 'record.go'), 'func record(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) { return nil, nil }\n', 'utf8');
     const result = await run(['check', join(dir, 'main.arc')]);
     assert.equal(result.code, 0, result.err);
     assert.doesNotMatch(result.out, /W050|W052|W011/);
@@ -152,7 +152,7 @@ test('W052: a node service beside go bodies names impl/<service>/<operation>.mjs
   try {
     await writeFile(join(dir, 'main.arc'), MIXED_SOURCE, 'utf8');
     await mkdir(join(dir, 'impl', 'Ledger'), { recursive: true });
-    await writeFile(join(dir, 'impl', 'Ledger', 'ledger.go'), 'func ledger(io *arcodio.IO, in map[string]any) (any, error) { return nil, nil }\n', 'utf8');
+    await writeFile(join(dir, 'impl', 'Ledger', 'ledger.go'), 'func ledger(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) { return nil, nil }\n', 'utf8');
     const result = await run(['check', join(dir, 'main.arc')]);
     assert.match(result.out, /W052/);
     assert.match(result.out, /add impl\/Side\/<operation>\.mjs/);

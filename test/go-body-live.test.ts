@@ -37,7 +37,7 @@ const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
 
 function body(symbol: string, prefix: string): string {
   return (
-    'func op' + symbol + '(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+    'func op' + symbol + '(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' +
     '\tname, _ := in["name"].(string)\n' +
     '\treturn "' + prefix + '" + name, nil\n' +
     '}\n'

@@ -93,7 +93,7 @@ const SEND_BODY = [
 // An empty id is recorded as "missing": the body has no exception to raise
 // without another import, and the assertion then says which side lost the id.
 const GO_BODY = [
-  'func opTake(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opTake(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '	id := io.MessageID()',
   '	if id == "" {',
   '		id = "missing"',

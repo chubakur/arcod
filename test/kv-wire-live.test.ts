@@ -80,7 +80,7 @@ const bumpBody = [
 ].join('\n');
 
 const readBody = [
-  'func opRead(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tvalue, ok, err := io.KV.Get(key)',
   '\tif err != nil {',
@@ -95,7 +95,7 @@ const readBody = [
 ].join('\n');
 
 const meterBody = [
-  'func opMeter(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opMeter(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\treturn io.KV.Incr(key, 1)',
   '}',

@@ -45,7 +45,7 @@ function w048(mod: ModuleNode, options: Parameters<typeof check>[1]) {
 // A Go body answers io.Call's error with `if err != nil` and a result, which
 // is the Go shape of the node try/catch the scanner already read (B228).
 function goBody(inner: string): string {
-  return 'func opGuarded(io *arcodio.IO, in map[string]any) (any, error) {\n' + inner + '\n}\n';
+  return 'func opGuarded(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' + inner + '\n}\n';
 }
 
 function goDiags(inner: string) {

@@ -59,10 +59,10 @@ const bodies = {
     'remove.py': 'def remove(input, io):\n    return input.get("q")\n',
   },
   go: {
-    'echo.go': 'func opEcho(io *arcodio.IO, in map[string]any) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
-    'maybe.go': 'func opMaybe(io *arcodio.IO, in map[string]any) (any, error) {\n\tif in["q"] == nil {\n\t\treturn "null", nil\n\t}\n\treturn in["q"], nil\n}\n',
-    'set.go': 'func opSet(io *arcodio.IO, in map[string]any) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
-    'remove.go': 'func opRemove(io *arcodio.IO, in map[string]any) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
+    'echo.go': 'func opEcho(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
+    'maybe.go': 'func opMaybe(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tif in["q"] == nil {\n\t\treturn "null", nil\n\t}\n\treturn in["q"], nil\n}\n',
+    'set.go': 'func opSet(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
+    'remove.go': 'func opRemove(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tv, _ := in["q"].(string)\n\treturn v, nil\n}\n',
   },
   node: {
     'echo.mjs': 'export async function echo(input, io) {\n  return { result: input.q };\n}\n',

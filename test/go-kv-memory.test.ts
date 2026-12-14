@@ -60,7 +60,7 @@ const SPEC = [
 ].join('\n');
 
 const limitBody = [
-  'func opLimit(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opLimit(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tvalue, _ := in["value"].(string)',
   '\tif err := io.KV.Set(key, value, 0); err != nil {',
@@ -72,7 +72,7 @@ const limitBody = [
 ].join('\n');
 
 const readBody = [
-  'func opRead(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tvalue, ok, err := io.KV.Get(key)',
   '\tif err != nil {',
@@ -87,7 +87,7 @@ const readBody = [
 ].join('\n');
 
 const bumpBody = [
-  'func opBump(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opBump(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tby, _ := in["by"].(float64)',
   '\treturn io.KV.Incr(key, int64(by))',
@@ -96,7 +96,7 @@ const bumpBody = [
 ].join('\n');
 
 const takeBody = [
-  'func opTake(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opTake(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\t_, state, err := io.KV.Take(key, 0)',
   '\tif err != nil {',

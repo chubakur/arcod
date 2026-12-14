@@ -60,7 +60,7 @@ environment dev {
 }
 `;
 
-const recordBody = `func opRecord(io *arcodio.IO, in map[string]any) (any, error) {
+const recordBody = `func opRecord(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	at, _ := in["at"].(string)
 	var bytes int64
@@ -83,7 +83,7 @@ const recordBody = `func opRecord(io *arcodio.IO, in map[string]any) (any, error
 }
 `;
 
-const batchBody = `func opBatch(io *arcodio.IO, in map[string]any) (any, error) {
+const batchBody = `func opBatch(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	rows := []map[string]any{
 		{"id": id + "-1", "at": "2026-12-07T10:00:00Z", "bytes": 1, "note": "go"},
@@ -97,7 +97,7 @@ const batchBody = `func opBatch(io *arcodio.IO, in map[string]any) (any, error) 
 }
 `;
 
-const brokenBody = `func opBroken(io *arcodio.IO, in map[string]any) (any, error) {
+const brokenBody = `func opBroken(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	err := io.OlapAppend("Nope", map[string]any{"id": "x"})
 	if err != nil {
 		return nil, err

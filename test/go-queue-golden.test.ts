@@ -50,7 +50,7 @@ environment dev {
 // The author's body: the facade is the whole API — io.KV for the store, the
 // io.QueuePublish half for the announcement.
 const body = `// Place the order and announce it.
-func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	sku, _ := in["sku"].(string)
 	if sku == "" {

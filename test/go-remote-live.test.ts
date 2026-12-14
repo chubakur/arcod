@@ -69,22 +69,22 @@ const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
 // One body per operation. `unreadable` maps the error to 502, which is how a
 // Go body says "the far side broke" without a try/catch.
 const bodies = [
-  'func opCharge(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+  'func opCharge(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' +
     '\tanswer, err := io.Call("Payments", "charge", map[string]any{"item": in["item"], "amount": in["amount"]})\n' +
     '\tif err != nil {\n\t\treturn nil, err\n\t}\n' +
     '\treturn answer.Status, nil\n' +
     '}\n',
-  'func opReject(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+  'func opReject(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' +
     '\tanswer, err := io.Call("Payments", "reject", map[string]any{"item": in["item"]})\n' +
     '\tif err != nil {\n\t\treturn nil, err\n\t}\n' +
     '\treturn answer.Status, nil\n' +
     '}\n',
-  'func opUnreadable(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+  'func opUnreadable(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' +
     '\t_, err := io.Call("Payments", "unreadable", map[string]any{"item": in["item"]})\n' +
     '\tif err != nil {\n\t\treturn 502, nil\n\t}\n' +
     '\treturn 200, nil\n' +
     '}\n',
-  'func opItem(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+  'func opItem(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' +
     '\tanswer, err := io.Call("Payments", "item", map[string]any{"id": in["id"]})\n' +
     '\tif err != nil {\n\t\treturn nil, err\n\t}\n' +
     '\treturn answer.Status, nil\n' +

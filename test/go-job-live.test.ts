@@ -57,7 +57,7 @@ environment dev {
 }
 `;
 
-const placeBody = `func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+const placeBody = `func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	return map[string]any{"id": id}, nil
 }
@@ -65,7 +65,7 @@ const placeBody = `func opPlace(io *arcodio.IO, in map[string]any) (any, error) 
 
 // The job body is a plain function of the message: it reads the parameter the
 // consumer filled and answers Invalid for the one id the test uses to fail.
-const fulfilBody = `func opFulfil(io *arcodio.IO, in map[string]any) (any, error) {
+const fulfilBody = `func opFulfil(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	if id == "bad" {
 		return nil, ErrInvalid

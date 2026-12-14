@@ -36,7 +36,7 @@ service Catalog : http {
 `;
 
 function body(name: string, value: string): string {
-  return 'func op' + name + '(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+  return 'func op' + name + '(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' +
     '\tv, _ := in["' + value + '"].(string)\n' +
     '\treturn v, nil\n' +
     '}\n';

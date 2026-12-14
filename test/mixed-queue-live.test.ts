@@ -73,7 +73,7 @@ const publishBody = [
 ].join('\n');
 
 const fulfilBody = [
-  'func opFulfil(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opFulfil(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tid, _ := in["id"].(string)',
   '\treturn nil, io.KV.Set("fulfilled:"+id, "yes", 0)',
   '}',

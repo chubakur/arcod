@@ -187,7 +187,7 @@ test('the Go kit answers the same vectors through arcodio.IO (B204)', { skip: ha
     await mkdir(join(dir, 'impl'), { recursive: true });
     await writeFile(
       join(dir, 'impl', 'hashOf.go'),
-      'func opHashOf(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+      'func opHashOf(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' +
         '\ttext, _ := in["text"].(string)\n' +
         '\thex, err := io.Digest("sha256", text)\n' +
         '\tif err != nil {\n\t\treturn nil, err\n\t}\n' +
@@ -197,7 +197,7 @@ test('the Go kit answers the same vectors through arcodio.IO (B204)', { skip: ha
     );
     await writeFile(
       join(dir, 'impl', 'sign.go'),
-      'func opSign(io *arcodio.IO, in map[string]any) (any, error) {\n' +
+      'func opSign(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n' +
         '\ttext, _ := in["text"].(string)\n' +
         '\tkey, _ := in["key"].(string)\n' +
         '\thex, err := io.Hmac("sha256", key, text)\n' +

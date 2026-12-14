@@ -60,7 +60,7 @@ environment dev {
 }
 `;
 
-const readBody = `func opRead(io *arcodio.IO, in map[string]any) (any, error) {
+const readBody = `func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	key, _ := in["key"].(string)
 	body, found, err := io.BlobGet(key)
 	if err != nil {
@@ -73,7 +73,7 @@ const readBody = `func opRead(io *arcodio.IO, in map[string]any) (any, error) {
 }
 `;
 
-const writeBody = `func opWrite(io *arcodio.IO, in map[string]any) (any, error) {
+const writeBody = `func opWrite(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	key, _ := in["key"].(string)
 	body, _ := in["body"].(string)
 	if err := io.BlobPut(key, body, "text/plain"); err != nil {
@@ -84,7 +84,7 @@ const writeBody = `func opWrite(io *arcodio.IO, in map[string]any) (any, error) 
 `;
 
 
-const listBody = `func opList(io *arcodio.IO, in map[string]any) (any, error) {
+const listBody = `func opList(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	prefix, _ := in["prefix"].(string)
 	page, err := io.BlobList(prefix, 100, "")
 	if err != nil {
@@ -100,7 +100,7 @@ const listBody = `func opList(io *arcodio.IO, in map[string]any) (any, error) {
 	return map[string]any{"keys": keys, "next": page.Next}, nil
 }`;
 
-const statBody = `func opStat(io *arcodio.IO, in map[string]any) (any, error) {
+const statBody = `func opStat(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	key, _ := in["key"].(string)
 	item, found, err := io.BlobStat(key)
 	if err != nil {
@@ -533,7 +533,7 @@ environment dev {
 }
 `;
 
-const ingestBody = `func opIngest(io *arcodio.IO, in map[string]any) (any, error) {
+const ingestBody = `func opIngest(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	key, _ := in["key"].(string)
 	body, found, err := io.BlobGet(key)
 	if err != nil {
@@ -549,7 +549,7 @@ const ingestBody = `func opIngest(io *arcodio.IO, in map[string]any) (any, error
 }
 `;
 
-const statusBody = `func opStatus(io *arcodio.IO, in map[string]any) (any, error) {
+const statusBody = `func opStatus(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	return map[string]any{"state": "ready"}, nil
 }
 `;

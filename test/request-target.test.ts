@@ -158,7 +158,7 @@ test(
       await mkdir(implDir, { recursive: true });
       await writeFile(
         join(implDir, 'ops.go'),
-        'func opRead(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn in["text"], nil\n}\n',
+        'func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn in["text"], nil\n}\n',
         'utf8',
       );
       await buildExample(parse(specFor('go'), 'main.arc'), dir, { implDir });

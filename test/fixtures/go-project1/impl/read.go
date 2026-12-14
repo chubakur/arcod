@@ -4,7 +4,7 @@
 // share a single step, so two concurrent readers cannot both answer 200. The
 // marker outlives the record, so a second read is Gone; without it, the id was
 // never issued, which is NotFound.
-func opRead(io *arcodio.IO, in map[string]any) (any, error) {
+func opRead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	value, state, err := io.KV.Take(id, 999*time.Second)
 	if err != nil {

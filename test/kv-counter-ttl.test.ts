@@ -154,7 +154,7 @@ test('the Go kit carries IncrTTL and the memory driver speaks PEXPIRE (B270)', a
     ].join(String.fromCharCode(10));
     await mkdir(join(dir, 'impl'), { recursive: true });
     await writeFile(join(dir, 'impl', 'bump.go'), [
-      'func opBump(io *arcodio.IO, in map[string]any) (any, error) {',
+      'func opBump(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
       '\treturn io.KV.IncrTTL("dl:1", 1, time.Second)',
       '}',
       '',

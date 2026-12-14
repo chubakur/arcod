@@ -57,7 +57,7 @@ const SPEC = [
 
 const BODIES: Record<string, string> = {
   put: [
-    'func opPut(io *arcodio.IO, in map[string]any) (any, error) {',
+    'func opPut(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
     '  key, _ := in["key"].(string)',
     '  body, _ := in["body"].(string)',
     '  if err := io.BlobPut(key, body, "text/plain"); err != nil {',
@@ -67,7 +67,7 @@ const BODIES: Record<string, string> = {
     '}',
   ].join(NL),
   list: [
-    'func opList(io *arcodio.IO, in map[string]any) (any, error) {',
+    'func opList(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
     '  prefix, _ := in["prefix"].(string)',
     '  cursor, _ := in["cursor"].(string)',
     '  page, err := io.BlobList(prefix, 1, cursor)',
@@ -86,7 +86,7 @@ const BODIES: Record<string, string> = {
     '}',
   ].join(NL),
   stat: [
-    'func opStat(io *arcodio.IO, in map[string]any) (any, error) {',
+    'func opStat(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
     '  key, _ := in["key"].(string)',
     '  item, found, err := io.BlobStat(key)',
     '  if err != nil {',
@@ -96,7 +96,7 @@ const BODIES: Record<string, string> = {
     '}',
   ].join(NL),
   sign: [
-    'func opSign(io *arcodio.IO, in map[string]any) (any, error) {',
+    'func opSign(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
     '  key, _ := in["key"].(string)',
     '  url, err := io.BlobSign(key, "GET", 60)',
     '  if err != nil {',

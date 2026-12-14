@@ -68,6 +68,33 @@ func (io *IO) WithMessageID(id string) *IO {
 	return &copied
 }
 
+// Actor is the identity an operation body sees (B305): the verified claims of
+// the bearer token, in the same shape Node's io.actor carries. A public
+// operation — and every operation until the Go kit verifies a token itself —
+// gets nil, so a body tests actor != nil or asks HasRole instead of
+// inventing a user.
+type Actor struct {
+	ID    string
+	Name  string
+	Email string
+	Admin bool
+	Roles []string
+}
+
+// HasRole reports whether the verified token carried role. A nil actor holds
+// none, so a guarded body can ask without a nil check of its own.
+func (a *Actor) HasRole(role string) bool {
+	if a == nil {
+		return false
+	}
+	for _, held := range a.Roles {
+		if held == role {
+			return true
+		}
+	}
+	return false
+}
+
 // ErrNoStore is returned by a store method on a service that declares no
 // store; it is a wiring mistake, not a client error.
 var ErrNoStore = errors.New("arcodio: no kv store is bound to this service")

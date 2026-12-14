@@ -6,7 +6,7 @@ import arcodio "arcod/orders/arcodio"
 
 // opPlace implements POST /v1/orders.
 // Place the order and announce it.
-func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	sku, _ := in["sku"].(string)
 	if sku == "" {

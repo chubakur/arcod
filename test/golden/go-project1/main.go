@@ -75,7 +75,7 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	out, err := opCreate(arc, in)
+	out, err := opCreate(arc, in, nil)
 	if err != nil {
 		fail(w, err)
 		return
@@ -89,7 +89,7 @@ func handleRead(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	out, err := opRead(arc, in)
+	out, err := opRead(arc, in, nil)
 	if err != nil {
 		fail(w, err)
 		return

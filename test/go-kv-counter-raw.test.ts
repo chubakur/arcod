@@ -46,7 +46,7 @@ const SPEC = [
 ].join(String.fromCharCode(10));
 
 const bumpBody = [
-  'func opBump(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opBump(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tby, _ := in["by"].(float64)',
   '\treturn io.KV.Incr(key, int64(by))',
@@ -55,7 +55,7 @@ const bumpBody = [
 ].join(String.fromCharCode(10));
 
 const rawBody = [
-  'func opRaw(io *arcodio.IO, in map[string]any) (any, error) {',
+  'func opRaw(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
   '\tkey, _ := in["key"].(string)',
   '\tvalue, found, err := io.KV.GetRaw(key)',
   '\tif err != nil {',

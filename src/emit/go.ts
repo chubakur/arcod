@@ -427,7 +427,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     // bind the first value to _ unless the guard below reads it.
     // B300: before the body runs, name the payload keys it will not get.
     lines.push('\t\twarnExtraKeys(topic, ' + paramsLiteral(job.params) + ', envelope.Payload)');
-    lines.push('\t\t' + (job.declaresResult ? 'out, err :=' : '_, err =') + ' op' + name + '(arc.WithMessageID(envelopeID(envelope.ID)), jobInput(' + paramsLiteral(job.params) + ', envelope.Payload))');
+    lines.push('\t\t' + (job.declaresResult ? 'out, err :=' : '_, err =') + ' op' + name + '(arc.WithMessageID(envelopeID(envelope.ID)), jobInput(' + paramsLiteral(job.params) + ', envelope.Payload), nil)');
     if (job.declaresResult) {
       // A job that declares a result promises one: nil means the body fell
       // through. A bare job has no result to promise, so nil is success and
@@ -649,7 +649,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
     lines.push('\t}');
-    lines.push('\tout, err := op' + pascal(op.name) + '(arc, in)');
+    lines.push('\tout, err := op' + pascal(op.name) + '(arc, in, nil)');
     lines.push('\tif err != nil {');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
@@ -1003,7 +1003,7 @@ export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, 
       }
       continue;
     }
-    lines.push('func op' + pascal(op.name) + '(io *arcodio.IO, in map[string]any) (any, error) {');
+    lines.push('func op' + pascal(op.name) + '(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {');
     lines.push('\treturn nil, &OpError{Name: "NotImplemented", Status: 501, Message: "implement ' + op.name + ' according to the .arc contract"}');
     lines.push('}');
   }

@@ -72,7 +72,7 @@ func handlePlace(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	out, err := opPlace(arc, in)
+	out, err := opPlace(arc, in, nil)
 	if err != nil {
 		fail(w, err)
 		return

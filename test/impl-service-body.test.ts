@@ -38,7 +38,7 @@ service Progress : http {
 `;
 
 const nodeBody = 'export async function stats(input, io) { return { n: 1 }; }\n';
-const goBody = 'func opStats(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn map[string]any{"n": 2}, nil\n}\n';
+const goBody = 'func opStats(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"n": 2}, nil\n}\n';
 
 async function project(files: Record<string, string>): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-b147-'));
@@ -125,8 +125,8 @@ service Beta : http {
 }
 `;
   const dir = await project({
-    'Alpha/stat.go': 'func opStat(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn map[string]any{"n": 1}, nil\n}\n',
-    'Beta/stat.go': 'func opStat(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn map[string]any{"n": 2}, nil\n}\n',
+    'Alpha/stat.go': 'func opStat(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"n": 1}, nil\n}\n',
+    'Beta/stat.go': 'func opStat(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"n": 2}, nil\n}\n',
   });
   try {
     const mod = parse(goSpec, 'main.arc');

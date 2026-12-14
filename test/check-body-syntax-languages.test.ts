@@ -68,7 +68,7 @@ test('a valid Python body is not blamed', { skip: hasPython ? false : 'no python
 });
 
 test('an unclosed brace in a Go body is A138', { skip: hasGo ? false : 'no gofmt on PATH' }, () => {
-  const body = 'func opPing(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn nil, nil\n';
+  const body = 'func opPing(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn nil, nil\n';
   const found = codes(GO, { implGoBodies: { 'Py/ping': body } }, 'A138');
   assert.equal(found.length, 1);
   assert.equal(found[0]!.file, 'impl/Py/ping.go');
@@ -76,7 +76,7 @@ test('an unclosed brace in a Go body is A138', { skip: hasGo ? false : 'no gofmt
 });
 
 test('a valid Go body is not blamed', { skip: hasGo ? false : 'no gofmt on PATH' }, () => {
-  const body = 'func opPing(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn "ok", nil\n}\n';
+  const body = 'func opPing(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn "ok", nil\n}\n';
   assert.deepEqual(codes(GO, { implGoBodies: { 'Py/ping': body } }, 'A138'), []);
 });
 

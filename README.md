@@ -806,9 +806,14 @@ never stubbed and never redeclared. A file with no `func op<Name>` is a helper
 file: its functions are spliced into `ops.go` ahead of the bodies, so shared
 helpers live in one place; the same function declared by two helper files is
 an error that names both (B283). Every body has the shape
-`func op<Name>(io *arcodio.IO, in map[string]any) (any, error)`: `in` holds the
+`func op<Name>(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error)`: `in` holds the
 path captures, the query string and the JSON body after coercion, `io.KV` is
-the declared kv store. `arcodio` (`arcodio/arcodio.go` in the build context,
+the declared kv store, and `actor` is the verified identity (B305) in the shape
+Node's `io.actor` carries — `ID`, `Name`, `Email`, `Admin`, `Roles` and
+`HasRole(role)`. A public operation, and every operation until the Go kit
+verifies bearer tokens itself, receives `nil`, so a body tests for it instead
+of inventing a user. Bodies written before B305 add the third parameter: it is
+a signature migration, and the emitter always passes it. `arcodio` (`arcodio/arcodio.go` in the build context,
 copied by the `Dockerfile`) opens one RESP connection lazily to
 `KV_HOST`/`KV_PORT` (or `REDIS_URL`) and carries `Get`, `Set` (with a
 `time.Duration` TTL), `GetValue`/`SetValue` for a value that is not a string,

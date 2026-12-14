@@ -44,10 +44,10 @@ environment dev {}
 const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
 
 const bodies: Record<string, string> = {
-  score: 'func opScore(io *arcodio.IO, in map[string]any) (any, error) {\n\tn, _ := in["n"].(int64)\n\treturn n, nil\n}\n',
-  rate: 'func opRate(io *arcodio.IO, in map[string]any) (any, error) {\n\tx, _ := in["x"].(float64)\n\treturn x, nil\n}\n',
-  toggle: 'func opToggle(io *arcodio.IO, in map[string]any) (any, error) {\n\tflag, _ := in["flag"].(bool)\n\treturn flag, nil\n}\n',
-  ask: 'func opAsk(io *arcodio.IO, in map[string]any) (any, error) {\n\tn, _ := in["n"].(int64)\n\treturn n, nil\n}\n',
+  score: 'func opScore(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tn, _ := in["n"].(int64)\n\treturn n, nil\n}\n',
+  rate: 'func opRate(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tx, _ := in["x"].(float64)\n\treturn x, nil\n}\n',
+  toggle: 'func opToggle(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tflag, _ := in["flag"].(bool)\n\treturn flag, nil\n}\n',
+  ask: 'func opAsk(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\tn, _ := in["n"].(int64)\n\treturn n, nil\n}\n',
 };
 
 async function freePort(): Promise<number> {

@@ -51,7 +51,7 @@ environment dev {
 }
 `;
 
-const writeBody = `func opStreamWrite(io *arcodio.IO, in map[string]any) (any, error) {
+const writeBody = `func opStreamWrite(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
     key, _ := in["key"].(string)
     body := strings.Repeat("0123456789abcdef", 786432)
     if err := io.BlobPutStream(key, strings.NewReader(body), "application/octet-stream"); err != nil {
@@ -59,7 +59,7 @@ const writeBody = `func opStreamWrite(io *arcodio.IO, in map[string]any) (any, e
     }
     return map[string]any{"size": len(body)}, nil
 }`;
-const sumBody = `func opStreamSum(io *arcodio.IO, in map[string]any) (any, error) {
+const sumBody = `func opStreamSum(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
     key, _ := in["key"].(string)
     source, found, err := io.BlobOpen(key)
     if err != nil {

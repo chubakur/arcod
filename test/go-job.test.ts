@@ -99,14 +99,14 @@ test('a job body is spliced into ops.go under a job comment', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-gojob-emit-'));
   try {
     await mkdir(join(dir, 'impl'), { recursive: true });
-    const body = 'func opFulfil(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn nil, ErrInvalid\n}\n';
+    const body = 'func opFulfil(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn nil, ErrInvalid\n}\n';
     await writeFile(join(dir, 'impl', 'fulfil.go'), body, 'utf8');
     // B172: impl mode needs a body for every declared operation, so the http
     // operation carries one too; the assertion below is that the two bodies
     // stay separate (a job body must not swallow another op).
     await writeFile(
       join(dir, 'impl', 'place.go'),
-      'func opPlace(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn map[string]any{"ok": true}, nil\n}\n',
+      'func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"ok": true}, nil\n}\n',
       'utf8',
     );
     await buildExample(parse(module(withJob), 'main.arc'), dir, { reference: true });
@@ -128,6 +128,6 @@ test('a job body is spliced into ops.go under a job comment', async () => {
 test('goOps without bodies stubs a job by name', () => {
   const mod = parse(module(withJob), 'main.arc');
   const ops = goOps(mod, mod.services[0]!);
-  assert.match(ops, /func opFulfil\(io \*arcodio\.IO, in map\[string\]any\) \(any, error\) \{/);
+  assert.match(ops, /func opFulfil\(io \*arcodio\.IO, in map\[string\]any, actor \*arcodio\.Actor\) \(any, error\) \{/);
   assert.match(ops, /NotImplemented/);
 });

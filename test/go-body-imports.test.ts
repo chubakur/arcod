@@ -39,7 +39,7 @@ function ops(body: string, other = ''): string {
 }
 
 test('a body that spells json and strconv gets exactly those imports', () => {
-  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return nil, err
@@ -51,7 +51,7 @@ test('a body that spells json and strconv gets exactly those imports', () => {
 });
 
 test('a body with no stdlib call keeps the single-line import', () => {
-  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	if _, err := io.KV.Del(id); err != nil {
 		return nil, err
@@ -63,13 +63,13 @@ test('a body with no stdlib call keeps the single-line import', () => {
 });
 
 test('net and os stay out: the contract denies those effects', () => {
-  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	_ = os.Getenv("HOME")
 	return in, nil
 }`);
   assert.doesNotMatch(text, /"os"/);
   // A local variable named like the package must not pull an import in either.
-  const shadow = ops(`func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+  const shadow = ops(`func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	return map[string]any{"a": in["time"], "b": in["json"]}, nil
 }`);
   assert.doesNotMatch(shadow, /import \(/);
@@ -80,7 +80,7 @@ test('a body that declares its own import is refused by name', async () => {
   try {
     await writeFile(
       join(dir, 'place.go'),
-      'import "time"\n\nfunc opPlace(io *arcodio.IO, in map[string]any) (any, error) { return time.Now(), nil }\n',
+      'import "time"\n\nfunc opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) { return time.Now(), nil }\n',
       'utf8',
     );
     await assert.rejects(
@@ -96,7 +96,7 @@ test('a body that declares its own import is refused by name', async () => {
 // B269: a signature compare must not be ==. crypto/subtle is stdlib, reaches
 // no network/file/process, and is added only when the body spells it.
 test('a body that compares a signature gets crypto/subtle', () => {
-  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any) (any, error) {
+  const text = ops(`func opPlace(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	got, _ := in["sig"].(string)
 	if subtle.ConstantTimeCompare([]byte(got), []byte("secret")) != 1 {
 		return nil, errors.New("unauthorized")

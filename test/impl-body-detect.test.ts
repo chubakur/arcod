@@ -46,7 +46,7 @@ test('hasImplBodies: a body under its service folder counts', async () => {
 });
 
 test('hasImplBodies: a go body counts', async () => {
-  const dir = await dirWith({ 'impl/Api/ping.go': 'func ping(io *arcodio.IO, in map[string]any) (any, error) { return 1, nil }\n' });
+  const dir = await dirWith({ 'impl/Api/ping.go': 'func ping(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) { return 1, nil }\n' });
   try {
     assert.equal(await hasImplBodies(dir, ['Api']), true);
   } finally {

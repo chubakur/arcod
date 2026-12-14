@@ -97,14 +97,14 @@ const nodeBodies = {
 
 const goBodies = {
   grab: [
-    'func opGrab(io *arcodio.IO, in map[string]any) (any, error) {',
+    'func opGrab(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
     '\tkey, _ := in["id"].(string)',
     '\treturn io.KV.Claim(key, 0)',
     '}',
     '',
   ].join('\n'),
   free: [
-    'func opFree(io *arcodio.IO, in map[string]any) (any, error) {',
+    'func opFree(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
     '\tkey, _ := in["id"].(string)',
     '\treturn io.KV.Release(key)',
     '}',

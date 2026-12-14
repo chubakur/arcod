@@ -97,7 +97,7 @@ test('arcod check parses a body that imports a module', async () => {
 });
 
 test('arcod check names a broken Go body before a build', { skip: hasGo ? false : 'no gofmt on PATH' }, async () => {
-  const dir = await project('go', 'ping.go', 'func opPing(io *arcodio.IO, in map[string]any) (any, error) {\n\treturn nil, nil\n');
+  const dir = await project('go', 'ping.go', 'func opPing(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn nil, nil\n');
   try {
     const result = await run(['check', dir]);
     assert.equal(result.code, 1, result.out + result.err);

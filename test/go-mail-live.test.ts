@@ -48,7 +48,7 @@ environment dev {
 }
 `;
 
-const sendBody = `func opSend(io *arcodio.IO, in map[string]any) (any, error) {
+const sendBody = `func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	to, _ := in["to"].(string)
 	subject, _ := in["subject"].(string)
 	text, _ := in["text"].(string)
