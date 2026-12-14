@@ -17,7 +17,7 @@ import { vectorRuntime } from './vector-runtime.ts';
 import { olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './olap.ts';
 import { STREAM_SOURCE } from './stream.ts';
 import { TX_GATE_SOURCE } from './tx-gate.ts';
-import { QUEUE_SOURCE, QUEUE_SHUTDOWN, OUTBOX_SHUTDOWN, OUTBOX_SOURCE, outboxSource, consumerSource } from './queue.ts';
+import { QUEUE_SOURCE, QUEUE_SHUTDOWN, OUTBOX_SHUTDOWN, OUTBOX_SOURCE, outboxSource, consumerSource, schedulerSource } from './queue.ts';
 import { storageKind, storageUse } from '../capabilities.ts';
 import { sentryProviderBound, sentrySource } from './sentry.ts';
 import { localEnvironment } from './compose.ts';
@@ -2851,6 +2851,33 @@ function queueSourceFor(svc: ServiceNode, impl?: Record<string, string>): string
   return sagaSource(svc, impl) + QUEUE_SOURCE + '\n' + consumerSource(consumers);
 }
 
+// B271: jobs with `every:` or `cron:` become runtime-owned timers. The handler
+// is the same impl function a consumer calls (or the saga runner); a body that
+// has no impl function is not emitted here, as with queue consumers.
+function scheduledJobsFor(svc: ServiceNode, impl?: Record<string, string>) {
+  if (!impl) return [];
+  const units: Record<string, number> = { ms: 1, s: 1000, m: 60000, h: 3600000, d: 86400000 };
+  const out: Array<{ name: string; handler: string; everyMs: number; cron: string | null }> = [];
+  for (const op of svc.contract) {
+    if (op.kind !== 'job') continue;
+    const every = op.clauses.find((clause) => clause.kind === 'every');
+    const cron = op.clauses.find((clause) => clause.kind === 'cron');
+    if (!every && !cron) continue;
+    const sagaClause = op.clauses.find((clause) => clause.kind === 'saga');
+    const isSaga = Boolean(sagaClause && sagaClause.kind === 'saga');
+    const failure = op.clauses.find((clause) => clause.kind === 'failure');
+    if (!isSaga && implBodyKeyFor(impl, svc.name, op.name) === null) continue;
+    const handler = isSaga
+      ? '(input, io) => runSaga(' + JSON.stringify(sagaClause && sagaClause.kind === 'saga' ? sagaClause.name : '') + ', input, io'
+        + (failure && failure.kind === 'failure' ? ', ' + JSON.stringify(failure.op) : '')
+        + ')'
+      : 'impl' + op.name.charAt(0).toUpperCase() + op.name.slice(1);
+    const everyMs = every && every.kind === 'every' ? every.value * (units[every.unit] ?? 0) : 0;
+    out.push({ name: op.name, handler, everyMs, cron: cron && cron.kind === 'cron' ? cron.value : null });
+  }
+  return out;
+}
+
 function dropRedis(template: string): string {
   const start = template.indexOf('// __REDIS_START__');
   const end = template.indexOf('// __REDIS_END__');
@@ -2998,8 +3025,8 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
   const template = withHandlers(serviceTemplate(svc, options.dialect, Boolean(kvAlias)), reference && !derivedMode, svc, bodies, externals, mod, plugins, options.implLib)
     .replace(CRYPTO_IMPORT, () => cryptoImportFor(svc, reference || Boolean(bodies), options.dialect))
     .replace('const CONFIG = __CONFIG__;', () => ipv4FirstPreamble(mod) + 'const CONFIG = __CONFIG__;')
-    .replace('__QUEUE_SOURCE__\n', () => queueSourceFor(svc, options.impl) + (outboxActive(svc) && options.impl ? outboxSource(options.dialect) + '\n' : ''))
-    .replace('__QUEUE_WIRE__', () => (hasQueue(svc) && options.impl ? (outboxActive(svc) ? 'startOutboxDispatcher();\n' : '') + 'startConsumers();\n' : ''))
+    .replace('__QUEUE_SOURCE__\n', () => queueSourceFor(svc, options.impl) + (outboxActive(svc) && options.impl ? outboxSource(options.dialect) + '\n' : '') + schedulerSource(scheduledJobsFor(svc, options.impl)))
+    .replace('__QUEUE_WIRE__', () => (hasQueue(svc) && options.impl ? (outboxActive(svc) ? 'startOutboxDispatcher();\n' : '') + 'startConsumers();\n' : '') + (options.impl && scheduledJobsFor(svc, options.impl).length > 0 ? 'startSchedulers();\n' : ''))
     .replace('__SHUTDOWN__', () => (outboxActive(svc) && options.impl ? OUTBOX_SHUTDOWN : hasQueue(svc) && options.impl ? QUEUE_SHUTDOWN : DEFAULT_SHUTDOWN))
     .replace('__SENTRY_SOURCE__', () => (sentryProviderBound(mod, options.registry) ? sentrySource({ release: mod.name + '@' + mod.version }) : ''))
     .replace('__SENTRY_CAPTURE__', () => (sentryProviderBound(mod, options.registry)

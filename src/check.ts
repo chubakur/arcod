@@ -25,6 +25,30 @@ const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update'
 const ROUTE_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'ANY']);
 // Delay units a trigger may use; a runner has to convert them to a timer.
 const TRIGGER_UNITS = ['ms', 's', 'm', 'h', 'd'];
+// B271 — a five-field cron expression for `job ... { cron: "..." }`; the
+// check refuses a typo before the runtime has to guess what a field means.
+const CRON_FIELDS: Array<[string, number, number]> = [
+  ['minute', 0, 59], ['hour', 0, 23], ['day', 1, 31], ['month', 1, 12], ['weekday', 0, 7],
+];
+function cronProblem(expr: string): string | null {
+  const fields = expr.trim().split(/\s+/);
+  if (fields.length !== 5) return 'expected 5 fields, got ' + fields.length;
+  for (let index = 0; index < 5; index += 1) {
+    const [name, min, max] = CRON_FIELDS[index]!;
+    for (const part of fields[index]!.split(',')) {
+      if (!part) return name + ' has an empty item';
+      const [range, step] = part.split('/');
+      if (step !== undefined && (!/^[0-9]+$/.test(step) || Number(step) === 0)) return name + ' step must be a positive integer';
+      if (range === '*') continue;
+      const bounds = range!.split('-');
+      if (bounds.length > 2 || bounds.some((item) => !/^[0-9]+$/.test(item))) return name + ' has a bad field ' + JSON.stringify(part);
+      const numbers = bounds.map(Number);
+      if (numbers.some((value) => value < min || value > max)) return name + ' is out of range ' + min + '-' + max;
+      if (numbers.length === 2 && numbers[0]! > numbers[1]!) return name + ' range is backwards';
+    }
+  }
+  return null;
+}
 // The size units a byte bound may use; the multiplier lives in web/constraints.
 const BOUND_SIZE_UNITS = ['b', 'kb', 'mb', 'gb'];
 // Type arguments that change what a builtin means. Anything else written in
@@ -2060,11 +2084,56 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       }
     }
 
+    // B271 — a periodic job is owned by the runtime: every is a positive
+    // duration with a known unit, cron is five valid fields, one schedule per
+    // job, and only a job may carry either.
+    for (const op of svc.contract) {
+      const schedules = op.clauses.filter((clause) => clause.kind === 'every' || clause.kind === 'cron');
+      if (schedules.length === 0) continue;
+      const where = 'services.' + svc.name + (op.kind === 'job' ? '.jobs.' : '.contract.') + op.name;
+      if (op.kind !== 'job') {
+        for (const clause of schedules) {
+          diags.push(diag('A146', 'error', mod.file, clause.loc, where,
+            'only a job can declare a schedule, not ' + op.kind + ' ' + op.name,
+            'make it a job or drop every/cron'));
+        }
+        continue;
+      }
+      if ((svc.language ?? 'node') !== 'node') {
+        diags.push(diag('A146', 'error', mod.file, schedules[0]!.loc, where,
+          'scheduled job ' + op.name + ' is not supported in the ' + svc.language + ' runtime yet',
+          'use the node runtime for a scheduled job; the go/python scheduler is the next B271 slice'));
+        continue;
+      }
+      if (schedules.length > 1) {
+        diags.push(diag('A146', 'error', mod.file, schedules[1]!.loc, where,
+          'job ' + op.name + ' declares more than one schedule',
+          'keep one of every: <duration> or cron: "<expr>"'));
+      }
+      const clause = schedules[0]!;
+      if (clause.kind === 'every') {
+        if (!TRIGGER_UNITS.includes(clause.unit)) {
+          diags.push(diag('A146', 'error', mod.file, clause.loc, where,
+            'every: unknown duration unit ' + JSON.stringify(clause.unit), 'use ' + TRIGGER_UNITS.join(', ')));
+        } else if (!(clause.value > 0)) {
+          diags.push(diag('A146', 'error', mod.file, clause.loc, where,
+            'every: ' + clause.value + clause.unit + ' is not a positive interval', 'the interval must be greater than zero'));
+        }
+      } else {
+        const problem = cronProblem(clause.value);
+        if (problem) {
+          diags.push(diag('A146', 'error', mod.file, clause.loc, where, 'cron: ' + problem,
+            'cron: "0 3 * * *" — five fields: minute hour day month weekday'));
+        }
+      }
+    }
+
     // W017 — jobs are parsed but not executable in v0.1, unless a queue
-    // consumer is declared: `job ... { on: alias.topic }` runs for real.
+    // consumer or a schedule is declared: `job ... { on: alias.topic }` and
+    // `job ... { every: 30s }` run for real.
     for (const op of svc.contract) {
       if (op.kind !== 'job') continue;
-      if (op.clauses.some((clause) => clause.kind === 'consume')) continue;
+      if (op.clauses.some((clause) => clause.kind === 'consume' || clause.kind === 'every' || clause.kind === 'cron')) continue;
       diags.push(diag('W017', 'warning', mod.file, op.loc, `services.${svc.name}.contract.${op.name}`, `job ${op.name} is not executed in v0.1`, 'no state model or selection condition; TTL is a provider guarantee'));
     }
 
@@ -2080,7 +2149,8 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         continue;
       }
       if (!consume) {
-        if (retry) {
+        const scheduled = op.clauses.some((clause) => clause.kind === 'every' || clause.kind === 'cron');
+        if (retry && !scheduled) {
           diags.push(diag('A053', 'error', mod.file, retry.loc, `services.${svc.name}.contract.${op.name}`,
             `retry on ${op.name} has no effect without on: alias.topic`, 'add a queue consumer or drop retry'));
         }

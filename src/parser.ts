@@ -46,7 +46,7 @@ export function parse(source: string, file = '<input>'): ModuleNode {
 }
 
 const CLAUSE_START = new Set([
-  'pre', 'post', 'on', 'errors', 'route', 'file', 'schedule', 'idempotent', 'since', 'side', 'timeout',
+  'pre', 'post', 'on', 'errors', 'route', 'file', 'schedule', 'idempotent', 'since', 'side', 'timeout', 'every', 'cron',
 ]);
 
 class Parser {
@@ -588,6 +588,22 @@ class Parser {
           this.error('relay expects `status`: the transport code is the result field status, e.g. relay: status');
         }
         clauses.push({ kind: 'relay', value: 'status', loc: locOf(tok) });
+        continue;
+      }
+      if (key === 'every') {
+        if (kind !== 'job') this.error('`every` belongs on a job: job tick() { every: 30s }');
+        this.expect(':');
+        const expr = this.parseExpr();
+        if (expr.kind !== 'duration') this.error('every expects a duration, e.g. every: 30s');
+        clauses.push({ kind: 'every', value: expr.value, unit: expr.unit, loc: expr.loc });
+        continue;
+      }
+      if (key === 'cron') {
+        if (kind !== 'job') this.error('`cron` belongs on a job: job tick() { cron: "0 3 * * *" }');
+        this.expect(':');
+        const tok = this.next();
+        if (tok.kind !== 'string') this.error('cron expects a quoted five-field expression, e.g. cron: "0 3 * * *"');
+        clauses.push({ kind: 'cron', value: String(tok.value), loc: locOf(tok) });
         continue;
       }
       if (key === 'set') this.error('`set` on an operation is not supported in v0.1 — the change belongs in the operation body (impl/<op>.mjs) or in `post`');

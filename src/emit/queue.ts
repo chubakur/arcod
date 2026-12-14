@@ -645,3 +645,115 @@ function startOutboxDispatcher() {
   outboxDrained = runOutboxDispatcher();
 }
 `;
+
+// B271: periodic jobs the runtime owns. `every: 30s` runs the body once on
+// boot and then on an interval; `cron: "0 3 * * *"` arms a timer for the next
+// matching minute. One timer per job, an in-flight guard so a slow body is
+// never launched twice, and a failing body logs and leaves the timer armed.
+export function schedulerSource(
+  schedules: Array<{ name: string; handler: string; everyMs: number; cron: string | null }>,
+): string {
+  if (schedules.length === 0) return '';
+  const table = schedules
+    .map((item) => [
+      '  {',
+      '    name: ' + JSON.stringify(item.name) + ',',
+      '    fn: ' + item.handler + ',',
+      '    everyMs: ' + item.everyMs + ',',
+      '    cron: ' + (item.cron === null ? 'null' : JSON.stringify(item.cron)) + ',',
+      '  }',
+    ].join('\n'))
+    .join(',\n');
+  return String.raw`
+// Periodic jobs come from the model: job <Name> { every: 30s | cron: "..." }.
+// The runtime owns the timer, so a restart starts the chain again without an
+// external HTTP call; the body is a plain function of an empty input.
+const SCHEDULES = [
+` + table + String.raw`
+];
+const CRON_RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+let schedulersStopped = false;
+const schedulerTimers = [];
+const schedulerRunning = new Set();
+
+function cronFieldMatches(field, index, value) {
+  const bounds = CRON_RANGES[index];
+  for (const part of field.split(',')) {
+    const pieces = part.split('/');
+    const step = pieces.length > 1 ? Number(pieces[1]) : 1;
+    let low = bounds[0];
+    let high = bounds[1];
+    if (pieces[0] !== '*') {
+      const ends = pieces[0].split('-').map(Number);
+      low = ends[0];
+      high = ends.length > 1 ? ends[1] : low;
+    }
+    for (let valueAt = low; valueAt <= high; valueAt += step) {
+      let wanted = valueAt;
+      if (index === 4 && wanted === 7) wanted = 0;
+      if (wanted === value) return true;
+    }
+  }
+  return false;
+}
+
+function cronMatches(expr, at) {
+  const fields = expr.trim().split(/\s+/);
+  const date = new Date(at);
+  return cronFieldMatches(fields[0], 0, date.getMinutes())
+    && cronFieldMatches(fields[1], 1, date.getHours())
+    && cronFieldMatches(fields[2], 2, date.getDate())
+    && cronFieldMatches(fields[3], 3, date.getMonth() + 1)
+    && cronFieldMatches(fields[4], 4, date.getDay());
+}
+
+function nextCronAt(expr, from) {
+  const start = Math.floor(from / 60000) * 60000 + 60000;
+  for (let step = 0; step < 366 * 24 * 60 * 2; step += 1) {
+    const at = start + step * 60000;
+    if (cronMatches(expr, at)) return at;
+  }
+  return start + 60000;
+}
+
+async function runScheduled(spec) {
+  if (schedulersStopped) return;
+  if (schedulerRunning.has(spec.name)) return;
+  schedulerRunning.add(spec.name);
+  try {
+    const controller = new AbortController();
+    const out = await spec.fn({}, makeIo({ headers: {}, signal: controller.signal, messageId: null }));
+    if (out && out.error) console.error('[arcod] scheduled job ' + spec.name + ' failed: ' + out.error);
+  } catch (error) {
+    console.error('[arcod] scheduled job ' + spec.name + ' failed: ' + (error && error.message ? error.message : String(error)));
+  } finally {
+    schedulerRunning.delete(spec.name);
+  }
+}
+
+function armCron(spec) {
+  const delay = Math.max(0, nextCronAt(spec.cron, Date.now()) - Date.now());
+  const timer = setTimeout(async () => {
+    await runScheduled(spec);
+    if (!schedulersStopped) armCron(spec);
+  }, delay);
+  schedulerTimers.push(timer);
+}
+
+function startSchedulers() {
+  for (const spec of SCHEDULES) {
+    if (spec.everyMs > 0) {
+      runScheduled(spec);
+      schedulerTimers.push(setInterval(() => { runScheduled(spec); }, spec.everyMs));
+    } else if (spec.cron) {
+      armCron(spec);
+    }
+  }
+}
+
+function stopSchedulers() {
+  schedulersStopped = true;
+  for (const timer of schedulerTimers) clearTimeout(timer);
+}
+`;
+}

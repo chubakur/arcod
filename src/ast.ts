@@ -292,6 +292,9 @@ export type Clause =
   // instead of wrapping them in a JSON record (B92.2).
   | { kind: 'file'; contentType: string; filename: string; loc: Loc }
   | { kind: 'schedule'; value: string; loc: Loc }
+  // B271: a periodic job the runtime owns — `every: 30s` or `cron: "0 3 * * *"`.
+  | { kind: 'every'; value: number; unit: string; loc: Loc }
+  | { kind: 'cron'; value: string; loc: Loc }
   // A job consumes a queue topic: the runtime starts a consumer before the
   // http server and routes each message to the job body. Retry counts the
   // attempts after the first one before the message lands in the dead letter.

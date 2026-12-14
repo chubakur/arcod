@@ -737,6 +737,8 @@ class Printer {
       case 'status': this.raw(indent, 'status: ' + c.outcomes.map((outcome) => (outcome.name ? outcome.name + ' ' : '') + outcome.value).join(', ')); break;
       case 'file': this.raw(indent, 'file: ' + quoteStr(c.contentType) + ', ' + quoteStr(c.filename)); break;
       case 'schedule': this.raw(indent, 'schedule: ' + quoteStr(c.value)); break;
+      case 'every': this.raw(indent, 'every: ' + c.value + c.unit); break;
+      case 'cron': this.raw(indent, 'cron: ' + quoteStr(c.value)); break;
       case 'idempotent': this.raw(indent, 'idempotent'); break;
       case 'relay': this.raw(indent, 'relay: ' + c.value); break;
       case 'since': this.raw(indent, 'since: ' + quoteStr(c.value)); break;
