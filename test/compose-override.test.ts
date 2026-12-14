@@ -68,6 +68,32 @@ test('a build without an override does not invent one', async () => {
   }
 });
 
+test('a root compose.override.yml is copied into the build tree', async () => {
+  const dir = await tree();
+  try {
+    await writeFile(join(dir, 'compose.override.yml'), override, 'utf8');
+    await built(dir);
+    const file = join(dir, '.arcod', 'build', COMPOSE_OVERRIDE);
+    assert.equal(await readFile(file, 'utf8'), override);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the root override wins over one left in the build tree', async () => {
+  const dir = await tree();
+  try {
+    await built(dir);
+    await writeFile(join(dir, '.arcod', 'build', COMPOSE_OVERRIDE), 'services:\n  old: {}\n', 'utf8');
+    await writeFile(join(dir, 'compose.override.yml'), override, 'utf8');
+    await buildExample(parse(spec, 'main.arc'), dir);
+    const file = join(dir, '.arcod', 'build', COMPOSE_OVERRIDE);
+    assert.equal(await readFile(file, 'utf8'), override, 'the module input wins on the next rebuild');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('the override is the second -f, after the base file', async () => {
   const dir = await tree();
   try {

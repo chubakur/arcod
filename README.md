@@ -750,8 +750,10 @@ Every binding that needs a container becomes a compose service with a
 healthcheck, a volume and env; ports are published only with `expose: true`.
 
 A mock that a module may not declare lives beside the services instead: write
-`.arcod/build/docker-compose.override.yml` after the first build. `arcod build`
-carries it into the next tree untouched and `arcod run` merges it after the
+`compose.override.yml` next to `main.arc` (or `.arcod/build/docker-compose.override.yml`
+after the first build). `arcod build` copies the root file into the next tree
+as `docker-compose.override.yml` (the root file wins if both exist); a build-tree
+override with no root file is carried untouched. `arcod run` merges the result after the
 base file, so the mock joins the project network and the service calls it by
 its compose name (no `host.docker.internal` route); `arcod run --detach`
 watches the same merged list, so a mock that died is reported by name:
@@ -2620,7 +2622,8 @@ Routes, TTL, limits and infrastructure are identical.
   signatures through it, so a broken adapter fails startup with the provider
   named;
 - `.arcod/build/docker-compose.override.yml` — yours, not the build's: a
-  compose patch (a mock service, an extra network) that a rebuild carries into
+  compose patch (a mock service, an extra network) copied from the module's
+  root `compose.override.yml` (which wins when both exist; B337), carried into
   the new tree untouched, and `arcod run` merges after the base file; a
   container declared here answers the service by its compose name, so no
   `host.docker.internal` route is needed (issue #143, #144);

@@ -10,6 +10,10 @@ import { join } from 'node:path';
 
 export const COMPOSE_BASE = 'docker-compose.yml';
 export const COMPOSE_OVERRIDE = 'docker-compose.override.yml';
+// B337: the author's patch lives beside main.arc under this name; a build
+// copies it into .arcod/build under the compose override name, so every
+// 090-style module no longer needs a manual cp step.
+export const ROOT_COMPOSE_OVERRIDE = 'compose.override.yml';
 
 export function composeBase(dir: string): string {
   return join(dir, COMPOSE_BASE);
@@ -66,6 +70,16 @@ export async function composeTreeProblem(dir: string): Promise<string | null> {
 // about to be published.
 export async function keepComposeOverride(dir: string, staging: string): Promise<boolean> {
   const source = composeOverride(dir);
+  if (!(await present(source))) return false;
+  await copyFile(source, composeOverride(staging));
+  return true;
+}
+
+// A root compose.override.yml is the module input (B337): it is copied into
+// the fresh tree after the build-tree override, so the author's file beside
+// main.arc wins when both exist and survives every rebuild.
+export async function copyRootComposeOverride(exampleDir: string, staging: string): Promise<boolean> {
+  const source = join(exampleDir, ROOT_COMPOSE_OVERRIDE);
   if (!(await present(source))) return false;
   await copyFile(source, composeOverride(staging));
   return true;

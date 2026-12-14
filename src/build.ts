@@ -16,7 +16,7 @@ import { arcodioPgSource } from './emit/arcodio-pg.ts';
 import { arcodioOlapSource } from './emit/arcodio-olap.ts';
 import { arcodioMailSource } from './emit/arcodio-mail.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
-import { COMPOSE_BASE, keepComposeOverride } from './compose-files.ts';
+import { COMPOSE_BASE, copyRootComposeOverride, keepComposeOverride } from './compose-files.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
 import { entitiesFromBodies, migrationPlans, storesSql } from './migrate.ts';
@@ -671,6 +671,7 @@ export async function buildExample(mod: ModuleNode, exampleDir: string, options:
     // build output: a rebuild that dropped it would silently move a mock back
     // onto the host (#144).
     await keepComposeOverride(dir, staging);
+    await copyRootComposeOverride(exampleDir, staging);
     await publishTree(staging, dir);
     // The staging prefix never escapes: callers see the paths they will use.
     const rebase = (path: string): string =>

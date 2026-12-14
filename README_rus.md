@@ -2274,6 +2274,11 @@ arcod run --impl examples/onetimemessage-pwd
   правка тела в `impl/*.mjs` меняет тег, поэтому обычный `docker compose up`
   собирает и пересоздаёт контейнер, а не оставляет старый; при неизменных файлах
   тег тот же и образ переиспользуется;
+- `.arcod/build/docker-compose.override.yml` — ваш патч compose (мок-сервис,
+  лишняя сеть): корневой `compose.override.yml` рядом с `main.arc` копируется
+  сюда при сборке (и побеждает, если файл уже лежал в дереве; B337), файл из
+  дерева без корневого переживает пересборку, а `arcod run` подключает его
+  вторым `-f` после базового;
 - `.arcod/build/k8s/` (или `helm/`) — та же топология объектами Kubernetes:
   Namespace, ConfigMap с несекретным env, `Secret` под креды (при привязке
   `secrets` — `ExternalSecret`), Deployment+Service на каждый провайдер,
