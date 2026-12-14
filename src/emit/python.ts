@@ -980,6 +980,13 @@ def _next_cron_delay(expr):
   lines.push('');
   lines.push('    def do_CONNECT(self):');
   lines.push('        self.route("CONNECT")');
+  // B339: TRACE is a standard method the route table does not declare.
+  // Without do_TRACE the stdlib answered 501 with an HTML page, while node
+  // and go parse it and answer 405 with Allow on an existing path (404 on a
+  // missing one), the same rule B326 set for OPTIONS.
+  lines.push('');
+  lines.push('    def do_TRACE(self):');
+  lines.push('        self.route("TRACE")');
   lines.push('');
   lines.push('    def route(self, method):');
   lines.push('        if method == "CONNECT":');

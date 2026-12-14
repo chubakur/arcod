@@ -347,6 +347,9 @@
           now answers <code>405 MethodNotAllowed</code> with <code>Allow: GET, HEAD</code>:
           <code>HEAD</code> rides on <code>GET</code>, and <code>/healthz</code> and
           <code>/metrics</code> are reads. A path nobody declared is still <code>404</code>.
+          <code>TRACE</code> takes the same lookup: <code>405</code> with <code>Allow</code> on a
+          declared path and <code>404</code> elsewhere — the Python kit had no
+          <code>do_TRACE</code> and the stdlib answered <code>501</code> with an HTML page.
           The test sends the wrong verb to all three kits and reads the header back.</p>
         </div>
         <div class="card">
@@ -363,7 +366,7 @@
           <code>application/json; charset</code> still names JSON, not a raw file.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">Earlier this week, 2026-12-12: a <code>chunked</code> upload with no <code>Content-Length</code> reaches a <code>bytes</code> parameter instead of looking empty, framing that lies (a chunk over the route ceiling, a decimal size, a stream cut mid-chunk, <code>Transfer-Encoding</code> beside <code>Content-Length</code>) is one <code>400</code> instead of a <code>201</code> with a truncated file, and a <code>GET</code>, <code>HEAD</code> or <code>DELETE</code> body is not read at all. 2026-12-11: a per-operation body ceiling in all three runtimes, a raw <code>octet-stream</code> body filling a single <code>bytes</code> parameter, and <code>bytes(min: 0)</code> as a zero-byte file.</p>
+      <p class="sub" style="margin:22px 0 0">2026-12-14: <code>TRACE</code> on a declared path is <code>405</code> with <code>Allow</code> in all three runtimes (the Python stdlib used to answer <code>501</code> with HTML). Earlier this week, 2026-12-12: a <code>chunked</code> upload with no <code>Content-Length</code> reaches a <code>bytes</code> parameter instead of looking empty, framing that lies (a chunk over the route ceiling, a decimal size, a stream cut mid-chunk, <code>Transfer-Encoding</code> beside <code>Content-Length</code>) is one <code>400</code> instead of a <code>201</code> with a truncated file, and a <code>GET</code>, <code>HEAD</code> or <code>DELETE</code> body is not read at all. 2026-12-11: a per-operation body ceiling in all three runtimes, a raw <code>octet-stream</code> body filling a single <code>bytes</code> parameter, and <code>bytes(min: 0)</code> as a zero-byte file.</p>
     </div>
   </section>
 
@@ -562,7 +565,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>python</code>: a method the path does not declare is <code>405</code> with
           <code>Allow</code>, <code>OPTIONS *</code> is a bare <code>200</code> while any
           other method on it is <code>400</code>, <code>CONNECT</code> is
-          <code>400 invalid request target</code>, a second <code>Host</code> line is
+          <code>400 invalid request target</code>, <code>TRACE</code> is the same <code>405</code>
+          as any undeclared method, a second <code>Host</code> line is
           <code>400</code>, and a transfer coding other than <code>chunked</code> is
           <code>501</code> instead of compressed bytes handed to a body.
           <code>Expect: 100-continue</code> gets its interim <code>100</code> when the body

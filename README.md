@@ -1313,6 +1313,11 @@ the same answer the asterisk-form gets. It used to be three answers at once —
 node closed the socket without one, net/http fell through to `404 page not
 found`, and python answered `501` with the stdlib HTML page.
 
+`TRACE` is a standard method no route table declares, so a declared path
+answers `405` with `Allow` and an unknown path `404` in all three kits (B339).
+The Python kit had no `do_TRACE`, so the stdlib answered `501` with an HTML
+error page, while node and go went through the same route lookup as `OPTIONS`.
+
 One request carries one `Host` field: a repeated `Host` is a `400 Invalid`
 (`multiple Host headers`) in all three kits. net/http and the python kit already
 refused it; llhttp kept the first value and let node reach the route.
