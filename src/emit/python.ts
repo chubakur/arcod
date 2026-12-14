@@ -1016,6 +1016,13 @@ def _next_cron_delay(expr):
   // answer 400 to a control byte in the target, while Python routed it.
   lines.push('        if any(ord(ch) < 32 or ord(ch) == 127 for ch in self.requestline):');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
+  // B347: HTTP-version is exactly HTTP/ plus one digit, a dot and one digit
+  // (RFC 9112 2.3). llhttp and net/http answer 400 to HTTP/1.10 and HTTP/01.1,
+  // while BaseHTTPRequestHandler compared the version strings and routed the
+  // request to the operation.
+  lines.push('        version = self.request_version');
+  lines.push('        if len(version) != 8 or version[0:5] != "HTTP/" or version[5] not in "0123456789" or version[6] != "." or version[7] not in "0123456789":');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
   lines.push('        if self.headers.defects:');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid header line"})');
   lines.push('        if any(any(ch not in TOKEN_CHARS for ch in name) for name, _ in self.headers.raw_items()):');

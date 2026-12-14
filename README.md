@@ -1335,6 +1335,9 @@ both; the Python handler split the line on any whitespace and the email parser
 dropped the nameless header, so the request reached the route. Any other
 control byte or DEL in the request line — a `\x01` in the target, say — is
 `400 Invalid` in all three kits too (B344); Python only checked for a tab.
+The HTTP-version in the request line is `HTTP/` followed by one digit, a dot
+and one digit (RFC 9112 2.3): `HTTP/1.10` and `HTTP/01.1` are `400 Invalid`
+in all three kits (B347); Python compared version strings and routed them.
 
 A header field name is a token and its value may not carry NUL, DEL or another
 control byte: a space inside a name (`X Y: v`) or a control byte in a value is
