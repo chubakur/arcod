@@ -217,6 +217,8 @@ coding they do not decode before the body is read. A chain that names `chunked`
 twice (`Transfer-Encoding: chunked, chunked`) is `400 Invalid` (B342): RFC 9112
 6.1 forbids applying chunked twice, llhttp answers 400, and Python used to find
 the word and decode the stream; net/http answers `501` (a documented difference).
+An empty `Transfer-Encoding:` field is `400 Invalid` too (B346): llhttp answers
+400, Python read it as no body (201), and net/http answers `501`.
 A `Content-Length`
 is a run of ASCII digits (`+3` and `1_0` are `400 Invalid`, surrounding
 whitespace is trimmed, `03` is three bytes), an empty or blank `Content-Length:`

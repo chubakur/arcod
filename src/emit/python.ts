@@ -1126,6 +1126,11 @@ def _next_cron_delay(expr):
   // route as its body. A coding it does not decode is refused before the body
   // is read - 501 as in net/http, not the 400 the first half of B319 chose.
   lines.push('            codings = [item.strip().lower() for item in (self.headers.get("transfer-encoding") or "").split(",") if item.strip()]');
+  // B346: a present Transfer-Encoding field must name at least one coding.
+  // llhttp answers 400 to an empty field; net/http answers 501 (documented
+  // in DECISIONS). This kit found an empty list and read a body of length 0.
+  lines.push('            if self.headers.get("transfer-encoding") is not None and not codings:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid transfer-encoding"})');
   lines.push('            chunked = "chunked" in codings');
   lines.push('            if any(coding != "chunked" for coding in codings):');
   lines.push('                return self.reply(501, {"error": "NotImplemented", "message": "unsupported transfer-encoding"})');

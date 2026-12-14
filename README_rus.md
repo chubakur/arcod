@@ -234,6 +234,8 @@ chunked-половину цепочки и отдавал сжатые байт�
 (`Transfer-Encoding: chunked, chunked`), — `400 Invalid` (B342): RFC 9112 6.1
 запрещает применять chunked дважды, llhttp отвечает 400, а Python раньше
 находил слово и декодировал поток; net/http отвечает `501` (разница записана).
+Пустое поле `Transfer-Encoding:` — тоже `400 Invalid` (B346): llhttp отвечает
+400, Python читал тело длины 0 (201), а net/http — `501`.
 Значение `Host` с байтом вне грамматики хоста
 (RFC 3986 3.2.2) — `400 Invalid` во всех трёх рантаймах: net/http отвечает
 `malformed Host header`, а llhttp и обработчик Python принимали любое значение,

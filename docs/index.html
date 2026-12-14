@@ -576,7 +576,8 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <code>400</code>, a transfer coding other than <code>chunked</code> is
           <code>501</code> instead of compressed bytes handed to a body, and a chain that
           names <code>chunked</code> twice is <code>400</code> in node and python
-          (<code>net/http</code> answers <code>501</code>).
+          (<code>net/http</code> answers <code>501</code>), and an empty
+          <code>Transfer-Encoding:</code> field is <code>400</code> in python too (B346).
           <code>Expect: 100-continue</code> gets its interim <code>100</code> when the body
           is actually read — never before a <code>GET</code> — and an expectation the kit does
           not know is <code>417</code>. Your body only ever sees a request that passed all of
