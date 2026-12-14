@@ -40,7 +40,6 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
     // object by key, and a job no longer needs the file inside the message.
   }
   if (mod.uis.length > 0) names.push('ui page');
-  if (svc.roles.length > 0) names.push('roles');
   if (svc.sagas.length > 0) names.push('saga');
   // A job body is a plain function of one message, so the consumer loop runs
   // it (B111.2). A job that drives a saga instead of a body is still refused:
@@ -54,8 +53,17 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
   // emitter writes the route table, the body names the service and the
   // operation, and the answer keeps the far side's status (B173). A service
   // that declares no external call leaves the table empty and pays nothing.
-  if (svc.contract.some((op) => op.auth)) names.push('auth');
   return [...new Set(names)];
+}
+
+// A service with `uses auth: identity` carries the identity runtime in its
+// own file (arcodio/identity.go, B305): handlers verify the bearer token by
+// JWKS and pass the actor to the body.
+export function goIdentityBound(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => {
+    const capability = use.capability.replace(/^arcod\.std\./, '');
+    return capability === 'identity' || capability.endsWith('.identity');
+  });
 }
 
 // A blob-bound Go service gets the object store in its own file
@@ -274,6 +282,18 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   const ops = contractOps(mod, svc.contract).filter((op) => op.route !== null);
   const jobs = goJobs(svc);
   const errors = errorsIn(svc);
+  const hasIdentity = goIdentityBound(svc);
+  const authzByOp = new Map<string, { auth: boolean; roles: string[]; owner: string | null }>();
+  for (const decl of svc.contract) {
+    if (decl.kind !== 'op') continue;
+    const rolesClause = decl.clauses.find((clause) => clause.kind === 'roles');
+    const ownerClause = decl.clauses.find((clause) => clause.kind === 'owner');
+    authzByOp.set(decl.name, {
+      auth: decl.auth,
+      roles: rolesClause && rolesClause.kind === 'roles' ? rolesClause.names : [],
+      owner: ownerClause && ownerClause.kind === 'owner' ? ownerClause.param : null,
+    });
+  }
   const lines: string[] = [];
   lines.push('// Code generated from ' + mod.file + ' by arcod. DO NOT EDIT.');
   lines.push('//');
@@ -284,6 +304,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('import (');
   lines.push('\t"encoding/json"');
   lines.push('\t"errors"');
+  if (hasIdentity) lines.push('\t"fmt"');
   lines.push('\t"io"');
   lines.push('\t"log"');
   lines.push('\t"mime"');
@@ -641,15 +662,83 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\t' + goString(op.name) + ': {Min: ' + lim.min + ', Max: ' + lim.max + ', Name: ' + goString(name) + '},');
   }
   lines.push('}');
+  if (hasIdentity) {
+    lines.push('');
+    lines.push('// authorize applies the contract guard to the request actor (B305):');
+    lines.push('// auth needs a verified token (401), roles needs one of the roles (403).');
+    lines.push('func authorize(actor *arcodio.Actor, auth bool, roles []string) error {');
+    lines.push('\tif !auth && len(roles) == 0 {');
+    lines.push('\t\treturn nil');
+    lines.push('\t}');
+    lines.push('\tif actor == nil {');
+    lines.push('\t\treturn &OpError{Name: "Unauthorized", Status: 401, Message: "unauthorized"}');
+    lines.push('\t}');
+    lines.push('\tif len(roles) > 0 {');
+    lines.push('\t\tallowed := false');
+    lines.push('\t\tfor _, role := range roles {');
+    lines.push('\t\t\tif actor.HasRole(role) {');
+    lines.push('\t\t\t\tallowed = true');
+    lines.push('\t\t\t\tbreak');
+    lines.push('\t\t\t}');
+    lines.push('\t\t}');
+    lines.push('\t\tif !allowed {');
+    lines.push('\t\t\treturn &OpError{Name: "Forbidden", Status: 403, Message: "forbidden"}');
+    lines.push('\t\t}');
+    lines.push('\t}');
+    lines.push('\treturn nil');
+    lines.push('}');
+    lines.push('');
+    lines.push('// authorizeOwner checks the record named by the owner parameter:');
+    lines.push('// missing is NotFound, another owner is Forbidden, an admin passes.');
+    lines.push('func authorizeOwner(arc *arcodio.IO, actor *arcodio.Actor, in map[string]any, param string) error {');
+    lines.push('\tvalue, ok, err := arc.LoadRecord(fmt.Sprint(in[param]))');
+    lines.push('\tif err != nil {');
+    lines.push('\t\treturn err');
+    lines.push('\t}');
+    lines.push('\trec, isMap := value.(map[string]any)');
+    lines.push('\tif !ok || !isMap {');
+    lines.push('\t\treturn &OpError{Name: "NotFound", Status: 404, Message: "not found"}');
+    lines.push('\t}');
+    lines.push('\tif actor == nil {');
+    lines.push('\t\treturn &OpError{Name: "Unauthorized", Status: 401, Message: "unauthorized"}');
+    lines.push('\t}');
+    lines.push('\tif actor.Admin {');
+    lines.push('\t\treturn nil');
+    lines.push('\t}');
+    lines.push('\towner, _ := rec["owner"].(string)');
+    lines.push('\tif owner != actor.ID {');
+    lines.push('\t\treturn &OpError{Name: "Forbidden", Status: 403, Message: "forbidden"}');
+    lines.push('\t}');
+    lines.push('\treturn nil');
+    lines.push('}');
+  }
   for (const op of ops) {
     lines.push('');
     lines.push('func ' + handlerName(op.name) + '(w http.ResponseWriter, r *http.Request) {');
+    const authz = authzByOp.get(op.name);
+    if (hasIdentity) {
+      lines.push('\tactor := arcodio.ActorFromRequest(r)');
+      if (authz && (authz.auth || authz.roles.length > 0 || authz.owner)) {
+        const needsActor = authz.auth || authz.owner !== null;
+        const roles = authz.roles.length > 0 ? '[]string{' + authz.roles.map(goString).join(', ') + '}' : 'nil';
+        lines.push('\tif err := authorize(actor, ' + (needsActor ? 'true' : 'false') + ', ' + roles + '); err != nil {');
+        lines.push('\t\tfail(w, err)');
+        lines.push('\t\treturn');
+        lines.push('\t}');
+      }
+    }
     lines.push('\tin, err := input(w, r, ' + kindsLiteral(op) + ', ' + namesLiteral(op, svc) + ', ' + requiredLiteral(op) + ', ' + strictLiteral(op) + ', ' + defaultsLiteral(op) + ', bodyLimits[' + goString(op.name) + '])');
     lines.push('\tif err != nil {');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
     lines.push('\t}');
-    lines.push('\tout, err := op' + pascal(op.name) + '(arc, in, nil)');
+    if (hasIdentity && authz && authz.owner) {
+      lines.push('\tif err := authorizeOwner(arc, actor, in, ' + goString(authz.owner) + '); err != nil {');
+      lines.push('\t\tfail(w, err)');
+      lines.push('\t\treturn');
+      lines.push('\t}');
+    }
+    lines.push('\tout, err := op' + pascal(op.name) + '(arc, in, ' + (hasIdentity ? 'actor' : 'nil') + ')');
     lines.push('\tif err != nil {');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');

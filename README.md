@@ -787,11 +787,12 @@ and a multi-stage `Dockerfile`; the route pattern uses Go 1.22's `{id}` form.
 The kit is deliberately narrow: `store: kv` comes with the generated
 `arcodio` package, a postgres `store: sql` comes with `arcodio/pg.go`, a
 bound `queue` comes with both halves, an `olap` uses comes with
-`arcodio/olap.go`, and a `mail` uses comes with `arcodio/mail.go`; a service
+`arcodio/olap.go`, a `mail` uses comes with `arcodio/mail.go`, and
+`uses auth: identity` comes with `arcodio/identity.go`; a service
 that uses a mysql `sql`
 store, `stream`, `graphql`, an `llm`, a call to another
 service,
-a ui page, roles, a saga, a job that drives a saga, or `auth` is refused by
+a ui page, a saga, or a job that drives a saga is refused by
 name at build time. A Go body at `impl/<op>.go` (or
 `impl/<service>/<op>.go` beside other services) is spliced into `ops.go`
 verbatim. In `build --impl` every declared operation must have one: an
@@ -810,9 +811,13 @@ an error that names both (B283). Every body has the shape
 path captures, the query string and the JSON body after coercion, `io.KV` is
 the declared kv store, and `actor` is the verified identity (B305) in the shape
 Node's `io.actor` carries — `ID`, `Name`, `Email`, `Admin`, `Roles` and
-`HasRole(role)`. A public operation, and every operation until the Go kit
-verifies bearer tokens itself, receives `nil`, so a body tests for it instead
-of inventing a user. Bodies written before B305 add the third parameter: it is
+`HasRole(role)`. A service with `uses auth: identity` verifies the bearer
+token locally against the provider JWKS (RS256, `exp`, keys cached for five
+minutes), answers `401 Unauthorized` without a token and `403 Forbidden`
+without the operation's role before reading the input, and checks `owner:`
+against the stored record (admins bypass). The verified actor reaches the body;
+a public operation receives the token's actor when one is sent and `nil`
+otherwise. Bodies written before B305 add the third parameter: it is
 a signature migration, and the emitter always passes it. `arcodio` (`arcodio/arcodio.go` in the build context,
 copied by the `Dockerfile`) opens one RESP connection lazily to
 `KV_HOST`/`KV_PORT` (or `REDIS_URL`) and carries `Get`, `Set` (with a
@@ -942,11 +947,12 @@ and the letter.
 | `mail` | `arcodio/mail.go` | `go-mail-live` |
 | `queue` | `arcodio/queue.go` | `go-job-live`, `mixed-queue-live` |
 | `files: blob` | `arcodio/blob.go` | `go-blob-live` |
+| `auth: identity` | `arcodio/identity.go` | `go-identity` |
 
 The row is the parity answer: an effect the table names is carried by its own
 file and proven against a store in this process, so a Go service writes what a
 Node service reads. The effects not in the table — `stream`, `graphql`, `llm`,
-`saga`, `auth`, a ui page, roles — are refused by name at build time (A134).
+`saga`, a ui page — are refused by name at build time (A134).
 The URL is `DATABASE_URL` (or `PG_URL`). mysql is still refused by name: one
 dialect in the kit, not two without a test. `test/go-pg-live.test.ts` builds
 the service and drives it against an in-process postgres server that answers
@@ -2990,7 +2996,7 @@ Errors:
 - `A133` an operation is `auth`, carries `roles:` or `owner:`, but the service
   is `go` or `python`: those kits carry no identity and never ask for an actor,
   so the guard would not exist and the route would answer everyone;
-- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `stream`, `graphql`, a ui page, roles, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227) and no longer refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
+- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `stream`, `graphql`, a ui page, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227), `auth: identity` with `auth op`/`roles`/`owner` is carried (B305), and neither is refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
 - `A135` a `language: python` body in a service that has both `sql` and `kv` calls a bare store word (`io.insert`, `io.get`, `io.counter`): the two stores disagree on what that name means, so the kit carries `io.sql.<method>` and `io.kv.<method>` and the call must pick a door. The diagnostic names both spellings for the method it caught; `io.new`/`io.publish` stay bare because one kit owns each;
 - `A136` a Node body (`impl/<op>.mjs`, and the shared `impl/lib.mjs`) does not parse as JavaScript (`return` at the top level, an unclosed brace): the emitter splices the body into the generated module, so the error used to surface only when the container started (and since B252 only at `build`). `check` parses the body after the same `export` rewrite the emitter applies and names the file and line; the import statements the bundler removes are stripped first (line-neutral), so a body that imports a module is parsed too and a broken brace under an import no longer waits for `build` (a shape the bundler refuses stays with A109);
 - `A137` a Python body (`impl/<op>.py`) does not parse: `check` read only its `def` signature, so a body the interpreter rejects surfaced at build (B255) or at container start. The probe parses the body in memory with the host's `python3` (`ast.parse`, no `__pycache__`) and names the file and line; a host without `python3` skips it, as `build` does;

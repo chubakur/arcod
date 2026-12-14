@@ -6,7 +6,8 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
-import { goBlobBound, goDockerfile, goMain, goMailBound, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goIdentityBound, goMain, goMailBound, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
+import { arcodioIdentitySource } from './emit/arcodio-identity.ts';
 import { PYTHON_KV_MISSING_METHODS, PYTHON_STDLIB_IMPORTS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonFileAccess, pythonImportSplit, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
@@ -962,6 +963,12 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // The facade is part of every Go service: op signatures name
         // *arcodio.IO even when no store is declared.
         [join(serviceDir, 'arcodio', 'arcodio.go'), arcodioSource()],
+        // The identity runtime is emitted only for a service that declares
+        // `uses auth: identity` (B305): handlers verify bearer tokens by JWKS
+        // and pass the actor to the operation body.
+        ...(goIdentityBound(svc)
+          ? [[join(serviceDir, 'arcodio', 'identity.go'), arcodioIdentitySource()] as [string, string]]
+          : []),
         // A bound queue is a second file in the package: a service without one
         // carries no queue code at all.
         ...(goQueueBound(svc)
