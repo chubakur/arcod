@@ -213,7 +213,11 @@ other than `chunked` is `501 NotImplemented` (B328): net/http answers `501
 Unsupported transfer encoding` to `gzip`, `identity` and `gzip, chunked`, while
 llhttp decoded the chunked half of a coding chain and handed the compressed
 bytes to the route as a plain body, as Python did (B319). Both kits now refuse a
-coding they do not decode before the body is read. A `Content-Length`
+coding they do not decode before the body is read. A chain that names `chunked`
+twice (`Transfer-Encoding: chunked, chunked`) is `400 Invalid` (B342): RFC 9112
+6.1 forbids applying chunked twice, llhttp answers 400, and Python used to find
+the word and decode the stream; net/http answers `501` (a documented difference).
+A `Content-Length`
 is a run of ASCII digits (`+3` and `1_0` are `400 Invalid`, surrounding
 whitespace is trimmed, `03` is three bytes), and two `Content-Length`
 values that disagree are `400 Invalid` — a repeated identical length stays

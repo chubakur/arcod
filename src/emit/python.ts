@@ -1115,6 +1115,11 @@ def _next_cron_delay(expr):
   lines.push('            chunked = "chunked" in codings');
   lines.push('            if any(coding != "chunked" for coding in codings):');
   lines.push('                return self.reply(501, {"error": "NotImplemented", "message": "unsupported transfer-encoding"})');
+  // B342: RFC 9112 6.1 forbids applying chunked twice; llhttp answers 400 to
+  // "Transfer-Encoding: chunked, chunked", while this kit found the word and
+  // decoded the stream (net/http answers 501, documented in DECISIONS).
+  lines.push('            if codings.count("chunked") > 1:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid transfer-encoding"})');
   lines.push('            # B319: Transfer-Encoding next to Content-Length is the classic');
   lines.push('            # smuggling pair. llhttp refuses the pair outright; net/http drops');
   lines.push('            # Content-Length and reads the chunked stream (probed 2026-12-13: 200),');
