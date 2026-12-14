@@ -130,7 +130,9 @@ test('every feature the go kit cannot carry is named', () => {
   assert.deepEqual(named({ uses: [{ alias: 'files', capability: 'arcod.std.files', params: {}, loc }] }), []);
   assert.deepEqual(named({ uses: [{ alias: 'files', capability: 'arcod.std.blob', params: {}, loc }] }), []);
   assert.deepEqual(named({}, { uis: [{}] }), ['ui page']);
-  assert.deepEqual(named({ roles: ['admin'] }), ['roles']);
+  // roles and auth are carried by arcodio/identity.go (B305): a guarded
+  // operation passes check and its handler verifies the bearer token.
+  assert.deepEqual(named({ roles: ['admin'] }), []);
   assert.deepEqual(named({ sagas: [{}] }), ['saga']);
   assert.deepEqual(named({ contract: [{ kind: 'job', name: 'fulfil', clauses: [], loc }] }), []);
   // A job that drives a saga instead of a body is still refused by name: the
@@ -140,7 +142,7 @@ test('every feature the go kit cannot carry is named', () => {
     named({ contract: [{ kind: 'job', name: 'fulfil', clauses: [{ kind: 'saga', name: 'checkout', loc }], loc }] }),
     ['saga job fulfil'],
   );
-  assert.deepEqual(named({ contract: [{ kind: 'op', auth: true, loc }] }), ['auth']);
+  assert.deepEqual(named({ contract: [{ kind: 'op', auth: true, loc }] }), []);
   // The facade has no chat/embed call, so an llm-bound service would answer
   // without ever asking the model (B224).
   assert.deepEqual(named({ uses: [{ alias: 'model', capability: 'arcod.std.llm', params: {}, loc }] }), ['llm']);
