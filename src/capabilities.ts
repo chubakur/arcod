@@ -255,12 +255,12 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
   // checks a status instead of listening for a bounce.
   mail: {
     effects: {
-      send: 'mailSend(message: { from: string, to: string, subject: string, text: string }) -> void',
+      send: 'mailSend(message: { from: string, to: email | list<email>, cc?: list<email>, bcc?: list<email>, subject: string, text: string }) -> void',
     },
     short: {
-      send: 'mailSend({from,to,subject,text})',
+      send: 'mailSend({from,to,cc,bcc,subject,text})',
     },
-    notes: 'send delivers one plain-text letter through the bound transport. from must be an address the relay accepts; to is one address (v1 has no cc/bcc). A malformed address is Invalid before the socket opens; a refused or dropped connection is Unavailable. Delivery is at-most-once per call: a retried job resends, so an op that must not write twice checks the status it stored first.',
+    notes: 'send delivers one plain-text letter through the bound transport. from must be an address the relay accepts; to is one address or a list, and cc/bcc are optional lists — one letter (one DATA) goes to every envelope recipient in one connection. An empty list or a malformed address in a list is Invalid before the socket opens, naming the address; a refused or dropped connection is Unavailable. Delivery is at-most-once per call: a retried job resends, so an op that must not write twice checks the status it stored first.',
   },
   // Embeddings live next to the rows that own them, not in a second system the
   // body has to keep in sync: upsert replaces the vector for one id, search

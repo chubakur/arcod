@@ -545,7 +545,12 @@ address of somebody else's service, the second is a server inside the service
 itself.
 
 `mail` is served: `uses mail: mail` with `effects { allow mail.send }` calls
-`io.mailSend({ from, to, subject, text })`, and the environment binds `mailpit`
+`io.mailSend({ from, to, subject, text })` where `to` is one address or a list
+(`email | list<email>`) and `cc`/`bcc` are optional lists — one letter (one
+`DATA`, one `RCPT TO` per address in one connection) reaches every recipient,
+so Cc/Bcc keep the thread and Bcc stays out of the headers; an empty list or a
+bad address in a list is `Invalid` before the socket opens and names the
+address (B297). The environment binds `mailpit`
 (dev: SMTP on 1025, the mailbox on 8025) or `smtp` (any relay: host and port
 from the bind, `user` and `from` as options, the password from `SMTP_PASSWORD`;
 `secure: true` when the relay is TLS from the first byte, as on 465, and
@@ -928,7 +933,7 @@ refusal, and a `datetime` is written `2026-11-27 10:00:00` rather than ISO
 `test/go-olap-live.test.ts` builds the service and drives it against an
 in-process ClickHouse that keeps the statement, the settings and the row.
 A service that declares `uses mail: mail` carries `arcodio/mail.go`:
-`io.MailSend(arcodio.MailMessage{To: …, Subject: …, Text: …})` speaks SMTP to
+`io.MailSend(arcodio.MailMessage{To: []string{…}, Cc: []string{…}, Bcc: []string{…}, Subject: …, Text: …})` speaks SMTP to
 the relay the binding names — `SMTP_HOST`, `SMTP_PORT` (25), `SMTP_SECURE`,
 `SMTP_STARTTLS` (on unless `0`), `SMTP_USER`/`SMTP_PASSWORD` (AUTH PLAIN or
 LOGIN), `SMTP_FROM`, `SMTP_TIMEOUT_MS` (10s) — with EHLO, STARTTLS and the
@@ -936,8 +941,10 @@ same letter the Node runtime writes: a base64 body in 76-character lines, an
 RFC 2047 subject for non-ASCII text, `Date`, `Message-ID: <…@arcod>` and
 `Content-Transfer-Encoding: base64`. A `from` in the message wins over
 `SMTP_FROM`; a missing `SMTP_HOST` is `Unavailable`, an address with a space,
-a line break in the subject or a missing `to` is `Invalid` before any command
-leaves the process. `test/go-mail-live.test.ts` builds the service and drives
+a line break in the subject, a missing or empty `to` list or a bad address in
+`to`/`cc`/`bcc` is `Invalid` before any command leaves the process; an HTTP
+handler answers `Invalid` as 400 with the message and `Unavailable` as 503.
+`test/go-mail-live.test.ts` builds the service and drives
 it against an in-process SMTP relay that keeps the transcript, the AUTH token
 and the letter.
 

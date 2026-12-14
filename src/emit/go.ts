@@ -961,6 +961,19 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\twriteJSON(w, declared.Status, map[string]any{"error": declared.Name, "message": declared.Message})');
   lines.push('\t\treturn');
   lines.push('\t}');
+  if (goMailBound(svc)) {
+    lines.push('\tvar mailErr *arcodio.MailError');
+    lines.push('\tif errors.As(err, &mailErr) {');
+    lines.push('\t\tswitch mailErr.Kind {');
+    lines.push('\t\tcase "Invalid":');
+    lines.push('\t\t\twriteJSON(w, http.StatusBadRequest, map[string]any{"error": "Invalid", "message": mailErr.Message})');
+    lines.push('\t\t\treturn');
+    lines.push('\t\tcase "Unavailable":');
+    lines.push('\t\t\twriteJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Unavailable", "message": mailErr.Message})');
+    lines.push('\t\t\treturn');
+    lines.push('\t\t}');
+    lines.push('\t}');
+  }
   lines.push('\tlog.Printf("internal error: %v", err)');
   lines.push('\twriteJSON(w, http.StatusInternalServerError, map[string]any{"error": "Internal"})');
   lines.push('}');

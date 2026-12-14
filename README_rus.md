@@ -485,7 +485,12 @@ Node-сервис сам отправляет в Sentry пятьсотки и н
 называет тот же адрес, а не второй алиас (A009 молчит).
 
 `mail` обслуживается: `uses mail: mail` с `effects { allow mail.send }` зовёт
-`io.mailSend({ from, to, subject, text })`, а окружение биндит `mailpit`
+`io.mailSend({ from, to, subject, text })`, где `to` — один адрес или список
+(`email | list<email>`), а `cc`/`bcc` — необязательные списки: одно письмо
+(один `DATA`, по `RCPT TO` на адрес в одном соединении) доходит до всех
+получателей, поэтому Cc/Bcc держат тред, а Bcc не попадает в заголовки;
+пустой список или кривой адрес в списке — `Invalid` до открытия сокета с
+именем адреса (B297). Окружение биндит `mailpit`
 (dev: SMTP на 1025, ящик на 8025) или `smtp` (любой релей: host и port из
 bind, `user` и `from` — опции, пароль — из `SMTP_PASSWORD`; `secure: true` —
 если релей TLS с первого байта, как на 465, иначе STARTTLS, как на 587); релей с
@@ -694,14 +699,15 @@ ui-страницей, сагой или job-с-saga получает отказ
 "Table" FORMAT JSONEachRow` по HTTP ClickHouse — с теми же
 `CLICKHOUSE_URL`/`CLICKHOUSE_USER`/`CLICKHOUSE_PASSWORD` и парой
 `insert_deduplicate`/`insert_deduplication_token`. Сервис с `uses mail: mail`
-получает `arcodio/mail.go`: `io.MailSend(arcodio.MailMessage{To, Subject,
-Text})` говорит SMTP с релеем из `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/
+получает `arcodio/mail.go`: `io.MailSend(arcodio.MailMessage{To: []string{…},
+Cc: []string{…}, Bcc: []string{…}, Subject, Text})` говорит SMTP с релеем из `SMTP_HOST`/`SMTP_PORT`/`SMTP_SECURE`/
 `SMTP_STARTTLS`/`SMTP_USER`/`SMTP_PASSWORD`/`SMTP_FROM`/`SMTP_TIMEOUT_MS`
 (EHLO, STARTTLS, AUTH PLAIN/LOGIN) и пишет то же письмо, что Node: base64-тело
 строками по 76, Subject в RFC 2047 для не-ASCII, `Date`, `Message-ID: <…@arcod>`,
 `Content-Transfer-Encoding: base64`. Пустой `SMTP_HOST` — `Unavailable`, адрес
-с пробелом, перевод строки в теме или пустой `to` — `Invalid` до первой
-команды. `test/go-mail-live.test.ts` собирает сервис и гоняет его против
+с пробелом, перевод строки в теме, пустой `to` или кривой адрес в
+`to`/`cc`/`bcc` — `Invalid` до первой команды; HTTP-обработчик отвечает 400
+на `Invalid` с сообщением и 503 на `Unavailable`. `test/go-mail-live.test.ts` собирает сервис и гоняет его против
 SMTP-релея в процессе, который хранит транскрипт, AUTH-токен и письмо.
 
 | эффект | Go-файл | живой тест |

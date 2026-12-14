@@ -36,6 +36,22 @@ function mailAddress(value, field) {
   return text;
 }
 
+// A recipient is one address or a list; cc and bcc are lists. A list is
+// never empty and one bad element refuses the whole letter before the relay
+// sees a command, naming the address (B297).
+function mailRecipients(value, field, required) {
+  if (value === undefined || value === null) {
+    if (required) throw mailError('Invalid', 'mail: ' + field + ' is required');
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    if (!required) throw mailError('Invalid', 'mail: ' + field + ' must be a list of addresses');
+    return [mailAddress(value, field)];
+  }
+  if (value.length === 0) throw mailError('Invalid', 'mail: ' + field + ' must not be empty');
+  return value.map((item, index) => mailAddress(item, field + '[' + index + ']'));
+}
+
 // Header injection: a subject with a line break adds headers or a second
 // letter, so the check is on the header text, not only on addresses.
 function mailHeaderText(value, field) {
@@ -212,11 +228,13 @@ function mailSession() {
       }
       await authenticate(caps);
     },
-    async deliver(from, to, subject, text) {
+    async deliver(from, to, cc, bcc, subject, text) {
       write('MAIL FROM:<' + from + '>');
       await expect('MAIL FROM', [2]);
-      write('RCPT TO:<' + to + '>');
-      await expect('RCPT TO', [2, 3]);
+      for (const recipient of to.concat(cc, bcc)) {
+        write('RCPT TO:<' + recipient + '>');
+        await expect('RCPT TO', [2, 3]);
+      }
       write('DATA');
       await expect('DATA', [3]);
       // The body travels base64 so an eight-bit line, a lone dot and a very
@@ -225,14 +243,16 @@ function mailSession() {
       const head = [
         'Date: ' + new Date().toUTCString(),
         'From: ' + from,
-        'To: ' + to,
+        'To: ' + to.join(', '),
         'Subject: ' + subject,
         'Message-ID: <' + cryptoModule.randomUUID() + '@arcod>',
         'MIME-Version: 1.0',
         'Content-Type: text/plain; charset=utf-8',
         'Content-Transfer-Encoding: base64',
-      ].join('\\r\\n');
-      socket.write(head + '\\r\\n\\r\\n' + body + '\\r\\n.\\r\\n');
+      ];
+      if (cc.length) head.splice(3, 0, 'Cc: ' + cc.join(', '));
+      const joined = head.join('\\r\\n');
+      socket.write(joined + '\\r\\n\\r\\n' + body + '\\r\\n.\\r\\n');
       await expect('the letter', [2]);
     },
     async quit() {
@@ -248,9 +268,11 @@ function mailSession() {
 }
 
 async function mailSend(message) {
-  if (!message || typeof message !== 'object') throw mailError('Invalid', 'mail: the letter must be an object { from, to, subject, text }');
+  if (!message || typeof message !== 'object') throw mailError('Invalid', 'mail: the letter must be an object { from, to, cc, bcc, subject, text }');
   const from = mailAddress(message.from == null || message.from === '' ? SMTP_FROM : message.from, 'from');
-  const to = mailAddress(message.to, 'to');
+  const to = mailRecipients(message.to, 'to', true);
+  const cc = mailRecipients(message.cc, 'cc', false);
+  const bcc = mailRecipients(message.bcc, 'bcc', false);
   const subject = mailSubject(message.subject == null ? '' : message.subject);
   const text = typeof message.text === 'string' ? message.text : null;
   if (text === null) throw mailError('Invalid', 'mail: text must be a string');
@@ -258,7 +280,7 @@ async function mailSend(message) {
   try {
     await session.open();
     await session.hello();
-    await session.deliver(from, to, subject, text);
+    await session.deliver(from, to, cc, bcc, subject, text);
     await session.quit();
   } catch (error) {
     session.close();

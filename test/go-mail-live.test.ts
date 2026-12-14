@@ -52,7 +52,7 @@ const sendBody = `func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.
 	to, _ := in["to"].(string)
 	subject, _ := in["subject"].(string)
 	text, _ := in["text"].(string)
-	err := io.MailSend(arcodio.MailMessage{To: to, Subject: subject, Text: text})
+	err := io.MailSend(arcodio.MailMessage{To: []string{to, "copy@example.com"}, Cc: []string{"cc@example.com"}, Bcc: []string{"bcc@example.com"}, Subject: subject, Text: text})
 	if err != nil {
 		return nil, err
 	}
@@ -62,13 +62,13 @@ const sendBody = `func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.
 
 type Transcript = {
   commands: string[];
+  rcpts: string[];
   from: string;
-  to: string;
   data: string;
 };
 
 async function fakeSmtp(): Promise<{ port: number; transcript: Transcript; close: () => Promise<void> }> {
-  const transcript: Transcript = { commands: [], from: '', to: '', data: '' };
+  const transcript: Transcript = { commands: [], rcpts: [], from: '', data: '' };
   const server = createServer((socket) => {
     let buffer = '';
     let inData = false;
@@ -98,7 +98,7 @@ async function fakeSmtp(): Promise<{ port: number; transcript: Transcript; close
           transcript.from = line.slice(line.indexOf('<') + 1, line.indexOf('>'));
           socket.write('250 ok\r\n');
         } else if (verb === 'RCPT') {
-          transcript.to = line.slice(line.indexOf('<') + 1, line.indexOf('>'));
+          transcript.rcpts.push(line.slice(line.indexOf('<') + 1, line.indexOf('>')));
           socket.write('250 ok\r\n');
         } else if (verb === 'DATA') {
           inData = true;
@@ -207,7 +207,7 @@ test(
       assert.equal(sent.status, 201, 'send answered ' + sent.status + ': ' + (await sent.text()));
 
       assert.equal(smtp.transcript.from, 'svc@arcod.dev');
-      assert.equal(smtp.transcript.to, 'ann@example.com');
+      assert.deepEqual(smtp.transcript.rcpts, ['ann@example.com', 'copy@example.com', 'cc@example.com', 'bcc@example.com']);
       const header = smtp.transcript.data.split('\r\n\r\n')[0]!;
       const body = smtp.transcript.data.split('\r\n\r\n')[1]!;
       assert.match(header, /Subject: =\?UTF-8\?B\?/);
@@ -220,14 +220,21 @@ test(
       const credentials = Buffer.from(auth.slice('AUTH PLAIN '.length), 'base64').toString('utf8').split(String.fromCharCode(0));
       assert.deepEqual(credentials, ['', 'arcod', 'secret']);
 
-      // A bad address is refused before the relay sees a command.
+      // A bad address or an empty recipient list is 400 before the relay sees a command.
       const before = smtp.transcript.commands.length;
       const bad = await fetch(url + '/v1/send', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ to: 'not-an-address', subject: 'x', text: 'y' }),
       });
-      assert.equal(bad.status, 500);
+      assert.equal(bad.status, 400);
+      assert.match(await bad.text(), /not-an-address/);
+      const empty = await fetch(url + '/v1/send', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ to: [], subject: 'x', text: 'y' }),
+      });
+      assert.equal(empty.status, 400);
       assert.equal(smtp.transcript.commands.length, before);
     } finally {
       if (service) {

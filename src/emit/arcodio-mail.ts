@@ -28,10 +28,14 @@ import (
 )
 
 // MailMessage is one letter. From falls back to SMTP_FROM when empty, the way
-// the Node runtime falls back to its own default sender.
+// the Node runtime falls back to its own default sender. To is one or more
+// recipients (a Go slice is the list<email> of the model), Cc and Bcc are
+// optional lists: every address is a RCPT TO of the same one letter (B297).
 type MailMessage struct {
 	From    string
-	To      string
+	To      []string
+	Cc      []string
+	Bcc     []string
 	Subject string
 	Text    string
 }
@@ -94,6 +98,27 @@ func mailAddress(value, field string) (string, error) {
 		return "", mailFail("Invalid", "mail: %s is not an address: %q", field, value)
 	}
 	return text, nil
+}
+
+func mailRecipients(values []string, field string, required bool) ([]string, error) {
+	if values == nil {
+		if required {
+			return nil, mailFail("Invalid", "mail: %s is required", field)
+		}
+		return nil, nil
+	}
+	if len(values) == 0 {
+		return nil, mailFail("Invalid", "mail: %s must not be empty", field)
+	}
+	clean := make([]string, 0, len(values))
+	for index, value := range values {
+		text, err := mailAddress(value, fmt.Sprintf("%s[%d]", field, index))
+		if err != nil {
+			return nil, err
+		}
+		clean = append(clean, text)
+	}
+	return clean, nil
 }
 
 // mailSubject encodes a non-ASCII subject as an RFC 2047 word: a raw UTF-8
@@ -311,26 +336,36 @@ func mailMessageID() string {
 	return hex.EncodeToString(buffer) + "@arcod"
 }
 
-func (s *mailSession) deliver(from, to, subject, text string) error {
+func (s *mailSession) deliver(from string, to, cc, bcc []string, subject, text string) error {
 	if _, err := s.command("MAIL FROM:<"+from+">", 250); err != nil {
 		return err
 	}
-	if _, err := s.command("RCPT TO:<"+to+">", 250, 251); err != nil {
-		return err
+	recipients := make([]string, 0, len(to)+len(cc)+len(bcc))
+	recipients = append(recipients, to...)
+	recipients = append(recipients, cc...)
+	recipients = append(recipients, bcc...)
+	for _, recipient := range recipients {
+		if _, err := s.command("RCPT TO:<"+recipient+">", 250, 251); err != nil {
+			return err
+		}
 	}
 	if _, err := s.command("DATA", 354); err != nil {
 		return err
 	}
-	head := strings.Join([]string{
+	headers := []string{
 		"Date: " + time.Now().UTC().Format("Mon, 02 Jan 2006 15:04:05 GMT"),
 		"From: " + from,
-		"To: " + to,
+		"To: " + strings.Join(to, ", "),
 		"Subject: " + subject,
 		"Message-ID: <" + mailMessageID() + ">",
 		"MIME-Version: 1.0",
 		"Content-Type: text/plain; charset=utf-8",
 		"Content-Transfer-Encoding: base64",
-	}, "\\r\\n")
+	}
+	if len(cc) > 0 {
+		headers = append(headers, "Cc: "+strings.Join(cc, ", "))
+	}
+	head := strings.Join(headers, "\\r\\n")
 	s.raw.SetDeadline(time.Now().Add(mailTimeout()))
 	if err := s.conn.PrintfLine("%s\\r\\n\\r\\n%s", head, mailBody(text)); err != nil {
 		return mailFail("Unavailable", "mail: the letter: %v", err)
@@ -351,7 +386,15 @@ func (s *IO) MailSend(message MailMessage) error {
 	if err != nil {
 		return err
 	}
-	to, err := mailAddress(message.To, "to")
+	to, err := mailRecipients(message.To, "to", true)
+	if err != nil {
+		return err
+	}
+	cc, err := mailRecipients(message.Cc, "cc", false)
+	if err != nil {
+		return err
+	}
+	bcc, err := mailRecipients(message.Bcc, "bcc", false)
 	if err != nil {
 		return err
 	}
@@ -367,7 +410,7 @@ func (s *IO) MailSend(message MailMessage) error {
 	if err := session.hello(); err != nil {
 		return err
 	}
-	if err := session.deliver(from, to, subject, message.Text); err != nil {
+	if err := session.deliver(from, to, cc, bcc, subject, message.Text); err != nil {
 		return err
 	}
 	_, err = session.command("QUIT", 221)
