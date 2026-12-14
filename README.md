@@ -1340,6 +1340,9 @@ and one digit (RFC 9112 2.3): `HTTP/1.10` and `HTTP/01.1` are `400 Invalid`
 in all three kits (B347); Python compared version strings and routed them.
 A leading or trailing space in the request line (`" POST / HTTP/1.1"`) is
 `400 Invalid` in all three kits too (B348); Python stripped surrounding space.
+Parse-level refusals from the Python stdlib (a lowercase version, a fourth
+word in the request line) now answer the same JSON envelope as every other
+refusal instead of the stdlib HTML page (B349).
 
 A header field name is a token and its value may not carry NUL, DEL or another
 control byte: a space inside a name (`X Y: v`) or a control byte in a value is

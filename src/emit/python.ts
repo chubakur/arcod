@@ -1308,6 +1308,20 @@ def _next_cron_delay(expr):
   lines.push('            return self.reply(405, {"error": "MethodNotAllowed", "message": "method not allowed"}, {"allow": ", ".join(allow)})');
   lines.push('        return self.reply(404, {"error": "NotFound", "message": "no such route"})');
   lines.push('');
+  // B349: parse-level refusals from the stdlib (an unknown HTTP version, a
+  // request line with four words) answer with its HTML error page, while
+  // every refusal this kit writes itself is the JSON envelope. send_error now
+  // writes the same envelope so a client sees one error shape.
+  lines.push('    def send_error(self, code, message=None, explain=None):');
+  lines.push('        label = "Invalid" if code == 400 else "Error"');
+  lines.push('        text = message or (self.responses.get(code) or ("Error", ""))[0]');
+  lines.push('        if self.request_version == "HTTP/0.9":');
+  lines.push('            self.request_version = "HTTP/1.1"');
+  lines.push('        try:');
+  lines.push('            self.reply(code, {"error": label, "message": text})');
+  lines.push('        except Exception:');
+  lines.push('            self.close_connection = True');
+  lines.push('');
   lines.push('    def reply(self, code, value, headers=None):');
   lines.push('        raw = json.dumps(value).encode("utf-8")');
   lines.push('        self.send_response(code)');
