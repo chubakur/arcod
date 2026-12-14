@@ -1321,6 +1321,10 @@ found`, and python answered `501` with the stdlib HTML page.
 answers `405` with `Allow` and an unknown path `404` in all three kits (B339).
 The Python kit had no `do_TRACE`, so the stdlib answered `501` with an HTML
 error page, while node and go went through the same route lookup as `OPTIONS`.
+The same gap covered every other extension method: `PROPFIND` and any other
+method token is `405` with `Allow` on a declared path and `404` elsewhere in
+all three kits (B343). Python dispatched only the handful of `do_*` names it
+defines; every other token now reaches the route lookup too.
 
 A tab between the request-line parts and a header line with no field name
 (`: v`) are `400 Invalid` in all three kits (B340). llhttp and net/http refused

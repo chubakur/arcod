@@ -991,6 +991,16 @@ def _next_cron_delay(expr):
   lines.push('');
   lines.push('    def do_TRACE(self):');
   lines.push('        self.route("TRACE")');
+  // B343: any HTTP method token the route table does not declare used to fall
+  // through BaseHTTPRequestHandler's missing do_<METHOD> and answer 501 with an
+  // HTML page (PROPFIND and every other extension method). llhttp and net/http
+  // pass the token to the route table and answer 405 with Allow on a declared
+  // path (404 on an unknown one), so every method reaches the same lookup.
+  lines.push('');
+  lines.push('    def __getattr__(self, name):');
+  lines.push('        if name.startswith("do_") and len(name) > 3:');
+  lines.push('            return lambda: self.route(name[3:])');
+  lines.push('        raise AttributeError(name)');
   lines.push('');
   lines.push('    def route(self, method):');
   lines.push('        if method == "CONNECT":');
