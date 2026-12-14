@@ -1932,6 +1932,18 @@ be a declared `queue` alias (`A052`), `retry` without `on:` is an error
 (`A053`), and a queue-backed job is executed — so the `W017` "jobs are not
 executed" warning no longer applies to it.
 
+### A periodic job: every or cron
+
+A job with `every: 30s` or `cron: "0 3 * * *"` is scheduled by the runtime
+itself (B271): it starts with the service, runs once on boot and then on the
+interval (or at the next matching minute), and a restart starts the chain again
+with no external HTTP call. One timer per job and an in-flight guard mean a
+slow body is never launched twice; a failing body is logged and the timer stays
+armed. `every` accepts `ms`/`s`/`m`/`h`/`d`; `cron` is five fields (minute
+hour day month weekday). The check validates both (`A146`), refuses two
+schedules on one job and an operation with a schedule; the scheduler lives in
+the node runtime (go/python scheduled jobs are refused until their slice).
+
 ### A saga: multi-step with compensation
 
 A saga is a linear, multi-step operation the runtime executes itself — unlike a
