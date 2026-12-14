@@ -55,3 +55,27 @@ export function goSourceProblem(source: string, name: string): SyntaxProblem | n
   const named = first.startsWith(name + ':') ? first.slice(name.length + 1) : first;
   return { message: named, line: 1 };
 }
+
+// B336: a Go body written before B305 slice 1 still has the two-argument
+// signature; it is valid Go by itself, so gofmt is happy and only the
+// generated main.go fails at container build time with "too many arguments".
+// The kit has always called the body with (io, in, actor), so check and build
+// name the stale signature before the build reaches Docker.
+export interface GoSignatureProblem {
+  name: string;
+  line: number;
+  params: number;
+}
+
+const GO_BODY_SIGNATURE = /^func\s+op([A-Z][A-Za-z0-9_]*)\s*\(\s*[A-Za-z_][A-Za-z0-9_]*\s+\*arcodio\.IO\s*,\s*[A-Za-z_][A-Za-z0-9_]*\s+map\[string\]any\s*,\s*[A-Za-z_][A-Za-z0-9_]*\s+\*arcodio\.Actor\s*\)\s*\(\s*any\s*,\s*error\s*\)/m;
+
+export function goSignatureProblem(source: string): GoSignatureProblem | null {
+  for (const match of source.matchAll(/^func\s+op([A-Z][A-Za-z0-9_]*)\s*\(([\s\S]*?)\)/gm)) {
+    const rest = source.slice(match.index ?? 0);
+    if (GO_BODY_SIGNATURE.test(rest)) continue;
+    const raw = match[2] ?? '';
+    const params = raw.trim() === '' ? 0 : raw.split(',').filter((part) => part.trim() !== '').length;
+    return { name: match[1]!, line: source.slice(0, match.index ?? 0).split('\n').length, params };
+  }
+  return null;
+}

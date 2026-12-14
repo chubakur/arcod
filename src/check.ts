@@ -14,7 +14,7 @@ import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportB
 import { runtimeTopLevelNames } from './emit/service.ts';
 import { PYTHON_KV_IO_METHODS, PYTHON_KV_MISSING_METHODS, PYTHON_QUEUE_IO_METHODS, pythonBodyIoMethods, pythonKvIoSurface, pythonQueueIoSurface, pythonUnsupported } from './emit/python.ts';
 import { goUnsupported } from './emit/go.ts';
-import { goSourceProblem, pythonSourceProblem } from './syntax.ts';
+import { goSignatureProblem, goSourceProblem, pythonSourceProblem } from './syntax.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -2399,11 +2399,22 @@ export function checkImplSyntaxProbes(
     seen.add(source);
     const file = implBodyPath(key, '.go');
     const problem = goSourceProblem(source, file);
-    if (!problem) continue;
+    if (problem) {
+      diags.push(
+        diag('A138', 'error', file, { ...mod.loc, line: problem.line, endLine: problem.line }, 'impl.' + key,
+          file + ' is not valid Go: ' + problem.message,
+          'fix the Go; build refuses the same text when it splices ops.go'),
+      );
+      continue;
+    }
+    const stale = goSignatureProblem(source);
+    if (!stale) continue;
     diags.push(
-      diag('A138', 'error', file, { ...mod.loc, line: problem.line, endLine: problem.line }, 'impl.' + key,
-        file + ' is not valid Go: ' + problem.message,
-        'fix the Go; build refuses the same text when it splices ops.go'),
+      diag('A145', 'error', file, { ...mod.loc, line: stale.line, endLine: stale.line }, 'impl.' + key,
+        file + ' declares func op' + stale.name + ' with ' + stale.params +
+          ' arguments; expected func op' + stale.name +
+          '(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error)',
+        'add the third parameter actor *arcodio.Actor (B305 migration); build refuses the same signature'),
     );
   }
 }

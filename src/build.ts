@@ -25,6 +25,7 @@ import { kebab } from './plan.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
 import { helmChart, k8sManifests, type K8sOptions } from './emit/k8s.ts';
 import { implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, sandboxViolation, topLevelDeclarationSites, topLevelDeclarations } from './impl.ts';
+import { goSignatureProblem } from './syntax.ts';
 
 export { topLevelDeclarations };
 import { providerFor } from './providers.ts';
@@ -168,6 +169,14 @@ async function readGoBodies(
     if (/^\s*import\s*[("]/m.test(text)) {
       throw new BuildError(
         'Go body ' + display + ' declares its own import; arcod splices the body into ops.go and adds the stdlib imports it spells (json, strconv, time, …)',
+      );
+    }
+    const stale = goSignatureProblem(text);
+    if (stale) {
+      throw new BuildError(
+        'Go body ' + display + ' declares func op' + stale.name + ' with ' + stale.params +
+          ' arguments; expected func op' + stale.name +
+          '(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) — the B305 identity migration adds the third parameter',
       );
     }
     const symbols = goOpSymbols(text);
