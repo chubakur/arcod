@@ -5,8 +5,8 @@
 // pinned to their exact status: Go's framing choices (TE+CL takes chunked, a
 // duplicate or empty Transfer-Encoding is 501), Python's 200 on a double-slash
 // path, Go's 307 redirect for double slash, Go's plain-text 505 body for
-// HTTP/2.0 (all three answer 505), Go's 400 on a double space before the
-// version, and Go's 200 with a null query on bad percent encoding.
+// HTTP/2.0 (all three answer 505), and Go's 400 on a double space before the
+// version.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
@@ -217,7 +217,7 @@ const CORPUS: Request[] = [
   makeRequest('POST TE empty', 'POST', '/v1/echo?text=hi', { headers: ['Transfer-Encoding:'], body: CHUNKED_HI, known: { go: '501' } }),
   makeRequest('GET double slash path', 'GET', '//v1/echo?text=hi', { known: { python: '200', go: '307' } }),
   makeRequest('GET version HTTP/2.0', 'GET', '/v1/echo?text=hi', { version: 'HTTP/2.0', known: { go: '505' } }),
-  makeRequest('GET bad percent', 'GET', '/v1/echo?text=%zz', { known: { go: '200' } }),
+  makeRequest('GET bad percent', 'GET', '/v1/echo?text=%zz'),
   { label: 'GET double space before version', raw: 'GET /v1/echo?text=hi  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n', known: { go: '400' } },
   makeRequest('GET version two-digit', 'GET', '/v1/echo?text=hi', { version: 'HTTP/1.10' }),
   makeRequest('GET version leading zero', 'GET', '/v1/echo?text=hi', { version: 'HTTP/01.1' }),
