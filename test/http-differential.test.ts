@@ -1,8 +1,12 @@
 // B352: one raw HTTP corpus goes to all three kits at once. Individual
 // regressions were pinned one request at a time (B322-B349); this file puts the
 // request line, framing, Host and method edges in one list and compares the
-// answers side by side. Only the documented TE+CL divergence (Go takes the
-// chunked body, Node/Python refuse the smuggling pair) is an accepted difference.
+// answers side by side. Accepted differences are spelled out in `known` and
+// pinned to their exact status: Go's framing choices (TE+CL takes chunked, a
+// duplicate or empty Transfer-Encoding is 501), Python's 200 on a double-slash
+// path and 505 on HTTP/2.0, Go's 307 redirect for double slash and 505 for
+// HTTP/2.0, Go's 400 on a double space before the version, and Go's 200 with a
+// null query on bad percent encoding.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
@@ -211,6 +215,10 @@ const CORPUS: Request[] = [
   makeRequest('POST TE identity chunked', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: identity, chunked'], body: CHUNKED_HI }),
   makeRequest('POST TE chunked twice', 'POST', '/v1/echo?text=hi', { headers: ['Transfer-Encoding: chunked, chunked'], body: CHUNKED_HI, known: { go: '501' } }),
   makeRequest('POST TE empty', 'POST', '/v1/echo?text=hi', { headers: ['Transfer-Encoding:'], body: CHUNKED_HI, known: { go: '501' } }),
+  makeRequest('GET double slash path', 'GET', '//v1/echo?text=hi', { known: { python: '200', go: '307' } }),
+  makeRequest('GET version HTTP/2.0', 'GET', '/v1/echo?text=hi', { version: 'HTTP/2.0', known: { python: '505', go: '505' } }),
+  makeRequest('GET bad percent', 'GET', '/v1/echo?text=%zz', { known: { go: '200' } }),
+  { label: 'GET double space before version', raw: 'GET /v1/echo?text=hi  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n', known: { go: '400' } },
   makeRequest('GET version two-digit', 'GET', '/v1/echo?text=hi', { version: 'HTTP/1.10' }),
   makeRequest('GET version leading zero', 'GET', '/v1/echo?text=hi', { version: 'HTTP/01.1' }),
   makeRequest('GET version lowercase', 'GET', '/v1/echo?text=hi', { version: 'http/1.1' }),
