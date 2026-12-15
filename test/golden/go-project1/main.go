@@ -127,6 +127,12 @@ func isJSONBody(r *http.Request) bool {
 // malformed escape stays literal. net/url drops the whole pair on a bad
 // escape, so Go saw a null parameter where the other kits saw the text.
 func queryForm(raw string) map[string][]string {
+	// B358: a fragment is not part of the query. net/http keeps the
+	// target after # inside RawQuery, while URLSearchParams and urlparse
+	// drop it; cutting here gives all three kits the same text.
+	if at := strings.IndexByte(raw, '#'); at >= 0 {
+		raw = raw[:at]
+	}
 	out := map[string][]string{}
 	for _, pair := range strings.Split(raw, "&") {
 		if pair == "" {

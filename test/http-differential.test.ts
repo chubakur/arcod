@@ -231,6 +231,24 @@ const CORPUS: Request[] = [
   makeRequest('GET with body ignored', 'GET', '/v1/echo?text=hi', { headers: ['Content-Length: 5'], body: 'hello' }),
   makeRequest('GET Expect continue', 'GET', '/v1/echo?text=hi', { headers: ['Expect: 100-continue'] }),
   makeRequest('POST Expect continue', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Expect: 100-continue'], body: JSON_HI, autoLength: true }),
+  { label: 'header value tab', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Tab:\tv\r\nConnection: close\r\n\r\n' },
+  { label: 'header value padded', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Pad:  v  \r\nConnection: close\r\n\r\n' },
+  { label: 'header lowercase name', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nhost: x\r\nx-lower: v\r\nconnection: close\r\n\r\n' },
+  makeRequest('GET target fragment', 'GET', '/v1/echo?text=hi#frag'),
+  makeRequest('GET query plus', 'GET', '/v1/echo?text=a+b'),
+  makeRequest('GET query encoded space', 'GET', '/v1/echo?text=a%20b'),
+  makeRequest('GET query raw space', 'GET', '/v1/echo?text=a b'),
+  makeRequest('GET duplicate content-type', 'GET', '/v1/echo?text=hi', { headers: ['Content-Type: text/plain', 'Content-Type: application/json'] }),
+  makeRequest('POST CL padded', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length:  2 '], body: 'hi' }),
+  // B321: llhttp refuses any repeat of Content-Length, while net/http and the
+  // Python kit take identical values as one length; both are legal readings.
+  makeRequest('POST CL zero twice', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length: 0', 'Content-Length: 0'], known: { go: '201', python: '201' } }),
+  makeRequest('POST TE parameter', 'POST', '/v1/echo?text=hi', { headers: ['Transfer-Encoding: chunked;q=1'], body: CHUNKED_HI }),
+  makeRequest('GET IPv6 host', 'GET', '/v1/echo?text=hi', { host: '[::1]:8080' }),
+  makeRequest('GET lowercase method', 'GET', '/v1/echo?text=hi', { version: 'HTTP/1.1' }),
+  // net/http answers 400 to a request line with no version; Node answers 505.
+  { label: 'HTTP/0.9 simple request', raw: 'GET /v1/echo?text=hi\r\n\r\n', known: { go: '400' } },
+  makeRequest('DELETE with body', 'DELETE', '/v1/echo?text=hi', { headers: ['Content-Length: 5'], body: 'hello' }),
 ];
 
 function normalizeBody(text: string): string {

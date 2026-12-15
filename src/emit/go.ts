@@ -817,6 +817,12 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('// malformed escape stays literal. net/url drops the whole pair on a bad');
   lines.push('// escape, so Go saw a null parameter where the other kits saw the text.');
   lines.push('func queryForm(raw string) map[string][]string {');
+  lines.push('	// B358: a fragment is not part of the query. net/http keeps the');
+  lines.push('	// target after # inside RawQuery, while URLSearchParams and urlparse');
+  lines.push('	// drop it; cutting here gives all three kits the same text.');
+  lines.push('	if at := strings.IndexByte(raw, \'#\'); at >= 0 {');
+  lines.push('		raw = raw[:at]');
+  lines.push('	}');
   lines.push('	out := map[string][]string{}');
   lines.push('	for _, pair := range strings.Split(raw, "&") {');
   lines.push('		if pair == "" {');

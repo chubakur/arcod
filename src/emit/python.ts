@@ -1033,6 +1033,12 @@ def _next_cron_delay(expr):
   // (RFC 9112 2.3). llhttp and net/http answer 400 to HTTP/1.10 and HTTP/01.1,
   // while BaseHTTPRequestHandler compared the version strings and routed the
   // request to the operation.
+  // B358: a request line with no version is HTTP/0.9 in the stdlib, and
+  // BaseHTTPRequestHandler then answers without a status line or headers.
+  // Node answers 505 HTTP Version Not Supported, so the same refusal is sent
+  // here through send_error, which restores HTTP/1.1 while replying.
+  lines.push('        if self.request_version == "HTTP/0.9":');
+  lines.push('            return self.send_error(505)');
   lines.push('        version = self.request_version');
   lines.push('        if len(version) != 8 or version[0:5] != "HTTP/" or version[5] not in "0123456789" or version[6] != "." or version[7] not in "0123456789":');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
