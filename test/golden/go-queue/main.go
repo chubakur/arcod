@@ -39,7 +39,7 @@ func main() {
 	mux.HandleFunc("GET /healthz", health)
 	mux.HandleFunc("POST /v1/orders", handlePlace)
 	log.Printf("arcod go service %s listening on %s", "Orders", addr())
-	log.Fatal(http.ListenAndServe(addr(), connectReject(mux)))
+	log.Fatal(http.ListenAndServe(addr(), connectReject(exactPath(mux))))
 }
 
 func addr() string {
@@ -358,6 +358,18 @@ func connectReject(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodConnect {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "Invalid", "message": "invalid request target"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+// B357: ServeMux cleans a double slash with a 307 redirect to the collapsed
+// path; Node and Python match routes against the exact path and answer 404.
+// A request target with '//' in its path is no route here either.
+func exactPath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "//") {
+			writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "no such route"})
 			return
 		}
 		next.ServeHTTP(w, r)

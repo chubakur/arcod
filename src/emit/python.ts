@@ -1090,6 +1090,13 @@ def _next_cron_delay(expr):
   lines.push('                self.end_headers()');
   lines.push('                return');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request target"})');
+  // B357: http.server rewrites a leading '//v1/echo' to '/v1/echo' before
+  // the handler sees it (its open-redirect guard), so Python routed a path
+  // Node and Go answer 404 for. Match the raw target: no double slash in
+  // the path is a route.
+  lines.push('        raw_path = self.requestline.split()[1].split("?", 1)[0]');
+  lines.push('        if raw_path.startswith("//") or "//" in parsed.path:');
+  lines.push('            return self.reply(404, {"error": "NotFound", "message": "not found"})');
   lines.push('        path = parsed.path');
   lines.push('        if method == "GET" and path == "/healthz":');
   if (hasSql) {

@@ -413,7 +413,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\tgo schedule' + pascal(schedule.name) + '(arc)');
   }
   lines.push('\tlog.Printf("arcod go service %s listening on %s", ' + goString(svc.name) + ', addr())');
-  lines.push('\tlog.Fatal(http.ListenAndServe(addr(), connectReject(mux)))');
+  lines.push('\tlog.Fatal(http.ListenAndServe(addr(), connectReject(exactPath(mux))))');
   lines.push('}');
   lines.push('');
   lines.push('func addr() string {');
@@ -1086,6 +1086,18 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t}');
   lines.push('\t\tnext.ServeHTTP(w, r)');
   lines.push('\t})');
+  lines.push('}');
+  lines.push('// B357: ServeMux cleans a double slash with a 307 redirect to the collapsed');
+  lines.push('// path; Node and Python match routes against the exact path and answer 404.');
+  lines.push('// A request target with \'//\' in its path is no route here either.');
+  lines.push('func exactPath(next http.Handler) http.Handler {');
+  lines.push('	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {');
+  lines.push('		if strings.Contains(r.URL.Path, "//") {');
+  lines.push('			writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "no such route"})');
+  lines.push('			return');
+  lines.push('		}');
+  lines.push('		next.ServeHTTP(w, r)');
+  lines.push('	})');
   lines.push('}');
   if (schedules.length > 0) {
     lines.push('');
