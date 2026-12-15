@@ -506,9 +506,13 @@ func (c *guardedConn) advance() {
 			if semi := strings.IndexByte(line, ';'); semi >= 0 {
 				line = line[:semi]
 			}
-			size, err := strconv.ParseInt(strings.TrimSpace(line), 16, 64)
 			c.out = append(c.out, c.in[:j+2]...)
 			c.in = c.in[j+2:]
+			if !isChunkSize(line) {
+				c.reject()
+				return
+			}
+			size, err := strconv.ParseInt(line, 16, 64)
 			if err != nil || size < 0 {
 				return
 			}
@@ -552,6 +556,20 @@ func (c *guardedConn) advance() {
 			}
 		}
 	}
+}
+
+// B360: a chunk-size line is hex digits only; a trailing space is refused.
+func isChunkSize(line string) bool {
+	if line == "" {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') && (ch < 'A' || ch > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // validHead refuses a folded header line and a bare CR in a header line,

@@ -240,6 +240,9 @@ const CORPUS: Request[] = [
   { label: 'header name trailing space', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Bad : y\r\nConnection: close\r\n\r\n' },
   makeRequest('POST CL plus', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length: +2'], body: 'hi' }),
   makeRequest('POST chunk size plus', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: '+d\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
+  // B360: llhttp refuses a trailing space on the chunk-size line; Go and the
+  // Python kit used to trim it and decode the body.
+  makeRequest('POST chunk size trailing space', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: 'd \r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
   { label: 'header value tab', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Tab:\tv\r\nConnection: close\r\n\r\n' },
   { label: 'header value padded', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Pad:  v  \r\nConnection: close\r\n\r\n' },
   { label: 'header lowercase name', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nhost: x\r\nx-lower: v\r\nconnection: close\r\n\r\n' },

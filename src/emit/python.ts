@@ -1419,7 +1419,9 @@ def _next_cron_delay(expr):
   lines.push('            if not line.endswith(crlf):');
   lines.push('                bad = True');
   lines.push('                break');
-  lines.push('            size_text = line.split(b";", 1)[0].strip()');
+  // B360: llhttp takes hex digits only in a chunk-size line; stripping the
+  // line let "d \\r\\n" decode as a real chunk where Node answers 400.
+  lines.push('            size_text = line[:-2].split(b";", 1)[0]');
   lines.push('            try:');
   // B316: int(text, 16) also reads 0x3, +3 and 1_0, so a frame llhttp and
   // net/http both refuse as malformed became a real three-byte chunk here.

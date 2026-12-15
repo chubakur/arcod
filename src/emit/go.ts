@@ -1213,9 +1213,15 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\tif semi := strings.IndexByte(line, \';\'); semi >= 0 {');
   lines.push('\t\t\t\tline = line[:semi]');
   lines.push('\t\t\t}');
-  lines.push('\t\t\tsize, err := strconv.ParseInt(strings.TrimSpace(line), 16, 64)');
+  // B360: net/http trims a chunk-size line and accepts "d \\r\\n"; llhttp and
+  // the Python kit take hex digits only. Check the raw line before forwarding.
   lines.push('\t\t\tc.out = append(c.out, c.in[:j+2]...)');
   lines.push('\t\t\tc.in = c.in[j+2:]');
+  lines.push('\t\t\tif !isChunkSize(line) {');
+  lines.push('\t\t\t\tc.reject()');
+  lines.push('\t\t\t\treturn');
+  lines.push('\t\t\t}');
+  lines.push('\t\t\tsize, err := strconv.ParseInt(line, 16, 64)');
   lines.push('\t\t\tif err != nil || size < 0 {');
   lines.push('\t\t\t\treturn');
   lines.push('\t\t\t}');
@@ -1259,6 +1265,20 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\t}');
   lines.push('\t\t}');
   lines.push('\t}');
+  lines.push('}');
+  lines.push('');
+  lines.push('// B360: a chunk-size line is hex digits only; a trailing space is refused.');
+  lines.push('func isChunkSize(line string) bool {');
+  lines.push('\tif line == \"\" {');
+  lines.push('\t\treturn false');
+  lines.push('\t}');
+  lines.push('\tfor i := 0; i < len(line); i++ {');
+  lines.push('\t\tch := line[i]');
+  lines.push('\t\tif (ch < \'0\' || ch > \'9\') && (ch < \'a\' || ch > \'f\') && (ch < \'A\' || ch > \'F\') {');
+  lines.push('\t\t\treturn false');
+  lines.push('\t\t}');
+  lines.push('\t}');
+  lines.push('\treturn true');
   lines.push('}');
   lines.push('');
   lines.push('// validHead refuses a folded header line and a bare CR in a header line,');
