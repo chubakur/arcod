@@ -900,7 +900,15 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       // it is the io.kv door — so the mixed pair counts as carried here too.
       const hasMixedKv = hasSql
         && svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv'));
-      const carries = hasKv || hasQueue || hasRemote || hasBlob || hasMixedKv;
+      // B353: an olap service carries the ClickHouse adapter in arcodio.py, the
+      // same facade the kv and queue sides share.
+      const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
+      const carries = hasKv || hasQueue || hasRemote || hasBlob || hasMixedKv || hasOlap;
+      if (hasOlap) {
+        const olapUse = svc.uses.find((use) => use.capability === 'olap' || use.capability.endsWith('.olap'))!;
+        const olapTables = olapTablesFromTypes(mod.types, olapUseOptions(olapUse.params)).tables;
+        if (olapTables.length > 0) emittedOlapTables.set(svc.name, olapTables.map((table) => table.name));
+      }
       files.push(
         [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies, imports)],
         [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null)],

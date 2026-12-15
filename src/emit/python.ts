@@ -12,6 +12,8 @@ import { bodyLimits, bytesParamOf, routeOf, storageTtlMs } from './service.ts';
 import { baseType, fieldDefault } from '../migrate.ts';
 import { PYTHON_SQL_EFFECTS, pythonLiteral, pythonSqlDockerLine } from './python-sql.ts';
 import { pythonBlobSource } from './python-blob.ts';
+import { olapTablesFromTypes, olapUseOptions } from './olap.ts';
+import { pythonOlapSource } from './python-olap.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
@@ -39,6 +41,9 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     // Python body reads and writes objects through io.blobGet/blobPut and
     // lists them through blobList (B205).
     if (use.capability === 'blob' || use.capability.endsWith('.blob')) continue;
+    // olap (B353): the kit carries the ClickHouse adapter, checked columns and
+    // the same request shape as Node and Go.
+    if (use.capability === 'olap' || use.capability.endsWith('.olap')) continue;
     if (sqlAlias !== undefined && use.alias === sqlAlias) continue;
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
@@ -459,7 +464,8 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const hasIds = svc.uses.some((use) => use.capability === 'ids' || use.capability.endsWith('.ids'));
   const hasHash = svc.uses.some((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
   const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
-  const carries = hasStore || hasQueue || hasRemote || hasSql || hasBlob;
+  const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
+  const carries = hasStore || hasQueue || hasRemote || hasSql || hasBlob || hasOlap;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
   const lines: string[] = [];
@@ -493,7 +499,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
   lines.push('from urllib.parse import parse_qs, unquote, urlparse');
-  if (hasStore || hasQueue || hasRemote || hasBlob || hasMixedKv) lines.push('import arcodio');
+  if (hasStore || hasQueue || hasRemote || hasBlob || hasMixedKv || hasOlap) lines.push('import arcodio');
   if (hasSql) lines.push('import arcodsql');
   if (hasIds) lines.push('import uuid');
   if (hasHash) {
@@ -528,7 +534,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('        self.message = message or name.lower()');
   lines.push('');
   let base = 'None';
-  if (hasSql && (hasQueue || hasRemote || hasMixedKv)) {
+  if (hasSql && (hasQueue || hasRemote || hasMixedKv || hasOlap)) {
     // sql and the arcodio side are two facades, not one: `store:` is the sql
     // client, and the queue or the external services arrive through arcodio.
     // A body still sees one io, and a name both sides carry (get/set)
@@ -1098,8 +1104,16 @@ def _next_cron_delay(expr):
     lines.push('            try:');
     lines.push('                IO.ping()');
     lines.push('            except Exception:');
-    lines.push('                return self.reply(503, {"status": "degraded", "kv": "down"})');
-    lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + ', "kv": "up"})');
+    lines.push('                return self.reply(503, {"status": "degraded", "kv": "down"' + (hasOlap ? ', "olap": "down"' : '') + '})');
+    lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + ', "kv": "up"' + (hasOlap ? ', "olap": "up"' : '') + '})');
+  } else if (hasOlap) {
+    // B353: an olap-only service probes ClickHouse with SELECT 1 and names it,
+    // the shape the Node and Go runtimes answer.
+    lines.push('            try:');
+    lines.push('                IO.ping()');
+    lines.push('            except Exception:');
+    lines.push('                return self.reply(503, {"status": "degraded", "olap": "down"})');
+    lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + ', "olap": "up"})');
   } else {
     lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + '})');
   }
@@ -1280,7 +1294,7 @@ def _next_cron_delay(expr):
   lines.push('            except ArcError as error:');
   lines.push('                name = error.name');
   lines.push('                return self.reply(ERROR_STATUS.get(name, 500), {"error": name, "message": error.message})');
-  if (hasStore) {
+  if (hasStore || hasOlap) {
     // B185: an entity failure out of arcodio.py is the declared error the
     // contract names (a taken id is Conflict, a bad record Invalid), the same
     // way the Node adapter raises it — not a 500 with a Python trace.
@@ -1512,6 +1526,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   const hasKv = storageKind(svc) === 'kv'
     || (storageKind(svc) === 'sql' && svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv')));
   const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
+  const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
   const hasQueue = queueBound(svc);
   // An external service is a client, not a store: the facade carries
   // io.remote(service, op, input) for every declared route, with the base URL
@@ -1568,6 +1583,11 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('import urllib.error');
     lines.push('import urllib.request');
     lines.push('from urllib.parse import quote, urlencode');
+  }
+  if (hasOlap && !hasRemote) {
+    lines.push('import urllib.error');
+    lines.push('import urllib.request');
+    lines.push('from urllib.parse import urlencode');
   }
   lines.push('');
   lines.push('TIMEOUT_S = 5.0');
@@ -1863,6 +1883,23 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('');
     lines.push('');
   }
+  if (hasOlap) {
+    if (!hasKv) {
+      lines.push('class ArcodioError(Exception):');
+      lines.push('    """A typed entity failure: main.py maps .name to the declared status."""');
+      lines.push('');
+      lines.push('    def __init__(self, name, message=None):');
+      lines.push('        super().__init__(message or name)');
+      lines.push('        self.name = name');
+      lines.push('');
+      lines.push('');
+    }
+    const olapUse = svc.uses.find((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
+    const tables = olapUse ? olapTablesFromTypes(mod.types, olapUseOptions(olapUse.params)).tables : [];
+    lines.push(...pythonOlapSource(tables).split('\n'));
+    lines.push('');
+    lines.push('');
+  }
   lines.push('class Io:');
   lines.push('    def __init__(self, redis, queue):');
   lines.push('        self.redis = redis');
@@ -1881,6 +1918,26 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('    def remote(self, service, op, input=None, options=None):');
     lines.push('        return _remote_call(service, op, input, options)');
     lines.push('');
+  }
+  if (hasOlap) {
+    lines.push('    def olapAppend(self, entity, record, options=None):');
+    lines.push('        return olapAppend(entity, record, options)');
+    lines.push('');
+    lines.push('    def olapAppendMany(self, entity, records, options=None):');
+    lines.push('        return olapAppendMany(entity, records, options)');
+    lines.push('');
+    lines.push('    def olapSelect(self, entity, query=None):');
+    lines.push('        return olapSelect(entity, query)');
+    lines.push('');
+    lines.push('    def olapSql(self, sql, params=None):');
+    lines.push('        return olapSql(sql, params)');
+    lines.push('');
+    if (!hasKv) {
+      lines.push('    def ping(self):');
+      lines.push('        olapPing()');
+      lines.push('        return True');
+      lines.push('');
+    }
   }
   if (hasKv) {
     lines.push('    def _call(self, *args):');
@@ -1939,6 +1996,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('        self._call(*args)');
   lines.push('');
   lines.push('    def ping(self):');
+  if (hasOlap) lines.push('        olapPing()');
   lines.push('        return self._call("PING")');
   lines.push('');
   lines.push('    def has(self, key):');

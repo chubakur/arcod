@@ -1024,7 +1024,9 @@ then has two doors — `io.sql.<method>` (the sql client) and `io.kv.<method>`
 (arcodio over the kv alias) — because `get`/`set`/`insert` exist on both
 stores. `check` blames a bare store word with A135 and names both spellings;
 the runtime raises AttributeError instead of picking a store. A service with
-one store keeps the bare `io.*` form unchanged.
+one store keeps the bare `io.*` form unchanged. A Python service may also declare `uses events: olap` (B353): the kit emits
+the ClickHouse adapter in `arcodio.py` with `io.olapAppend`/`io.olapAppendMany`/
+`io.olapSelect`/`io.olapSql`, so `check` no longer refuses it with A115.
 `language:` on an `external` service is an error.
 
 ### The model as a capability
@@ -2432,6 +2434,15 @@ column, and a record without one is reported as a problem instead of guessed.
   This is the escape hatch, and `W054` says so: the query is ClickHouse's, not
   the model's; `check` refuses a statement woven out of `input`, `request()` or
   `io.actor()` (`A130`) and points at `params`.
+
+The Python kit carries the same adapter in `arcodio.py` (B353):
+`io.olapAppend`, `io.olapAppendMany`, `io.olapSelect` and `io.olapSql` are
+bound to the same `OLAP_TABLES` map built from the module's record types, read
+`CLICKHOUSE_URL`/`OLAP_URL`, `OLAP_TIMEOUT_MS`, `CLICKHOUSE_USER` and
+`CLICKHOUSE_PASSWORD`, refuse an unknown table, column, metric or operator as
+`Invalid` and an unreachable store as `Unavailable`, and `/healthz` reports
+`olap: up|down`. `test/python-olap-live.test.ts` drives a generated Python
+service against the same in-process ClickHouse.
 
 `arcod build` and `arcod migrate` write `.arcod/build/clickhouse/schema.sql`
 (`CREATE TABLE IF NOT EXISTS`, `ENGINE = MergeTree`, `ORDER BY` from the use

@@ -842,7 +842,9 @@ Python-сервис может объявить и `store: sql`, и kv-алиа�
 kv-алиаса), потому что `get`/`set`/`insert` есть в обоих сторах. `check`
 обвиняет голое имя стора как A135 и называет оба написания, а рантайм бросает
 AttributeError вместо выбора стора. Сервис с одним стором сохраняет голую
-форму `io.*` без изменений.
+форму `io.*` без изменений. Python-сервис может объявить и `uses events: olap` (B353): кит пишет
+адаптер ClickHouse в `arcodio.py` с `io.olapAppend`/`io.olapAppendMany`/
+`io.olapSelect`/`io.olapSql`, поэтому `check` больше не отклоняет это через A115.
 
 ### Модель как возможность
 
@@ -2048,6 +2050,13 @@ record-типы получают DDL и место в карте адаптер�
   Это лазейка, и `W054` так и говорит: запрос принадлежит ClickHouse, не
   модели; `check` отвергает запрос, склеенный из `input`, `request()` или
   `io.actor()` (`A130`), и указывает на `params`.
+
+Python-кит несёт тот же адаптер в `arcodio.py` (B353): `io.olapAppend`,
+`io.olapAppendMany`, `io.olapSelect` и `io.olapSql` привязаны к той же карте
+`OLAP_TABLES` из record-типов модуля, читают `CLICKHOUSE_URL`/`OLAP_URL`,
+`OLAP_TIMEOUT_MS`, `CLICKHOUSE_USER` и `CLICKHOUSE_PASSWORD`, неизвестную
+таблицу/колонку/метрику/оператор отбивают как `Invalid`, недоступный стор —
+как `Unavailable`, а `/healthz` отвечает `olap: up|down`.
 
 `arcod build` и `arcod migrate` пишут `.arcod/build/clickhouse/schema.sql`
 (`CREATE TABLE IF NOT EXISTS`, `ENGINE = MergeTree`, `ORDER BY` из `uses`).
