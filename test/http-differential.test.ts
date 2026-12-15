@@ -232,6 +232,7 @@ const CORPUS: Request[] = [
   makeRequest('GET Expect continue', 'GET', '/v1/echo?text=hi', { headers: ['Expect: 100-continue'] }),
   makeRequest('POST Expect continue', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Expect: 100-continue'], body: JSON_HI, autoLength: true }),
   { label: 'header bare CR', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\rX: y\r\nConnection: close\r\n\r\n' },
+  { label: 'header obs-fold', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Fold: a\r\n b\r\nConnection: close\r\n\r\n' },
   { label: 'header value tab', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Tab:\tv\r\nConnection: close\r\n\r\n' },
   { label: 'header value padded', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Pad:  v  \r\nConnection: close\r\n\r\n' },
   { label: 'header lowercase name', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nhost: x\r\nx-lower: v\r\nconnection: close\r\n\r\n' },

@@ -5,11 +5,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -39,7 +41,11 @@ func main() {
 	mux.HandleFunc("GET /healthz", health)
 	mux.HandleFunc("POST /v1/orders", handlePlace)
 	log.Printf("arcod go service %s listening on %s", "Orders", addr())
-	log.Fatal(http.ListenAndServe(addr(), connectReject(exactPath(mux))))
+	ln, err := net.Listen("tcp", addr())
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Fatal(http.Serve(headerGuard{ln}, connectReject(exactPath(mux))))
 }
 
 func addr() string {
@@ -380,4 +386,196 @@ func exactPath(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+// B359: net/http unfolds an obs-fold header line ("X: a\r\n b" becomes "a b")
+// and serves the request, while llhttp and the Python kit answer 400. A
+// listener wrapper checks each request head on the raw stream before net/http
+// parses it and refuses a folded line with the invalid header line answer.
+type headerGuard struct{ net.Listener }
+
+func (l headerGuard) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &guardedConn{Conn: c}, nil
+}
+
+// guardedConn tracks the request framing on the byte stream so the next
+// head is checked where the previous body ended, keep-alive included.
+type guardedConn struct {
+	net.Conn
+	in   []byte
+	out  []byte
+	mode byte
+	left int64
+	dead bool
+}
+
+func (c *guardedConn) Read(p []byte) (int, error) {
+	for len(c.out) == 0 {
+		if c.dead {
+			return 0, io.EOF
+		}
+		tmp := make([]byte, 4096)
+		n, err := c.Conn.Read(tmp)
+		if n > 0 {
+			c.in = append(c.in, tmp[:n]...)
+			c.advance()
+			if c.dead {
+				return 0, io.EOF
+			}
+		}
+		if err != nil {
+			if len(c.out) > 0 {
+				break
+			}
+			return 0, err
+		}
+	}
+	n := copy(p, c.out)
+	c.out = c.out[n:]
+	return n, nil
+}
+
+func (c *guardedConn) reject() {
+	body := "{\"error\":\"Invalid\",\"message\":\"invalid header line\"}"
+	resp := "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: " +
+		strconv.Itoa(len(body)) + "\r\nConnection: close\r\n\r\n" + body
+	c.Conn.Write([]byte(resp))
+	if tcp, ok := c.Conn.(*net.TCPConn); ok {
+		tcp.CloseWrite()
+	}
+	c.dead = true
+}
+
+func (c *guardedConn) advance() {
+	for !c.dead {
+		switch c.mode {
+		case 0:
+			i := bytes.Index(c.in, []byte("\r\n\r\n"))
+			if i < 0 {
+				return
+			}
+			head := c.in[:i+4]
+			c.in = c.in[i+4:]
+			if !validHead(head) {
+				c.reject()
+				return
+			}
+			c.out = append(c.out, head...)
+			c.left = 0
+			c.mode = headBodyMode(head, &c.left)
+		case 1:
+			if len(c.in) == 0 {
+				return
+			}
+			take := len(c.in)
+			if int64(take) > c.left {
+				take = int(c.left)
+			}
+			c.out = append(c.out, c.in[:take]...)
+			c.in = c.in[take:]
+			c.left -= int64(take)
+			if c.left == 0 {
+				c.mode = 0
+			}
+		case 2:
+			j := bytes.Index(c.in, []byte("\r\n"))
+			if j < 0 {
+				return
+			}
+			line := string(c.in[:j])
+			if semi := strings.IndexByte(line, ';'); semi >= 0 {
+				line = line[:semi]
+			}
+			size, err := strconv.ParseInt(strings.TrimSpace(line), 16, 64)
+			c.out = append(c.out, c.in[:j+2]...)
+			c.in = c.in[j+2:]
+			if err != nil || size < 0 {
+				return
+			}
+			if size == 0 {
+				c.mode = 5
+			} else {
+				c.mode = 3
+				c.left = size
+			}
+		case 3:
+			if len(c.in) == 0 {
+				return
+			}
+			take := len(c.in)
+			if int64(take) > c.left {
+				take = int(c.left)
+			}
+			c.out = append(c.out, c.in[:take]...)
+			c.in = c.in[take:]
+			c.left -= int64(take)
+			if c.left == 0 {
+				c.mode = 4
+			}
+		case 4:
+			if len(c.in) < 2 {
+				return
+			}
+			c.out = append(c.out, c.in[:2]...)
+			c.in = c.in[2:]
+			c.mode = 2
+		case 5:
+			j := bytes.Index(c.in, []byte("\r\n"))
+			if j < 0 {
+				return
+			}
+			line := c.in[:j]
+			c.out = append(c.out, c.in[:j+2]...)
+			c.in = c.in[j+2:]
+			if len(line) == 0 {
+				c.mode = 0
+			}
+		}
+	}
+}
+
+// validHead refuses a folded header line and a bare CR in a header line,
+// as llhttp does; the request line is left to net/http.
+func validHead(head []byte) bool {
+	lines := bytes.Split(head[:len(head)-4], []byte("\r\n"))
+	for _, line := range lines[1:] {
+		if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
+			return false
+		}
+		if bytes.IndexByte(line, '\r') >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func headBodyMode(head []byte, left *int64) byte {
+	lines := bytes.Split(head[:len(head)-4], []byte("\r\n"))
+	chunked := false
+	for _, raw := range lines[1:] {
+		colon := bytes.IndexByte(raw, ':')
+		if colon < 0 {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(string(raw[:colon])))
+		value := strings.TrimSpace(string(raw[colon+1:]))
+		if name == "transfer-encoding" && strings.Contains(strings.ToLower(value), "chunked") {
+			chunked = true
+		}
+		if name == "content-length" {
+			if n, err := strconv.ParseInt(value, 10, 64); err == nil && n > 0 {
+				*left = n
+			}
+		}
+	}
+	if chunked {
+		return 2
+	}
+	if *left > 0 {
+		return 1
+	}
+	return 0
 }
