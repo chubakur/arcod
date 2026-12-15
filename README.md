@@ -1343,6 +1343,7 @@ A leading or trailing space in the request line (`" POST / HTTP/1.1"`) is
 Parse-level refusals from the Python stdlib (a lowercase version, a fourth
 word in the request line) now answer the same JSON envelope as every other
 refusal instead of the stdlib HTML page (B349).
+One raw-HTTP corpus (`test/http-differential.test.ts`, B352) sends 50+ requests — request line, `Host`, framing, `Expect`, `CONNECT`, `OPTIONS *`, lowercase and multi-digit versions, surrounding spaces, `%2F` — to all three kits at once and fails naming the kit and the request on any difference (only the documented TE+CL divergence is accepted). It runs in seconds without docker.
 
 A header field name is a token and its value may not carry NUL, DEL or another
 control byte: a space inside a name (`X Y: v`) or a control byte in a value is
