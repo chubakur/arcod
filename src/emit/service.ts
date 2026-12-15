@@ -2277,6 +2277,17 @@ server.on('connect', (req, socket) => {
 });
 
 async function handleRequest(req, res, start) {
+  // B355: this kit speaks HTTP/1.x (llhttp). A request line with another
+  // major version, e.g. HTTP/2.0, used to reach the operation and answer 200,
+  // while net/http and Python's BaseHTTPRequestHandler answer 505 before the
+  // router. The same 505 keeps the three kits on one answer.
+  if (req.httpVersionMajor !== 1) {
+    send(res, 505, JSON.stringify({ error: 'Error', message: 'HTTP Version Not Supported' }));
+    metricError('not_implemented');
+    finish('unsupported_version', '', 505, start, req);
+    return;
+  }
+
   if (CONFIG.concurrency) {
     if (inFlight >= CONFIG.concurrency) {
       send(res, 503, JSON.stringify({ error: 'Unavailable', message: 'too many concurrent requests' }));
