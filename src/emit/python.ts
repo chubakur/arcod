@@ -969,6 +969,23 @@ def _next_cron_delay(expr):
   lines.push('    def __getattr__(self, name):');
   lines.push('        return getattr(self.stream, name)');
   lines.push('');
+  // B361: RFC 7230 3.5 says to ignore empty CRLF lines before the request
+  // line; the stdlib read the first CRLF as the request line and stayed
+  // silent, while llhttp answered 200. The stdlib reads the request line in
+  // handle_one_request before parse_request wraps the stream, so the skip
+  // lives there, with a one-line pushback so the real line is not lost.
+  lines.push('class _Pushback:');
+  lines.push('    def __init__(self, stream, line):');
+  lines.push('        self.stream = stream');
+  lines.push('        self.line = line');
+  lines.push('    def readline(self, size=-1):');
+  lines.push('        if self.line is not None:');
+  lines.push('            line, self.line = self.line, None');
+  lines.push('            return line');
+  lines.push('        return self.stream.readline(size)');
+  lines.push('    def __getattr__(self, name):');
+  lines.push('        return getattr(self.stream, name)');
+  lines.push('');
   lines.push('class Handler(BaseHTTPRequestHandler):');
   lines.push('    server_version = "arcod/python"');
   lines.push('    # HEAD answers the GET route with the same status and headers but no');
@@ -985,6 +1002,17 @@ def _next_cron_delay(expr):
   lines.push('            self.rfile = guard.stream');
   lines.push('        self.raw_head_lines = guard.lines');
   lines.push('        return ok');
+  lines.push('');
+  lines.push('    def handle_one_request(self):');
+  lines.push('        line = self.rfile.readline(65537)');
+  lines.push('        while line == b"\\r\\n":');
+  lines.push('            line = self.rfile.readline(65537)');
+  lines.push('        inner = self.rfile');
+  lines.push('        self.rfile = _Pushback(inner, line)');
+  lines.push('        try:');
+  lines.push('            super().handle_one_request()');
+  lines.push('        finally:');
+  lines.push('            self.rfile = inner');
   lines.push('');
   lines.push('    def do_HEAD(self):');
   lines.push('        self.head_only = True');

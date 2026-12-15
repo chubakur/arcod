@@ -470,6 +470,9 @@ func (c *guardedConn) advance() {
 	for !c.dead {
 		switch c.mode {
 		case 0:
+			for bytes.HasPrefix(c.in, []byte("\r\n")) {
+				c.in = c.in[2:]
+			}
 			i := bytes.Index(c.in, []byte("\r\n\r\n"))
 			if i < 0 {
 				return

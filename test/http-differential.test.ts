@@ -232,6 +232,9 @@ const CORPUS: Request[] = [
   makeRequest('GET Expect continue', 'GET', '/v1/echo?text=hi', { headers: ['Expect: 100-continue'] }),
   makeRequest('POST Expect continue', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Expect: 100-continue'], body: JSON_HI, autoLength: true }),
   { label: 'header bare CR', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\rX: y\r\nConnection: close\r\n\r\n' },
+  // B361: RFC 7230 3.5 ignores empty CRLF lines before the request line;
+  // llhttp answers 200, so Go and Python now do too.
+  { label: 'leading CRLF before request line', raw: '\r\nGET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
   { label: 'header obs-fold', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Fold: a\r\n b\r\nConnection: close\r\n\r\n' },
   { label: 'header obs-fold tab', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Fold: a\r\n\tb\r\nConnection: close\r\n\r\n' },
   { label: 'header value NUL', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Nul: a\x00b\r\nConnection: close\r\n\r\n' },

@@ -1177,6 +1177,11 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\tfor !c.dead {');
   lines.push('\t\tswitch c.mode {');
   lines.push('\t\tcase 0:');
+  // B361: llhttp ignores empty CRLF lines before the request line (RFC 7230
+  // 3.5); net/http rejects the request. Drop them before the head is framed.
+  lines.push('\t\t\tfor bytes.HasPrefix(c.in, []byte("\\r\\n")) {');
+  lines.push('\t\t\t\tc.in = c.in[2:]');
+  lines.push('\t\t\t}');
   lines.push('\t\t\ti := bytes.Index(c.in, []byte("\\r\\n\\r\\n"))');
   lines.push('\t\t\tif i < 0 {');
   lines.push('\t\t\t\treturn');
