@@ -115,6 +115,16 @@ test(
       'probe("option", lambda: arcodio.olapAppend("DeliveryEvent", good, {"nope": 1}))',
       'probe("key", lambda: arcodio.olapAppend("DeliveryEvent", good, {"idempotencyKey": ""}))',
       'probe("sql", lambda: arcodio.olapSql("DROP TABLE x"))',
+      'arcodio.OLAP_TABLES["Flag"] = [["id", "String"], ["ok", "UInt8"], ["at", "DateTime64(3)"], ["note", "Nullable(String)"]]',
+      'def sel(q):',
+      '    return arcodio._olap_select_sql("Flag", arcodio.OLAP_TABLES["Flag"], q)',
+      'out["bool"] = sel({"where": {"ok": True}})',
+      'out["in"] = sel({"where": {"id": {"in": ["a", "b"]}}})',
+      'out["contains"] = sel({"where": {"id": {"contains": "x"}}})',
+      'out["datetime"] = sel({"where": {"at": {"gte": "2026-12-05T10:00:00Z"}}})',
+      'out["null"] = sel({"where": {"note": None}})',
+      'out["shape"] = sel({"metrics": [{"op": "count", "name": "n"}, {"op": "count", "field": "id", "distinct": True, "name": "d"}], "order": "at desc", "limit": 5})',
+      'out["in_empty"] = sel({"where": {"id": {"in": []}}})',
       'print(json.dumps(out))',
       '',
     ].join('\n');
@@ -131,5 +141,23 @@ test(
     assert.match(out.option!, /^Invalid\|olap: append option "nope" does not exist/);
     assert.match(out.key!, /^Invalid\|olap: idempotencyKey must be a non-empty string/);
     assert.match(out.sql!, /^Invalid\|olap: raw sql accepts one read-only statement/);
+    const bool = out.bool as unknown as [string, Record<string, string>];
+    assert.match(bool[0], /WHERE "ok" = \{p1:UInt8\}/);
+    assert.equal(bool[1].p1, '1', 'a bool filter travels as 1, the value ClickHouse parses');
+    const inList = out.in as unknown as [string, Record<string, string>];
+    assert.match(inList[0], /"id" IN \(\{p1:String\}, \{p2:String\}\)/);
+    assert.deepEqual(inList[1], { p1: 'a', p2: 'b' });
+    const contains = out.contains as unknown as [string, Record<string, string>];
+    assert.match(contains[0], /position\s*\(\s*"id"\s*,\s*\{p1:String\}\s*\) > 0/);
+    const datetime = out.datetime as unknown as [string, Record<string, string>];
+    assert.equal(datetime[1].p1, '2026-12-05 10:00:00');
+    assert.match((out.null as unknown as [string])[0], /"note" IS NULL/);
+    const shape = out.shape as unknown as [string, Record<string, string>];
+    assert.match(shape[0], /count\(\*\) AS "n"/);
+    assert.match(shape[0], /count\(DISTINCT "id"\) AS "d"/);
+    assert.match(shape[0], /ORDER BY "at" DESC/);
+    assert.match(shape[0], /LIMIT 5/);
+    assert.match(shape[0], /FORMAT JSON$/);
+    assert.match((out.in_empty as unknown as [string])[0], /WHERE 0/);
   },
 );
