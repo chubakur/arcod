@@ -105,9 +105,62 @@ func isJSONBody(r *http.Request) bool {
 	return mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")
 }
 
+// B356: queryForm reads the query string the way Node's URLSearchParams and
+// Python's parse_qs do: '+' is a space, a valid %XX escape is decoded, and a
+// malformed escape stays literal. net/url drops the whole pair on a bad
+// escape, so Go saw a null parameter where the other kits saw the text.
+func queryForm(raw string) map[string][]string {
+	out := map[string][]string{}
+	for _, pair := range strings.Split(raw, "&") {
+		if pair == "" {
+			continue
+		}
+		name, value, _ := strings.Cut(pair, "=")
+		name = lenientUnescape(name)
+		value = lenientUnescape(value)
+		out[name] = append(out[name], value)
+	}
+	return out
+}
+
+func lenientUnescape(s string) string {
+	if !strings.ContainsAny(s, "%+") {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '+' {
+			b.WriteByte(' ')
+		} else if c == '%' && i+2 < len(s) && isHexDigit(s[i+1]) && isHexDigit(s[i+2]) {
+			b.WriteByte(hexValue(s[i+1])<<4 | hexValue(s[i+2]))
+			i += 2
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func hexValue(c byte) byte {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0'
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10
+	default:
+		return c - 'A' + 10
+	}
+}
+
 // input reads the path captures, the query string and the JSON body into
 // one map, then coerces the scalars a URL carries as text.
 func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, names, required, strict []string, defaults map[string]any, limit bodyLimit) (map[string]any, error) {
+	query := queryForm(r.URL.RawQuery)
 	in := map[string]any{}
 	fromURL := map[string]bool{}
 	for _, name := range names {
@@ -115,7 +168,7 @@ func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, name
 			in[name] = value
 			fromURL[name] = true
 		}
-		if values, ok := r.URL.Query()[name]; ok && len(values) > 0 {
+		if values, ok := query[name]; ok && len(values) > 0 {
 			in[name] = values[len(values)-1]
 			fromURL[name] = true
 		}
