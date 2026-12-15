@@ -292,7 +292,10 @@
             <p><code>auth op</code>, <code>roles:</code> and <code>owner: id</code> become a guard in the
             runtime: <code>401</code> for anonymous, <code>403</code> for the wrong role or somebody
             else's record, <code>404</code> when the record is gone. <code>A046</code>–<code>A049</code>
-            catch a guard with no actor source or a role outside the service vocabulary.</p>
+            catch a guard with no actor source or a role outside the service vocabulary.
+            The Go kit emits the same guard: the token is verified locally against the
+            provider JWKS, <code>401</code>/<code>403</code> are answered before the body
+            reads input, and the verified actor reaches the body.</p>
           </div>
           <div class="card" style="margin-bottom:14px">
             <span class="num">LIVE, NOT POLLED</span>
@@ -322,57 +325,51 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-13.</h2>
-      <p class="sub">Each one is pinned by a test that drives three runtimes over a raw socket, not only by a sentence on this page.</p>
+      <h2>Three things shipped on 2026-12-14.</h2>
+      <p class="sub">Each one is pinned by a test against the runtime it describes, not only by a sentence on this page.</p>
       <div class="grid-3">
         <div class="card">
-          <span class="num">2026-12-13 &middot; REQUEST TARGETS</span>
-          <h3>One request line, one answer in three kits</h3>
-          <p><code>CONNECT example.com:443</code> is authority-form — not a path a service
-          serves — and it used to see three different servers: <code>node</code> closed the
-          socket without answering a byte, <code>net/http</code> fell through to
-          <code>404 page not found</code> as <code>text/plain</code>, and the Python stdlib
-          answered <code>501</code> with an HTML page. All three answer
-          <code>400 invalid request target</code> now. The same rule decides the other
-          shapes: <code>OPTIONS *</code> is a bare <code>200</code>, <code>GET *</code> is
-          <code>400</code>, and a proxy-style <code>GET http://host/path</code> routes on its
-          path in every kit, while a space in the authority is <code>400</code>.</p>
+          <span class="num">2026-12-14 &middot; SCHEDULES</span>
+          <h3>A job that runs on its own clock</h3>
+          <p><code>job tick() { every: 30s }</code> or <code>cron: "0 3 * * *"</code> is no
+          longer a contract for an outside runner. The service starts the timer itself in
+          <code>node</code>, <code>python</code> and <code>go</code>: it runs once at boot
+          and then on the interval or the next matching minute, and a restart starts the
+          chain again. One timer per job and an in-flight guard mean a slow body is never
+          launched twice; a failing body is logged and the timer stays armed. <code>check</code>
+          validates the units and the five cron fields, refuses two schedules on one job or
+          a schedule on an operation (<code>A146</code>), and a job with neither a schedule
+          nor a queue consumer keeps the <code>W017</code> warning.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-13 &middot; METHODS</span>
-          <h3>A method the path does not declare is 405 with Allow</h3>
-          <p><code>POST</code> on a <code>GET</code> route answered
-          <code>404 NotFound</code> in <code>node</code> and <code>501 Unsupported method</code>
-          from the Python stdlib, so one probe saw three different servers. A declared path
-          now answers <code>405 MethodNotAllowed</code> with <code>Allow: GET, HEAD</code>:
-          <code>HEAD</code> rides on <code>GET</code>, and <code>/healthz</code> and
-          <code>/metrics</code> are reads. A path nobody declared is still <code>404</code>.
-          <code>TRACE</code> takes the same lookup: <code>405</code> with <code>Allow</code> on a
-          declared path and <code>404</code> elsewhere — the Python kit had no
-          <code>do_TRACE</code> and the stdlib answered <code>501</code> with an HTML page;
-          any other method token such as <code>PROPFIND</code> takes the same lookup too (B343).
-          A tab-separated request line, a control byte in the target and a nameless
-          header (<code>: v</code>) are <code>400 Invalid</code> in all three kits; Python used
-          to accept them and route them.
-          A space in a header field name or a control byte in its value is <code>400</code>
-          in all three too, and so is an empty <code>Content-Length:</code> (B345).
-          The test sends the wrong verb to all three kits and reads the header back.</p>
+          <span class="num">2026-12-14 &middot; GO IDENTITY</span>
+          <h3>Go services verify the token themselves</h3>
+          <p><code>uses auth: identity</code> in a Go service now emits
+          <code>arcodio/identity.go</code>. The bearer token is verified locally against the
+          provider's JWKS — RS256, <code>exp</code>, keys cached for five minutes — and
+          <code>401</code> without a token or <code>403</code> without the operation's role
+          is answered before the body reads its input. <code>owner:</code> is checked
+          against the stored record, with admins passing, and the verified
+          <code>*arcodio.Actor</code> is the body's third argument: <code>ID</code>,
+          <code>Name</code>, <code>Email</code>, <code>Admin</code>, <code>Roles</code> and
+          <code>HasRole</code>. No auth server call per request — only the JWKS fetch and
+          its cache.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-13 &middot; HEADER EDGES</span>
-          <h3>Repeated Host, odd Expect, broken parameter</h3>
-          <p>A second <code>Host</code> line kept its first value and reached the route in
-          <code>node</code>, while <code>net/http</code> and the Python kit refused it: now
-          <code>400 Invalid multiple Host headers</code> in all three, before the value is
-          judged. <code>Expect: 100-continue</code> drew an interim <code>100</code> from
-          <code>node</code> on the head of any method, even a <code>GET</code> that reads no
-          body; the <code>100</code> now belongs to the first body read, so a <code>GET</code>
-          and a route nobody claims get none, and <code>Expect: magic</code> is
-          <code>417</code>. A <code>Content-Type</code> of
-          <code>application/json; charset</code> still names JSON, not a raw file.</p>
+          <span class="num">2026-12-14 &middot; MAIL</span>
+          <h3>One letter, many recipients</h3>
+          <p><code>io.mailSend</code> now takes <code>to</code> as one address or a list,
+          and <code>cc</code>/<code>bcc</code> as lists. One connection sends one
+          <code>RCPT TO</code> per address and one <code>DATA</code>, so Cc keeps the thread
+          and Bcc stays out of the headers. An empty list or a malformed address is
+          <code>Invalid</code>, naming the address, before the socket opens; the Go kit's
+          generated handler answers <code>400</code> for <code>Invalid</code> and
+          <code>503</code> for <code>Unavailable</code>, where a bad address used to be a
+          <code>500</code>. A fake-SMTP test covers to, cc and bcc together, and the live
+          Go mail test covers the same recipients and both refusals.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">2026-12-14: <code>TRACE</code> on a declared path is <code>405</code> with <code>Allow</code> in all three runtimes (the Python stdlib used to answer <code>501</code> with HTML), a tab-separated request line or nameless header is <code>400</code> in all three, and so is a space in a header name or a control byte in a header value. Earlier this week, 2026-12-12: a <code>chunked</code> upload with no <code>Content-Length</code> reaches a <code>bytes</code> parameter instead of looking empty, framing that lies (a chunk over the route ceiling, a decimal size, a stream cut mid-chunk, <code>Transfer-Encoding</code> beside <code>Content-Length</code>) is one <code>400</code> instead of a <code>201</code> with a truncated file, and a <code>GET</code>, <code>HEAD</code> or <code>DELETE</code> body is not read at all. 2026-12-11: a per-operation body ceiling in all three runtimes, a raw <code>octet-stream</code> body filling a single <code>bytes</code> parameter, and <code>bytes(min: 0)</code> as a zero-byte file.</p>
+      <p class="sub" style="margin:22px 0 0">2026-12-13: <code>CONNECT</code> is <code>400 invalid request target</code> in all three kits, a declared path answers <code>405</code> with <code>Allow</code> for an undeclared method, a repeated <code>Host</code> is <code>400</code>, and <code>Expect: 100-continue</code> waits for the first body read. 2026-12-12: a <code>chunked</code> upload with no <code>Content-Length</code> reaches a <code>bytes</code> parameter, framing that lies is one <code>400</code> instead of a <code>201</code> with a truncated file, and a <code>GET</code>, <code>HEAD</code> or <code>DELETE</code> body is not read at all.</p>
     </div>
   </section>
 
@@ -763,6 +760,18 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           its undo in reverse when a later step finally fails.</p>
         </div>
         <div class="card">
+          <h3>Jobs with their own clock</h3>
+          <p>A <code>job</code> with <code>every: 30s</code> or
+          <code>cron: "0 3 * * *"</code> is scheduled by the service itself in
+          <code>node</code>, <code>python</code> and <code>go</code> — no external runner
+          and no HTTP round trip. It runs once at boot, then on the interval or the next
+          matching minute; one timer per job and an in-flight guard keep a slow body from
+          running twice, and a failing body is logged while the timer stays armed.
+          <code>check</code> refuses a zero interval, an unknown unit, a malformed
+          five-field cron, two schedules on one job or a schedule on an operation
+          (<code>A146</code>).</p>
+        </div>
+        <div class="card">
           <h3>Embeddings as an effect</h3>
           <p><code>io.embed(texts)</code> returns one vector per input from the bound
           <code>llm</code> provider — no SDK in the service, no vendor in the model. The
@@ -1106,11 +1115,11 @@ deploy.dev.json          deploy manifest per environment</code></pre>
             <li><b>SSR embeds one first screen.</b> A page whose operations all need input cannot fill it and gets <code>W030</code>; later changes still come from the generated form, not from streamed updates.</li>
             <li><b><code>datetime</code> keeps milliseconds on SQL.</b> A datetime column is <code>DATETIME(3)</code>, so a timestamp written with six fractional digits reads back trimmed on MySQL while <code>kv</code> keeps the string as sent; sub-millisecond precision is not preserved across drivers.</li>
             <li><b>A unique claim on <code>kv</code> outlives the record</b>: the claim key has no TTL, so an expired record holds its value until removed or updated. On <code>sql</code>, uniqueness is the table constraint, so nothing to clean up.</li>
-            <li><b>Workflows</b> are parsed, described and validated — no runner is generated (<code>W022</code>); a job runs only when it declares an <code>on:</code> queue consumer (<code>W017</code>).</li>
+            <li><b>Workflows</b> are parsed, described and validated — no runner is generated (<code>W022</code>); a job runs when it declares an <code>on:</code> queue consumer or an <code>every</code>/<code>cron</code> schedule (<code>W017</code>).</li>
             <li><b>Streams and queues are in-process</b> until you bind them to Redis; only then do replicas share events. OpenAPI publishes a <code>bearerAuth</code> scheme for a service that uses <code>auth: identity</code>, and the token requirement is listed only on operations that need it; a <code>public</code> operation opts out with <code>security: []</code>.</li>
             <li><b><code>arcod fmt</code> re-lays out a record type on one line</b> — it is a canonical printer, not a style-preserving one; the comment survives, your line breaks do not. Version migration stays single-file: on a module <code>fmt --to</code> names the included file and refuses before writing, so a bump is done file by file.</li>
             <li><b><code>__proto__</code> is refused as a name, <code>toString</code> is not.</b> <code>A102</code> stops only the name the generated metadata maps cannot carry; <code>constructor</code>, <code>valueOf</code> and friends stay legal and are safe because every lookup is an own-key read. That rule lives in each emitter, so a new one is held to it by a test, not by <code>check</code>.</li>
-            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), carries <code>kv</code>, postgres <code>sql</code> (rows as well as the kv facade, and a changelog it applies itself before <code>main()</code>), <code>olap</code>, <code>mail</code>, <code>queue</code>, <code>blob</code> and <code>auth: identity</code> (bearer tokens verified by JWKS, 401/403 guards, actor in the body; B305), but refuses a mysql <code>sql</code> store, <code>stream</code>, <code>graphql</code>, an <code>llm</code>, a ui page and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga, a job and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
+            <li><b><code>go</code> and <code>python</code> are port kits, not the whole product.</b> Both emit a service from the same contract IR; Go reaches another service through <code>io.Call</code> (B227), carries <code>kv</code>, postgres <code>sql</code> (rows as well as the kv facade, and a changelog it applies itself before <code>main()</code>), <code>olap</code>, <code>mail</code>, <code>queue</code>, <code>blob</code> and <code>auth: identity</code> (bearer tokens verified by JWKS, 401/403 guards, actor in the body; B305), but refuses a mysql <code>sql</code> store, <code>stream</code>, <code>graphql</code>, an <code>llm</code>, a ui page and a saga (its <code>files: blob</code> client speaks the Node runtime's S3 wire), while Python carries <code>kv</code>, <code>sql</code>, <code>queue</code>, <code>ids</code>, <code>blob</code> and an external service, and refuses <code>stream</code>, <code>olap</code>, <code>mail</code>, <code>graphql</code>, a ui page, roles, a saga and <code>auth</code>; a Python service may carry <code>sql</code> and <code>kv</code> together as <code>io.sql.*</code> and <code>io.kv.*</code>, and a body that calls a bare store word is refused by name (<code>A135</code>) at build time, not with a 501 at runtime. <code>arcod impl</code> still writes Node bodies only, so a Go body (<code>impl/&lt;op&gt;.go</code>) or a Python one (<code>impl/&lt;op&gt;.py</code>) is written by hand.</li>
             <li><b><code>arcod terraform</code> targets Yandex Cloud</b> and renders no state backend yet; an AWS target is in progress. <code>terraform validate</code> runs in CI for the emitted plan.</li>
             <li><b>A body syntax probe needs the toolchain on the host.</b> <code>check</code> and <code>build</code> parse a Python file with the host's <code>python3</code> and a Go one with <code>gofmt -e</code>; a host without either skips that probe instead of failing, so there a broken body still waits for the container. The Node probe needs nothing beyond <code>node</code>.</li>
             <li><b>No transfer coding beyond <code>chunked</code>.</b> <code>gzip</code>, <code>identity</code> and <code>gzip, chunked</code> are <code>501 Unsupported transfer encoding</code> before a byte of the body is read, in all three kits; a service cannot declare a compressed request body.</li>
