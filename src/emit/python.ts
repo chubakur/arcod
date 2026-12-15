@@ -952,11 +952,39 @@ def _next_cron_delay(expr):
   lines.push("TOKEN_CHARS = frozenset(\"!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\");");
   lines.push('');
   lines.push('');
+  // B358: the email parser splits a bare CR in a header into two lines and
+  // keeps no defect, so "Host: x\rX: y" reached a route Python accepted while
+  // llhttp answered 400. A tiny proxy captures the exact header bytes that
+  // parse_request reads, then route() refuses any line that is not CRLF-ended
+  // or carries a CR of its own.
+  lines.push('class _RawHead:');
+  lines.push('    def __init__(self, stream):');
+  lines.push('        self.stream = stream');
+  lines.push('        self.lines = []');
+  lines.push('    def readline(self, size=-1):');
+  lines.push('        line = self.stream.readline(size)');
+  lines.push('        if line:');
+  lines.push('            self.lines.append(line)');
+  lines.push('        return line');
+  lines.push('    def __getattr__(self, name):');
+  lines.push('        return getattr(self.stream, name)');
+  lines.push('');
   lines.push('class Handler(BaseHTTPRequestHandler):');
   lines.push('    server_version = "arcod/python"');
   lines.push('    # HEAD answers the GET route with the same status and headers but no');
   lines.push('    # body, as the Node and Go runtimes do; without it Python answered 501.');
   lines.push('    head_only = False');
+  lines.push('    raw_head_lines = []');
+  lines.push('');
+  lines.push('    def parse_request(self):');
+  lines.push('        guard = _RawHead(self.rfile)');
+  lines.push('        self.rfile = guard');
+  lines.push('        try:');
+  lines.push('            ok = super().parse_request()');
+  lines.push('        finally:');
+  lines.push('            self.rfile = guard.stream');
+  lines.push('        self.raw_head_lines = guard.lines');
+  lines.push('        return ok');
   lines.push('');
   lines.push('    def do_HEAD(self):');
   lines.push('        self.head_only = True');
@@ -1042,6 +1070,9 @@ def _next_cron_delay(expr):
   lines.push('        version = self.request_version');
   lines.push('        if len(version) != 8 or version[0:5] != "HTTP/" or version[5] not in "0123456789" or version[6] != "." or version[7] not in "0123456789":');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
+  // B358: a header line is CRLF-terminated and carries no CR of its own.
+  lines.push('        if any(b"\\r" in line[:-2] or not line.endswith(b"\\r\\n") for line in self.raw_head_lines):');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid header line"})');
   lines.push('        if self.headers.defects:');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid header line"})');
   lines.push('        if any(any(ch not in TOKEN_CHARS for ch in name) for name, _ in self.headers.raw_items()):');
