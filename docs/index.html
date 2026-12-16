@@ -325,51 +325,41 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Three things shipped on 2026-12-14.</h2>
+      <h2>Two things shipped on 2026-12-15.</h2>
       <p class="sub">Each one is pinned by a test against the runtime it describes, not only by a sentence on this page.</p>
-      <div class="grid-3">
+      <div class="grid-2">
         <div class="card">
-          <span class="num">2026-12-14 &middot; SCHEDULES</span>
-          <h3>A job that runs on its own clock</h3>
-          <p><code>job tick() { every: 30s }</code> or <code>cron: "0 3 * * *"</code> is no
-          longer a contract for an outside runner. The service starts the timer itself in
-          <code>node</code>, <code>python</code> and <code>go</code>: it runs once at boot
-          and then on the interval or the next matching minute, and a restart starts the
-          chain again. One timer per job and an in-flight guard mean a slow body is never
-          launched twice; a failing body is logged and the timer stays armed. <code>check</code>
-          validates the units and the five cron fields, refuses two schedules on one job or
-          a schedule on an operation (<code>A146</code>), and a job with neither a schedule
-          nor a queue consumer keeps the <code>W017</code> warning.</p>
+          <span class="num">2026-12-15 &middot; PYTHON OLAP</span>
+          <h3>A Python service writes its own metrics</h3>
+          <p><code>language: python</code> can now declare <code>uses events: olap(...)</code>:
+          <code>arcodio.py</code> carries <code>io.olapAppend</code>,
+          <code>io.olapAppendMany</code>, <code>io.olapSelect</code> and
+          <code>io.olapSql</code> with the same declared columns, type checks,
+          <code>CLICKHOUSE_URL</code> settings and <code>{ idempotencyKey }</code> dedup as
+          the Node adapter. <code>check</code> no longer refuses <code>olap</code> on
+          Python (was <code>A115</code>). A live test appends, selects and retries a
+          batch without writing the row twice; an unknown column is
+          <code>Invalid</code>, a store that is down is <code>Unavailable</code>, and
+          <code>/healthz</code> reports <code>olap: up|down</code>.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-14 &middot; GO IDENTITY</span>
-          <h3>Go services verify the token themselves</h3>
-          <p><code>uses auth: identity</code> in a Go service now emits
-          <code>arcodio/identity.go</code>. The bearer token is verified locally against the
-          provider's JWKS — RS256, <code>exp</code>, keys cached for five minutes — and
-          <code>401</code> without a token or <code>403</code> without the operation's role
-          is answered before the body reads its input. <code>owner:</code> is checked
-          against the stored record, with admins passing, and the verified
-          <code>*arcodio.Actor</code> is the body's third argument: <code>ID</code>,
-          <code>Name</code>, <code>Email</code>, <code>Admin</code>, <code>Roles</code> and
-          <code>HasRole</code>. No auth server call per request — only the JWKS fetch and
-          its cache.</p>
-        </div>
-        <div class="card">
-          <span class="num">2026-12-14 &middot; MAIL</span>
-          <h3>One letter, many recipients</h3>
-          <p><code>io.mailSend</code> now takes <code>to</code> as one address or a list,
-          and <code>cc</code>/<code>bcc</code> as lists. One connection sends one
-          <code>RCPT TO</code> per address and one <code>DATA</code>, so Cc keeps the thread
-          and Bcc stays out of the headers. An empty list or a malformed address is
-          <code>Invalid</code>, naming the address, before the socket opens; the Go kit's
-          generated handler answers <code>400</code> for <code>Invalid</code> and
-          <code>503</code> for <code>Unavailable</code>, where a bad address used to be a
-          <code>500</code>. A fake-SMTP test covers to, cc and bcc together, and the live
-          Go mail test covers the same recipients and both refusals.</p>
+          <span class="num">2026-12-15 &middot; HTTP PARITY</span>
+          <h3>One HTTP contract, tested on three kits at once</h3>
+          <p>One differential test sends the same 85 raw HTTP requests to a
+          <code>node</code>, <code>go</code> and <code>python</code> build of an echo
+          service and fails on the first difference in status, content type or body.
+          It runs in seconds and needs no Docker. The corpus closed what it found:
+          <code>HTTP/2.0</code> is <code>505</code> in all three kits, a
+          <code>//</code> path is <code>404</code> instead of a redirect or a
+          collapsed route, a malformed <code>%zz</code> stays literal text in Go, a
+          folded header line is <code>400</code>, a leading blank CRLF before the
+          request line is ignored, and a trailing space after a chunk size is
+          <code>400</code>. Where HTTP itself leaves room (chunked plus
+          <code>Content-Length</code>), the remaining difference is named in the
+          test, not hidden.</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">2026-12-13: <code>CONNECT</code> is <code>400 invalid request target</code> in all three kits, a declared path answers <code>405</code> with <code>Allow</code> for an undeclared method, a repeated <code>Host</code> is <code>400</code>, and <code>Expect: 100-continue</code> waits for the first body read. 2026-12-12: a <code>chunked</code> upload with no <code>Content-Length</code> reaches a <code>bytes</code> parameter, framing that lies is one <code>400</code> instead of a <code>201</code> with a truncated file, and a <code>GET</code>, <code>HEAD</code> or <code>DELETE</code> body is not read at all.</p>
+      <p class="sub" style="margin:22px 0 0">2026-12-14: <code>every</code>/<code>cron</code> starts the timer in the service itself in node, python and go, a Go service verifies the bearer token against JWKS and answers 401/403 before reading input, and <code>io.mailSend</code> takes to/cc/bcc lists over one DATA. 2026-12-13: <code>CONNECT</code> is <code>400 invalid request target</code> in all three kits, a declared path answers <code>405</code> with <code>Allow</code> for an undeclared method, a repeated <code>Host</code> is <code>400</code>, and <code>Expect: 100-continue</code> waits for the first body read.</p>
     </div>
   </section>
 
@@ -581,8 +571,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           Parse-level refusals from the Python stdlib answer the same JSON error envelope (B349).
           <code>Expect: 100-continue</code> gets its interim <code>100</code> when the body
           is actually read — never before a <code>GET</code> — and an expectation the kit does
-          not know is <code>417</code>. Your body only ever sees a request that passed all of
-          that.</p>
+          not know is <code>417</code>. <code>HTTP/2.0</code> is <code>505</code> in all three,
+          a folded header line is <code>400</code>, and a leading blank CRLF before the request
+          line is ignored, as llhttp does. One differential test sends the same 85 raw
+          requests to a node, go and python build of one echo service and fails on the first
+          difference; where HTTP itself leaves room, the difference is named per request
+          (B352&ndash;B361). Your body only ever sees a request that passed all of that.</p>
         </div>
         <div class="card">
           <h3>An error names its status once</h3>
