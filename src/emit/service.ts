@@ -207,8 +207,20 @@ function request() {
   return ctx && ctx.request ? ctx.request : null;
 }
 
+// B364: '//' is a protocol-relative URL with an empty host, so new URL()
+// throws ERR_INVALID_URL. requestSnapshot runs before handleRequest's try,
+// so one such request used to crash the whole Node service. An unparseable
+// target matches no route, as it does in Go and Python.
+function parseRequestUrl(raw) {
+  try {
+    return new URL(String(raw || '/'), 'http://arcod.local');
+  } catch {
+    return new URL('/.arcod-invalid-target', 'http://arcod.local');
+  }
+}
+
 function requestSnapshot(req) {
-  const parsed = new URL(String(req.url || '/'), 'http://arcod.local');
+  const parsed = parseRequestUrl(req.url);
   const query = {};
   for (const [key, value] of parsed.searchParams) query[key] = value;
   const headers = {};
@@ -2352,7 +2364,7 @@ async function handleRequest(req, res, start) {
       }
       return;
     }
-    const url = new URL(req.url || '/', 'http://localhost');
+    const url = parseRequestUrl(req.url);
     const page = PAGES.find((item) => item.route === url.pathname);
     if (page && (req.method === 'GET' || req.method === 'HEAD')) {
       const html = await pageWithData(page);

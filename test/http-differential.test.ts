@@ -305,6 +305,25 @@ const CORPUS: Request[] = [
   { label: 'empty target', raw: 'GET  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
   { label: 'target NUL', raw: 'GET /v1/echo?text=a\x00b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
   makeRequest('query two question', 'GET', '/v1/echo?text=a?b'),
+  // B364: another bracket, target, framing and Host sweep. A bare '//' target
+  // crashed the Node service (new URL threw outside the request try), so the
+  // snapshot and router now share parseRequestUrl with an unmatched fallback.
+  makeRequest('Host port big', 'GET', '/v1/echo?text=hi', { host: 'x:65536' }),
+  makeRequest('Host port zero', 'GET', '/v1/echo?text=hi', { host: 'x:0' }),
+  makeRequest('Host two colons', 'GET', '/v1/echo?text=hi', { host: 'x:80:90' }),
+  makeRequest('Host bracket open', 'GET', '/v1/echo?text=hi', { host: '[::1' }),
+  makeRequest('Host empty brackets', 'GET', '/v1/echo?text=hi', { host: '[]' }),
+  { label: 'method-target double space', raw: 'GET  /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n', known: { go: '400' } },
+  makeRequest('absolute with userinfo', 'GET', 'http://u@x/v1/echo?text=hi'),
+  makeRequest('absolute ftp scheme', 'GET', 'ftp://x/v1/echo?text=hi'),
+  makeRequest('target double slash only', 'GET', '//'),
+  { label: 'CL repeat padded', raw: 'POST /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nContent-Length:  2 \r\nConnection: close\r\n\r\nhi' },
+  { label: 'CL repeat leading zero', raw: 'POST /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nContent-Length: 02\r\nConnection: close\r\n\r\nhi' },
+  { label: 'empty method', raw: ' /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
+  { label: 'header name tab before colon', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Bad\t: y\r\nConnection: close\r\n\r\n' },
+  makeRequest('TE uppercase', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: CHUNKED'], body: CHUNKED_HI }),
+  makeRequest('TE spaced chunked', 'POST', '/v1/echo', { headers: ['Transfer-Encoding:  chunked '], body: CHUNKED_HI }),
+  makeRequest('Content-Type charset', 'POST', '/v1/echo', { headers: ['Content-Type: application/json; charset=utf-8'], body: JSON_HI, autoLength: true }),
 ];
 
 function normalizeBody(text: string): string {
