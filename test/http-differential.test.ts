@@ -32,6 +32,10 @@ service Probe : http {
     public op echo(text: string?) -> Answer {
       route: "POST /v1/echo"
     }
+
+    public op getItem(id: string) -> Answer {
+      route: "GET /kv/:id"
+    }
   }
 }
 
@@ -381,6 +385,16 @@ const CORPUS: Request[] = [
   makeRequest('GET query encoded hash', 'GET', '/v1/echo?text=a%23b'),
   makeRequest('HEAD healthz', 'HEAD', '/healthz'),
   makeRequest('POST healthz', 'POST', '/healthz'),
+  // B371: the route-aware encoded-path guard must still let a wildcard path
+  // parameter carry percent-encoding in all three kits.
+  makeRequest('GET path param plain', 'GET', '/kv/plain'),
+  makeRequest('GET path param encoded colon', 'GET', '/kv/plan%3Aa'),
+  makeRequest('GET path param space', 'GET', '/kv/a%20b'),
+  makeRequest('GET path param encoded letter', 'GET', '/kv/a%41b'),
+  makeRequest('GET path param encoded slash', 'GET', '/kv/a%2Fb'),
+  makeRequest('GET path param encoded backslash', 'GET', '/kv/a%5Cb'),
+  makeRequest('GET path param empty', 'GET', '/kv/'),
+  makeRequest('GET path param encoded dot dot', 'GET', '/kv/%2e%2e'),
 ];
 
 function normalizeBody(text: string): string {
@@ -487,6 +501,7 @@ async function startNodeKit(): Promise<{ name: string; base: string; stop: () =>
     impl: {
       echo: 'export async function echo(input) { return { text: input.text ?? null }; }',
       getEcho: 'export async function getEcho(input) { return { text: input.text ?? null }; }',
+      getItem: 'export async function getItem(input) { return { text: input.id ?? null }; }',
     },
   });
   return { name: 'node', base: svc.base, stop: () => svc.stop() };
@@ -501,6 +516,8 @@ async function startBuiltKit(language: 'python' | 'go'): Promise<{ name: string;
     const body = 'def %s(input, io):\n    return {"text": input.get("text")}\n';
     await writeFile(join(implDir, 'echo.py'), body.replace('%s', 'echo'), 'utf8');
     await writeFile(join(implDir, 'getEcho.py'), body.replace('%s', 'getEcho'), 'utf8');
+    const itemBody = 'def %s(input, io):\n    return {"text": input.get("id")}\n';
+    await writeFile(join(implDir, 'getItem.py'), itemBody.replace('%s', 'getItem'), 'utf8');
     const built = await buildExample(parse(specFor('python'), 'main.arc'), dir, { implDir: join(dir, 'impl') });
     let serviceDir: string | null = null;
     for (const entry of await readdir(built.dir)) {
@@ -523,7 +540,8 @@ async function startBuiltKit(language: 'python' | 'go'): Promise<{ name: string;
   await writeFile(
     join(implDir, 'ops.go'),
     'func opEcho(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"text": in["text"]}, nil\n}\n' +
-      'func opGetEcho(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"text": in["text"]}, nil\n}\n',
+      'func opGetEcho(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"text": in["text"]}, nil\n}\n' +
+      'func opGetItem(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn map[string]any{"text": in["id"]}, nil\n}\n',
     'utf8',
   );
   await buildExample(parse(specFor('go'), 'main.arc'), dir, { implDir });
