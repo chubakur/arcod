@@ -270,6 +270,15 @@ const CORPUS: Request[] = [
   // net/http answers 400 to a request line with no version; Node answers 505.
   { label: 'HTTP/0.9 simple request', raw: 'GET /v1/echo?text=hi\r\n\r\n', known: { go: '400' } },
   makeRequest('DELETE with body', 'DELETE', '/v1/echo?text=hi', { headers: ['Content-Length: 5'], body: 'hello' }),
+  // B362: more parser edges found while extending the corpus after B354.
+  makeRequest('GET Host port non-numeric', 'GET', '/v1/echo?text=hi', { host: 'x:abc' }),
+  makeRequest('GET Host IPv6 bare', 'GET', '/v1/echo?text=hi', { host: '::1' }),
+  makeRequest('GET Host trailing dot', 'GET', '/v1/echo?text=hi', { host: 'x.' }),
+  { label: 'header value high byte', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-High: a\x80b\r\nConnection: close\r\n\r\n' },
+  { label: 'header name DEL', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-\x7f: y\r\nConnection: close\r\n\r\n' },
+  makeRequest('POST chunk size tab after', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: 'd\t\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
+  makeRequest('POST CL tab padded', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length:\t2\t'], body: 'hi' }),
+  makeRequest('GET target backslash', 'GET', '/v1/echo?text=hi\\x'),
 ];
 
 function normalizeBody(text: string): string {
