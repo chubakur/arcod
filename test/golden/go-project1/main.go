@@ -473,6 +473,12 @@ func (c *guardedConn) advance() {
 			for bytes.HasPrefix(c.in, []byte("\r\n")) {
 				c.in = c.in[2:]
 			}
+			if lf := bytes.Index(c.in, []byte("\n\n")); lf >= 0 {
+				if crlf := bytes.Index(c.in, []byte("\r\n\r\n")); crlf < 0 || lf < crlf {
+					c.reject()
+					return
+				}
+			}
 			i := bytes.Index(c.in, []byte("\r\n\r\n"))
 			if i < 0 {
 				return
@@ -575,10 +581,39 @@ func isChunkSize(line string) bool {
 	return true
 }
 
+// B363: a method token is uppercase in llhttp; lowercase or a non-token
+// byte is refused before the router.
+func validMethod(method []byte) bool {
+	if len(method) == 0 {
+		return false
+	}
+	for _, ch := range method {
+		if ch >= 'a' && ch <= 'z' {
+			return false
+		}
+		if !((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || strings.IndexByte("!#$%&'*+-.^_`|~", ch) >= 0) {
+			return false
+		}
+	}
+	return true
+}
+
 // validHead refuses a folded header line and a bare CR in a header line,
-// as llhttp does; the request line is left to net/http.
+// as llhttp does; B363 also refuses an HTTP/1.x minor above 1 and a
+// lowercase or non-token method where net/http would have routed it.
 func validHead(head []byte) bool {
 	lines := bytes.Split(head[:len(head)-4], []byte("\r\n"))
+	if len(lines) > 0 {
+		parts := bytes.SplitN(lines[0], []byte(" "), 3)
+		if len(parts) == 3 {
+			if !validMethod(parts[0]) {
+				return false
+			}
+			if v := parts[2]; len(v) == 8 && bytes.HasPrefix(v, []byte("HTTP/1.")) && v[7] != '0' && v[7] != '1' {
+				return false
+			}
+		}
+	}
 	for _, line := range lines[1:] {
 		if len(line) > 0 && (line[0] == ' ' || line[0] == '\t') {
 			return false

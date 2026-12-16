@@ -1182,6 +1182,15 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\tfor bytes.HasPrefix(c.in, []byte("\\r\\n")) {');
   lines.push('\t\t\t\tc.in = c.in[2:]');
   lines.push('\t\t\t}');
+  // B363: a head framed with bare LF never contains CRLFCRLF, so the guard
+  // waited forever where llhttp and Python answer 400. An LF-only empty line
+  // before the CRLF head end is refused the same way.
+  lines.push('\t\t\tif lf := bytes.Index(c.in, []byte("\\n\\n")); lf >= 0 {');
+  lines.push('\t\t\t\tif crlf := bytes.Index(c.in, []byte("\\r\\n\\r\\n")); crlf < 0 || lf < crlf {');
+  lines.push('\t\t\t\t\tc.reject()');
+  lines.push('\t\t\t\t\treturn');
+  lines.push('\t\t\t\t}');
+  lines.push('\t\t\t}');
   lines.push('\t\t\ti := bytes.Index(c.in, []byte("\\r\\n\\r\\n"))');
   lines.push('\t\t\tif i < 0 {');
   lines.push('\t\t\t\treturn');
@@ -1286,10 +1295,39 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\treturn true');
   lines.push('}');
   lines.push('');
+  lines.push('// B363: a method token is uppercase in llhttp; lowercase or a non-token');
+  lines.push('// byte is refused before the router.');
+  lines.push('func validMethod(method []byte) bool {');
+  lines.push('\tif len(method) == 0 {');
+  lines.push('\t\treturn false');
+  lines.push('\t}');
+  lines.push('\tfor _, ch := range method {');
+  lines.push('\t\tif ch >= \'a\' && ch <= \'z\' {');
+  lines.push('\t\t\treturn false');
+  lines.push('\t\t}');
+  lines.push('\t\tif !((ch >= \'A\' && ch <= \'Z\') || (ch >= \'0\' && ch <= \'9\') || strings.IndexByte("!#$%&\'*+-.^_`|~", ch) >= 0) {');
+  lines.push('\t\t\treturn false');
+  lines.push('\t\t}');
+  lines.push('\t}');
+  lines.push('\treturn true');
+  lines.push('}');
+  lines.push('');
   lines.push('// validHead refuses a folded header line and a bare CR in a header line,');
-  lines.push('// as llhttp does; the request line is left to net/http.');
+  lines.push('// as llhttp does; B363 also refuses an HTTP/1.x minor above 1 and a');
+  lines.push('// lowercase or non-token method where net/http would have routed it.');
   lines.push('func validHead(head []byte) bool {');
   lines.push('\tlines := bytes.Split(head[:len(head)-4], []byte("\\r\\n"))');
+  lines.push('\tif len(lines) > 0 {');
+  lines.push('\t\tparts := bytes.SplitN(lines[0], []byte(" "), 3)');
+  lines.push('\t\tif len(parts) == 3 {');
+  lines.push('\t\t\tif !validMethod(parts[0]) {');
+  lines.push('\t\t\t\treturn false');
+  lines.push('\t\t\t}');
+  lines.push('\t\t\tif v := parts[2]; len(v) == 8 && bytes.HasPrefix(v, []byte("HTTP/1.")) && v[7] != \'0\' && v[7] != \'1\' {');
+  lines.push('\t\t\t\treturn false');
+  lines.push('\t\t\t}');
+  lines.push('\t\t}');
+  lines.push('\t}');
   lines.push('\tfor _, line := range lines[1:] {');
   lines.push('\t\tif len(line) > 0 && (line[0] == \' \' || line[0] == \'\\t\') {');
   lines.push('\t\t\treturn false');

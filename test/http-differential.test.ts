@@ -279,6 +279,32 @@ const CORPUS: Request[] = [
   makeRequest('POST chunk size tab after', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: 'd\t\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
   makeRequest('POST CL tab padded', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length:\t2\t'], body: 'hi' }),
   makeRequest('GET target backslash', 'GET', '/v1/echo?text=hi\\x'),
+  // B363: more edges found while sweeping the corpus. llhttp speaks HTTP/1.0
+  // and 1.1 only, refuses a lowercase or non-token method, requires both
+  // request-line spaces, and makes chunked the final coding; Go's guard also
+  // stopped waiting on a bare-LF head.
+  { label: 'header name high byte', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-\x80: y\r\nConnection: close\r\n\r\n' },
+  { label: 'header name backslash', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX\\Y: z\r\nConnection: close\r\n\r\n' },
+  { label: 'bare LF request', raw: 'GET /v1/echo?text=hi HTTP/1.1\nHost: x\nConnection: close\n\n' },
+  { label: 'bare LF header end', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nConnection: close\n\n' },
+  makeRequest('chunk size leading zeros', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: '000000000000000d\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
+  makeRequest('CL hex', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length: 0x2'], body: 'hi' }),
+  makeRequest('CL comma', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length: 2,2'], body: 'hi' }),
+  makeRequest('CL inner space', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length: 2 2'], body: 'hi' }),
+  makeRequest('Host trailing colon', 'GET', '/v1/echo?text=hi', { host: 'x:' }),
+  makeRequest('Host underscore', 'GET', '/v1/echo?text=hi', { host: 'a_b' }),
+  makeRequest('Host at sign', 'GET', '/v1/echo?text=hi', { host: 'u@x' }),
+  makeRequest('Host slash', 'GET', '/v1/echo?text=hi', { host: 'x/y' }),
+  { label: 'header line no colon', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nBadHeader\r\nConnection: close\r\n\r\n' },
+  { label: 'header fold without header', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\n X: y\r\nConnection: close\r\n\r\n' },
+  makeRequest('TE chunked then gzip', 'POST', '/v1/echo?text=hi', { headers: ['Transfer-Encoding: chunked, gzip'], body: CHUNKED_HI, known: { go: '501' } }),
+  makeRequest('TE duplicate empty', 'POST', '/v1/echo?text=hi', { headers: ['Transfer-Encoding: chunked', 'Transfer-Encoding:'], body: CHUNKED_HI, known: { go: '501' } }),
+  makeRequest('lowercase method', 'get', '/v1/echo?text=hi'),
+  makeRequest('method non token', 'GE(T', '/v1/echo?text=hi'),
+  makeRequest('version HTTP/1.2', 'GET', '/v1/echo?text=hi', { version: 'HTTP/1.2' }),
+  { label: 'empty target', raw: 'GET  HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
+  { label: 'target NUL', raw: 'GET /v1/echo?text=a\x00b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
+  makeRequest('query two question', 'GET', '/v1/echo?text=a?b'),
 ];
 
 function normalizeBody(text: string): string {

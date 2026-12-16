@@ -1065,6 +1065,11 @@ def _next_cron_delay(expr):
   lines.push('        raise AttributeError(name)');
   lines.push('');
   lines.push('    def route(self, method):');
+  // B363: methods are uppercase tokens in llhttp; a lowercase command (get) or
+  // a non-token byte (GE(T) is refused with 400 before the route table, while
+  // Python handed both to the router as an unknown method and answered 405.
+  lines.push('        if not method or any(ch not in TOKEN_CHARS for ch in method) or any("a" <= ch <= "z" for ch in method):');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid method"})');
   lines.push('        if method == "CONNECT":');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request target"})');
   // B340: a tab between the request-line parts is not the SP RFC 9112 3.1
@@ -1093,10 +1098,22 @@ def _next_cron_delay(expr):
   // BaseHTTPRequestHandler then answers without a status line or headers.
   // Node answers 505 HTTP Version Not Supported, so the same refusal is sent
   // here through send_error, which restores HTTP/1.1 while replying.
+  // B363: the request line has a method and a non-empty target. BaseHTTPRequestHandler
+  // falls back to HTTP/0.9 on an empty target (GET  HTTP/1.1) and this kit
+  // answered 505; llhttp answers 400. A real two-part HTTP/0.9 line still
+  // reaches the 505 below, and a double space before the version stays
+  // accepted as llhttp accepts it (B362 corpus).
+  lines.push('        parts = self.requestline.split()');
+  lines.push('        if (" HTTP/" in self.requestline and len(parts) != 3) or (" HTTP/" not in self.requestline and len(parts) != 2):');
+  lines.push('            return self.send_error(400)');
   lines.push('        if self.request_version == "HTTP/0.9":');
   lines.push('            return self.send_error(505)');
   lines.push('        version = self.request_version');
   lines.push('        if len(version) != 8 or version[0:5] != "HTTP/" or version[5] not in "0123456789" or version[6] != "." or version[7] not in "0123456789":');
+  lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
+  // B363: this kit speaks HTTP/1.0 and HTTP/1.1; llhttp refuses HTTP/1.2
+  // with 400 while BaseHTTPRequestHandler accepted any 1.x minor.
+  lines.push('        if version[5] == "1" and version[7] not in "01":');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
   // B358: a header line is CRLF-terminated and carries no CR of its own.
   lines.push('        if any(b"\\r" in line[:-2] or not line.endswith(b"\\r\\n") for line in self.raw_head_lines):');
@@ -1230,6 +1247,10 @@ def _next_cron_delay(expr):
   // llhttp answers 400 to an empty field; net/http answers 501 (documented
   // in DECISIONS). This kit found an empty list and read a body of length 0.
   lines.push('            if self.headers.get("transfer-encoding") is not None and not codings:');
+  lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid transfer-encoding"})');
+  // B363: RFC 9112 6.1 makes chunked the last coding; llhttp answers 400 to
+  // "chunked, gzip" while this kit found the non-chunked coding and 501.
+  lines.push('            if "chunked" in codings and codings[-1] != "chunked":');
   lines.push('                return self.reply(400, {"error": "Invalid", "message": "invalid transfer-encoding"})');
   lines.push('            chunked = "chunked" in codings');
   lines.push('            if any(coding != "chunked" for coding in codings):');
