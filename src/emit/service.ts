@@ -2099,6 +2099,10 @@ function safeDecode(segment) {
 }
 
 function findRoute(method, pathname) {
+  // B365: an exact route matches the path segments as written, like Go's
+  // pattern and the Python regex: a trailing slash or a double slash is no
+  // route. A wildcard route keeps the old segment walk (Node-only, A129).
+  const strictPath = pathname.length > 1 && (pathname.endsWith('/') || pathname.includes('//'));
   const actual = pathname.split('/').filter(Boolean);
   // B207: an exact route wins over a wildcard, whatever the declaration
   // order, so a gateway prefix cannot shadow a concrete operation.
@@ -2106,6 +2110,7 @@ function findRoute(method, pathname) {
   for (const route of ordered) {
     if (route.method !== method && route.method !== 'ANY') continue;
     const wildcard = route.path.endsWith('/*');
+    if (strictPath && !wildcard) continue;
     const expected = route.path.split('/').filter(Boolean);
     if (wildcard) expected.pop();
     if (wildcard ? actual.length < expected.length : expected.length !== actual.length) continue;

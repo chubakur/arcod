@@ -181,7 +181,7 @@ func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, name
 			fromURL[name] = true
 		}
 		if values, ok := query[name]; ok && len(values) > 0 {
-			in[name] = values[len(values)-1]
+			in[name] = values[0]
 			fromURL[name] = true
 		}
 	}
@@ -380,7 +380,7 @@ func connectReject(next http.Handler) http.Handler {
 // A request target with '//' in its path is no route here either.
 func exactPath(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "//") {
+		if strings.Contains(r.URL.Path, "//") || (len(r.URL.Path) > 1 && strings.HasSuffix(r.URL.Path, "/")) {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "no such route"})
 			return
 		}
@@ -584,6 +584,9 @@ func validMethod(method []byte) bool {
 // validHead refuses a folded header line and a bare CR in a header line,
 // as llhttp does; B363 also refuses an HTTP/1.x minor above 1 and a
 // lowercase or non-token method where net/http would have routed it.
+// B365: llhttp accepts only HTTP/0.9, 1.0, 1.1 and 2.0; any other
+// version syntax (HTTP/3.0, HTTP/9.9) is 400 before the handler, while
+// net/http answered 505, so the guard refuses it too.
 func validHead(head []byte) bool {
 	lines := bytes.Split(head[:len(head)-4], []byte("\r\n"))
 	if len(lines) > 0 {
@@ -592,8 +595,10 @@ func validHead(head []byte) bool {
 			if !validMethod(parts[0]) {
 				return false
 			}
-			if v := parts[2]; len(v) == 8 && bytes.HasPrefix(v, []byte("HTTP/1.")) && v[7] != '0' && v[7] != '1' {
-				return false
+			if v := parts[2]; len(v) == 8 && bytes.HasPrefix(v, []byte("HTTP/")) {
+				if !bytes.Equal(v, []byte("HTTP/1.0")) && !bytes.Equal(v, []byte("HTTP/1.1")) && !bytes.Equal(v, []byte("HTTP/2.0")) {
+					return false
+				}
 			}
 		}
 	}

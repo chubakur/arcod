@@ -994,6 +994,19 @@ def _next_cron_delay(expr):
   lines.push('    raw_head_lines = []');
   lines.push('');
   lines.push('    def parse_request(self):');
+  // B365: the stdlib answers 505 for every HTTP/2.x/3.x/9.x before route()
+  // runs, while llhttp accepts only 0.9, 1.0, 1.1 and 2.0 and answers 400
+  // for the rest. Refuse the other major versions here, keeping 2.0's 505.
+  lines.push('        line = getattr(self, "raw_requestline", b"")');
+  lines.push('        parts = line.rstrip(b"\\r\\n").split(b" ")');
+  lines.push('        if len(parts) == 3 and parts[2].startswith(b"HTTP/") and parts[2] != b"HTTP/2.0":');
+  lines.push('            number = parts[2][5:].split(b".")');
+  lines.push('            if len(number) == 2 and number[0].isdigit() and number[1].isdigit() and int(number[0]) >= 2:');
+  lines.push('                self.requestline = line.decode("iso-8859-1").rstrip("\\r\\n")');
+  lines.push('                self.request_version = "HTTP/1.1"');
+  lines.push('                self.close_connection = True');
+  lines.push('                self.send_error(400, "invalid request line")');
+  lines.push('                return False');
   lines.push('        guard = _RawHead(self.rfile)');
   lines.push('        self.rfile = guard');
   lines.push('        try:');
@@ -1113,7 +1126,9 @@ def _next_cron_delay(expr):
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
   // B363: this kit speaks HTTP/1.0 and HTTP/1.1; llhttp refuses HTTP/1.2
   // with 400 while BaseHTTPRequestHandler accepted any 1.x minor.
-  lines.push('        if version[5] == "1" and version[7] not in "01":');
+  // B365: llhttp accepts only HTTP/0.9, 1.0, 1.1 and 2.0; HTTP/3.0 and
+  // HTTP/9.9 are 400 before the handler, while the stdlib answered 505.
+  lines.push('        if version not in ("HTTP/1.0", "HTTP/1.1", "HTTP/2.0"):');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "invalid request line"})');
   // B358: a header line is CRLF-terminated and carries no CR of its own.
   lines.push('        if any(b"\\r" in line[:-2] or not line.endswith(b"\\r\\n") for line in self.raw_head_lines):');
@@ -1219,8 +1234,10 @@ def _next_cron_delay(expr):
   lines.push('            from_url = {key for key, found in values.items() if found is not None}');
   // parse_qs drops a blank value by default: '?q=' then looked like an absent
   // parameter and a required one answered 400. Presence and emptiness differ.
+  // B365: repeated query keys take the first value, as URLSearchParams.get
+  // does in Node (this kit used to take the last).
   lines.push('            for key, found in parse_qs(parsed.query, keep_blank_values=True).items():');
-  lines.push('                values[key] = found[-1]');
+  lines.push('                values[key] = found[0]');
   lines.push('                from_url.add(key)');
   lines.push('            limit = BODY_LIMITS.get(name)');
   lines.push('            # B309: the route ceiling refuses the announced length before the');

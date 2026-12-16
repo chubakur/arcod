@@ -887,8 +887,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\tin[name] = value');
   lines.push('\t\t\tfromURL[name] = true');
   lines.push('\t\t}');
+  // B365: repeated query keys take the first value, as URLSearchParams.get
+  // does in Node (Go and Python used to take the last).
   lines.push('\t\tif values, ok := query[name]; ok && len(values) > 0 {');
-  lines.push('\t\t\tin[name] = values[len(values)-1]');
+  lines.push('\t\t\tin[name] = values[0]');
   lines.push('\t\t\tfromURL[name] = true');
   lines.push('\t\t}');
   lines.push('\t}');
@@ -1104,7 +1106,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('// A request target with \'//\' in its path is no route here either.');
   lines.push('func exactPath(next http.Handler) http.Handler {');
   lines.push('	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {');
-  lines.push('		if strings.Contains(r.URL.Path, "//") {');
+  lines.push('		if strings.Contains(r.URL.Path, "//") || (len(r.URL.Path) > 1 && strings.HasSuffix(r.URL.Path, "/")) {');
   lines.push('			writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "no such route"})');
   lines.push('			return');
   lines.push('		}');
@@ -1315,6 +1317,9 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('// validHead refuses a folded header line and a bare CR in a header line,');
   lines.push('// as llhttp does; B363 also refuses an HTTP/1.x minor above 1 and a');
   lines.push('// lowercase or non-token method where net/http would have routed it.');
+  lines.push('// B365: llhttp accepts only HTTP/0.9, 1.0, 1.1 and 2.0; any other');
+  lines.push('// version syntax (HTTP/3.0, HTTP/9.9) is 400 before the handler, while');
+  lines.push('// net/http answered 505, so the guard refuses it too.');
   lines.push('func validHead(head []byte) bool {');
   lines.push('\tlines := bytes.Split(head[:len(head)-4], []byte("\\r\\n"))');
   lines.push('\tif len(lines) > 0 {');
@@ -1323,8 +1328,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\tif !validMethod(parts[0]) {');
   lines.push('\t\t\t\treturn false');
   lines.push('\t\t\t}');
-  lines.push('\t\t\tif v := parts[2]; len(v) == 8 && bytes.HasPrefix(v, []byte("HTTP/1.")) && v[7] != \'0\' && v[7] != \'1\' {');
-  lines.push('\t\t\t\treturn false');
+  lines.push('\t\t\tif v := parts[2]; len(v) == 8 && bytes.HasPrefix(v, []byte("HTTP/")) {');
+  lines.push('\t\t\t\tif !bytes.Equal(v, []byte("HTTP/1.0")) && !bytes.Equal(v, []byte("HTTP/1.1")) && !bytes.Equal(v, []byte("HTTP/2.0")) {');
+  lines.push('\t\t\t\t\treturn false');
+  lines.push('\t\t\t\t}');
   lines.push('\t\t\t}');
   lines.push('\t\t}');
   lines.push('\t}');

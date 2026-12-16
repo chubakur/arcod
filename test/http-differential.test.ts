@@ -259,6 +259,8 @@ const CORPUS: Request[] = [
   makeRequest('GET query plus', 'GET', '/v1/echo?text=a+b'),
   makeRequest('GET query encoded space', 'GET', '/v1/echo?text=a%20b'),
   makeRequest('GET query raw space', 'GET', '/v1/echo?text=a b'),
+  // B365: a repeated query key is the first value, as URLSearchParams.get.
+  makeRequest('GET query repeated', 'GET', '/v1/echo?text=a&text=b'),
   makeRequest('GET duplicate content-type', 'GET', '/v1/echo?text=hi', { headers: ['Content-Type: text/plain', 'Content-Type: application/json'] }),
   makeRequest('POST CL padded', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length:  2 '], body: 'hi' }),
   // B321: llhttp refuses any repeat of Content-Length, while net/http and the
@@ -324,6 +326,12 @@ const CORPUS: Request[] = [
   makeRequest('TE uppercase', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: CHUNKED'], body: CHUNKED_HI }),
   makeRequest('TE spaced chunked', 'POST', '/v1/echo', { headers: ['Transfer-Encoding:  chunked '], body: CHUNKED_HI }),
   makeRequest('Content-Type charset', 'POST', '/v1/echo', { headers: ['Content-Type: application/json; charset=utf-8'], body: JSON_HI, autoLength: true }),
+  // B365: exact route matching rejects a trailing or doubled slash in all kits.
+  makeRequest('GET trailing slash', 'GET', '/v1/echo/?text=hi'),
+  makeRequest('GET inner double slash', 'GET', '/v1//echo?text=hi'),
+  // B365: llhttp accepts only HTTP/0.9, 1.0, 1.1 and 2.0; 3.0 and 9.9 are 400.
+  makeRequest('GET version HTTP/3.0', 'GET', '/v1/echo?text=hi', { version: 'HTTP/3.0' }),
+  makeRequest('GET version HTTP/9.9', 'GET', '/v1/echo?text=hi', { version: 'HTTP/9.9' }),
 ];
 
 function normalizeBody(text: string): string {
