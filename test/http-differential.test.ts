@@ -332,6 +332,15 @@ const CORPUS: Request[] = [
   // B365: llhttp accepts only HTTP/0.9, 1.0, 1.1 and 2.0; 3.0 and 9.9 are 400.
   makeRequest('GET version HTTP/3.0', 'GET', '/v1/echo?text=hi', { version: 'HTTP/3.0' }),
   makeRequest('GET version HTTP/9.9', 'GET', '/v1/echo?text=hi', { version: 'HTTP/9.9' }),
+  // B366: query decoding edges, the second first-value repeat shape, HTTP/2.1
+  // and a built-in probe with a trailing slash.
+  makeRequest('GET query encoded amp', 'GET', '/v1/echo?text=a%26b'),
+  makeRequest('GET query semicolon', 'GET', '/v1/echo?text=a;b'),
+  makeRequest('GET query encoded key', 'GET', '/v1/echo?te%78t=a'),
+  makeRequest('GET query repeat empty last', 'GET', '/v1/echo?text=a&text='),
+  makeRequest('GET query repeat empty first', 'GET', '/v1/echo?text=&text=a'),
+  makeRequest('GET version HTTP/2.1', 'GET', '/v1/echo?text=hi', { version: 'HTTP/2.1' }),
+  makeRequest('GET healthz trailing slash', 'GET', '/healthz/'),
 ];
 
 function normalizeBody(text: string): string {
