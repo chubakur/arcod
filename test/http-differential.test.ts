@@ -363,6 +363,24 @@ const CORPUS: Request[] = [
   makeRequest('GET trailing double dot segment', 'GET', '/v1/echo/..'),
   makeRequest('GET uppercase encoded dot segment', 'GET', '/v1/%2E/echo?text=hi'),
   makeRequest('GET encoded trailing slash', 'GET', '/v1/echo%2F?text=hi'),
+  // B370: another path and query sweep — what a WHATWG URL keeps encoded,
+  // empty query, root dot-dot, encoded backslash, absolute-form without a path.
+  makeRequest('GET absolute no path', 'GET', 'http://x?text=hi'),
+  makeRequest('GET absolute with fragment', 'GET', 'http://x/v1/echo?text=hi#f'),
+  makeRequest('GET path encoded e', 'GET', '/v1/%65cho?text=hi'),
+  makeRequest('GET path encoded question', 'GET', '/v1/%3Fecho?text=hi'),
+  makeRequest('GET path double encoded slash', 'GET', '/v1%252Fecho?text=hi'),
+  makeRequest('GET path encoded backslash', 'GET', '/v1%5Cecho?text=hi'),
+  makeRequest('GET root dot dot segment', 'GET', '/../v1/echo?text=hi'),
+  makeRequest('GET mixed encoded dot', 'GET', '/.%2e/v1/echo?text=hi'),
+  makeRequest('GET empty query', 'GET', '/v1/echo?'),
+  makeRequest('GET query key case', 'GET', '/v1/echo?Text=hi'),
+  makeRequest('GET absolute IPv6 host', 'GET', 'http://[::1]:80/v1/echo?text=hi'),
+  makeRequest('GET encoded hash in path', 'GET', '/v1/%23echo?text=hi'),
+  makeRequest('GET query encoded plus', 'GET', '/v1/echo?text=a%2Bb'),
+  makeRequest('GET query encoded hash', 'GET', '/v1/echo?text=a%23b'),
+  makeRequest('HEAD healthz', 'HEAD', '/healthz'),
+  makeRequest('POST healthz', 'POST', '/healthz'),
 ];
 
 function normalizeBody(text: string): string {

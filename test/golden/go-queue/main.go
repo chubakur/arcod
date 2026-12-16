@@ -46,7 +46,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Fatal(http.Serve(headerGuard{ln}, connectReject(normalizePath(exactPath(mux)))))
+	log.Fatal(http.Serve(headerGuard{ln}, connectReject(normalizePath(encodedRouteGuard([]string{
+		"/healthz", "/v1/orders",
+	}, exactPath(mux))))))
 }
 
 func addr() string {
@@ -396,6 +398,9 @@ func exactPath(next http.Handler) http.Handler {
 func normalizePath(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		escaped := r.URL.EscapedPath()
+		if escaped == "" {
+			escaped = "/"
+		}
 		if uri := r.RequestURI; strings.HasPrefix(uri, "/") {
 			raw := uri
 			if i := strings.IndexAny(raw, "?#"); i >= 0 {
@@ -406,7 +411,9 @@ func normalizePath(next http.Handler) http.Handler {
 			}
 		}
 		cleaned := cleanEscapedPath(escaped)
-		if cleaned != escaped {
+		// B370: an absolute target without a path has an empty path, which
+		// the mux answers with a slash redirect instead of the Node 404.
+		if cleaned != r.URL.EscapedPath() || r.URL.Path == "" {
 			if decoded, err := url.PathUnescape(cleaned); err == nil {
 				u := *r.URL
 				u.Path = decoded
@@ -415,6 +422,42 @@ func normalizePath(next http.Handler) http.Handler {
 			}
 		}
 		next.ServeHTTP(&jsonNotFound{ResponseWriter: w}, r)
+	})
+}
+// B370: WHATWG URL keeps percent-encoding in the pathname and the Node
+// and Python routers match route literals verbatim, while net/http
+// unescapes each segment and matched /v1/%65cho to /v1/echo. A route
+// with a wildcard still takes an encoded segment (a path parameter);
+// an encoded literal segment matches no escaped pattern and is 404.
+func encodedRouteGuard(patterns []string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		escaped := r.URL.EscapedPath()
+		if !strings.Contains(escaped, "%") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		segments := strings.Split(escaped, "/")
+		for _, pattern := range patterns {
+			parts := strings.Split(pattern, "/")
+			if len(parts) != len(segments) {
+				continue
+			}
+			matched := true
+			for i := range parts {
+				if strings.HasPrefix(parts[i], ":") {
+					continue
+				}
+				if parts[i] != segments[i] {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "not found"})
 	})
 }
 
