@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -48,7 +49,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Fatal(http.Serve(headerGuard{ln}, connectReject(exactPath(mux))))
+	log.Fatal(http.Serve(headerGuard{ln}, connectReject(normalizePath(exactPath(mux)))))
 }
 
 func addr() string {
@@ -403,6 +404,84 @@ func exactPath(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+// B368: WHATWG URL removes dot segments from the path, including the
+// percent-encoded spellings (%2e), before routing. net/http handed
+// /v1/../v1/echo to ServeMux, which answered a 307 redirect, while Node
+// routed the cleaned path and Python answered 404. The path is cleaned
+// on the escaped form so an encoded slash stays one segment.
+func normalizePath(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		escaped := r.URL.EscapedPath()
+		cleaned := cleanEscapedPath(escaped)
+		if cleaned != escaped {
+			if decoded, err := url.PathUnescape(cleaned); err == nil {
+				u := *r.URL
+				u.Path = decoded
+				u.RawPath = cleaned
+				r.URL = &u
+			}
+		}
+		next.ServeHTTP(&jsonNotFound{ResponseWriter: w}, r)
+	})
+}
+
+// cleanEscapedPath drops . and .. segments, recognizing %2e as a dot.
+func cleanEscapedPath(p string) string {
+	if !strings.HasPrefix(p, "/") {
+		return p
+	}
+	segments := strings.Split(p[1:], "/")
+	out := make([]string, 0, len(segments))
+	trailing := false
+	for i, segment := range segments {
+		last := i == len(segments)-1
+		switch strings.ToLower(segment) {
+		case ".", "%2e":
+			if last {
+				trailing = true
+			}
+			continue
+		case "..", ".%2e", "%2e.", "%2e%2e":
+			if len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+			if last {
+				trailing = true
+			}
+			continue
+		}
+		out = append(out, segment)
+	}
+	result := "/" + strings.Join(out, "/")
+	if trailing && !strings.HasSuffix(result, "/") {
+		result += "/"
+	}
+	return result
+}
+
+// jsonNotFound answers net/http's plain-text unmatched-route 404 in the
+// JSON shape Node and Python use. A plain 404 from a handler is the mux
+// default; every declared error is already application/json.
+type jsonNotFound struct {
+	http.ResponseWriter
+	replaced bool
+}
+
+func (w *jsonNotFound) WriteHeader(code int) {
+	if code == http.StatusNotFound && strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
+		w.replaced = true
+		writeJSON(w.ResponseWriter, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "not found"})
+		return
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *jsonNotFound) Write(b []byte) (int, error) {
+	if w.replaced {
+		return len(b), nil
+	}
+	return w.ResponseWriter.Write(b)
 }
 // B359: net/http unfolds an obs-fold header line ("X: a\r\n b" becomes "a b")
 // and serves the request, while llhttp and the Python kit answer 400. A

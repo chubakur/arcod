@@ -498,7 +498,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('import time');
   }
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
-  lines.push('from urllib.parse import parse_qs, unquote, urlparse');
+  lines.push('from urllib.parse import parse_qs, unquote, urlsplit');
   if (hasStore || hasQueue || hasRemote || hasBlob || hasMixedKv || hasOlap) lines.push('import arcodio');
   if (hasSql) lines.push('import arcodsql');
   if (hasIds) lines.push('import uuid');
@@ -690,6 +690,32 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('    raise ArcError("NotImplemented")');
   }
   lines.push('');
+  lines.push('def _normalize_path(path):');
+lines.push('    if not path.startswith("/"):');
+lines.push('        return path');
+lines.push('    segments = path.split("/")[1:]');
+lines.push('    out = []');
+lines.push('    trailing = False');
+lines.push('    for index, segment in enumerate(segments):');
+lines.push('        low = segment.lower()');
+lines.push('        last = index == len(segments) - 1');
+lines.push('        if low in (".", "%2e"):');
+lines.push('            if last:');
+lines.push('                trailing = True');
+lines.push('            continue');
+lines.push('        if low in ("..", ".%2e", "%2e.", "%2e%2e"):');
+lines.push('            if out:');
+lines.push('                out.pop()');
+lines.push('            if last:');
+lines.push('                trailing = True');
+lines.push('            continue');
+lines.push('        out.append(segment)');
+lines.push('    result = "/" + "/".join(out)');
+lines.push('    if trailing and not result.endswith("/"):');
+lines.push('        result += "/"');
+lines.push('    return result');
+lines.push('');
+lines.push('');
   lines.push('ROUTES = [');
   for (const op of ops) lines.push('    (' + pythonString(op.route!.method) + ', re.compile(' + pythonString(pathPattern(op.route!.path)) + '), ' + pythonString(op.name) + '),');
   lines.push(']');
@@ -1172,7 +1198,7 @@ def _next_cron_delay(expr):
   lines.push('        host_line = (self.headers.get_all("host") or [""])[0]');
   lines.push('        if any(ch not in HOST_CHARS for ch in host_line):');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "malformed Host header"})');
-  lines.push('        parsed = urlparse(self.path)');
+  lines.push('        parsed = urlsplit(self.path)');
   // B208: a route value may carry %2F — the body names an object key with a
   // slash, and Node/Go read exactly that key. Unquoting the path before the
   // match turned 'conformance%2Freport.csv' into two segments, so [^/]+ missed
@@ -1192,9 +1218,11 @@ def _next_cron_delay(expr):
   // Node and Go answer 404 for. Match the raw target: no double slash in
   // the path is a route.
   lines.push('        raw_path = self.requestline.split()[1].split("?", 1)[0]');
-  lines.push('        if raw_path.startswith("//") or "//" in parsed.path:');
+  lines.push('        if raw_path.startswith("//"):');
   lines.push('            return self.reply(404, {"error": "NotFound", "message": "not found"})');
-  lines.push('        path = parsed.path');
+  lines.push('        path = _normalize_path(parsed.path)');
+  lines.push('        if "//" in path:');
+  lines.push('            return self.reply(404, {"error": "NotFound", "message": "not found"})');
   lines.push('        if method == "GET" and path == "/healthz":');
   if (hasSql) {
     lines.push('            try:');
@@ -2778,7 +2806,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('    return host, "unknown address family"');
     lines.push('');
     lines.push('');
-    lines.push('def _query_value(value):');
+  lines.push('def _query_value(value):');
     lines.push('    if value is True:');
     lines.push('        return \"true\"');
     lines.push('    if value is False:');

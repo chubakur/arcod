@@ -349,6 +349,13 @@ const CORPUS: Request[] = [
   makeRequest('GET query empty pair', 'GET', '/v1/echo?text=a&&text=b'),
   makeRequest('GET absolute target uppercase scheme', 'GET', 'HTTP://x/v1/echo?text=hi'),
   makeRequest('POST query repeated beats body', 'POST', '/v1/echo?text=a&text=b', { headers: ['Content-Type: application/json'], body: JSON_HI, autoLength: true }),
+  // B368: path normalization edges — dot segments, encoded slash and path params.
+  makeRequest('GET dot dot segment', 'GET', '/v1/../v1/echo?text=hi'),
+  makeRequest('GET dot segment', 'GET', '/./v1/echo?text=hi'),
+  makeRequest('GET encoded path slash', 'GET', '/v1%2Fecho?text=hi'),
+  makeRequest('GET encoded dot segment', 'GET', '/v1/%2e%2e/v1/echo?text=hi'),
+  makeRequest('GET path semicolon', 'GET', '/v1/echo;x?text=hi'),
+  makeRequest('GET absolute dot segment', 'GET', 'http://x/v1/../v1/echo?text=hi'),
 ];
 
 function normalizeBody(text: string): string {
