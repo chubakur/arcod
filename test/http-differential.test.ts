@@ -395,6 +395,13 @@ const CORPUS: Request[] = [
   makeRequest('GET path param encoded backslash', 'GET', '/kv/a%5Cb'),
   makeRequest('GET path param empty', 'GET', '/kv/'),
   makeRequest('GET path param encoded dot dot', 'GET', '/kv/%2e%2e'),
+  // B372: wildcard parameter edges — trailing slash, double encoding, query.
+  makeRequest('GET path param trailing slash', 'GET', '/kv/plain/'),
+  makeRequest('GET path param double encoded letter', 'GET', '/kv/a%2541b'),
+  makeRequest('GET path param encoded question', 'GET', '/kv/a%3Fb'),
+  makeRequest('GET path param encoded hash', 'GET', '/kv/a%23b'),
+  makeRequest('GET path param encoded plus', 'GET', '/kv/a%2Bb'),
+  makeRequest('GET path param with query', 'GET', '/kv/plain?x=1'),
 ];
 
 function normalizeBody(text: string): string {

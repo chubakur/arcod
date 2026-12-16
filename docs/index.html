@@ -345,7 +345,7 @@
         <div class="card">
           <span class="num">2026-12-15 &middot; HTTP PARITY</span>
           <h3>One HTTP contract, tested on three kits at once</h3>
-          <p>One differential test sends the same 184 raw HTTP requests to a
+          <p>One differential test sends the same 190 raw HTTP requests to a
           <code>node</code>, <code>go</code> and <code>python</code> build of an echo
           service and fails on the first difference in status, content type or body.
           It runs in seconds and needs no Docker. The corpus closed what it found:
@@ -575,10 +575,10 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           is actually read — never before a <code>GET</code> — and an expectation the kit does
           not know is <code>417</code>. <code>HTTP/2.0</code> is <code>505</code> in all three,
           a folded header line is <code>400</code>, and a leading blank CRLF before the request
-          line is ignored, as llhttp does. One differential test sends the same 184 raw
+          line is ignored, as llhttp does. One differential test sends the same 190 raw
           requests to a node, go and python build of one echo service and fails on the first
           difference; where HTTP itself leaves room, the difference is named per request
-          (B352&ndash;B371). Your body only ever sees a request that passed all of that.</p>
+          (B352&ndash;B372). Your body only ever sees a request that passed all of that.</p>
         </div>
         <div class="card">
           <h3>An error names its status once</h3>
