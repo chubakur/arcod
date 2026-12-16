@@ -89,7 +89,7 @@ jobs:
     timeout-minutes: 15
     services:
       mysql:
-        image: mysql:8
+        image: mirror.gcr.io/library/mysql:8
         env:
           MYSQL_ROOT_PASSWORD: arcod
           MYSQL_DATABASE: arcod
@@ -103,7 +103,7 @@ jobs:
           --health-timeout=5s
           --health-retries=30
       postgres:
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: arcod
           POSTGRES_PASSWORD: arcod
@@ -116,7 +116,7 @@ jobs:
           --health-timeout=5s
           --health-retries=30
       redis:
-        image: redis:7
+        image: mirror.gcr.io/library/redis:7
         ports:
           - 6379:6379
         options: >-
@@ -262,7 +262,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_USER: arcod
           POSTGRES_PASSWORD: arcod
@@ -324,7 +324,7 @@ jobs:
     timeout-minutes: 15
     services:
       mailpit:
-        image: axllent/mailpit:v1.21
+        image: mirror.gcr.io/axllent/mailpit:v1.21
         env:
           MP_MAX_MESSAGES: '500'
         ports:
