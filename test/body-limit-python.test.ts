@@ -73,7 +73,7 @@ async function freePort(): Promise<number> {
 async function waitForHealth(url: string): Promise<void> {
   for (let attempt = 0; attempt < 300; attempt += 1) {
     try {
-      const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) });
+      const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000), headers: { connection: 'close' } });
       if (response.ok) return;
     } catch {
       // The socket is not up yet; retry until the budget runs out.
@@ -140,7 +140,7 @@ test(
           try {
             const response = await fetch(url + path, {
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
+              headers: { 'content-type': 'application/json', connection: 'close' },
               body: payload,
             });
             return { status: response.status, text: await response.text() };
@@ -156,7 +156,7 @@ test(
           try {
             const response = await fetch(url + path, {
               method: 'POST',
-              headers: { 'content-type': type },
+              headers: { 'content-type': type, connection: 'close' },
               body: payload,
             });
             return { status: response.status, text: await response.text() };
@@ -179,7 +179,8 @@ test(
               port: Number(parsed.port),
               path,
               method: 'POST',
-              headers: { 'content-type': type, 'transfer-encoding': 'chunked' },
+              headers: { 'content-type': type, 'transfer-encoding': 'chunked', connection: 'close' },
+              agent: false,
             },
             (response) => {
               let text = '';
