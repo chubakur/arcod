@@ -600,7 +600,10 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           version, its migration and its service in the log. A service that only
           reads a schema another one owns says so: <code>uses store:
           sql(readOnly: true)</code> gets no changelog of its own and every table
-          it names is checked against the writer's plan.</p>
+          it names is checked against the writer's plan; a second writer that
+          shares the schema says <code>migrations: false</code> — it may insert
+          and update the writer's tables, still emits no changelog or ledger
+          rows of its own, and its tables must be a subset of the writer's plan.</p>
         </div>
         <div class="card">
           <h3>Totals and sums in one call</h3>

@@ -348,3 +348,131 @@ test('A144 leaves writers and reads alone', () => {
   assert.equal(found.includes('A144'), false);
   assert.equal(found.includes('A142'), false);
 });
+
+// B354: `migrations: false` is the writer-side sibling of readOnly. The service
+// shares the writer's tables and may insert/update them, but it owns no DDL:
+// its plan is empty and every table it names must already exist in the
+// writer's plan. `readOnly: true` still forbids writes (A144).
+function writerOnSharedPlan(flag: string): string {
+  return reader(flag, '    unique Assignment.slot', 'put', 'Assignment')
+    .replace('    allow store.find\n', '    allow store.insert, store.update, store.find\n')
+    .replace('      effects: store.find', '      effects: store.insert, store.update');
+}
+
+test('migrations: false lets a second service write the writer tables without DDL', () => {
+  const source = writerOnSharedPlan('migrations: false');
+  const mod = parse(source, 'main.arc');
+  const found = check(mod, { environment: 'dev' }).map((diag) => diag.code);
+  assert.deepEqual(found.filter((code) => code === 'A141' || code === 'A142' || code === 'A143' || code === 'A144'), []);
+  assert.equal(found.includes('W033'), false, 'migrations is read by check and the planner, not declarative');
+  const beta = mod.services.find((svc) => svc.name === 'Beta')!;
+  assert.equal(migrationPlans(mod, beta)[0]!.plan.migrations.length, 0);
+  assert.ok(migrationPlans(mod, beta, { ignoreReadOnly: true })[0]!.plan.migrations.length > 0);
+});
+
+test('migrations: false with no writer on the alias is A143', () => {
+  const source = writerOnSharedPlan('migrations: false').replace(
+    /service Alpha : http \{[\s\S]*?\n\}\n\nservice Beta/,
+    'service Beta',
+  );
+  // Rename the only remaining service back to Beta so the fixture reads plainly.
+  const diags = check(parse(source, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A143');
+  assert.equal(diags.length, 1, JSON.stringify(diags));
+  assert.match(diags[0]!.message, /uses database store with migrations: false, but no service in this module writes it/);
+});
+
+test('A143 names a table a migrations: false service uses that the writer plan lacks', () => {
+  const source = [
+    'module shared @0.1.0 {}',
+    '',
+    'use capability arcod.std.sql @1',
+    '',
+    'type Assignment = { id: uuid, slot: string, at: datetime }',
+    '',
+    'service Alpha : http {',
+    '  uses store: sql',
+    '  uses archive: sql',
+    '  rules {',
+    '    store Assignment -> archive',
+    '  }',
+    '  effects {',
+    '    allow archive.insert, store.find',
+    '  }',
+    '  contract {',
+    '    public op put(slot: string) -> Assignment {',
+    '      route: "POST /v1/alpha"',
+    '      effects: archive.insert',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'service Beta : http {',
+    '  uses store: sql(migrations: false)',
+    '  effects {',
+    '    allow store.insert, store.find',
+    '  }',
+    '  contract {',
+    '    public op put(id: uuid) -> Assignment {',
+    '      route: "POST /v1/beta"',
+    '      effects: store.insert',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  bind store -> mysql',
+    '  bind archive -> mysql',
+    '  deploy docker',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(source, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A143');
+  assert.equal(diags.length, 1, JSON.stringify(diags));
+  assert.match(diags[0]!.message, /table assignment is used by Beta with migrations: false but no writer on store creates it/);
+});
+
+test('A142 refuses migrations on a non-sql store and non-literal or contradictory flags', () => {
+  const nonSql = writerOnSharedPlan('migrations: false')
+    .replace('  uses store: sql(migrations: false)', '  uses store: sql(migrations: false)\n  uses cache: kv(migrations: false)');
+  const nonSqlDiags = check(parse(nonSql, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A142');
+  assert.equal(nonSqlDiags.length, 1, JSON.stringify(nonSqlDiags));
+  assert.match(nonSqlDiags[0]!.message, /migrations is a sql store option/);
+
+  const computed = writerOnSharedPlan('migrations: 1');
+  const computedDiags = check(parse(computed, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A142');
+  assert.equal(computedDiags.length, 1, JSON.stringify(computedDiags));
+  assert.match(computedDiags[0]!.message, /migrations needs true or false/);
+
+  const both = writerOnSharedPlan('readOnly: true, migrations: false');
+  const bothDiags = check(parse(both, 'main.arc'), { environment: 'dev' }).filter((diag) => diag.code === 'A142');
+  assert.equal(bothDiags.length, 1, JSON.stringify(bothDiags));
+  assert.match(bothDiags[0]!.message, /two different promises/);
+});
+
+test('build writes no changelog for migrations: false while the writer keeps its own', async () => {
+  const { mkdtemp, mkdir, writeFile, readFile, readdir } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-nomigr-'));
+  const source = writerOnSharedPlan('migrations: false');
+  await writeFile(join(dir, 'main.arc'), source);
+  await mkdir(join(dir, 'impl', 'Alpha'), { recursive: true });
+  await mkdir(join(dir, 'impl', 'Beta'), { recursive: true });
+  await writeFile(join(dir, 'impl', 'Alpha', 'put.mjs'), [
+    'export async function put(input, io) {',
+    '  return io.sql.insert("Assignment", { ...input, id: io.uuid.new(), at: io.now() });',
+    '}',
+  ].join(String.fromCharCode(10)));
+  await writeFile(join(dir, 'impl', 'Beta', 'put.py'), [
+    'def put(input, io):',
+    '    io.sql.update("Assignment", input["id"], {"slot": input["slot"]})',
+    '    return io.sql.fetch("Assignment", input["id"])',
+  ].join(String.fromCharCode(10)));
+  const built = await buildExample(parse(source, 'main.arc'), dir, { implDir: join(dir, 'impl') });
+  const migrations = await readdir(join(built.dir, 'migrations'));
+  assert.ok(migrations.some((file) => file.startsWith('0002_assignment')), migrations.join(','));
+  await assert.rejects(readdir(join(built.dir, 'migrations-service-beta')));
+  const sqlFile = built.files.find((file) => file.endsWith('arcodsql.py'));
+  assert.ok(sqlFile, built.files.join(','));
+  const py = await readFile(sqlFile, 'utf8');
+  assert.match(py, /MIGRATIONS = \[\]/);
+});

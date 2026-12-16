@@ -7,7 +7,7 @@ import { builtinRegistry, type ProviderRegistry } from './registry.ts';
 import { CAPABILITIES, capabilityFor, storageKind, storageUse } from './capabilities.ts';
 import { deployNames, deployProvider } from './deploy.ts';
 import { CLOUD_PROVIDERS, MANAGED_PROVIDERS, managedEndpoint, managedResource } from './emit/terraform.ts';
-import { baseType, defaultValue, isSqlUse, migrationPlans, readOnlySqlUse, sqlAliasesOf } from './migrate.ts';
+import { baseType, defaultValue, isSqlUse, migrationPlans, migrationsOffSqlUse, readOnlySqlUse, sqlAliasesOf } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, stripBodyImports, topLevelDeclarationSites } from './impl.ts';
@@ -1111,12 +1111,15 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       // the row lifetime in the ClickHouse DDL, so neither is declarative.
       for (const name of Object.keys(use.params)) {
         if (storage && name === 'ttl') continue;
+        // B287/B354: the sql store reads readOnly and migrations in check and
+        // in the migration plan; they are executed flags, not notes.
+        if (capability === 'sql' && (name === 'readOnly' || name === 'migrations')) continue;
         const olapShape = capability === 'olap' && (name === 'orderBy' || name === 'ttl');
         if (olapShape) continue;
         diags.push(diag('W033', 'warning', mod.file, use.loc, `services.${svc.name}.uses.${use.alias}`,
           `parameter ${name} on uses ${use.alias} is declarative: nothing reads it`,
           storage
-            ? 'storage reads only ttl; move provider options to bind(...)'
+            ? 'storage reads ttl and the sql flags readOnly/migrations; move provider options to bind(...)'
             : 'no adapter reads uses parameters; move provider options to bind(...)'));
       }
     }
@@ -3623,41 +3626,58 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
 // check names the table and both owners before anything starts.
 export function checkSharedSqlBase(mod: ModuleNode, diags: Diagnostic[]): void {
   interface SqlOwner { svc: ServiceNode; loc: Loc }
-  const owners = new Map<string, SqlOwner[]>();
-  const readers = new Map<string, SqlOwner[]>();
+  interface Dependent extends SqlOwner { readOnly: boolean }
+  const owners = new Map<string, Dependent[]>();
+  const readers = new Map<string, Dependent[]>();
   for (const svc of mod.services) {
     if (svc.external) continue;
     for (const use of svc.uses) {
       if (!isSqlUse(use)) {
-        // B287: `readOnly` is a sql store option. On any other capability it
-        // would be a word the compiler drops, and the service would look
-        // read-only while still owning its own writes.
-        const flag = use.params.readOnly;
-        if (flag) {
+        // B287/B354: `readOnly` and `migrations` are sql store options. On any
+        // other capability they would be words the compiler drops, and the
+        // service would look constrained while still owning its own writes.
+        for (const option of ['readOnly', 'migrations'] as const) {
+          const flag = use.params[option];
+          if (!flag) continue;
+          const sample = option === 'readOnly' ? 'readOnly: true' : 'migrations: false';
           diags.push(diag('A142', 'error', mod.file, flag.loc, 'services.' + svc.name + '.uses.' + use.alias,
-            `readOnly is a sql store option, and ${use.alias} is ${use.capability}`,
-            'declare it on the sql store that shares the database: uses store: sql(readOnly: true)'));
+            `${option} is a sql store option, and ${use.alias} is ${use.capability}`,
+            'declare it on the sql store that shares the database: uses store: sql(' + sample + ')'));
         }
         continue;
       }
-      const flag = use.params.readOnly;
-      if (flag && (flag.kind !== 'literal' || typeof flag.value !== 'boolean')) {
-        diags.push(diag('A142', 'error', mod.file, flag.loc, 'services.' + svc.name + '.uses.' + use.alias,
-          'readOnly needs true or false: the compiler cannot tell what a computed value means',
-          'write readOnly: true (or false) and keep the decision in the source'));
+      for (const option of ['readOnly', 'migrations'] as const) {
+        const flag = use.params[option];
+        if (!flag) continue;
+        if (flag.kind !== 'literal' || typeof flag.value !== 'boolean') {
+          diags.push(diag('A142', 'error', mod.file, flag.loc, 'services.' + svc.name + '.uses.' + use.alias,
+            `${option} needs true or false: the compiler cannot tell what a computed value means`,
+            `write ${option}: ${option === 'readOnly' ? 'true' : 'false'} (or ${option === 'readOnly' ? 'false' : 'true'}) and keep the decision in the source`));
+        }
       }
-      const list = (readOnlySqlUse(use) ? readers : owners).get(use.alias);
-      if (list) list.push({ svc, loc: use.loc });
-      else (readOnlySqlUse(use) ? readers : owners).set(use.alias, [{ svc, loc: use.loc }]);
+      if (use.params.readOnly && use.params.migrations
+        && use.params.readOnly.kind === 'literal' && use.params.readOnly.value === true
+        && use.params.migrations.kind === 'literal' && use.params.migrations.value === false) {
+        diags.push(diag('A142', 'error', mod.file, use.params.migrations.loc, 'services.' + svc.name + '.uses.' + use.alias,
+          'readOnly: true and migrations: false are two different promises: one forbids writes, the other allows them without DDL',
+          'keep readOnly: true for a reader, or migrations: false for a writer that shares another plan'));
+      }
+      const dependent = readOnlySqlUse(use) || migrationsOffSqlUse(use);
+      const list = (dependent ? readers : owners).get(use.alias);
+      if (list) list.push({ svc, loc: use.loc, readOnly: readOnlySqlUse(use) });
+      else (dependent ? readers : owners).set(use.alias, [{ svc, loc: use.loc, readOnly: readOnlySqlUse(use) }]);
     }
   }
-  // A reader that no writer feeds is a service pointing at tables nobody
-  // creates: it fails on the first query, so the compiler says it here.
+  // A reader or a service without its own migrations that no writer feeds is
+  // pointing at tables nobody creates: it fails on the first query, so the
+  // compiler says it here.
   for (const [alias, list] of readers) {
     if (owners.has(alias)) continue;
     for (const reader of list) {
       diags.push(diag('A143', 'error', mod.file, reader.loc, 'services.' + reader.svc.name + '.uses.' + alias,
-        `${reader.svc.name} reads database ${alias} read-only, but no service in this module writes it`,
+        reader.readOnly
+          ? `${reader.svc.name} reads database ${alias} read-only, but no service in this module writes it`
+          : `${reader.svc.name} uses database ${alias} with migrations: false, but no service in this module writes it`,
         'make one service on ' + alias + ' its writer (uses store: sql) or bind a different alias'));
     }
   }
@@ -3736,7 +3756,9 @@ export function checkSharedSqlBase(mod: ModuleNode, diags: Diagnostic[]): void {
         const writer = tables.get(migration.name);
         if (!writer) {
           diags.push(diag('A143', 'error', mod.file, reader.loc, 'services.' + reader.svc.name + '.uses.' + alias,
-            'table ' + migration.name + ' is read by ' + reader.svc.name + ' but no writer on ' + alias + ' creates it',
+            reader.readOnly
+              ? 'table ' + migration.name + ' is read by ' + reader.svc.name + ' but no writer on ' + alias + ' creates it'
+              : 'table ' + migration.name + ' is used by ' + reader.svc.name + ' with migrations: false but no writer on ' + alias + ' creates it',
             'add ' + migration.name + ' to the writer service on ' + alias + ', or stop naming it in ' + reader.svc.name));
           continue;
         }

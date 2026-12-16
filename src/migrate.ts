@@ -291,6 +291,16 @@ export function readOnlySqlUse(use: CapUse): boolean {
   return value !== undefined && value.kind === 'literal' && value.value === true;
 }
 
+// B354: a sql service that shares its database with a writer but owns no DDL.
+// `migrations: false` lets it write the writer's tables (unlike readOnly) while
+// emitting no changelog and no migration rows of its own.
+export function migrationsOffSqlUse(use: CapUse): boolean {
+  if (use.capability !== 'sql' && !use.capability.endsWith('.sql')) return false;
+  if (readOnlySqlUse(use)) return true;
+  const value = use.params.migrations;
+  return value !== undefined && value.kind === 'literal' && value.value === false;
+}
+
 export function migrationPlan(
   mod: ModuleNode,
   svc: ServiceNode,
@@ -304,7 +314,7 @@ export function migrationPlan(
   // someone else's schema — every CREATE TABLE a no-op at best and a checksum
   // mismatch at worst. The table list is still computed (with ignoreReadOnly)
   // so `check` can prove it is a subset of the writer's plan.
-  if (!options.ignoreReadOnly && svc.uses.some((use) => isSqlUse(use) && readOnlySqlUse(use)
+  if (!options.ignoreReadOnly && svc.uses.some((use) => isSqlUse(use) && migrationsOffSqlUse(use)
     && (options.alias === undefined || options.alias === null || use.alias === options.alias))) {
     return { service: svc.name, migrations };
   }
