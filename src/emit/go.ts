@@ -1122,6 +1122,15 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('func normalizePath(next http.Handler) http.Handler {');
   lines.push('\treturn http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {');
   lines.push('\t\tescaped := r.URL.EscapedPath()');
+  lines.push('\t\tif uri := r.RequestURI; strings.HasPrefix(uri, "/") {');
+  lines.push('\t\t\traw := uri');
+  lines.push('\t\t\tif i := strings.IndexAny(raw, "?#"); i >= 0 {');
+  lines.push('\t\t\t\traw = raw[:i]');
+  lines.push('\t\t\t}');
+  lines.push('\t\t\tif strings.Contains(raw, string(rune(92))) {');
+  lines.push('\t\t\t\tescaped = raw');
+  lines.push('\t\t\t}');
+  lines.push('\t\t}');
   lines.push('\t\tcleaned := cleanEscapedPath(escaped)');
   lines.push('\t\tif cleaned != escaped {');
   lines.push('\t\t\tif decoded, err := url.PathUnescape(cleaned); err == nil {');
@@ -1135,8 +1144,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t})');
   lines.push('}');
   lines.push('');
-  lines.push('// cleanEscapedPath drops . and .. segments, recognizing %2e as a dot.');
+  lines.push('// cleanEscapedPath treats backslash as a separator (WHATWG special URLs)');
+  lines.push('// and drops . and .. segments, recognizing %2e as a dot.');
   lines.push('func cleanEscapedPath(p string) string {');
+  lines.push('\tp = strings.ReplaceAll(p, string(rune(92)), "/")');
   lines.push('\tif !strings.HasPrefix(p, "/") {');
   lines.push('\t\treturn p');
   lines.push('\t}');

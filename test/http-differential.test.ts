@@ -356,6 +356,13 @@ const CORPUS: Request[] = [
   makeRequest('GET encoded dot segment', 'GET', '/v1/%2e%2e/v1/echo?text=hi'),
   makeRequest('GET path semicolon', 'GET', '/v1/echo;x?text=hi'),
   makeRequest('GET absolute dot segment', 'GET', 'http://x/v1/../v1/echo?text=hi'),
+  // B369: WHATWG path canonicalization edges — backslash separator, trailing
+  // dot segments, case-insensitive encoded dot and an encoded trailing slash.
+  makeRequest('GET path backslash', 'GET', '/v1\\echo?text=hi'),
+  makeRequest('GET trailing dot segment', 'GET', '/v1/echo/.'),
+  makeRequest('GET trailing double dot segment', 'GET', '/v1/echo/..'),
+  makeRequest('GET uppercase encoded dot segment', 'GET', '/v1/%2E/echo?text=hi'),
+  makeRequest('GET encoded trailing slash', 'GET', '/v1/echo%2F?text=hi'),
 ];
 
 function normalizeBody(text: string): string {

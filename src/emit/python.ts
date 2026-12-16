@@ -691,6 +691,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('');
   lines.push('def _normalize_path(path):');
+lines.push('    path = path.replace(chr(92), "/")');
 lines.push('    if not path.startswith("/"):');
 lines.push('        return path');
 lines.push('    segments = path.split("/")[1:]');

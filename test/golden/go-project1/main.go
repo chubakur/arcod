@@ -413,6 +413,15 @@ func exactPath(next http.Handler) http.Handler {
 func normalizePath(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		escaped := r.URL.EscapedPath()
+		if uri := r.RequestURI; strings.HasPrefix(uri, "/") {
+			raw := uri
+			if i := strings.IndexAny(raw, "?#"); i >= 0 {
+				raw = raw[:i]
+			}
+			if strings.Contains(raw, string(rune(92))) {
+				escaped = raw
+			}
+		}
 		cleaned := cleanEscapedPath(escaped)
 		if cleaned != escaped {
 			if decoded, err := url.PathUnescape(cleaned); err == nil {
@@ -426,8 +435,10 @@ func normalizePath(next http.Handler) http.Handler {
 	})
 }
 
-// cleanEscapedPath drops . and .. segments, recognizing %2e as a dot.
+// cleanEscapedPath treats backslash as a separator (WHATWG special URLs)
+// and drops . and .. segments, recognizing %2e as a dot.
 func cleanEscapedPath(p string) string {
+	p = strings.ReplaceAll(p, string(rune(92)), "/")
 	if !strings.HasPrefix(p, "/") {
 		return p
 	}
