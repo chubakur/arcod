@@ -341,6 +341,14 @@ const CORPUS: Request[] = [
   makeRequest('GET query repeat empty first', 'GET', '/v1/echo?text=&text=a'),
   makeRequest('GET version HTTP/2.1', 'GET', '/v1/echo?text=hi', { version: 'HTTP/2.1' }),
   makeRequest('GET healthz trailing slash', 'GET', '/healthz/'),
+  // B367: query byte decoding, empty pairs, uppercase absolute target and
+  // query precedence over a POST body with a repeated key.
+  makeRequest('GET query NUL byte', 'GET', '/v1/echo?text=a%00b'),
+  makeRequest('GET query invalid utf8', 'GET', '/v1/echo?text=%FF'),
+  makeRequest('GET query utf8 euro', 'GET', '/v1/echo?text=%E2%82%AC'),
+  makeRequest('GET query empty pair', 'GET', '/v1/echo?text=a&&text=b'),
+  makeRequest('GET absolute target uppercase scheme', 'GET', 'HTTP://x/v1/echo?text=hi'),
+  makeRequest('POST query repeated beats body', 'POST', '/v1/echo?text=a&text=b', { headers: ['Content-Type: application/json'], body: JSON_HI, autoLength: true }),
 ];
 
 function normalizeBody(text: string): string {
