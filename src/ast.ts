@@ -399,6 +399,34 @@ export interface UiSlide {
   loc: Loc;
 }
 
+// A component page is declared inside ui: screens hold a tree of components
+// from the shared kit. Props are scalar literals or names (an operation ref);
+// a string prop may carry {{path}} placeholders resolved in the browser.
+export interface UiProp {
+  value: string | number | boolean;
+  type: 'string' | 'number' | 'ident';
+  loc: Loc;
+}
+
+export interface UiComponent {
+  name: string;
+  props: Record<string, UiProp>;
+  children: UiComponent[];
+  loc: Loc;
+}
+
+export interface UiScreen {
+  name: string;
+  title: string | null;
+  data: string | null;
+  every: number | null;
+  live: string | null;
+  blocks: UiComponent[];
+  clauseLocs: Record<string, Loc>;
+  closeLoc?: Loc;
+  loc: Loc;
+}
+
 export interface UiNode {
   kind: 'ui';
   name: string;
@@ -408,6 +436,9 @@ export interface UiNode {
   uses: string[];
   // Optional layout hint: forms are the default, chat is an explicit choice.
   layout: 'forms' | 'chat' | 'presentation' | null;
+  // Custom frontend: a directory of static assets relative to the project.
+  // Null means the page is emitted from the contract instead.
+  assets: string | null;
   history: string | null;
   send: string | null;
   start: string | null;
@@ -417,6 +448,9 @@ export interface UiNode {
   state: string | null;
   advance: string | null;
   slides: UiSlide[];
+  // Declarative component screens; non-empty selects the component emitter
+  // instead of the forms/chat/presentation layouts.
+  screens: UiScreen[];
   // BCP-47 tag for the generated pages; null means the 'en' default. It drives
   // the html lang attribute and the page's message catalog.
   locale: string | null;

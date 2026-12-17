@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, relative, sep } from 'node:path';
+import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
@@ -31,6 +31,7 @@ export { topLevelDeclarations };
 import { providerFor } from './providers.ts';
 import type { ProviderRegistry } from './registry.ts';
 import { createHash } from 'node:crypto';
+import { uiAssetsPathProblem, uiAssetsReservedFile } from './ui-assets.ts';
 
 export interface BuildOptions {
   port?: number;
@@ -68,7 +69,7 @@ export interface BuildResult {
 // The tag of a generated container follows the content of its build context, so
 // a stale image cannot survive `arcod build --impl` followed by a plain
 // `docker compose up`: a new body means a new tag and therefore a build.
-function imageRevision(files: Array<[string, string]>, dir: string): string {
+function imageRevision(files: Array<[string, string | Buffer]>, dir: string): string {
   const hash = createHash('sha256');
   const contexts = [join(dir, 'service') + sep, join(dir, 'web') + sep];
   const inside = files
@@ -83,6 +84,56 @@ async function implDirFor(exampleDir: string): Promise<string> {
   const primary = join(exampleDir, 'impl');
   const entries = await readdir(primary, { withFileTypes: true }).catch(() => null);
   return entries ? primary : join(exampleDir, '.arcod', 'impl');
+}
+
+// A custom ui points at a directory inside the project. Every regular file is
+// copied into the web container byte-for-byte (assets may be images or fonts,
+// not only text), and the directory must carry an index.html because nginx
+// serves it as the SPA fallback. Symlinks and special files are refused so a
+// build cannot read outside the project by following them.
+async function uiAssetFiles(exampleDir: string, assets: string, webDir: string): Promise<Array<[string, Buffer]>> {
+  const problem = uiAssetsPathProblem(assets);
+  if (problem) throw new BuildError('ui assets: ' + problem);
+  const source = resolve(exampleDir, assets);
+  const rel = relative(exampleDir, source);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new BuildError('ui assets directory must stay inside the project: ' + assets);
+  }
+  let info;
+  try {
+    info = await lstat(source);
+  } catch {
+    throw new BuildError('ui assets directory not found: ' + assets);
+  }
+  if (info.isSymbolicLink()) throw new BuildError('ui assets directory cannot be a symbolic link: ' + assets);
+  if (!info.isDirectory()) throw new BuildError('ui assets path is not a directory: ' + assets);
+
+  const out: Array<[string, Buffer]> = [];
+  let hasIndex = false;
+  const walk = async (dir: string, relDir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true });
+    entries.sort((left, right) => left.name.localeCompare(right.name));
+    for (const entry of entries) {
+      if (entry.name === '.DS_Store') continue;
+      const relPath = relDir ? join(relDir, entry.name) : entry.name;
+      const shown = assets.replace(/\/+$/, '') + '/' + relPath.split(sep).join('/');
+      const full = join(dir, entry.name);
+      if (entry.isSymbolicLink()) throw new BuildError('ui assets contains a symbolic link: ' + shown);
+      if (entry.isDirectory()) {
+        await walk(full, relPath);
+        continue;
+      }
+      if (!entry.isFile()) throw new BuildError('ui assets contains a special file: ' + shown);
+      if (!relDir && uiAssetsReservedFile(entry.name)) {
+        throw new BuildError('ui assets cannot contain ' + entry.name + ' at its root; arcod generates that file');
+      }
+      if (!relDir && entry.name === 'index.html') hasIndex = true;
+      out.push([join(webDir, relPath), await readFile(full)]);
+    }
+  };
+  await walk(source, '');
+  if (!hasIndex) throw new BuildError('ui assets directory must contain index.html: ' + assets);
+  return out;
 }
 
 // A body of an operation, with the file the reader found it in.
@@ -843,14 +894,17 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     }
   }
 
-  const webHtml = hasUi ? emitWeb(mod, { maxBytes: maxBodyBytes(mod) }) : null;
+  const firstUi = mod.uis[0];
+  const customAssets = firstUi?.assets ?? null;
+  // A custom assets page is copied from the project instead of being emitted
+  // from the contract; render: ssr has no page to serve in that mode.
+  const webHtml = hasUi && !customAssets ? emitWeb(mod, { maxBytes: maxBodyBytes(mod) }) : null;
   // render: ssr means the service serves the page; build still writes the web
   // container so a deployment can pick either front door.
-  const firstUi = mod.uis[0];
   const pages = webHtml && firstUi && firstUi.render === 'ssr'
     ? [{ route: firstUi.route, html: webHtml, dataOp: ssrFirstScreenOp(mod) }]
     : [];
-  const files: Array<[string, string]> = [];
+  const files: Array<[string, string | Buffer]> = [];
   for (const [index, build] of serviceBuilds.entries()) {
     const serviceDir = serviceDirs[index]!;
     if ((build.service?.language ?? 'node') === 'python') {
@@ -1045,11 +1099,18 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     );
   }
 
-  if (hasUi && webHtml) {
-    // The static copy has no service behind it, so the data slot it cannot
-    // fill is null — a marker left in a served file would be invalid script.
+  if (hasUi) {
+    if (customAssets) {
+      if (firstUi?.render === 'ssr') {
+        throw new BuildError('ui ' + firstUi.name + ' with assets cannot use render: ssr');
+      }
+      files.push(...(await uiAssetFiles(exampleDir, customAssets, webDir)));
+    } else if (webHtml) {
+      // The static copy has no service behind it, so the data slot it cannot
+      // fill is null — a marker left in a served file would be invalid script.
+      files.push([join(webDir, 'index.html'), webHtml.replaceAll('__ARC_SSR_DATA__', 'null')]);
+    }
     files.push(
-      [join(webDir, 'index.html'), webHtml.replaceAll('__ARC_SSR_DATA__', 'null')],
       [join(webDir, 'nginx.conf'), nginxConf(mod)],
       [join(webDir, 'Dockerfile'), webDockerfile()],
     );
@@ -1160,7 +1221,8 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
 
   for (const [path, content] of files) {
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, content, { encoding: 'utf8', mode: 0o644 });
+    if (Buffer.isBuffer(content)) await writeFile(path, content, { mode: 0o644 });
+    else await writeFile(path, content, { encoding: 'utf8', mode: 0o644 });
   }
 
   // Cloud environments are packaged as a manifest next to the local compose
@@ -1255,18 +1317,19 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
   // started (B252): the alias export in B249 produced exactly that. `node
   // --check` reads the staged file, so the bytes checked are the bytes the
   // tree publishes; a failure leaves the previous good tree in place.
+  const webPrefix = webDir + sep;
   for (const path of [...files.map(([path]) => path), ...pluginEntries.map((entry) => join(dir, entry.target))]) {
-    if (!path.endsWith('.mjs')) continue;
+    if (!path.endsWith('.mjs') || path.startsWith(webPrefix)) continue;
     const problem = bundleSyntaxProblem(path);
     if (problem) throw new BuildError(relative(dir, path) + ' is not valid JavaScript: ' + problem);
   }
   for (const [path] of files) {
-    if (!path.endsWith('.py')) continue;
+    if (!path.endsWith('.py') || path.startsWith(webPrefix)) continue;
     const problem = pythonSyntaxProblem(path);
     if (problem) throw new BuildError(relative(dir, path) + ' is not valid Python: ' + problem);
   }
   for (const [path] of files) {
-    if (!path.endsWith('.go')) continue;
+    if (!path.endsWith('.go') || path.startsWith(webPrefix)) continue;
     const problem = goSyntaxProblem(path);
     if (problem) throw new BuildError(relative(dir, path) + ' is not valid Go: ' + problem);
   }

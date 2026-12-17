@@ -100,7 +100,7 @@ export function buildPlan(mod: ModuleNode): Plan {
       kind: 'infra',
       service: '*',
       deps: tasks.filter((t) => t.kind === 'implement').map((t) => t.id),
-      files: { create: ['web/index.html', 'web/nginx.conf'], modify: [], forbid: [] },
+      files: { create: ui.assets ? [ui.assets.replace(/\/+$/, '') + '/index.html', 'web/nginx.conf'] : ['web/index.html', 'web/nginx.conf'], modify: [], forbid: [] },
       acceptance: ['arcod build', 'arcod run --detach'],
       budget: null,
     });

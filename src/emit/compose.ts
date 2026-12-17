@@ -20,8 +20,10 @@ export function webDockerfile(): string {
   return [
     'FROM nginx:1.27-alpine',
     'COPY nginx.conf /etc/nginx/conf.d/default.conf',
-    'COPY index.html /usr/share/nginx/html/index.html',
-    'RUN chmod -R a+rX /usr/share/nginx/html',
+    // Copy the whole context so a custom ui can ship any static tree, not just
+    // one index.html. The generated files stay out of the public document root.
+    'COPY . /usr/share/nginx/html',
+    'RUN rm -f /usr/share/nginx/html/nginx.conf /usr/share/nginx/html/Dockerfile && chmod -R a+rX /usr/share/nginx/html',
     'EXPOSE 80',
     '',
   ].join('\n');

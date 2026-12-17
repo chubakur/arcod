@@ -1168,6 +1168,138 @@ ui TasksUi {
 }
 ```
 
+### Component screens: `screen` blocks
+
+A form page is one card per operation; a custom flow needs a page of its own.
+Instead of hand-writing HTML, a `ui` block can declare `screen` blocks composed
+from the shared component kit:
+
+```arcod
+ui Poker {
+  kind: spa
+  route: "/"
+  title: "Planning Poker"
+  theme: auto
+
+  screen home {
+    title: "New room"
+    Stack {
+      Heading { text: "Planning Poker", level: 1 }
+      Card {
+        title: "Create a room"
+        icon: plus
+        Stack {
+          Select { name: "deck", label: "Deck", options: "fibonacci=Fibonacci, tshirt=T-shirt" }
+          Form { op: Poker.createRoom, submit: "Create", icon: "plus" }
+        }
+      }
+    }
+  }
+
+  screen room {
+    title: "Room"
+    data: Poker.state
+    every: 3000
+    live: "room:{{query.id}}"
+    Stack {
+      Badge { text: "{{phase}}", tone: accent }
+      When { if: "phase", equals: "voting"
+        Text { text: "Voting is in progress" }
+      }
+      Each { each: "participants", as: "p"
+        Text { text: "{{p.name}}" }
+      }
+      Form { op: Poker.vote, submit: "Vote"
+        Input { name: "roomId", type: hidden, value: "{{id}}" }
+        Input { name: "card", label: "Card" }
+      }
+    }
+  }
+}
+```
+
+How a screen works:
+
+- Screens are hash-routed (`#/home`, `#/room?roomId=...`; the first screen is
+  the default) and appear in a generated nav when there is more than one.
+  A screen `title` is the nav label; `ui.title` is the document title.
+- Screen clauses: `title`; `data: Service.op` is a public `GET` fetched when
+  the screen opens, its result fields become template data; `every: 3000` polls
+  `data` in milliseconds (at least 250); `live: "topic"` opens a websocket on
+  `/ws?topic=<resolved topic>`, refetches `data` on every message and
+  reconnects with backoff. Data parameters are taken from the hash query:
+  `#/room?id=abc` fills a path or query parameter named `id`.
+- `{{path}}` in any string prop reads the screen data root, `query`, the
+  current `Each` alias, `loop.index`, and `result` — the last successful
+  `Form` response on a screen without `data`.
+- `Form` collects its input children by `name` (the operation's parameter
+  names), routes them to path/query/body by the contract, coerces number, int,
+  bool and JSON fields, reports errors in an `aria-live` status region, and on
+  success refetches `data` (or stores the response in `result`).
+- `When` renders its children when `if` is truthy, or equals `equals` when
+  given. `Each` repeats its children over an array (`each`, alias `as`,
+  optional `empty` text).
+- The kit: layout `Stack`, `Row`, `Grid`, `Card`, `Section`, `Divider`; text
+  `Heading`, `Text`, `Badge`, `Icon`, `Link`, `Code`; inputs `Input`,
+  `Textarea`, `Select`, `Checkbox`; action `Form`; data `When`, `Each`,
+  `Stat`, `Alert`, `Empty`. Icons (`plus`, `check`, `users`, `link`,
+  `copy`, `eye`, `play`, `refresh`, `clock`, `shield`, `sparkles`, `card`,
+  `alert`, `info`, `trash`, `settings`, `home`, `search`, `lock`, `mail`,
+  `flag`, `star` and more) ship inline as SVG, so the page has no external
+  assets.
+- The page uses the same design tokens and `theme: light|dark|auto` as the
+  form page; `locale` sets `<html lang>`. `locales` (the form-page switcher)
+  is not used with screens. A service with identity or guards adds a token
+  field in the header; the token lives in `localStorage` under
+  `arcod.token` and is sent as `Authorization: Bearer`.
+- `A148` validates screens and components: unknown component or icon, unknown,
+  missing or wrongly typed properties, non-field children inside `Form`,
+  duplicate or empty screens, `every` under 250 ms, a non-`GET` `data`, or
+  screens combined with `layout`, `slides`, `render: ssr` or `locales`.
+  `A018` reports operations that do not exist or have no route, and `A147`
+  keeps `assets` and `screens` apart.
+- `arcod build` writes the page as one self-contained `web/index.html`; there
+  is no JavaScript build step and no dependency. Custom frontends that need
+  behavior outside the kit keep using `assets`.
+
+### Custom frontend: `assets`
+
+When none of the built-in pages fits, a `ui` block can point at its own
+directory of static files:
+
+```arcod
+ui Web {
+  kind: spa
+  route: "/"
+  title: "Planning Poker"
+  assets: "frontend"
+}
+```
+
+`arcod build` copies every regular file from `frontend/` into the web build
+context byte-for-byte — HTML, JS, CSS, images and fonts. The directory must
+contain `index.html` at its root: nginx serves it as the SPA fallback, while
+the service's declared route roots (`/v1`, `/api`, ...) and `/ws` are proxied
+to the service. The custom page therefore calls the API and opens websockets
+on the same origin, with no CORS or separate proxy.
+
+Rules:
+
+- the path is relative and stays inside the project: absolute paths, `..`,
+  `.` and backslashes are rejected by `A147`;
+- symbolic links are refused by the build, naming the file;
+- `index.html` is required; other files and nested folders are free;
+- `nginx.conf`, `Dockerfile` and `.dockerignore` at the asset root are
+  reserved for Arcod;
+- an `assets` page is static: it cannot be combined with `layout`, `render`,
+  `locale`, `locales`, `theme`, `start/join/state/advance`,
+  `history/send` or `slide` (also `A147`), and `route` must be `"/"`;
+- `uses` may stay as a declaration of the operations the page calls.
+
+The frontend stays separate from the model: `arcod build` and `arcod run`
+simply ship it in the web container, so a project needs no hand-written
+Dockerfile, nginx config or proxy.
+
 ### The chat page
 
 `layout: chat` is a message feed instead of a form per operation. It needs two
@@ -3078,6 +3210,8 @@ Errors:
 - `A144` a `uses store: sql(readOnly: true)` service still declares a write effect on the alias it reads (`store.insert`, `store.remove`, `store.updateWhere`, `store.incr`, …) (B287; `migrations: false` allows those writes and is not refused): the flag empties the plan and drops the migrations, but it does not take the verb away — the body can still call it, and a role that allows the write would change a table the reader does not own. check names the effect and the alias; drop it from `effects` and from the body, or make the service a writer with `uses store: sql`;
 - `A145` a Go body still declares the pre-B305 two-argument signature `func op<Name>(io *arcodio.IO, in map[string]any) (any, error)` (B336): the generated `main.go` already calls it with three arguments (the third is `actor *arcodio.Actor`), so the body is valid Go by itself and the failure surfaced only at Docker build time as `too many arguments`. check names the file and the expected signature `func op<Name>(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error)`; `build --impl` refuses the same text with the same words before Docker;
 - `A146` a job schedule is malformed or misplaced (B271): `job ... { every: 30s }` needs a positive duration with a known unit (`ms`, `s`, `m`, `h`, `d`), `job ... { cron: "0 3 * * *" }` needs five valid fields (minute hour day month weekday), a job may declare only one of `every`/`cron`, and an operation or a queue consumer cannot carry either;
+- `A147` a `ui` with `assets` names an invalid path or mixes in generated-page clauses: the path must be relative inside the project without `..`/`.` or backslashes, the directory must carry `index.html`, and `layout`, `render`, `locale`, `locales`, `theme`, `start/join/state/advance`, `history/send`, `slide`, `screens` and `route != "/"` cannot be combined with `assets`;
+- `A148` a `ui` screen or component is invalid: unknown component or icon, unknown/missing or wrongly typed property, a non-field child in `Form`, duplicate or empty screen, `every` below 250 ms, a non-GET `data`, or screens combined with `layout`, `slides`, `render: ssr` or `locales`;
 - `A141` two sql services of one module declare the same sql alias and their plans write the same table with different DDL: a sql alias is one database, each service applies its own plan, and `CREATE TABLE IF NOT EXISTS` makes the second plan a silent no-op, so its rules (unique keys, indexes) never reach the table. check names the table and both services (B279); keep the table in one plan, or give the service its own alias and binding;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or

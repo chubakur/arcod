@@ -1,7 +1,8 @@
 import type {
   Arg, BindNode, BudgetNode, CapUse, Clause, DeployNode, EnumDecl, EnvironmentNode, ErrorDecl,
   ExampleNode, Expr, EffectsNode, IncludeNode, Loc, ModuleNode, OpNode, Param, RuleNode,
-  ServiceNode, SagaNode, SagaStepNode, StatusOutcome, Stmt, TriggerNode, TypeArg, TypeDecl, TypeExpr, UiNode, UiSlide,
+  ServiceNode, SagaNode, SagaStepNode, StatusOutcome, Stmt, TriggerNode, TypeArg, TypeDecl, TypeExpr,
+  UiComponent, UiNode, UiProp, UiScreen, UiSlide,
   UseNode,
   WorkflowNode, WorkflowStepNode,
 } from './ast.ts';
@@ -808,14 +809,19 @@ class Parser {
     const name = this.expectIdent('ui name').value;
     const ui: UiNode = {
       kind: 'ui', name, impl: 'spa', route: '/', title: null, uses: [],
-      layout: null, history: null, send: null, start: null,
+      layout: null, assets: null, history: null, send: null, start: null,
       join: null, state: null, advance: null, locale: null, locales: null, theme: 'auto', render: 'static',
-      slides: [], clauseLocs: {}, loc: locOf(start),
+      slides: [], screens: [], clauseLocs: {}, loc: locOf(start),
     };
     this.expect('{');
     while (!this.is('}')) {
       if (this.is('slide')) {
         ui.slides.push(this.parseSlide());
+        this.accept(';');
+        continue;
+      }
+      if (this.is('screen')) {
+        ui.screens.push(this.parseScreen());
         this.accept(';');
         continue;
       }
@@ -860,6 +866,10 @@ class Parser {
           this.error('layout must be forms, chat or presentation');
         }
         ui.layout = value;
+      } else if (key === 'assets') {
+        const value = this.next();
+        if (value.kind !== 'string') this.error('assets requires a quoted directory like "web" or "frontend/dist"');
+        ui.assets = String(value.value);
       } else if (key === 'render') {
         const value = this.expectIdent('ui render').value;
         if (value !== 'static' && value !== 'ssr') {
@@ -879,7 +889,7 @@ class Parser {
         // A property the language does not know used to be parsed and thrown
         // away, so a typo printed clean and vanished on the next `fmt`.
         throw new ParseError(
-          'unknown ui property ' + JSON.stringify(key) + '; expected kind, route, title, layout, locale, locales, theme, render, start, join, state, advance, history, send, uses or slide',
+          'unknown ui property ' + JSON.stringify(key) + '; expected kind, route, title, layout, assets, locale, locales, theme, render, start, join, state, advance, history, send, uses, slide or screen',
           locOf(keyTok),
         );
       }
@@ -919,6 +929,136 @@ class Parser {
     }
     const end = this.expect('}');
     return { title: title.value, body, bodyLoc, closeLoc: locOf(end), loc: this.loc(start, end) };
+  }
+
+  // screen home {
+  //   title: "Home"
+  //   data: Api.state
+  //   every: 3000
+  //   live: "room:{{query.id}}"
+  //   Stack {
+  //     Heading { text: "Hello" }
+  //   }
+  // }
+  private parseScreen(): UiScreen {
+    const start = this.expect('screen');
+    const nameTok = this.expectIdent('screen name');
+    const screen: UiScreen = {
+      name: nameTok.value, title: null, data: null, every: null, live: null,
+      blocks: [], clauseLocs: {}, loc: locOf(start),
+    };
+    this.expect('{');
+    while (!this.is('}')) {
+      if (this.peek().kind === 'eof') {
+        this.error('unexpected end of file: missing closing `}` for screen ' + nameTok.value);
+      }
+      const token = this.peek();
+      if (token.kind === 'ident' && this.peek(1).value === ':') {
+        this.next();
+        const key = token.value;
+        this.expect(':');
+        screen.clauseLocs[key] = locOf(token);
+        if (key === 'title') {
+          const value = this.next();
+          if (value.kind !== 'string') this.error('screen title requires a quoted string');
+          screen.title = String(value.value);
+        } else if (key === 'data') {
+          screen.data = this.parseQName();
+        } else if (key === 'every') {
+          const value = this.next();
+          if (value.kind !== 'number') {
+            this.error('screen every requires milliseconds as a number, for example 3000');
+          }
+          screen.every = Number(value.value);
+        } else if (key === 'live') {
+          const value = this.next();
+          if (value.kind !== 'string') {
+            this.error('screen live requires a quoted topic template, for example "room:{{query.id}}"');
+          }
+          screen.live = String(value.value);
+        } else {
+          throw new ParseError(
+            'unknown screen property ' + JSON.stringify(key) + '; expected title, data, every, live or a component block',
+            locOf(token),
+          );
+        }
+        this.accept(';');
+        this.accept(',');
+        continue;
+      }
+      if (token.kind === 'ident' && this.peek(1).value === '{') {
+        screen.blocks.push(this.parseComponent());
+        this.accept(';');
+        continue;
+      }
+      this.error('expected a screen property (title, data, every, live) or a component block, got ' + this.describe(token));
+    }
+    const end = this.expect('}');
+    screen.closeLoc = locOf(end);
+    screen.loc = this.loc(start, end);
+    return screen;
+  }
+
+  // Heading { text: "Hello", level: 1 }
+  // Card {
+  //   title: "Room"
+  //   Stack { ... }
+  // }
+  private parseComponent(): UiComponent {
+    const start = this.expectIdent('component name');
+    this.expect('{');
+    const component: UiComponent = { name: start.value, props: {}, children: [], loc: locOf(start) };
+    while (!this.is('}')) {
+      if (this.peek().kind === 'eof') {
+        this.error('unexpected end of file: missing closing `}` for component ' + component.name);
+      }
+      const token = this.peek();
+      if (token.kind === 'ident' && this.peek(1).value === ':') {
+        this.next();
+        const key = token.value;
+        this.expect(':');
+        if (Object.hasOwn(component.props, key)) {
+          throw new ParseError('component ' + component.name + ' repeats property ' + JSON.stringify(key), locOf(token));
+        }
+        component.props[key] = this.parseComponentValue(component.name, key);
+        this.accept(';');
+        this.accept(',');
+        continue;
+      }
+      if (token.kind === 'ident' && this.peek(1).value === '{') {
+        component.children.push(this.parseComponent());
+        this.accept(';');
+        continue;
+      }
+      this.error('expected a property or a nested component in ' + component.name + ', got ' + this.describe(token));
+    }
+    const end = this.expect('}');
+    component.loc = this.loc(start, end);
+    return component;
+  }
+
+  private parseComponentValue(component: string, key: string): UiProp {
+    const token = this.next();
+    if (token.kind === 'string') return { value: String(token.value), type: 'string', loc: locOf(token) };
+    if (token.kind === 'number') return { value: Number(token.value), type: 'number', loc: locOf(token) };
+    if (token.kind === 'punct' && token.value === '-' && this.peek().kind === 'number') {
+      const number = this.next();
+      return { value: -Number(number.value), type: 'number', loc: locOf(token) };
+    }
+    if (token.kind === 'ident') {
+      if (token.value === 'true') return { value: true, type: 'ident', loc: locOf(token) };
+      if (token.value === 'false') return { value: false, type: 'ident', loc: locOf(token) };
+      let value = token.value;
+      while (this.is('.') && this.peek(1).kind === 'ident') {
+        this.next();
+        value += '.' + this.next().value;
+      }
+      return { value, type: 'ident', loc: locOf(token) };
+    }
+    throw new ParseError(
+      component + '.' + key + ' requires a quoted string, a number, true/false or a name',
+      locOf(token),
+    );
   }
 
   // saga Name {

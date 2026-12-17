@@ -1,6 +1,6 @@
 import { Script } from 'node:vm';
 import type { Diagnostic } from './diagnostics.ts';
-import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode, TypeArg, TypeExpr, UiNode } from './ast.ts';
+import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode, TypeArg, TypeExpr, UiComponent, UiNode } from './ast.ts';
 import { templateFor } from './templates.ts';
 import { BIND_ARGS, providerImplements } from './providers.ts';
 import { builtinRegistry, type ProviderRegistry } from './registry.ts';
@@ -16,6 +16,8 @@ import { PYTHON_KV_IO_METHODS, PYTHON_KV_MISSING_METHODS, PYTHON_QUEUE_IO_METHOD
 import { goUnsupported } from './emit/go.ts';
 import { goSignatureProblem, goSourceProblem, pythonSourceProblem } from './syntax.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
+import { uiAssetsPathProblem } from './ui-assets.ts';
+import { UI_KIT_COMPONENTS, UI_KIT_ICONS } from './ui-kit.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
 // The HTTP methods a route may name. Anything else (or no method at all)
@@ -2212,16 +2214,66 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
 
   // A018 — ui references an operation that does not exist
   for (const ui of mod.uis) {
+    const assetsMode = ui.assets !== null;
+    // A147 — a custom page names a directory inside the project and does not
+    // mix in clauses that belong to the generated layouts. A typo or an
+    // absolute path would otherwise build a page that silently ignores it.
+    if (assetsMode) {
+      const problem = uiAssetsPathProblem(ui.assets ?? '');
+      if (problem) {
+        diags.push(diag('A147', 'error', mod.file, ui.clauseLocs?.assets ?? ui.loc, 'ui.' + ui.name + '.assets',
+          'ui assets: ' + problem,
+          'use a relative directory inside the project, for example "web" or "frontend/dist"'));
+      }
+      const written = (key: string): boolean => Object.hasOwn(ui.clauseLocs ?? {}, key);
+      const generated: Array<[string, boolean]> = [
+        ['layout', written('layout')],
+        ['render', written('render')],
+        ['locale', written('locale')],
+        ['locales', written('locales')],
+        ['theme', written('theme')],
+        ['history', ui.history !== null],
+        ['send', ui.send !== null],
+        ['start', ui.start !== null],
+        ['join', ui.join !== null],
+        ['state', ui.state !== null],
+        ['advance', ui.advance !== null],
+      ];
+      for (const [key, present] of generated) {
+        if (!present) continue;
+        diags.push(diag('A147', 'error', mod.file, ui.clauseLocs?.[key] ?? ui.loc, 'ui.' + ui.name + '.' + key,
+          'assets is a custom page; ' + key + ' is only read by generated pages',
+          'remove ' + key + ' or drop assets'));
+      }
+      if (ui.slides.length > 0) {
+        diags.push(diag('A147', 'error', mod.file, ui.slides[0]!.loc, 'ui.' + ui.name + '.slides',
+          'assets is a custom page; slides are only rendered by generated pages',
+          'remove the slides or drop assets'));
+      }
+      if (ui.screens.length > 0) {
+        diags.push(diag('A147', 'error', mod.file, ui.screens[0]!.loc, 'ui.' + ui.name + '.screens',
+          'assets is a custom page; screens are only rendered by generated pages',
+          'remove the screens or drop assets'));
+      }
+      if (ui.route !== '/') {
+        diags.push(diag('A147', 'error', mod.file, ui.clauseLocs?.route ?? ui.loc, 'ui.' + ui.name + '.route',
+          'a custom assets page is served at /; route: ' + ui.route + ' would be ignored',
+          'use route: "/" or drop route'));
+      }
+    }
+    // Component screens are their own page mode: validate them before the
+    // layout clauses below, which do not apply to a screen page.
+    checkUiScreens(mod, ui, diags);
     // A042 — slides are a presentation feature. Any other layout drops them,
     // so the author's text never reaches the browser; say so at the slides.
-    if (ui.slides.length > 0 && ui.layout !== 'presentation') {
+    if (!assetsMode && ui.screens.length === 0 && ui.slides.length > 0 && ui.layout !== 'presentation') {
       diags.push(diag('A042', 'error', mod.file, ui.slides[0].loc, 'ui.' + ui.name + '.slides',
         'slides are only rendered by layout: presentation',
         'add layout: presentation or move the text into the page'));
     }
     // W030 — ssr without a first screen to render is a page that only looks
     // server-rendered: nothing can be fetched without input at request time.
-    if (ui.render === 'ssr' && (ui.layout === null || ui.layout === 'forms') && !ssrDataOp(mod, ui)) {
+    if (!assetsMode && ui.screens.length === 0 && ui.render === 'ssr' && (ui.layout === null || ui.layout === 'forms') && !ssrDataOp(mod, ui)) {
       diags.push(diag('W030', 'warning', mod.file, ui.loc, 'ui.' + ui.name,
         'render: ssr has no first-screen data: no public GET operation takes no path parameter',
         'add a parameterless GET operation or use render: static'));
@@ -2239,7 +2291,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     ];
     for (const [key, layouts] of layoutClauses) {
       const ref = ui[key];
-      if (!ref || layouts.includes(ui.layout ?? 'forms')) continue;
+      if (assetsMode || !ref || layouts.includes(ui.layout ?? 'forms')) continue;
       const loc = ui.clauseLocs?.[key] ?? ui.loc;
       diags.push(diag('A043', 'error', mod.file, loc, 'ui.' + ui.name + '.' + key,
         key + ' is only read by layout: ' + layouts.join(' or '),
@@ -2247,7 +2299,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     }
     // A036 — a chat layout must say which operation is the transcript and
     // which one sends a message; the page is not allowed to guess by name.
-    if (ui.layout === 'chat') {
+    if (!assetsMode && ui.layout === 'chat') {
       for (const key of ['history', 'send'] as const) {
         const ref = ui[key];
         if (!ref) {
@@ -2277,7 +2329,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
 
     // A040 — a presentation has two audiences (host and guests); each
     // capability must name its operation instead of guessing.
-    if (ui.layout === 'presentation') checkPresentation(mod, ui, diags);
+    if (!assetsMode && ui.layout === 'presentation') checkPresentation(mod, ui, diags);
 
     for (const ref of ui.uses) {
       const parts = ref.split('.');
@@ -4329,6 +4381,205 @@ export function asOnce(expr: Expr): { target: string; elseName: string | null } 
   const elseArg = expr.args.find((arg) => arg.name === 'else');
   const elseName = elseArg && elseArg.value.kind === 'ident' ? elseArg.value.name : null;
   return { target: target.name, elseName };
+}
+
+// A148 — a screen page is composed from the shared kit. Every component,
+// property and operation reference is checked here so a typo fails at check
+// time instead of rendering an empty slot in the browser.
+const SCREEN_FIELDS = new Set(['Input', 'Textarea', 'Select', 'Checkbox']);
+
+function uiOpRef(mod: ModuleNode, ref: string): { op: OpNode | null; route: string | null; callable: boolean } {
+  const parts = ref.split('.');
+  const svc = mod.services.find((item) => item.name === parts[0]);
+  const op = svc?.contract.find((item) => item.name === parts[1] && item.kind === 'op') ?? null;
+  const route = op ? routeOf(op) : null;
+  return { op, route, callable: Boolean(op && route && (op.isPublic || op.auth)) };
+}
+
+function checkScreenOpRef(
+  mod: ModuleNode,
+  ref: string,
+  location: string,
+  loc: Loc,
+  diags: Diagnostic[],
+  suggestion: string,
+): boolean {
+  const found = uiOpRef(mod, ref);
+  if (!found.op) {
+    diags.push(diag('A018', 'error', mod.file, loc, location,
+      'ui references a nonexistent operation ' + ref, suggestion));
+    return false;
+  }
+  if (!found.route) {
+    diags.push(diag('A018', 'error', mod.file, loc, location,
+      'operation ' + ref + ' without a route cannot be called from ui', suggestion));
+    return false;
+  }
+  if (!found.callable) {
+    diags.push(diag('A148', 'error', mod.file, loc, location,
+      'operation ' + ref + ' is not public; the page cannot call it',
+      'mark it public op or point the screen at a public operation'));
+    return false;
+  }
+  return true;
+}
+
+function checkUiComponent(mod: ModuleNode, ui: UiNode, component: UiComponent, diags: Diagnostic[]): void {
+  const where = 'ui.' + ui.name + '.screens';
+  const spec = UI_KIT_COMPONENTS[component.name];
+  if (!spec) {
+    const known = Object.keys(UI_KIT_COMPONENTS).sort().join(', ');
+    diags.push(diag('A148', 'error', mod.file, component.loc, where,
+      'unknown component ' + component.name + '; expected one of ' + known,
+      'use a component from the shared kit or declare assets for a hand-written page'));
+    return;
+  }
+  for (const [key, prop] of Object.entries(component.props)) {
+    const def = spec.props[key];
+    if (!def) {
+      const allowed = Object.keys(spec.props).sort();
+      diags.push(diag('A148', 'error', mod.file, prop.loc, where,
+        'component ' + component.name + ' has no property ' + JSON.stringify(key) +
+          (allowed.length > 0 ? '; expected ' + allowed.join(', ') : '; it takes no properties'),
+        'remove the property or rename it'));
+      continue;
+    }
+    const text = String(prop.value);
+    if (def.type === 'string' && prop.type !== 'string') {
+      diags.push(diag('A148', 'error', mod.file, prop.loc, where,
+        component.name + '.' + key + ' requires a quoted string', 'wrap the value in quotes'));
+    } else if (def.type === 'number' && prop.type !== 'number') {
+      diags.push(diag('A148', 'error', mod.file, prop.loc, where,
+        component.name + '.' + key + ' requires a number', 'write a number such as 1 or 20'));
+    } else if (def.type === 'boolean' && typeof prop.value !== 'boolean') {
+      diags.push(diag('A148', 'error', mod.file, prop.loc, where,
+        component.name + '.' + key + ' requires true or false', 'write true or false'));
+    } else if (def.type === 'enum' && def.values && !def.values.includes(text)) {
+      diags.push(diag('A148', 'error', mod.file, prop.loc, where,
+        component.name + '.' + key + ' must be one of ' + def.values.join(', '), 'pick one of the listed values'));
+    } else if (def.type === 'icon' && !UI_KIT_ICONS[text]) {
+      diags.push(diag('A148', 'error', mod.file, prop.loc, where,
+        'unknown icon ' + JSON.stringify(text) + '; expected one of ' + Object.keys(UI_KIT_ICONS).sort().join(', '),
+        'use an icon from the built-in set'));
+    } else if (def.type === 'op') {
+      if (prop.type !== 'ident' || !text.includes('.')) {
+        diags.push(diag('A148', 'error', mod.file, prop.loc, where,
+          component.name + '.' + key + ' requires an operation reference like Service.op',
+          'write Service.operation'));
+      } else {
+        checkScreenOpRef(mod, text, where, prop.loc, diags, 'point at a public operation with a route');
+      }
+    }
+  }
+  for (const [key, def] of Object.entries(spec.props)) {
+    if (def.required && !Object.hasOwn(component.props, key)) {
+      diags.push(diag('A148', 'error', mod.file, component.loc, where,
+        'component ' + component.name + ' requires property ' + JSON.stringify(key),
+        'add ' + key + ': ... inside ' + component.name));
+    }
+  }
+  if (component.name === 'Heading' && component.props.level && component.props.level.type === 'number') {
+    const level = Number(component.props.level.value);
+    if (!Number.isInteger(level) || level < 1 || level > 6) {
+      diags.push(diag('A148', 'error', mod.file, component.props.level.loc, where,
+        'Heading.level must be a whole number from 1 to 6', 'use level 1, 2, 3 or 4'));
+    }
+  }
+  if (component.name === 'Grid' && component.props.cols && component.props.cols.type === 'number') {
+    const cols = Number(component.props.cols.value);
+    if (!Number.isInteger(cols) || cols < 1 || cols > 6) {
+      diags.push(diag('A148', 'error', mod.file, component.props.cols.loc, where,
+        'Grid.cols must be a whole number from 1 to 6', 'use cols 1-6'));
+    }
+  }
+  if (component.name === 'Select' && component.props.options && component.props.options.type === 'string') {
+    const options = String(component.props.options.value).split(',').map((item) => item.trim());
+    if (options.some((item) => item === '')) {
+      diags.push(diag('A148', 'error', mod.file, component.props.options.loc, where,
+        'Select.options has an empty entry; options is value=Label separated by commas',
+        'write options: "a=Alpha, b=Beta"'));
+    }
+  }
+  if (component.name === 'Each' && component.props.as) {
+    const alias = String(component.props.as.value);
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(alias)) {
+      diags.push(diag('A148', 'error', mod.file, component.props.as.loc, where,
+        'Each.as must be a plain identifier such as item or p', 'use a name without dots or spaces'));
+    }
+  }
+  const children = component.children;
+  if (spec.children === 'none' && children.length > 0) {
+    diags.push(diag('A148', 'error', mod.file, children[0]!.loc, where,
+      'component ' + component.name + ' takes no nested components', 'remove the nested block'));
+  }
+  if (spec.children === 'fields') {
+    for (const child of children) {
+      if (!SCREEN_FIELDS.has(child.name)) {
+        diags.push(diag('A148', 'error', mod.file, child.loc, where,
+          'Form accepts only input components (Input, Textarea, Select, Checkbox), got ' + child.name,
+          'move the block outside the Form or use an input component'));
+      }
+    }
+  }
+  for (const child of children) checkUiComponent(mod, ui, child, diags);
+}
+
+function checkUiScreens(mod: ModuleNode, ui: UiNode, diags: Diagnostic[]): void {
+  if (ui.screens.length === 0) return;
+  // A147 already names the clash when assets is present: the custom directory
+  // is the page, so screen-specific diagnostics would only repeat it.
+  if (ui.assets !== null) return;
+  const where = 'ui.' + ui.name + '.screens';
+  if (ui.layout !== null) {
+    diags.push(diag('A148', 'error', mod.file, ui.clauseLocs?.layout ?? ui.loc, where,
+      'screens build their own page; layout: ' + ui.layout + ' is not used',
+      'remove layout: ' + ui.layout));
+  }
+  if (ui.slides.length > 0) {
+    diags.push(diag('A148', 'error', mod.file, ui.slides[0]!.loc, where,
+      'screens cannot be combined with slides; slides belong to layout: presentation',
+      'remove one of them'));
+  }
+  if (ui.render !== 'static') {
+    diags.push(diag('A148', 'error', mod.file, ui.clauseLocs?.render ?? ui.loc, where,
+      'screens are static pages; render: ssr is not supported',
+      'remove render: ssr'));
+  }
+  if (ui.locales) {
+    diags.push(diag('A148', 'error', mod.file, ui.clauseLocs?.locales ?? ui.loc, where,
+      'screens carry their own labels; locales is only read by the generated form page',
+      'remove locales or use locale'));
+  }
+  const names = new Set<string>();
+  for (const screen of ui.screens) {
+    const at = 'ui.' + ui.name + '.screens.' + screen.name;
+    if (names.has(screen.name)) {
+      diags.push(diag('A148', 'error', mod.file, screen.loc, at,
+        'duplicate screen name ' + screen.name, 'give each screen a unique name'));
+    }
+    names.add(screen.name);
+    if (screen.blocks.length === 0) {
+      diags.push(diag('A148', 'error', mod.file, screen.loc, at,
+        'screen ' + screen.name + ' has no components', 'add at least one component such as Stack { ... }'));
+    }
+    if (screen.every !== null && (!Number.isInteger(screen.every) || screen.every < 250)) {
+      diags.push(diag('A148', 'error', mod.file, screen.clauseLocs.every ?? screen.loc, at + '.every',
+        'screen every must be at least 250 milliseconds', 'use a value like every: 3000'));
+    }
+    if (screen.data !== null) {
+      const loc = screen.clauseLocs.data ?? screen.loc;
+      if (checkScreenOpRef(mod, screen.data, at + '.data', loc, diags, 'point data at a public GET operation')) {
+        const found = uiOpRef(mod, screen.data);
+        const method = ((found.route ?? 'GET').split(/\s+/)[0] || 'GET').toUpperCase();
+        if (method !== 'GET' && method !== 'HEAD') {
+          diags.push(diag('A148', 'error', mod.file, loc, at + '.data',
+            'screen data must be a GET operation; ' + screen.data + ' is ' + method,
+            'choose a GET operation or drop data'));
+        }
+      }
+    }
+    for (const block of screen.blocks) checkUiComponent(mod, ui, block, diags);
+  }
 }
 
 function checkPresentation(

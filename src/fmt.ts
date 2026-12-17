@@ -9,8 +9,8 @@
 import type {
   Arg, BindNode, BudgetNode, CapUse, Clause, DeployNode, EffectsNode, EnvironmentNode,
   ErrorDecl, ExampleNode, Expr, Loc, ModuleNode, OpNode, Param, RuleNode, SagaNode,
-  SagaStepNode, ServiceNode, Stmt, TriggerNode, TypeArg, TypeDecl, TypeExpr, UiNode,
-  UiSlide, UseNode, WorkflowNode, WorkflowStepNode,
+  SagaStepNode, ServiceNode, Stmt, TriggerNode, TypeArg, TypeDecl, TypeExpr,
+  UiComponent, UiNode, UiProp, UiScreen, UiSlide, UseNode, WorkflowNode, WorkflowStepNode,
 } from './ast.ts';
 import { parse } from './parser.ts';
 
@@ -244,6 +244,10 @@ function collectEnds(m: ModuleNode, out: number[]): void {
   for (const u of m.uis) {
     out.push(u.loc.end);
     for (const s of u.slides) out.push(s.loc.end);
+    for (const s of u.screens) {
+      out.push(s.loc.end);
+      for (const b of s.blocks) collectComponentEnds(b, out);
+    }
   }
 }
 
@@ -273,6 +277,7 @@ function collectCloseEnds(m: ModuleNode, out: Map<number, number>): void {
   for (const u of m.uis) {
     add(u.closeLoc, u.loc.end);
     for (const s of u.slides) add(s.closeLoc, s.loc.end);
+    for (const s of u.screens) add(s.closeLoc, s.loc.end);
   }
 }
 
@@ -343,6 +348,26 @@ function collectUi(u: UiNode, out: number[]): void {
     if (s.bodyLoc) out.push(s.bodyLoc.offset);
     if (s.closeLoc) out.push(s.closeLoc.offset);
   }
+  for (const s of u.screens) {
+    out.push(s.loc.offset);
+    for (const loc of Object.values(s.clauseLocs)) out.push(loc.offset);
+    if (s.closeLoc) out.push(s.closeLoc.offset);
+    for (const b of s.blocks) collectComponent(b, out);
+  }
+}
+
+function collectComponent(c: UiComponent, out: number[]): void {
+  out.push(c.loc.offset);
+  for (const prop of Object.values(c.props)) out.push(prop.loc.offset);
+  for (const child of c.children) collectComponent(child, out);
+}
+
+// A leaf component prints on one line, so its closing brace carries no comment
+// of its own; a component with children closes its own line like a block.
+function collectComponentEnds(c: UiComponent, out: number[]): void {
+  if (c.children.length === 0) return;
+  out.push(c.loc.end);
+  for (const child of c.children) collectComponentEnds(child, out);
 }
 
 // ---------------- printer ----------------
@@ -938,6 +963,7 @@ class Printer {
     clause('route'); this.raw(1, 'route: ' + quoteStr(u.route));
     if (u.title !== null) { clause('title'); this.raw(1, 'title: ' + quoteStr(u.title)); }
     if (u.layout) { clause('layout'); this.raw(1, 'layout: ' + u.layout); }
+    if (u.assets) { clause('assets'); this.raw(1, 'assets: ' + quoteStr(u.assets)); }
     if (u.locale !== null) { clause('locale'); this.raw(1, 'locale: ' + quoteStr(u.locale)); }
     if (u.locales) { clause('locales'); this.raw(1, 'locales: ' + quoteStr(u.locales.join(', '))); }
     // A default-valued property is not printed, but its comment still belongs
@@ -963,8 +989,46 @@ class Printer {
       this.blockTail(s.closeLoc, 2);
       this.closeLine(1, '}', s.loc.end);
     }
+    for (const screen of u.screens) {
+      this.emitComments(screen.loc.offset, 1);
+      this.raw(1, 'screen ' + screen.name + ' {');
+      const clause = (key: string): void => { this.clauseComments(screen.clauseLocs, key, 2); };
+      if (screen.title !== null) { clause('title'); this.raw(2, 'title: ' + quoteStr(screen.title)); }
+      if (screen.data !== null) { clause('data'); this.raw(2, 'data: ' + screen.data); }
+      if (screen.every !== null) { clause('every'); this.raw(2, 'every: ' + String(screen.every)); }
+      if (screen.live !== null) { clause('live'); this.raw(2, 'live: ' + quoteStr(screen.live)); }
+      for (const block of screen.blocks) this.component(block, 2);
+      this.blockTail(screen.closeLoc, 2);
+      this.closeLine(1, '}', screen.loc.end);
+    }
     this.blockTail(u.closeLoc, 1);
     this.closeLine(0, '}', u.loc.end);
+  }
+
+  // A leaf component is one line (Heading { text: "X", level: 1 }); a
+  // component with children puts each property on its own line above them.
+  private component(c: UiComponent, indent: number): void {
+    this.emitComments(c.loc.offset, indent);
+    const entries = Object.entries(c.props);
+    if (c.children.length === 0) {
+      const inline = entries.map(([key, prop]) => key + ': ' + this.propValue(prop)).join(', ');
+      this.raw(indent, c.name + (inline ? ' { ' + inline + ' }' : ' {}'));
+      return;
+    }
+    this.raw(indent, c.name + ' {');
+    for (const [key, prop] of entries) {
+      this.emitComments(prop.loc.offset, indent + 1);
+      this.raw(indent + 1, key + ': ' + this.propValue(prop));
+    }
+    for (const child of c.children) this.component(child, indent + 1);
+    this.raw(indent, '}');
+  }
+
+  private propValue(prop: UiProp): string {
+    if (prop.type === 'string') return quoteStr(String(prop.value));
+    if (prop.type === 'number') return String(prop.value);
+    if (typeof prop.value === 'boolean') return prop.value ? 'true' : 'false';
+    return String(prop.value);
   }
 }
 
