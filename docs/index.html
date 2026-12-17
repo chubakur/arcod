@@ -325,43 +325,36 @@
   <section id="news">
     <div class="wrap">
       <div class="kicker">what shipped this week</div>
-      <h2>Two things shipped on 2026-12-15.</h2>
+      <h2>Two things shipped on 2026-12-16.</h2>
       <p class="sub">Each one is pinned by a test against the runtime it describes, not only by a sentence on this page.</p>
       <div class="grid-2">
         <div class="card">
-          <span class="num">2026-12-15 &middot; PYTHON OLAP</span>
-          <h3>A Python service writes its own metrics</h3>
-          <p><code>language: python</code> can now declare <code>uses events: olap(...)</code>:
-          <code>arcodio.py</code> carries <code>io.olapAppend</code>,
-          <code>io.olapAppendMany</code>, <code>io.olapSelect</code> and
-          <code>io.olapSql</code> with the same declared columns, type checks,
-          <code>CLICKHOUSE_URL</code> settings and <code>{ idempotencyKey }</code> dedup as
-          the Node adapter. <code>check</code> no longer refuses <code>olap</code> on
-          Python (was <code>A115</code>). A live test appends, selects and retries a
-          batch without writing the row twice; an unknown column is
-          <code>Invalid</code>, a store that is down is <code>Unavailable</code>, and
-          <code>/healthz</code> reports <code>olap: up|down</code>.</p>
+          <span class="num">2026-12-16 &middot; HTTP PARITY</span>
+          <h3>The path is judged the same way in all three kits</h3>
+          <p>A request path now reaches the route the same way in <code>node</code>,
+          <code>go</code> and <code>python</code>: dot segments (including
+          <code>%2e</code> spellings) are removed, a backslash counts as a separator as
+          in WHATWG URLs, a repeated query key takes its first value, an exact route
+          rejects a trailing or doubled slash, and a wildcard parameter such as
+          <code>/kv/:id</code> is decoded once (<code>a%2541b</code> becomes
+          <code>a%41b</code>). A percent-encoded literal segment is not decoded into a
+          match in Go, and <code>GET //</code> no longer crashes the Node service. One
+          differential test now sends the same 190 raw requests to all three builds and
+          fails on the first difference in status, content type or body.</p>
         </div>
         <div class="card">
-          <span class="num">2026-12-15 &middot; HTTP PARITY</span>
-          <h3>One HTTP contract, tested on three kits at once</h3>
-          <p>One differential test sends the same 190 raw HTTP requests to a
-          <code>node</code>, <code>go</code> and <code>python</code> build of an echo
-          service and fails on the first difference in status, content type or body.
-          It runs in seconds and needs no Docker. The corpus closed what it found:
-          <code>HTTP/2.0</code> is <code>505</code> in all three kits, a
-          <code>//</code> path is <code>404</code> instead of a redirect or a
-          collapsed route, a malformed <code>%zz</code> stays literal text in Go, a
-          folded header line is <code>400</code>, a leading blank CRLF before the
-          request line is ignored, a trailing space after a chunk size is
-          <code>400</code>, and so are <code>HTTP/1.2</code>, an empty target, a
-          lowercase or non-token method, an LF-only head, chunked before gzip, and a bare
-          <code>//</code> target no longer crashes the Node service. Where HTTP itself leaves room (chunked plus
-          <code>Content-Length</code>), the remaining difference is named in the
-          test, not hidden.</p>
+          <span class="num">2026-12-16 &middot; SHARED SQL</span>
+          <h3>A second service writes to the schema without owning migrations</h3>
+          <p><code>uses store: sql(migrations: false)</code> lets a service share another
+          writer's database and still insert or update its tables while owning no DDL:
+          its plan is empty — no changelog, no migration directory, no ledger rows of
+          its own. <code>check</code> verifies that every table it names is created by
+          a writer on the same alias (<code>A143</code>) and refuses the flag together
+          with <code>readOnly: true</code> (<code>A142</code>); writes stay allowed,
+          unlike a read-only store (<code>A144</code>).</p>
         </div>
       </div>
-      <p class="sub" style="margin:22px 0 0">2026-12-14: <code>every</code>/<code>cron</code> starts the timer in the service itself in node, python and go, a Go service verifies the bearer token against JWKS and answers 401/403 before reading input, and <code>io.mailSend</code> takes to/cc/bcc lists over one DATA. 2026-12-13: <code>CONNECT</code> is <code>400 invalid request target</code> in all three kits, a declared path answers <code>405</code> with <code>Allow</code> for an undeclared method, a repeated <code>Host</code> is <code>400</code>, and <code>Expect: 100-continue</code> waits for the first body read.</p>
+      <p class="sub" style="margin:22px 0 0">2026-12-15: <code>language: python</code> writes to OLAP with the same typed calls, declared columns and idempotency key as Node, and one differential test covers <code>node</code>, <code>go</code> and <code>python</code> over the same raw HTTP requests. 2026-12-14: <code>every</code>/<code>cron</code> starts the timer in the service itself in node, python and go, a Go service verifies the bearer token against JWKS and answers 401/403 before reading input, and <code>io.mailSend</code> takes to/cc/bcc lists over one DATA.</p>
     </div>
   </section>
 
@@ -575,7 +568,10 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           is actually read — never before a <code>GET</code> — and an expectation the kit does
           not know is <code>417</code>. <code>HTTP/2.0</code> is <code>505</code> in all three,
           a folded header line is <code>400</code>, and a leading blank CRLF before the request
-          line is ignored, as llhttp does. One differential test sends the same 190 raw
+          line is ignored, as llhttp does. Paths follow WHATWG URL rules in all three:
+          dot segments and backslashes collapse before routing, a repeated query key takes
+          its first value, an exact route rejects a trailing or doubled slash, and a
+          wildcard parameter is decoded once. One differential test sends the same 190 raw
           requests to a node, go and python build of one echo service and fails on the first
           difference; where HTTP itself leaves room, the difference is named per request
           (B352&ndash;B372). Your body only ever sees a request that passed all of that.</p>
