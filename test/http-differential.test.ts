@@ -534,6 +534,30 @@ const CORPUS: Request[] = [
   makeRequest('POST json whitespace body', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: ' ', autoLength: true }),
   makeRequest('POST CL single leading zero', 'POST', '/v1/echo?text=hi', { headers: ['Content-Length: 02'], body: 'hi' }),
   makeRequest('absolute host uppercase', 'GET', 'http://X/v1/echo?text=hi'),
+  // B377: JSON body root shapes, media-type suffixes, Expect values, raw UTF-8
+  // targets, transfer codings and unknown methods on a wildcard route.
+  makeRequest('POST json string root', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '"hi"', autoLength: true }),
+  makeRequest('POST json number root', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '42', autoLength: true }),
+  makeRequest('POST json boolean root', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: 'true', autoLength: true }),
+  makeRequest('POST json trailing whitespace', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":"hi"}  ', autoLength: true }),
+  makeRequest('POST json BOM', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '\uFEFF{"text":"hi"}', autoLength: true }),
+  makeRequest('POST problem+json type', 'POST', '/v1/echo', { headers: ['Content-Type: application/problem+json'], body: JSON_HI, autoLength: true }),
+  makeRequest('POST ld+json type', 'POST', '/v1/echo', { headers: ['Content-Type: application/ld+json'], body: JSON_HI, autoLength: true }),
+  makeRequest('POST json charset latin1', 'POST', '/v1/echo', { headers: ['Content-Type: application/json; charset=latin1'], body: JSON_HI, autoLength: true }),
+  makeRequest('Expect unknown value', 'POST', '/v1/echo?text=hi', { headers: ['Expect: banana', 'Content-Length: 0'] }),
+  makeRequest('Expect empty', 'POST', '/v1/echo?text=hi', { headers: ['Expect:', 'Content-Length: 0'], known: { python: '201', go: '201' } }),
+  makeRequest('query raw utf8', 'GET', '/v1/echo?text=привет', { known: { python: '200', go: '200' } }),
+  makeRequest('path param raw utf8', 'GET', '/kv/привет', { known: { python: '200', go: '200' } }),
+  makeRequest('TE gzip then chunked', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: gzip, chunked'], body: CHUNKED_HI }),
+  makeRequest('TE identity', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: identity'], body: JSON_HI }),
+  makeRequest('chunk extension empty value', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd;ext=\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
+  makeRequest('chunk extension bare equals', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd;=\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
+  makeRequest('PUT path param', 'PUT', '/kv/plain'),
+  makeRequest('DELETE path param', 'DELETE', '/kv/plain'),
+  makeRequest('PROPFIND method', 'PROPFIND', '/v1/echo?text=hi'),
+  makeRequest('absolute userinfo port', 'GET', 'http://u:p@x:80/v1/echo?text=hi'),
+  makeRequest('Host uppercase port', 'GET', '/v1/echo?text=hi', { host: 'X:80' }),
+  makeRequest('Connection empty', 'GET', '/v1/echo?text=hi', { headers: ['Connection:'] }),
 ];
 
 function normalizeBody(text: string): string {

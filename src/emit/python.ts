@@ -1380,6 +1380,10 @@ def _next_cron_delay(expr):
   lines.push('            if raw:');
   lines.push('                    media = (self.headers.get("content-type") or "").split(";")[0].strip().lower()');
   lines.push('                    if media == "application/json" or media.endswith("+json"):');
+  // B377: Python's json.loads accepts a UTF-8 BOM in bytes while Node's
+  // JSON.parse and Go's json.Unmarshal refuse it; the three kits agree on 400.
+  lines.push('                        if raw.startswith(b"\\xef\\xbb\\xbf"):');
+  lines.push('                            return self.reply(400, {"error": "Invalid", "message": "body is not JSON"})');
   lines.push('                        try:');
   lines.push('                            body = json.loads(raw)');
   lines.push('                        except ValueError:');
