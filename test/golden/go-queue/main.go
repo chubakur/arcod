@@ -227,6 +227,12 @@ func input(w http.ResponseWriter, r *http.Request, kinds map[string]string, name
 			if decodeErr != nil && len(raw) > 0 {
 				return nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}
 			}
+			// B376: unmarshalling null into a map leaves it nil without an error,
+			// so a JSON null body was read as an empty object and answered 201
+			// while Node and Python refuse anything but an object.
+			if body == nil && len(raw) > 0 {
+				return nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}
+			}
 			for name, value := range body {
 				if _, taken := in[name]; !taken {
 					in[name] = value

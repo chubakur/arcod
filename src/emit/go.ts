@@ -937,6 +937,12 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\tif decodeErr != nil && len(raw) > 0 {');
   lines.push('\t\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}');
   lines.push('\t\t\t}');
+  lines.push('\t\t\t// B376: unmarshalling null into a map leaves it nil without an error,');
+  lines.push('\t\t\t// so a JSON null body was read as an empty object and answered 201');
+  lines.push('\t\t\t// while Node and Python refuse anything but an object.');
+  lines.push('\t\t\tif body == nil && len(raw) > 0 {');
+  lines.push('\t\t\t\treturn nil, &OpError{Name: "Invalid", Status: 400, Message: "invalid JSON body"}');
+  lines.push('\t\t\t}');
   lines.push('\t\t\tfor name, value := range body {');
   lines.push('\t\t\t\tif _, taken := in[name]; !taken {');
   lines.push('\t\t\t\t\tin[name] = value');
