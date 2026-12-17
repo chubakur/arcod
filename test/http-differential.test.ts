@@ -402,6 +402,39 @@ const CORPUS: Request[] = [
   makeRequest('GET path param encoded hash', 'GET', '/kv/a%23b'),
   makeRequest('GET path param encoded plus', 'GET', '/kv/a%2Bb'),
   makeRequest('GET path param with query', 'GET', '/kv/plain?x=1'),
+  // B373: another path, query, framing and content-type sweep. The one
+  // accepted divergence: a POST body with neither Content-Length nor
+  // Transfer-Encoding is not a body at all (RFC 9112 6.3), so Go and Python
+  // answer the first request and Node sees the stray bytes as a broken next
+  // request and answers 400 (documented in DECISIONS).
+  makeRequest('path encoded trailing dot', 'GET', '/v1/echo/%2e'),
+  makeRequest('path encoded trailing dotdot', 'GET', '/v1/echo/%2e%2e'),
+  makeRequest('path lowercase encoded dot root', 'GET', '/%2e/v1/echo?text=hi'),
+  makeRequest('path mixed encoded dotdot', 'GET', '/v1/%2e./v1/echo?text=hi'),
+  makeRequest('path encoded space trailing', 'GET', '/v1/echo/%20'),
+  makeRequest('query backslash', 'GET', '/v1/echo?text=a\\b'),
+  makeRequest('query key only', 'GET', '/v1/echo?text'),
+  makeRequest('query empty key', 'GET', '/v1/echo?=x'),
+  makeRequest('query leading amp', 'GET', '/v1/echo?&text=hi'),
+  makeRequest('query trailing amp', 'GET', '/v1/echo?text=hi&'),
+  makeRequest('query double question', 'GET', '/v1/echo??text=hi'),
+  makeRequest('query semicolon pair', 'GET', '/v1/echo?text=hi;x=y'),
+  makeRequest('query encoded key t', 'GET', '/v1/echo?%74ext=hi'),
+  makeRequest('content-type uppercase', 'POST', '/v1/echo', { headers: ['Content-Type: APPLICATION/JSON'], body: JSON_HI, autoLength: true }),
+  makeRequest('content-type space before semi', 'POST', '/v1/echo', { headers: ['Content-Type: application/json ; charset=utf-8'], body: JSON_HI, autoLength: true }),
+  makeRequest('POST body no content-length', 'POST', '/v1/echo?text=hi', { body: 'hi', known: { go: '201', python: '201' } }),
+  makeRequest('post chunked empty', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: '0\r\n\r\n' }),
+  makeRequest('post chunk overflow size', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: 'ffffffffffffffffff\r\nhi\r\n0\r\n\r\n' }),
+  makeRequest('post chunk quoted extension', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd;ext="a b"\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
+  makeRequest('post chunk trailer invalid', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd\r\n' + JSON_HI + '\r\n0\r\nbad\r\n\r\n' }),
+  makeRequest('post chunk zero extension', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd\r\n' + JSON_HI + '\r\n0;x=1\r\n\r\n' }),
+  makeRequest('get chunked empty', 'GET', '/v1/echo?text=hi', { headers: ['Transfer-Encoding: chunked'], body: '0\r\n\r\n' }),
+  makeRequest('absolute https', 'GET', 'https://x/v1/echo?text=hi'),
+  makeRequest('absolute port', 'GET', 'http://x:80/v1/echo?text=hi'),
+  makeRequest('absolute host differs', 'GET', 'http://x/v1/echo?text=hi', { host: 'y' }),
+  makeRequest('absolute no query', 'GET', 'http://x/v1/echo'),
+  makeRequest('connection keep-alive plus close', 'GET', '/v1/echo?text=hi', { headers: ['Connection: keep-alive'] }),
+  makeRequest('patch method', 'PATCH', '/v1/echo?text=hi'),
 ];
 
 function normalizeBody(text: string): string {
