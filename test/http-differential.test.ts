@@ -815,6 +815,47 @@ const CORPUS: Request[] = [
   makeRequest('POST chunk size negative', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: '-d\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
   makeRequest('POST chunk extension escaped quote', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd;ext="a\\"b"\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
   makeRequest('OPTIONS healthz', 'OPTIONS', '/healthz'),
+  // B384: query decoding corners, more Host spellings, JSON escapes and
+  // chunk extension separators.
+  makeRequest('query text then encoded space key', 'GET', '/v1/echo?text=hi&%20=x'),
+  makeRequest('query encoded NUL key', 'GET', '/v1/echo?text=hi&x=%00'),
+  makeRequest('query multiple equals', 'GET', '/v1/echo?text=hi&a=b=c'),
+  makeRequest('query double amp middle', 'GET', '/v1/echo?text=hi&&x=1'),
+  makeRequest('query emoji utf8', 'GET', '/v1/echo?text=%F0%9F%98%80'),
+  makeRequest('query overlong slash', 'GET', '/v1/echo?text=%C0%AF'),
+  makeRequest('query utf8 surrogate', 'GET', '/v1/echo?text=%ED%A0%80'),
+  makeRequest('query percent u escape', 'GET', '/v1/echo?text=%u0041'),
+  makeRequest('query encoded equals only', 'GET', '/v1/echo?text=%3D'),
+  makeRequest('path kv overlong slash middle', 'GET', '/kv/a%C0%AFb', { known: { python: '200', go: '200' } }),
+  makeRequest('route healthz parent tail', 'GET', '/healthz/..'),
+  makeRequest('route echo parent tail', 'GET', '/v1/echo/..'),
+  makeRequest('Host trailing space port', 'GET', '/v1/echo?text=hi', { host: 'x:80 ', known: { python: '400' } }),
+  makeRequest('Host IPv6 uppercase mapped', 'GET', '/v1/echo?text=hi', { host: '[::FFFF:1]' }),
+  makeRequest('Host IPv6 unencoded zone', 'GET', '/v1/echo?text=hi', { host: '[fe80::1%eth0]' }),
+  makeRequest('POST json quoted utf16le charset', 'POST', '/v1/echo', { headers: ['Content-Type: application/json;charset="utf-16le"'], body: JSON_HI, autoLength: true }),
+  makeRequest('POST json utf16le charset', 'POST', '/v1/echo', { headers: ['Content-Type: application/json; charset=utf-16le'], body: JSON_HI, autoLength: true }),
+  makeRequest('GET accept gzip', 'GET', '/v1/echo?text=hi', { headers: ['Accept-Encoding: gzip'] }),
+  makeRequest('GET range header', 'GET', '/v1/echo?text=hi', { headers: ['Range: bytes=0-1'] }),
+  makeRequest('GET connection upgrade only', 'GET', '/v1/echo?text=hi', { headers: ['Connection: Upgrade'] }),
+  makeRequest('PRI HTTP/2.0', 'PRI', '*', { version: 'HTTP/2.0', known: { python: '505' } }),
+  { label: 'GET no connection header', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\n\r\n' },
+  makeRequest('method MKCOL', 'MKCOL', '/v1/echo?text=hi'),
+  { label: 'version NUL after', raw: 'GET /v1/echo?text=hi HTTP/1.1\u0000\r\nHost: x\r\nConnection: close\r\n\r\n' },
+  makeRequest('HTTP/1.0 absolute-form', 'GET', 'http://x/v1/echo?text=hi', { version: 'HTTP/1.0' }),
+  makeRequest('HTTP/1.0 asterisk', 'GET', '*', { version: 'HTTP/1.0' }),
+  makeRequest('POST json unicode escape letter A', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":"\\u0041"}', autoLength: true }),
+  makeRequest('POST json trailing backslash escape', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":"a\\"}', autoLength: true }),
+  makeRequest('POST json backspace escape', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":"a\\u0008b"}', autoLength: true }),
+  makeRequest('POST json line separator escape', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":"a\\u2028b"}', autoLength: true }),
+  makeRequest('POST json false value', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":false}', autoLength: true }),
+  makeRequest('POST json zero value', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":0}', autoLength: true }),
+  makeRequest('POST json negative exponent', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":1e-3}', autoLength: true }),
+  makeRequest('POST json escaped quote in key', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"te\\"xt":"hi"}', autoLength: true }),
+  makeRequest('POST json trailing junk letter', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":"hi"}X', autoLength: true }),
+  makeRequest('POST json escaped unicode in middle', 'POST', '/v1/echo', { headers: ['Content-Type: application/json'], body: '{"text":"a\\u0041b"}', autoLength: true }),
+  makeRequest('POST chunk extension quoted semicolon', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd;ext="a;b"\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
+  makeRequest('POST chunk extension double semicolon', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd;;\r\n' + JSON_HI + '\r\n0\r\n\r\n', known: { python: '201', go: '201' } }),
+  makeRequest('POST chunk extension tab before semicolon', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked'], body: 'd\t;ext=1\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
 ];
 
 function normalizeBody(text: string): string {
@@ -874,18 +915,23 @@ function parseReply(reply: string): { status: string; type: string; body: string
   }
   let body = reply.slice(bodyStart);
   if (chunked) {
-    const parts: string[] = [];
+    // Chunk sizes count bytes, not UTF-16 code units: parse them on the UTF-8
+    // bytes so a multibyte body (a replacement character, an emoji) does not
+    // shift the frame and leak the terminating chunk into the comparison.
+    const bytes = Buffer.from(body, 'utf8');
+    const parts: Buffer[] = [];
     let pos = 0;
     for (let guard = 0; guard < 100; guard += 1) {
-      const lineEnd = body.indexOf('\r\n', pos);
+      const lineEnd = bytes.indexOf('\r\n', pos);
       if (lineEnd < 0) break;
-      const size = parseInt(body.slice(pos, lineEnd).split(';')[0].trim(), 16);
+      const header = bytes.subarray(pos, lineEnd).toString('latin1');
+      const size = parseInt(header.split(';')[0].trim(), 16);
       pos = lineEnd + 2;
       if (!Number.isFinite(size) || size === 0) break;
-      parts.push(body.slice(pos, pos + size));
+      parts.push(bytes.subarray(pos, pos + size));
       pos += size + 2;
     }
-    body = parts.join('');
+    body = Buffer.concat(parts).toString('utf8');
   }
   return { status, type, body: normalizeBody(body) };
 }

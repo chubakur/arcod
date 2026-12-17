@@ -339,7 +339,7 @@
           <code>/kv/:id</code> is decoded once (<code>a%2541b</code> becomes
           <code>a%41b</code>). A percent-encoded literal segment is not decoded into a
           match in Go, and <code>GET //</code> no longer crashes the Node service. One
-          differential test now sends the same 574 raw requests to all three builds and
+          differential test now sends the same 613 raw requests to all three builds and
           fails on the first difference in status, content type or body.</p>
         </div>
         <div class="card">
@@ -571,10 +571,10 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           line is ignored, as llhttp does. Paths follow WHATWG URL rules in all three:
           dot segments and backslashes collapse before routing, a repeated query key takes
           its first value, an exact route rejects a trailing or doubled slash, and a
-          wildcard parameter is decoded once. One differential test sends the same 574 raw
+          wildcard parameter is decoded once. One differential test sends the same 613 raw
           requests to a node, go and python build of one echo service and fails on the first
           difference; where HTTP itself leaves room, the difference is named per request
-          (B352&ndash;B383). Your body only ever sees a request that passed all of that.</p>
+          (B352&ndash;B384). Your body only ever sees a request that passed all of that.</p>
         </div>
         <div class="card">
           <h3>An error names its status once</h3>
