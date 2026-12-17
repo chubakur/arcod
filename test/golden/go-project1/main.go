@@ -418,13 +418,25 @@ func normalizePath(next http.Handler) http.Handler {
 		if escaped == "" {
 			escaped = "/"
 		}
-		if uri := r.RequestURI; strings.HasPrefix(uri, "/") {
+		uri := r.RequestURI
+		if strings.HasPrefix(uri, "/") {
 			raw := uri
 			if i := strings.IndexAny(raw, "?#"); i >= 0 {
 				raw = raw[:i]
 			}
 			if strings.Contains(raw, string(rune(92))) {
 				escaped = raw
+			}
+		} else if i := strings.Index(uri, "://"); i > 0 {
+			rest := uri[i+3:]
+			if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+				raw := rest[slash:]
+				if j := strings.IndexAny(raw, "?#"); j >= 0 {
+					raw = raw[:j]
+				}
+				if strings.Contains(raw, string(rune(92))) {
+					escaped = raw
+				}
 			}
 		}
 		cleaned := cleanEscapedPath(escaped)

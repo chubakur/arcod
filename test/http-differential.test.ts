@@ -236,9 +236,9 @@ const CORPUS: Request[] = [
   makeRequest('GET Expect continue', 'GET', '/v1/echo?text=hi', { headers: ['Expect: 100-continue'] }),
   makeRequest('POST Expect continue', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Expect: 100-continue'], body: JSON_HI, autoLength: true }),
   { label: 'header bare CR', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\rX: y\r\nConnection: close\r\n\r\n' },
-  // B361: RFC 7230 3.5 ignores empty CRLF lines before the request line;
+  // B361: RFC 7230 3.5 ignores empty \r\n lines before the request line;
   // llhttp answers 200, so Go and Python now do too.
-  { label: 'leading CRLF before request line', raw: '\r\nGET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
+  { label: 'leading \r\n before request line', raw: '\r\nGET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
   { label: 'header obs-fold', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Fold: a\r\n b\r\nConnection: close\r\n\r\n' },
   { label: 'header obs-fold tab', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Fold: a\r\n\tb\r\nConnection: close\r\n\r\n' },
   { label: 'header value NUL', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Nul: a\x00b\r\nConnection: close\r\n\r\n' },
@@ -254,7 +254,7 @@ const CORPUS: Request[] = [
   makeRequest('POST chunk size leading space', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: ' d\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
   makeRequest('POST chunk size empty', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: '\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
   makeRequest('POST chunk extension space', 'POST', '/v1/echo', { headers: ['Transfer-Encoding: chunked'], body: 'd ;ext=1\r\n' + JSON_HI + '\r\n0\r\n\r\n' }),
-  { label: 'leading double CRLF before request line', raw: '\r\n\r\nGET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
+  { label: 'leading double \r\n before request line', raw: '\r\n\r\nGET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' },
   { label: 'header value DEL', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Del: a\x7fb\r\nConnection: close\r\n\r\n' },
   { label: 'header value tab', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Tab:\tv\r\nConnection: close\r\n\r\n' },
   { label: 'header value padded', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nX-Pad:  v  \r\nConnection: close\r\n\r\n' },
@@ -435,6 +435,45 @@ const CORPUS: Request[] = [
   makeRequest('absolute no query', 'GET', 'http://x/v1/echo'),
   makeRequest('connection keep-alive plus close', 'GET', '/v1/echo?text=hi', { headers: ['Connection: keep-alive'] }),
   makeRequest('patch method', 'PATCH', '/v1/echo?text=hi'),
+  // B374: wildcard path, Expect, absolute-form and header-name sweep. The
+  // accepted divergences are pinned below: Go answers 404 to an encoded slash
+  // path parameter (its mux decodes it to a doubled slash), Node answers 404
+  // to an invalid UTF-8 path and to an authority that is not a URL, and the
+  // stray-bytes-after-headers class of B373 extends to a Content-Length of 0
+  // and to a header that only looks like Content-Length.
+  makeRequest('path param dot', 'GET', '/kv/.'),
+  makeRequest('path param dotdot', 'GET', '/kv/..'),
+  makeRequest('path param dot segment', 'GET', '/kv/./plain'),
+  makeRequest('path param parent segment', 'GET', '/kv/a/../b'),
+  makeRequest('path param double slash', 'GET', '/kv//plain'),
+  makeRequest('path param encoded slash only', 'GET', '/kv/%2F', { known: { go: '404' } }),
+  makeRequest('path param NUL', 'GET', '/kv/a%00b'),
+  makeRequest('path param invalid utf8', 'GET', '/kv/%FF', { known: { python: '200', go: '200' } }),
+  makeRequest('path param trailing encoded dot', 'GET', '/kv/plain%2E'),
+  makeRequest('path param trailing dot', 'GET', '/kv/plain.'),
+  makeRequest('POST path param', 'POST', '/kv/plain'),
+  makeRequest('HEAD path param', 'HEAD', '/kv/plain'),
+  makeRequest('absolute root no path no query', 'GET', 'http://x'),
+  makeRequest('absolute doubled slash', 'GET', 'http://x//v1/echo?text=hi'),
+  makeRequest('absolute path backslash', 'GET', 'http://x/v1\\echo?text=hi'),
+  makeRequest('absolute encoded route letter', 'GET', 'http://x/v1/%65cho?text=hi'),
+  makeRequest('absolute port non-numeric', 'GET', 'http://x:bad/v1/echo?text=hi', { known: { python: '200', go: '400' } }),
+  makeRequest('absolute bare IPv6', 'GET', 'http://::1/v1/echo?text=hi', { known: { python: '200', go: '200' } }),
+  makeRequest('Expect duplicate', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Expect: 100-continue', 'Expect: 100-continue'], body: JSON_HI, autoLength: true }),
+  makeRequest('Expect continue chunked', 'POST', '/v1/echo', { headers: ['Content-Type: application/json', 'Transfer-Encoding: chunked', 'Expect: 100-continue'], body: CHUNKED_HI }),
+  makeRequest('Expect continue empty body', 'POST', '/v1/echo?text=hi', { headers: ['Expect: 100-continue', 'Content-Length: 0'] }),
+  makeRequest('Expect value uppercase', 'POST', '/v1/echo?text=hi', { headers: ['Expect: 100-CONTINUE'] }),
+  makeRequest('TRACE with body', 'TRACE', '/v1/echo?text=hi', { headers: ['Content-Length: 5'], body: 'hello' }),
+  makeRequest('OPTIONS with body', 'OPTIONS', '/v1/echo', { headers: ['Content-Length: 5'], body: 'hello' }),
+  makeRequest('DELETE chunked body', 'DELETE', '/v1/echo?text=hi', { headers: ['Transfer-Encoding: chunked'], body: CHUNKED_HI }),
+  { label: 'mixed case content-length', raw: 'POST /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\ncOnTeNt-LeNgTh: 2\r\nConnection: close\r\n\r\nhi' },
+  { label: 'content-length with underscore', raw: 'POST /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nContent_Length: 2\r\nConnection: close\r\n\r\nhi', known: { python: '201', go: '201' } },
+  { label: 'GET CL 0 with stray body', raw: 'GET /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\nhi', known: { python: '200', go: '200' } },
+  { label: 'POST CL 0 with stray body', raw: 'POST /v1/echo?text=hi HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\nhi', known: { python: '201', go: '201' } },
+  makeRequest('method Get mixed case', 'Get', '/v1/echo?text=hi'),
+  makeRequest('Host uppercase', 'GET', '/v1/echo?text=hi', { host: 'X' }),
+  makeRequest('GET query DEL byte', 'GET', '/v1/echo?text=%7F'),
+  makeRequest('GET path encoded NUL route', 'GET', '/v1/%00echo?text=hi'),
 ];
 
 function normalizeBody(text: string): string {

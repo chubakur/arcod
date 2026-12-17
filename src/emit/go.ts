@@ -1128,13 +1128,26 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\tif escaped == "" {');
   lines.push('\t\t\tescaped = "/"');
   lines.push('\t\t}');
-  lines.push('\t\tif uri := r.RequestURI; strings.HasPrefix(uri, "/") {');
+  lines.push('\t\turi := r.RequestURI');
+  lines.push('\t\tif strings.HasPrefix(uri, "/") {');
   lines.push('\t\t\traw := uri');
   lines.push('\t\t\tif i := strings.IndexAny(raw, "?#"); i >= 0 {');
   lines.push('\t\t\t\traw = raw[:i]');
   lines.push('\t\t\t}');
   lines.push('\t\t\tif strings.Contains(raw, string(rune(92))) {');
   lines.push('\t\t\t\tescaped = raw');
+  lines.push('\t\t\t}');
+  lines.push('\t\t} else if i := strings.Index(uri, "://"); i > 0 {');
+  // B374: WHATWG URL treats a backslash in an absolute-form path as a separator.
+  lines.push('\t\t\trest := uri[i+3:]');
+  lines.push('\t\t\tif slash := strings.IndexByte(rest, \'/\'); slash >= 0 {');
+  lines.push('\t\t\t\traw := rest[slash:]');
+  lines.push('\t\t\t\tif j := strings.IndexAny(raw, "?#"); j >= 0 {');
+  lines.push('\t\t\t\t\traw = raw[:j]');
+  lines.push('\t\t\t\t}');
+  lines.push('\t\t\t\tif strings.Contains(raw, string(rune(92))) {');
+  lines.push('\t\t\t\t\tescaped = raw');
+  lines.push('\t\t\t\t}');
   lines.push('\t\t\t}');
   lines.push('\t\t}');
   lines.push('\t\tcleaned := cleanEscapedPath(escaped)');
