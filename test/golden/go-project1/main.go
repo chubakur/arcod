@@ -640,7 +640,15 @@ func (c *guardedConn) advance() {
 				c.reject()
 				return
 			}
-			c.out = append(c.out, head...)
+			upgraded := head
+			if nl := bytes.IndexByte(head, '\n'); nl > 0 && bytes.HasSuffix(head[:nl], []byte(" HTTP/1.0\r")) {
+				var probe int64
+				if headBodyMode(head, &probe) == 2 {
+					upgraded = append([]byte(nil), head...)
+					copy(upgraded[nl-9:nl-1], []byte("HTTP/1.1"))
+				}
+			}
+			c.out = append(c.out, upgraded...)
 			c.left = 0
 			c.mode = headBodyMode(head, &c.left)
 		case 1:

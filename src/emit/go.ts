@@ -1356,7 +1356,18 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t\t\tc.reject()');
   lines.push('\t\t\t\treturn');
   lines.push('\t\t\t}');
-  lines.push('\t\t\tc.out = append(c.out, head...)');
+  // B387: net/http ignores Transfer-Encoding on HTTP/1.0 requests while
+  // llhttp (Node) and the Python kit decode a chunked body there. Forward a
+  // chunked HTTP/1.0 head as HTTP/1.1 so net/http frames the body the same way.
+  lines.push('\t\t\tupgraded := head');
+  lines.push('\t\t\tif nl := bytes.IndexByte(head, \'\\n\'); nl > 0 && bytes.HasSuffix(head[:nl], []byte(" HTTP/1.0\\r")) {');
+  lines.push('\t\t\t\tvar probe int64');
+  lines.push('\t\t\t\tif headBodyMode(head, &probe) == 2 {');
+  lines.push('\t\t\t\t\tupgraded = append([]byte(nil), head...)');
+  lines.push('\t\t\t\t\tcopy(upgraded[nl-9:nl-1], []byte("HTTP/1.1"))');
+  lines.push('\t\t\t\t}');
+  lines.push('\t\t\t}');
+  lines.push('\t\t\tc.out = append(c.out, upgraded...)');
   lines.push('\t\t\tc.left = 0');
   lines.push('\t\t\tc.mode = headBodyMode(head, &c.left)');
   lines.push('\t\tcase 1:');
