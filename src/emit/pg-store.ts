@@ -20,6 +20,28 @@ const PG_PROTOCOL = 196608;
 // /healthz, which pings with SELECT 1) forever.
 const PG_QUERY_TIMEOUT_MS = Number(process.env.ARCod_SQL_TIMEOUT_MS || process.env.ARCod_STORE_TIMEOUT_MS || 5000);
 
+// B391: pool bounds. The names accept both the historic ARCod_ prefix and the
+// plain ARCOD_ one, so a deployment does not depend on case-sensitive env.
+export function pgPoolOptions(env) {
+  const source = env || (typeof process !== 'undefined' && process.env ? process.env : {});
+  const pick = (names, fallback) => {
+    for (const name of names) {
+      const raw = source[name];
+      if (raw !== undefined && raw !== '') {
+        const value = Number(raw);
+        if (Number.isFinite(value) && value >= 0) return value;
+      }
+    }
+    return fallback;
+  };
+  const max = Math.max(1, Math.floor(pick(['ARCod_DB_POOL_MAX', 'ARCOD_DB_POOL_MAX', 'ARCod_PG_POOL_MAX'], 10)));
+  const min = Math.min(max, Math.floor(pick(['ARCod_DB_POOL_MIN', 'ARCOD_DB_POOL_MIN', 'ARCod_PG_POOL_MIN'], 1)));
+  const idleMs = pick(['ARCod_DB_POOL_IDLE_MS', 'ARCOD_DB_POOL_IDLE_MS'], 30000);
+  const healthMs = pick(['ARCod_DB_POOL_HEALTH_MS', 'ARCOD_DB_POOL_HEALTH_MS'], 30000);
+  const waitMs = pick(['ARCod_DB_POOL_WAIT_MS', 'ARCOD_DB_POOL_WAIT_MS'], PG_QUERY_TIMEOUT_MS || 5000);
+  return { min, max, idleMs, healthMs, waitMs };
+}
+
 export class PgError extends Error {
   constructor(code, message, severity) {
     super('postgres ' + code + ': ' + message);
@@ -380,6 +402,179 @@ export class PgConnection {
   }
 }
 
+// B391: a bounded pool of PgConnection sockets. Requests run in parallel up to
+// ARCod_DB_POOL_MAX; idle sockets are reused, health-checked with SELECT 1 and
+// closed after the idle timeout while ARCod_DB_POOL_MIN stay warm. No session
+// state (prepared statements, temp tables, SET) is kept between requests, so
+// the pool also works behind PgBouncer in transaction pooling mode.
+export class PgPool {
+  constructor(url, options) {
+    this.url = url;
+    this.options = Object.assign(pgPoolOptions(), options || {});
+    this.idle = [];
+    this.all = new Set();
+    this.waiters = [];
+    this.closed = false;
+    this.sweeping = false;
+    const idle = this.options.idleMs;
+    const health = this.options.healthMs;
+    const tick = idle > 0 && health > 0 ? Math.min(idle, health) : Math.max(idle, health);
+    if (tick > 0) {
+      this.timer = setInterval(() => this.sweep(), Math.max(100, Math.min(1000, Math.floor(tick / 2) || 1000)));
+      if (this.timer.unref) this.timer.unref();
+    } else {
+      this.timer = null;
+    }
+  }
+
+  size() { return this.all.size; }
+
+  primary() { return this.all.values().next().value || null; }
+
+  wake() {
+    if (this.waiters.length === 0) return;
+    const waiter = this.waiters.shift();
+    clearTimeout(waiter.timer);
+    waiter.resolve(null);
+  }
+
+  discard(connection) {
+    if (!connection) return;
+    this.all.delete(connection);
+    const index = this.idle.findIndex((slot) => slot.conn === connection);
+    if (index !== -1) this.idle.splice(index, 1);
+    try { if (connection.socket) connection.socket.destroy(); } catch (ignored) {}
+    connection.dead = true;
+    this.wake();
+  }
+
+  async takeIdle() {
+    while (this.idle.length > 0) {
+      const slot = this.idle.pop();
+      const connection = slot.conn;
+      if (!connection.alive()) { this.all.delete(connection); this.wake(); continue; }
+      if (this.options.healthMs > 0 && Date.now() - slot.since >= this.options.healthMs) {
+        try {
+          await connection.run('SELECT 1');
+        } catch (ignored) {
+          this.discard(connection);
+          continue;
+        }
+      }
+      return connection;
+    }
+    return null;
+  }
+
+  async acquire(timeoutMs) {
+    if (this.closed) throw new Error('postgres: connection pool is closed');
+    const limit = Number(timeoutMs) > 0 ? Number(timeoutMs) : (this.options.waitMs || 5000);
+    const deadline = Date.now() + limit;
+    while (true) {
+      const idle = await this.takeIdle();
+      if (idle) return idle;
+      if (this.all.size < this.options.max) {
+        const connection = new PgConnection(this.url);
+        this.all.add(connection);
+        try {
+          await connection.connect();
+          return connection;
+        } catch (error) {
+          this.all.delete(connection);
+          this.wake();
+          throw error;
+        }
+      }
+      const remain = deadline - Date.now();
+      if (remain <= 0) throw new Error('postgres: connection pool wait timeout');
+      const handed = await new Promise((resolve, reject) => {
+        const waiter = { resolve, timer: null };
+        waiter.timer = setTimeout(() => {
+          const index = this.waiters.indexOf(waiter);
+          if (index !== -1) this.waiters.splice(index, 1);
+          reject(new Error('postgres: connection pool wait timeout'));
+        }, remain);
+        this.waiters.push(waiter);
+      });
+      if (handed && handed.alive()) return handed;
+      if (handed) this.discard(handed);
+    }
+  }
+
+  release(connection) {
+    if (!connection) return;
+    if (this.closed || !connection.alive()) { this.discard(connection); return; }
+    if (this.waiters.length > 0) {
+      const waiter = this.waiters.shift();
+      clearTimeout(waiter.timer);
+      waiter.resolve(connection);
+      return;
+    }
+    this.idle.push({ conn: connection, since: Date.now() });
+  }
+
+  // Keep ARCod_DB_POOL_MIN sockets open and check the idle ones that outlive
+  // the health interval. A dead idle socket is dropped now, not on checkout.
+  sweep() {
+    if (this.closed || this.sweeping) return;
+    this.sweeping = true;
+    (async () => {
+      try {
+        const now = Date.now();
+        while (this.idle.length > 0 && this.options.idleMs > 0 && this.all.size > this.options.min) {
+          let oldest = 0;
+          for (let i = 1; i < this.idle.length; i += 1) {
+            if (this.idle[i].since < this.idle[oldest].since) oldest = i;
+          }
+          const slot = this.idle[oldest];
+          if (now - slot.since < this.options.idleMs) break;
+          this.idle.splice(oldest, 1);
+          this.all.delete(slot.conn);
+          try { await slot.conn.end(); } catch (ignored) {}
+        }
+        const stale = this.idle.filter((slot) => this.options.healthMs > 0 && now - slot.since >= this.options.healthMs);
+        for (const slot of stale) {
+          const index = this.idle.indexOf(slot);
+          if (index === -1) continue;
+          this.idle.splice(index, 1);
+          try {
+            await slot.conn.run('SELECT 1');
+            if (this.closed) this.discard(slot.conn);
+            else this.idle.push({ conn: slot.conn, since: Date.now() });
+          } catch (ignored) {
+            this.discard(slot.conn);
+          }
+        }
+        while (!this.closed && this.all.size < this.options.min) {
+          const connection = new PgConnection(this.url);
+          this.all.add(connection);
+          try { await connection.connect(); }
+          catch (ignored) { this.all.delete(connection); break; }
+          this.idle.push({ conn: connection, since: Date.now() });
+        }
+      } finally {
+        this.sweeping = false;
+      }
+    })();
+  }
+
+  async end() {
+    this.closed = true;
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    const connections = Array.from(this.all);
+    this.idle = [];
+    this.all.clear();
+    const waiters = this.waiters.splice(0, this.waiters.length);
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(null);
+    }
+    for (const connection of connections) {
+      try { await connection.end(); } catch (ignored) {}
+    }
+  }
+}
+
 function pgError(payload) {
   const fields = {};
   let at = 0;
@@ -603,30 +798,57 @@ function pgRowObject(columns, row) {
 class PgStore {
   constructor(url) {
     this.url = url;
-    this.connection = new PgConnection(url);
+    // Tests that load the store source without the wire module construct it
+    // from a stub; the real service always has PgPool.
+    this.pool = typeof PgPool === 'function' ? new PgPool(url, pgPoolOptions()) : null;
+    this._connection = this.pool ? null : new PgConnection(url);
+    this.txConn = null;
     this.schema = null;
     this.reconnecting = null;
+  }
+
+  // Compatibility facade: an idle socket for tests that close or inspect the
+  // store's connection; the pool owns every socket.
+  get connection() {
+    if (!this.pool) return this._connection;
+    const pool = this.pool;
+    return {
+      alive: () => Boolean(pool.primary() && pool.primary().alive()),
+      end: () => pool.end(),
+      reset: () => pool.end(),
+      run: (sql) => {
+        if (this.txConn) return this.txConn.run(sql);
+        const primary = pool.primary();
+        if (!primary) return Promise.reject(new Error('postgres: not connected'));
+        return primary.run(sql);
+      },
+    };
   }
 
   async prepare() {
     if (this.schema) {
       // Migrations are applied once; a socket that dropped afterwards only
-      // needs a new connection, not another migration pass.
+      // needs another pooled socket, not another migration pass.
       await this.schema;
-      if (!this.connection.alive()) await this.reconnect();
       return this.schema;
     }
     this.schema = (async () => {
+      if (!this.pool) {
+        await this._connection.connect();
+        if (migrationsEnabled()) await applyMigrations(this._connection, migrationService());
+        return;
+      }
       let lastError = null;
       for (let attempt = 0; attempt < 10; attempt += 1) {
+        let connection = null;
         try {
-          await this.connection.connect();
-          if (migrationsEnabled()) await applyMigrations(this.connection, migrationService());
+          connection = await this.pool.acquire();
+          if (migrationsEnabled()) await applyMigrations(connection, migrationService());
+          this.pool.release(connection);
           return;
         } catch (error) {
           lastError = error;
-          try { await this.connection.end(); } catch (ignored) {}
-          this.connection = new PgConnection(this.url);
+          if (connection) { try { await connection.end(); } catch (ignored) {} this.pool.discard(connection); }
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
       }
@@ -644,7 +866,12 @@ class PgStore {
     if (this.reconnecting) return await this.reconnecting;
     this.reconnecting = (async () => {
       try {
-        await this.connection.connect();
+        if (this.pool) {
+          const connection = await this.pool.acquire();
+          this.pool.release(connection);
+        } else {
+          await this._connection.connect();
+        }
       } finally {
         this.reconnecting = null;
       }
@@ -655,7 +882,40 @@ class PgStore {
   async query(sql) {
     await this.prepare();
     try {
-      return await this.connection.run(sql);
+      if (!this.pool) return await this._connection.run(sql);
+      const verb = String(sql).trim().toUpperCase();
+      const pinned = this.txConn;
+      if (pinned) {
+        // A transaction holds one socket: BEGIN opened it and COMMIT or
+        // ROLLBACK releases it back to the pool, so every statement of the
+        // transaction reaches the same backend (PgBouncer transaction mode).
+        const result = await pinned.run(sql);
+        if (verb === 'COMMIT' || verb === 'ROLLBACK') {
+          this.txConn = null;
+          if (pinned.alive()) this.pool.release(pinned);
+          else this.pool.discard(pinned);
+        }
+        return result;
+      }
+      if (verb === 'BEGIN') {
+        const connection = await this.pool.acquire();
+        try {
+          const result = await connection.run(sql);
+          this.txConn = connection;
+          return result;
+        } catch (error) {
+          if (connection.alive()) this.pool.release(connection);
+          else this.pool.discard(connection);
+          throw error;
+        }
+      }
+      const connection = await this.pool.acquire();
+      try {
+        return await connection.run(sql);
+      } finally {
+        if (connection.alive()) this.pool.release(connection);
+        else this.pool.discard(connection);
+      }
     } catch (error) {
       // PostGIS is an extension, not a given: a spatial predicate on a server
       // without it is 42883 (no function st_contains), and an empty page would

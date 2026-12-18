@@ -79,10 +79,21 @@ database its build speaks (mysql:8.4 or postgres:16-alpine) with the matching
 
 ## Errors and reconnects (B90)
 
-The client keeps one socket for the whole service and pipelines statements
-through it. A failed statement is not a broken connection: Postgres sends
-`ErrorResponse` and then `ReadyForQuery`, so the error rejects only the
-statement that caused it and the next queued statement is written normally.
+The store keeps a bounded pool of sockets (B391): `ARCod_DB_POOL_MIN` (default
+1), `ARCod_DB_POOL_MAX` (default 10), `ARCod_DB_POOL_IDLE_MS` (default 30000),
+`ARCod_DB_POOL_HEALTH_MS` (default 30000) and `ARCod_DB_POOL_WAIT_MS` (default
+`ARCod_SQL_TIMEOUT_MS`, 5000). Parallel requests run on separate sockets up to
+the max; the rest wait for a free one and fail with `connection pool wait
+timeout` when the wait expires. Idle sockets above the min close after the idle
+timeout, and a socket idle past the health interval answers `SELECT 1` or is
+replaced. The pool keeps no session state (no prepared statements, temp tables
+or `SET`), so it also works through PgBouncer in transaction pooling mode;
+run the changelog (`arcod migrate`) on a direct or session-pooled connection
+because its advisory lock is session-scoped. Each statement inside one socket
+still pipelines in arrival order. A failed statement is not a broken
+connection: Postgres sends `ErrorResponse` and then `ReadyForQuery`, so the
+error rejects only the statement that caused it and the next queued statement
+is written normally.
 Unique violations therefore reach `entityInsert`/`entityUpdate` as `Conflict`
 (409), and `/healthz` keeps answering after a duplicate insert instead of
 waiting on a destroyed socket.
@@ -93,11 +104,14 @@ aborted") until `ROLLBACK`. Both errors are ordinary statement errors, so the
 socket stays usable and a rollback puts the connection back in service — that
 is how `PgStore.take()`/`takeIf()` recover in their `catch`.
 
-The service runtime never lets two transactions share that connection (B110):
-a transactional operation takes the store exclusively for its whole body and
-every other request waits its turn. A duplicate key in the second request
-therefore answers `409 Conflict` after the first commit, instead of opening a
-second `BEGIN` inside the first transaction and rolling the winner's row away.
+An explicit transaction pins one pooled socket from `BEGIN` through leading
+statements and `COMMIT`/`ROLLBACK`, then returns it to the pool (the same
+socket is needed by PgBouncer transaction pooling). The service runtime never
+lets two transactions share that socket (B110): a transactional operation
+takes the store exclusively for its whole body and every other request waits
+its turn. A duplicate key in the second request therefore answers `409
+Conflict` after the first commit, instead of opening a second `BEGIN` inside
+the first transaction and rolling the winner's row away.
 
 Only transport failures and startup/auth errors end the connection. A dropped
 socket rejects everything in flight and queued, and the store reconnects before
