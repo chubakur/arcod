@@ -79,7 +79,7 @@ function backend(options: { delayMs?: number } = {}) {
     let buffer = Buffer.alloc(0);
     let started = false;
     socket.on('data', (chunk) => {
-      buffer = Buffer.concat([buffer, chunk]);
+      buffer = Buffer.concat([buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
       while (buffer.length >= 4) {
         const length = buffer.readUIntLE(0, 3);
         if (buffer.length < 4 + length) return;
