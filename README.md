@@ -2950,8 +2950,10 @@ pass to `io.insert`/`fetch`/`update`/`remove`/`find`, so a DTO such as
 `AlertAck { ok, id }` returned by a storing operation gets no table. A scaffold
 project with no bodies keeps the older rule (every record type is a table),
 because nothing says which shape is stored. A string field that is a key (the
-`id` column or a `unique` member) is `VARCHAR(191)`, never `TEXT` — a TEXT
-primary key is MySQL error 1170 and hides every later migration.
+`id` column, a `unique` member or a plain `index`) is `VARCHAR(191)`, never
+`TEXT` — a TEXT key is MySQL error 1170 and hides every later migration. A
+declared bound (`string(max: 40)`) wins; a bound wider than 191 keeps its
+VARCHAR and the MySQL index takes a 191-character prefix.
 
 Each migration carries a `version`, a `checksum` (sha256 of up+down) and
 `up`/`down` SQL. The generated service applies them on boot (sql driver):
@@ -2961,6 +2963,9 @@ both have a `0002` (`assignment` here, `rotation` there) on the same database;
 a table written by an older build is upgraded in place and its rows are adopted
 by the first service whose checksum matches. A re-run is a no-op, and a
 migration that was edited after being applied refuses to start the service.
+For a rolling update, declare `migrations: manual` on the service (or set
+`ARCod_MIGRATE=0`): the replica then skips the boot pass and an operator (a
+pre-deploy Job or `arcod migrate`) owns the DDL.
 
 The DDL is dialect-shaped: `--dialect postgres` emits double-quoted identifiers,
 `TIMESTAMPTZ`, `BOOLEAN`, `CONSTRAINT ... UNIQUE` and `CREATE INDEX` instead of
