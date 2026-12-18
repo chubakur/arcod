@@ -7,7 +7,7 @@ import { builtinRegistry, type ProviderRegistry } from './registry.ts';
 import { CAPABILITIES, capabilityFor, storageKind, storageUse } from './capabilities.ts';
 import { deployNames, deployProvider } from './deploy.ts';
 import { CLOUD_PROVIDERS, MANAGED_PROVIDERS, managedEndpoint, managedResource } from './emit/terraform.ts';
-import { baseType, defaultValue, isSqlUse, migrationPlans, migrationsOffSqlUse, readOnlySqlUse, sqlAliasesOf } from './migrate.ts';
+import { baseType, defaultValue, destructiveMigrations, isSqlUse, migrationPlans, migrationsOffSqlUse, readOnlySqlUse, sqlAliasesOf } from './migrate.ts';
 import { boundsOf, constraintOf, describeViolation, lengthArg, lengthBoundsOf, unknownFormatOf } from './constraints.ts';
 import { isIsoInstant } from './instant.ts';
 import { implBodyKeyFor, implBodyName, implBodyPath, implCollisions, implImportBundle, implSignatureProblems, stripBodyImports, topLevelDeclarationSites } from './impl.ts';
@@ -3781,6 +3781,11 @@ export function checkSharedSqlBase(mod: ModuleNode, diags: Diagnostic[]): void {
       const entry = migrationPlans(mod, owner.svc).find((plan) => (aliases.length <= 1 ? plan.alias === null : plan.alias === alias));
       if (!entry) continue;
       for (const migration of entry.plan.migrations) {
+        for (const hit of destructiveMigrations({ service: owner.svc.name, migrations: [migration] })) {
+          diags.push(diag('A149', 'error', mod.file, owner.loc, 'services.' + owner.svc.name + '.uses.' + alias,
+            'migration ' + migration.version + ' ' + migration.name + ' uses destructive DDL (' + hit.kind + '): ' + hit.statement.split('\n')[0],
+            hit.hint));
+        }
         const first = tables.get(migration.name);
         if (!first) {
           tables.set(migration.name, { up: migration.up, svc: owner.svc });

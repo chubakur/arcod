@@ -2962,10 +2962,20 @@ them — the row is `(service, version)`, so two sql services of one module can
 both have a `0002` (`assignment` here, `rotation` there) on the same database;
 a table written by an older build is upgraded in place and its rows are adopted
 by the first service whose checksum matches. A re-run is a no-op, and a
-migration that was edited after being applied refuses to start the service.
+migration that was edited after being applied refuses to start the service;
+the refusal names the service and both checksums (applied and current).
+`ARCod_MIGRATE=only-forward` is the rolling-update escape hatch: an already
+applied version with a changed checksum is reported and skipped while newer
+versions still apply.
 For a rolling update, declare `migrations: manual` on the service (or set
 `ARCod_MIGRATE=0`): the replica then skips the boot pass and an operator (a
-pre-deploy Job or `arcod migrate`) owns the DDL.
+pre-deploy Job or `arcod migrate`) owns the DDL. Kubernetes renders an sql
+service with `migrate-job.yaml`: the same image runs `migrate` once before the
+Deployment (a Helm pre-install/pre-upgrade hook), and the replica Deployment
+takes `ARCod_MIGRATE=0` so no pod applies DDL while old replicas serve.
+`arcod migrate --check` prints the full checksums without writing files and
+refuses destructive DDL (DROP, TRUNCATE, RENAME, type change) with an
+expand/contract hint; `check` reports the same class as A149.
 
 The DDL is dialect-shaped: `--dialect postgres` emits double-quoted identifiers,
 `TIMESTAMPTZ`, `BOOLEAN`, `CONSTRAINT ... UNIQUE` and `CREATE INDEX` instead of
@@ -3217,6 +3227,7 @@ Errors:
 - `A146` a job schedule is malformed or misplaced (B271): `job ... { every: 30s }` needs a positive duration with a known unit (`ms`, `s`, `m`, `h`, `d`), `job ... { cron: "0 3 * * *" }` needs five valid fields (minute hour day month weekday), a job may declare only one of `every`/`cron`, and an operation or a queue consumer cannot carry either;
 - `A147` a `ui` with `assets` names an invalid path or mixes in generated-page clauses: the path must be relative inside the project without `..`/`.` or backslashes, the directory must carry `index.html`, and `layout`, `render`, `locale`, `locales`, `theme`, `start/join/state/advance`, `history/send`, `slide`, `screens` and `route != "/"` cannot be combined with `assets`;
 - `A148` a `ui` screen or component is invalid: unknown component or icon, unknown/missing or wrongly typed property, a non-field child in `Form`, duplicate or empty screen, `every` below 250 ms, a non-GET `data`, or screens combined with `layout`, `slides`, `render: ssr` or `locales`;
+- `A149` a generated migration contains destructive DDL (`DROP`, `TRUNCATE`, `RENAME`, or an `ALTER ... COLUMN` type change): applying it while old replicas serve breaks a rolling update. Rewrite the change as expand/contract — add the new shape, backfill, switch readers/writers, then remove the old one in a later release; the same lint runs in `arcod migrate --check`;
 - `A141` two sql services of one module declare the same sql alias and their plans write the same table with different DDL: a sql alias is one database, each service applies its own plan, and `CREATE TABLE IF NOT EXISTS` makes the second plan a silent no-op, so its rules (unique keys, indexes) never reach the table. check names the table and both services (B279); keep the table in one plan, or give the service its own alias and binding;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or

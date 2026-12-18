@@ -25,7 +25,7 @@ import { pickService } from './emit/service.ts';
 import { clickhouseSchemaSql, olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
 import { applyClickhouseSchema, olapTarget } from './olap-apply.ts';
 import { serviceEndpoints } from './emit/compose.ts';
-import { entitiesFromBodies, migrationPlans, storesSql, formatMigrations, type MigrationPlan } from './migrate.ts';
+import { destructiveMigrations, entitiesFromBodies, migrationPlans, storesSql, formatMigrations, type MigrationPlan } from './migrate.ts';
 import { dialectNamed } from './dialects.ts';
 import { formatSource } from './fmt.ts';
 import { diffSpecs } from './diff.ts';
@@ -64,7 +64,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   openapi: ['--service', '--out'],
   graphql: ['--service', '--out'],
   grpc: ['--service', '--out'],
-  migrate: ['--json', '--dialect', '--service', '--olap-url'],
+  migrate: ['--json', '--dialect', '--service', '--olap-url', '--check'],
   build: ['--reference', '--impl', '--port', '--dialect', '--env', '--json'],
   test: ['--impl', '--reference', '--port', '--json', '--url', '--service'],
   make: ['--force', '--skip-impl', '--no-test', '--model', '--endpoint', '--max-tokens', '--allow-remote', '--reference', '--port', '--json'],
@@ -1079,7 +1079,7 @@ async function runMigrate(flags: Flags): Promise<void> {
   const implLib = await implLibFor(loaded.dir);
   const olapUse = svc.uses.find((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
   let olap: { artifact: string; tables: string[]; applied: boolean; url?: string } | null = null;
-  if (olapUse) {
+  if (olapUse && !flags.check) {
     const { tables, problems } = olapTablesFromTypes(loaded.mod.types, olapUseOptions(olapUse.params), olapTableNamesFromBodies(implBodies, declaredRecords, implLib));
     // A column the builder cannot spell is reported by name instead of being
     // guessed: the table map the adapter carries comes from the same call, so
@@ -1128,6 +1128,36 @@ async function runMigrate(flags: Flags): Promise<void> {
   const plans = storesSql(svc)
     ? migrationPlans(loaded.mod, svc, { dialect: dialectNamed(resolveDialect(loaded.mod, dialectFlag(flags))), entities })
     : [{ alias: null, plan: { service: svc.name, migrations: [] } }];
+  if (flags.check) {
+    // B390: pre-deploy gate. Print the full checksums and refuse destructive
+    // DDL with an expand/contract hint; nothing is written in check mode.
+    const destructive = plans.flatMap(({ alias, plan }) => destructiveMigrations(plan)
+      .map((hit) => ({ base: alias, ...hit })));
+    if (flags.json) {
+      console.log(JSON.stringify({
+        service: svc.name,
+        ok: destructive.length === 0,
+        migrations: plans.flatMap(({ alias, plan }) => plan.migrations.map((m) => ({
+          base: alias, version: m.version, name: m.name, checksum: m.checksum,
+        }))),
+        destructive,
+      }, null, 2));
+    } else {
+      console.log('migration check for ' + svc.name + ': ' + (destructive.length === 0 ? 'ok' : destructive.length + ' destructive statement(s)'));
+      for (const { alias, plan } of plans) {
+        for (const migration of plan.migrations) {
+          console.log('  ' + (alias ? alias + '/' : '') + migration.version + ' ' + migration.name + '  checksum ' + migration.checksum);
+        }
+      }
+      for (const hit of destructive) {
+        const where = (hit.base ? hit.base + '/' : '') + hit.version + ' ' + hit.name;
+        console.error('destructive ' + hit.kind + ' in ' + where + ': ' + hit.statement.split('\n')[0]);
+        console.error('  hint: ' + hit.hint);
+      }
+    }
+    if (destructive.length > 0) process.exitCode = 1;
+    return;
+  }
   // B100.2c: a two-store service publishes one plan per base under
   // migrations/<alias>/; a single-store service keeps one flat directory.
   const artifacts: Array<{ plan: MigrationPlan; dir: string; label: string | null }> = [];
@@ -2160,7 +2190,7 @@ Print the GraphQL schema (or write it with --out).`,
   grpc: `usage: arcod grpc [dir|spec.arc] [--service name] [--out file]
 
 Print the gRPC .proto (or write it with --out).`,
-  migrate: `usage: arcod migrate [dir|spec.arc] [--json] [--dialect mysql|postgres] [--service name] [--olap-url url]
+  migrate: `usage: arcod migrate [dir|spec.arc] [--json] [--dialect mysql|postgres] [--service name] [--olap-url url] [--check]
 
 Print the migrations for the stored entities. --dialect picks the SQL dialect.
 --service picks whose plan in a multi-service module: the first service writes
@@ -2266,7 +2296,7 @@ usage:
   arcod openapi [dir|spec.arc] [--service name] [--out file]
   arcod graphql [dir|spec.arc] [--service name] [--out file]
   arcod grpc  [dir|spec.arc] [--service name] [--out file]
-  arcod migrate [dir|spec.arc] [--json] [--dialect mysql|postgres] [--service name] [--olap-url url]
+  arcod migrate [dir|spec.arc] [--json] [--dialect mysql|postgres] [--service name] [--olap-url url] [--check]
   arcod fmt  [dir|spec.arc|pattern] [--check] [--write] [--to version] [--json]
   arcod diff <a.arc|dir> <b.arc|dir>
   arcod adopt <openapi.json>

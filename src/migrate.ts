@@ -471,3 +471,54 @@ export function migrationPlans(
     plan: migrationPlan(mod, svc, { ...options, alias, entities: aliasEntities(mod, svc, alias, options.entities ?? null) }),
   }));
 }
+
+// B390: destructive DDL lint. A migration that drops, truncates or renames
+// breaks replicas still serving the previous version; the honest path is an
+// expand/contract pair. This scan is deliberately conservative: it looks at
+// the up SQL only and names the statement so a report can point at it.
+export interface DestructiveMigration {
+  version: string;
+  name: string;
+  kind: 'DROP' | 'TRUNCATE' | 'RENAME' | 'TYPE-CHANGE';
+  statement: string;
+  hint: string;
+}
+
+const DESTRUCTIVE_DDL: Array<{ kind: DestructiveMigration['kind']; re: RegExp; hint: string }> = [
+  {
+    kind: 'DROP',
+    re: /\bDROP\s+(?:TABLE|COLUMN|INDEX|CONSTRAINT|VIEW|SCHEMA|DATABASE)\b/i,
+    hint: 'expand/contract: stop reading and writing this object in one release, then drop it only after every replica runs the new schema',
+  },
+  {
+    kind: 'TRUNCATE',
+    re: /\bTRUNCATE\b/i,
+    hint: 'expand/contract: migrate rows in batches or via a backfill job; TRUNCATE cannot run while old replicas serve',
+  },
+  {
+    kind: 'RENAME',
+    re: /\bRENAME\s+(?:TABLE|COLUMN|INDEX|TO)\b|\bALTER\s+TABLE\b[^;]*\bRENAME\b/i,
+    hint: 'expand/contract: add the new name beside the old one, dual-write, switch readers, then remove the old one later',
+  },
+  {
+    kind: 'TYPE-CHANGE',
+    re: /\bALTER\s+TABLE\b[^;]*\b(?:ALTER|MODIFY|CHANGE)\s+COLUMN\b/i,
+    hint: 'expand/contract: add a new column with the target type, backfill, switch reads and writes, then drop the old column',
+  },
+];
+
+export function destructiveMigrations(plan: MigrationPlan): DestructiveMigration[] {
+  const hits: DestructiveMigration[] = [];
+  for (const migration of plan.migrations) {
+    for (const statement of migration.up.split(/;\s*(?:\r?\n|$)/)) {
+      const text = statement.trim();
+      if (text === '') continue;
+      for (const rule of DESTRUCTIVE_DDL) {
+        if (!rule.re.test(text)) continue;
+        hits.push({ version: migration.version, name: migration.name, kind: rule.kind, statement: text, hint: rule.hint });
+        break;
+      }
+    }
+  }
+  return hits;
+}

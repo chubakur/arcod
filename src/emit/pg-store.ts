@@ -463,6 +463,14 @@ function migrationsEnabled() {
   return flag !== '0' && flag !== 'false' && flag !== 'off' && flag !== 'manual';
 }
 
+// B390: only-forward lets a new replica boot beside old ones when an applied
+// migration's checksum changed; the default stays strict.
+function migrationMode() {
+  if (typeof process === 'undefined' || !process.env) return 'strict';
+  const flag = String(process.env.ARCod_MIGRATE ?? process.env.ARCOD_MIGRATE ?? '').trim().toLowerCase();
+  return flag === 'only-forward' ? 'only-forward' : 'strict';
+}
+
 async function applyMigrations(connection, service) {
   const owner = String(service || '');
   // Two services on one database used to race here: both saw no row for
@@ -489,7 +497,12 @@ async function applyMigrations(connection, service) {
       const mine = rows.find((row) => String(row[0]) === owner);
       if (mine) {
         if (String(mine[1]) !== migration.checksum) {
-          throw new Error('migration ' + migration.version + ' (' + migration.name + ') was edited after it was applied: checksum mismatch');
+          const report = 'migration ' + migration.version + ' (' + migration.name + ') was edited after it was applied on service ' + (owner || 'unknown') + ': checksum mismatch (applied ' + String(mine[1]) + ', current ' + migration.checksum + ')';
+          if (migrationMode() === 'only-forward') {
+            console.warn('arcod migrate (only-forward): ' + report + '; keeping the applied schema and moving forward');
+            continue;
+          }
+          throw new Error(report + '; add an expand/contract migration instead of editing an applied file');
         }
         continue;
       }

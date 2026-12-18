@@ -947,6 +947,19 @@ func (s *IO) Migrate() error {
 	return s.MigrateForce()
 }
 
+// migrationMode reports only-forward when an edited applied migration should
+// warn instead of refusing to boot (B390).
+func migrationMode() string {
+	flag := strings.ToLower(strings.TrimSpace(os.Getenv("ARCod_MIGRATE")))
+	if flag == "" {
+		flag = strings.ToLower(strings.TrimSpace(os.Getenv("ARCOD_MIGRATE")))
+	}
+	if flag == "only-forward" {
+		return "only-forward"
+	}
+	return "strict"
+}
+
 // MigrateForce applies the changelog unconditionally: the pre-deploy Job runs
 // the image with a migrate argument even when replicas skip DDL on boot.
 func (s *IO) MigrateForce() error {
@@ -996,7 +1009,13 @@ func (pg *PG) ApplyMigrations() error {
 			}
 			if row[0] == service {
 				if row[1] != migration.Checksum {
-					return fmt.Errorf("migration %s (%s) was edited after it was applied on service %s: checksum mismatch", migration.Version, migration.Name, service)
+					report := fmt.Sprintf("migration %s (%s) was edited after it was applied on service %s: checksum mismatch (applied %s, current %s)", migration.Version, migration.Name, service, row[1], migration.Checksum)
+					if migrationMode() == "only-forward" {
+						fmt.Fprintln(os.Stderr, "arcod migrate (only-forward): "+report+"; keeping the applied schema and moving forward")
+						mine = true
+						continue
+					}
+					return fmt.Errorf("%s; add an expand/contract migration instead of editing an applied file", report)
 				}
 				mine = true
 				continue

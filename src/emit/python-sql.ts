@@ -121,6 +121,7 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('import decimal');
   lines.push('import json');
   lines.push('import os');
+  lines.push('import sys');
   lines.push('import threading');
   lines.push('import uuid');
   lines.push('from urllib.parse import unquote, urlparse');
@@ -267,6 +268,13 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
           'ALTER TABLE arcod_migrations ADD PRIMARY KEY (service, version)',
         ],
   ));
+  lines.push('');
+  lines.push('');
+  lines.push('def _migration_mode():');
+  lines.push('    """B390: only-forward warns on an edited applied migration instead of');
+  lines.push('    refusing to boot; the default stays strict."""');
+  lines.push('    flag = (os.environ.get("ARCod_MIGRATE") or os.environ.get("ARCOD_MIGRATE") or "").strip().lower()');
+  lines.push('    return "only-forward" if flag == "only-forward" else "strict"');
   lines.push('');
   lines.push('');
   lines.push('def _statements(sql):');
@@ -481,7 +489,11 @@ def _decode_cursor(cursor):
   lines.push('                mine = next((row for row in rows if str(row[\"service\"]) == self.service), None)');
   lines.push('                if mine:');
   lines.push('                    if mine[\"checksum\"] != migration[\"checksum\"]:');
-  lines.push('                        raise SqlError(\"migration \" + migration[\"version\"] + \" (\" + migration[\"name\"] + \") was edited after it was applied: checksum mismatch\")');
+  lines.push('                        report = \"migration \" + migration[\"version\"] + \" (\" + migration[\"name\"] + \") was edited after it was applied on service \" + (self.service or \"unknown\") + \": checksum mismatch (applied \" + str(mine[\"checksum\"]) + \", current \" + migration[\"checksum\"] + \")\"');
+  lines.push('                        if _migration_mode() == \"only-forward\":');
+  lines.push('                            print(\"arcod migrate (only-forward): \" + report + \"; keeping the applied schema and moving forward\", file=sys.stderr)');
+  lines.push('                        else:');
+  lines.push('                            raise SqlError(report + \"; add an expand/contract migration instead of editing an applied file\")');
   lines.push('                    continue');
   lines.push('                # A row from before the ledger carried its service: the same');
   lines.push('                # checksum is the same SQL, so adopting it is exact. A different');
