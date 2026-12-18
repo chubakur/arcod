@@ -244,6 +244,34 @@ test('an idle socket is health-checked with SELECT 1 and replaced when it died',
   }
 });
 
+test('pool soak: repeated parallel batches stay within max and close every socket on end', async () => {
+  const mod = await loadStore();
+  const db = backend({ delayMs: 5 });
+  await new Promise<void>((resolve) => db.server.listen(0, '127.0.0.1', resolve));
+  const port = (db.server.address() as { port: number }).port;
+  let store: any = null;
+  try {
+    await withEnv({ ARCod_DB_POOL_MAX: '4', ARCod_DB_POOL_MIN: '1', ARCod_DB_POOL_WAIT_MS: '2000' }, async () => {
+      store = new mod.PgStore('postgres://arcod:arcod@127.0.0.1:' + port + '/arcod');
+      await store.prepare();
+      for (let round = 0; round < 20; round += 1) {
+        const answers = await Promise.all(Array.from({ length: 6 }, () => store.ping()));
+        assert.deepEqual(answers, ['PONG', 'PONG', 'PONG', 'PONG', 'PONG', 'PONG']);
+      }
+      assert.ok(db.peak() >= 2 && db.peak() <= 4, 'parallel batches used between 2 and 4 sockets, peak ' + db.peak());
+      assert.ok(db.connections() <= 4, 'the pool never opened more than max sockets');
+      assert.ok(store.pool.size() >= 1 && store.pool.size() <= 4, 'idle pool stays within min..max');
+      await store.connection.end();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(store.pool.size(), 0, 'end() released every pooled socket');
+      assert.equal(db.sockets.size, 0, 'the server saw every socket close');
+    });
+  } finally {
+    try { if (store) await store.connection.end(); } catch (ignored) {}
+    await db.close();
+  }
+});
+
 test('a transaction pins one pooled socket through BEGIN, statements and COMMIT', async () => {
   const mod = await loadStore();
   const db = backend();
