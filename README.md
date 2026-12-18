@@ -807,7 +807,9 @@ that uses a mysql `sql`
 store, `stream`, `graphql`, an `llm`, a call to another
 service,
 a ui page, a saga, or a job that drives a saga is refused by
-name at build time. A Go body at `impl/<op>.go` (or
+name at build time. The capability × language matrix in
+`docs/parity-matrix.md` lists what each kit carries and the diagnostic `check`
+gives for every gap. A Go body at `impl/<op>.go` (or
 `impl/<service>/<op>.go` beside other services) is spliced into `ops.go`
 verbatim. In `build --impl` every declared operation must have one: an
 operation with no `func op<Name>` in any file fails the build, naming the
