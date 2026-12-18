@@ -1622,13 +1622,21 @@ The manifest is rendered from the environment it names (`arcod k8s
 and the workloads are that environment's binds. A module that keeps mysql at
 home and postgres in the cloud therefore renders a postgres manifest for prod.
 
-**Scaling** is the application's: `--replicas n` (`replicaCount` in the chart)
-sizes the app Deployment and the web tier. A provider workload keeps one
-replica — the images are single-instance software (redis with no cluster
-configuration, mysql on a `ReadWriteOnce` claim), so two of them behind one
-Service would answer from two different stores. For the same reason a provider
-Deployment rolls as `Recreate`: the old pod releases the volume before the new
-one mounts it, and the two never serve side by side.
+**Scaling** is the application's: `--replicas n` (`replicaCount` in the chart,
+seeded from the flag) sizes the app Deployment and the web tier. A stateless
+service on an external SQL database — a cloud-managed endpoint or one shared
+provider Service — can run several replicas: the Postgres store pools sockets
+(`ARCod_DB_POOL_*`), the schema is applied once by the `migrate-job.yaml` Job
+(or Helm hook) and replicas carry `ARCod_MIGRATE=0`. Keep exactly one replica
+when state lives in the process or on a local disk: the in-process
+`websocket` stream, local blob/blob-preview files, in-memory queues, and a
+service on a `sql` provider whose image is single-instance (mysql on a
+`ReadWriteOnce` claim) still share one store and one volume. A provider
+workload itself keeps one replica — the images are single-instance software
+(redis with no cluster configuration, mysql on a `ReadWriteOnce` claim), so
+two of them behind one Service would answer from two different stores. For the
+same reason a provider Deployment rolls as `Recreate`: the old pod releases the
+volume before the new one mounts it, and the two never serve side by side.
 
 **Secrets** are declared by the providers, not guessed from names: `postgres`
 marks `POSTGRES_PASSWORD` and `DATABASE_URL` sensitive, `s3` marks
@@ -2069,11 +2077,17 @@ def importRows(input, io):
 `importRows(rows, io)` receives the whole `{ rows: … }` object in `rows` and
 fails on `.split`.
 
-When a service uses `sql`, one connection carries every statement and it takes
-a queue: a body's concurrent `io` calls (or a queue consumer next to an HTTP
-request) are serialized on the wire, so two operations cannot read each
-other's rows. `Promise.all` answers the same numbers as a sequential run; the
-price is throughput — one statement at a time per replica.
+When a service uses `sql`, the MySQL store carries every statement on one
+connection and queues them: a body's concurrent `io` calls (or a queue
+consumer next to an HTTP request) are serialized on the wire, so two
+operations cannot read each other's rows. `Promise.all` answers the same
+numbers as a sequential run; the price is throughput — one statement at a time
+per replica. The Postgres store keeps a bounded pool instead
+(`ARCod_DB_POOL_MIN`, `ARCod_DB_POOL_MAX`, `ARCod_DB_POOL_IDLE_MS`,
+`ARCod_DB_POOL_HEALTH_MS`, `ARCod_DB_POOL_WAIT_MS`): parallel requests use
+separate sockets up to the max, idle sockets are swept and health-checked,
+and an explicit transaction pins one socket from `BEGIN` to `COMMIT`/`ROLLBACK`
+(so PgBouncer transaction pooling works).
 
 A transactional operation (one that writes a fact and publishes through the
 outbox) holds the whole store for its body: other requests wait until it

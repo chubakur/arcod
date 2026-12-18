@@ -979,11 +979,11 @@ function chartYaml(mod: ModuleNode, ctx: Ctx): string {
   ].join('\n');
 }
 
-function valuesYaml(ctx: Ctx, appImage: string, webImage: string, host: string | null, ingressClass: string): string {
+function valuesYaml(ctx: Ctx, appImage: string, webImage: string, host: string | null, ingressClass: string, replicas: string): string {
   const app = splitImage(appImage);
   const web = splitImage(webImage);
   return [
-    'replicaCount: 1',
+    'replicaCount: ' + replicas,
     '',
     'image:',
     '  repository: ' + app.repository,
@@ -1033,7 +1033,7 @@ export function helmChart(mod: ModuleNode, options: K8sOptions = {}): EmittedFil
   const host = options.host ?? null;
   const files: EmittedFile[] = [
     { path: 'Chart.yaml', content: chartYaml(mod, ctx) },
-    { path: 'values.yaml', content: valuesYaml(ctx, appImage, webImage, host, options.ingressClass ?? 'nginx') },
+    { path: 'values.yaml', content: valuesYaml(ctx, appImage, webImage, host, options.ingressClass ?? 'nginx', String(options.replicas ?? 1)) },
     ...(Object.keys(ctx.plainEnv).length > 0
       ? [{ path: 'templates/configmap.yaml', content: configMapYaml(ctx.name + '-env', ctx.namespace, ctx.plainEnv) }]
       : []),
