@@ -111,6 +111,8 @@ export function successStatus(op: OpNode): number {
 export interface ContractOp {
   name: string;
   route: RouteParts | null;
+  // B392: a transactional op runs inside one store transaction in every kit.
+  transactional?: boolean;
   // Every parameter name in declaration order: a raw (non-JSON) body fills
   // the one name the URL did not carry (B310).
   params: string[];
@@ -129,6 +131,7 @@ export function contractOps(mod: ModuleNode, ops: OpNode[]): ContractOp[] {
     .map((op) => ({
       name: op.name,
       route: parseRoute(op),
+      transactional: op.transactional === true,
       params: op.params.map((param) => param.name),
       inputKinds: inputKinds(mod, op),
       required: requiredParams(op),

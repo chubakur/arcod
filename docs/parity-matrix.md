@@ -13,7 +13,7 @@ contract. `test/parity-matrix.test.ts` probes every row through `check`.
 | blob store | yes | yes | yes |
 | sql store, Postgres | yes | yes | yes |
 | sql store, MySQL | yes | no at build (goUnsupported) | yes |
-| transactional op | yes | no (A127) | yes |
+| transactional op | yes | yes | yes |
 | internal op | yes | no (A140) | yes |
 | wildcard / ANY route | yes | no (A129) | yes |
 | stream / websocket | yes | no (A134) | no (A115) |

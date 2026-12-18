@@ -3609,18 +3609,9 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
           'add uses <alias>: sql and bind it to a database, or drop transactional from the op'));
         continue;
       }
-      // A127: the go and python kits do not open a transaction yet. Ignoring
-      // the clause would run the body without one while the model says
-      // otherwise, so the gap is named here (B206).
-      const language = svc.language ?? 'node';
-      // B392: the Python kit wraps transactional ops on its thread-local SQL
-      // connection; the Go kit still has no transaction path.
-      if (language === 'go') {
-        diags.push(diag('A127', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
-          `transactional op ${op.name} is not carried by the ${language} kit yet: the body would run without a transaction`,
-          'keep the operation in a node service, or drop transactional until the kit opens one; see docs/parity-matrix.md'));
-        continue;
-      }
+      // B392: all three kits open a transaction for a transactional op
+      // (Node on its store, Python on its thread-local SQL connection, Go on
+      // a pinned postgres connection via BeginTx), so no language is refused.
       // B218: the service block is the base list and the operation clause
       // narrows it — an op that writes what the service already allows does
       // not have to repeat the names. An explicit `effects: none` stays empty

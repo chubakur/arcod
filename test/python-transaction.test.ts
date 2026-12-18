@@ -121,9 +121,9 @@ test('B392: Python transactional op commits on success and rolls back on error',
   assert.equal(answer.begins, 2, 'each transactional call opens one transaction');
 });
 
-test('B392: check accepts a Python transactional op and still refuses Go', () => {
+test('B392: check accepts both Python and Go transactional ops', () => {
   const mod = parse(SPEC, 'main.arc');
   assert.deepEqual(check(mod).filter((d) => d.code === 'A127'), []);
   const goSpec = SPEC.replace('  language: python', '  language: go');
-  assert.ok(check(parse(goSpec, 'main.arc')).some((d) => d.code === 'A127'));
+  assert.deepEqual(check(parse(goSpec, 'main.arc')).filter((d) => d.code === 'A127'), []);
 });

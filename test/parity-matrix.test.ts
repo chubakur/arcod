@@ -50,7 +50,7 @@ const ROWS: Row[] = [
     body: ['service Shop : http {', '__LANG__  uses store: sql', '  effects { allow store.insert }',
       '  contract {', '    transactional op place(id: uuid) -> Order { route: "POST /v1/orders" effects: store.insert }',
       '  }', '}', 'environment dev { bind store -> postgres }'],
-    codes: { go: 'A127' },
+    codes: {},
   },
   {
     name: 'internal', doc: 'internal op',

@@ -3207,9 +3207,6 @@ Errors:
   the transaction would wrap nothing while still keeping other requests out.
   The service's `effects { allow ... }` is the base list, so a write the
   service already allows counts; a service `deny` keeps its veto;
-- `A127` a `transactional` operation is compiled for `go`: that kit does not
-  open a transaction yet, and ignoring the clause would run the body without
-  one, so check names the runtime;
 - `A128` a `transactional` operation is named in-process by a saga step, a
   compensation or a job's `on failure` hook: the runner calls the body
   directly, so no transaction opens (a qualified `Service.op` call goes over

@@ -80,6 +80,10 @@ type IO struct {
 	// generated consumer sets it, through WithMessageID, and only the body
 	// reads it.
 	message string
+	// tx is the pinned postgres transaction of a transactional op (B392);
+	// nil outside one. Any keeps arcodio.go independent of pg.go, which is
+	// emitted only for a sql-bound service.
+	tx any
 }
 
 // MessageID is the id the publisher stamped on the message being handled, the

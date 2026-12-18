@@ -115,7 +115,7 @@ test('a public transactional op keeps both words in fmt', () => {
   assert.equal(mod.services[0].contract[0].transactional, true);
 });
 
-test('A127 names a runtime kit that does not open the transaction', () => {
+test('B392: the Go kit opens a transaction for a transactional op', () => {
   const lines = [
     'service Shop : http {',
     '  language: go',
@@ -129,10 +129,7 @@ test('A127 names a runtime kit that does not open the transaction', () => {
     '}',
     'environment prod { bind store -> postgres }',
   ];
-  const diags = check(spec(lines)).filter((d) => d.code === 'A127');
-  assert.equal(diags.length, 1);
-  assert.match(diags[0].message, /go kit/);
-  assert.match(diags[0].message, /without a transaction/);
+  assert.deepEqual(check(spec(lines)).filter((d) => d.code === 'A127'), [], 'no language refuses it now');
 });
 
 test('transactional is refused on a job', () => {

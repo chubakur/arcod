@@ -157,22 +157,26 @@ func PGConnect() (*PG, error) {
 	return NewPG(raw)
 }
 
-// Query runs one simple-query statement and answers its rows. A SQLSTATE
-// error is returned as *PGError; the socket is closed either way.
-func (pg *PG) Query(sql string) (*PGResult, error) {
-	pg.mu.Lock()
-	defer pg.mu.Unlock()
+// dial opens one socket and completes the startup handshake.
+func (pg *PG) dial() (net.Conn, *bufio.Reader, *bufio.Writer, error) {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort(pg.options.host, pg.options.port), 5*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	r := bufio.NewReader(conn)
 	w := bufio.NewWriter(conn)
 	if err := pg.startup(conn, r, w); err != nil {
-		return nil, err
+		conn.Close()
+		return nil, nil, nil, err
 	}
+	return conn, r, w, nil
+}
+
+// pgRun sends one simple-query statement on an open connection and reads its
+// rows. A SQLSTATE error is returned as *PGError; the connection stays open
+// for the next statement (a transaction reuses it across BEGIN..COMMIT).
+func pgRun(w *bufio.Writer, r *bufio.Reader, sql string) (*PGResult, error) {
 	if err := pgSend(w, 'Q', append([]byte(sql), 0)); err != nil {
 		return nil, err
 	}
@@ -207,6 +211,117 @@ func (pg *PG) Query(sql string) (*PGResult, error) {
 			return result, nil
 		}
 	}
+}
+
+// Query runs one simple-query statement and answers its rows; the socket is
+// opened and closed for the statement.
+func (pg *PG) Query(sql string) (*PGResult, error) {
+	pg.mu.Lock()
+	defer pg.mu.Unlock()
+	conn, r, w, err := pg.dial()
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return pgRun(w, r, sql)
+}
+
+// pgTx pins one connection for the statements of a transactional body. The
+// socket is opened at BEGIN and closed at COMMIT/ROLLBACK, so every store
+// call inside the body lands in the same transaction (B392).
+type pgTx struct {
+	pg   *PG
+	conn net.Conn
+	r    *bufio.Reader
+	w    *bufio.Writer
+	done bool
+}
+
+func (tx *pgTx) query(sql string) (*PGResult, error) {
+	if tx == nil || tx.done {
+		return nil, errors.New("arcodio: transaction is closed")
+	}
+	_ = tx.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	return pgRun(tx.w, tx.r, sql)
+}
+
+// BeginTx opens a transaction on its own connection and returns a copy of the
+// facade whose store verbs use it. The original facade is untouched, so two
+// concurrent requests never share a transaction.
+func BeginTx(io *IO) (*IO, error) {
+	client, err := pgFor()
+	if err != nil {
+		return nil, err
+	}
+	client.mu.Lock()
+	conn, r, w, err := client.dial()
+	client.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	tx := &pgTx{pg: client, conn: conn, r: r, w: w}
+	if _, err := tx.query("BEGIN"); err != nil {
+		tx.done = true
+		conn.Close()
+		return nil, err
+	}
+	copied := IO{}
+	if io != nil {
+		copied = *io
+	}
+	copied.tx = tx
+	return &copied, nil
+}
+
+// CommitTx commits the transaction pinned on io and closes its socket. A
+// failed COMMIT is returned after the socket is closed; the caller answers 500.
+func CommitTx(io *IO) error {
+	if io == nil {
+		return nil
+	}
+	tx, ok := io.tx.(*pgTx)
+	if !ok || tx == nil {
+		return nil
+	}
+	if tx.done {
+		return errors.New("arcodio: transaction is closed")
+	}
+	_, err := tx.query("COMMIT")
+	tx.done = true
+	tx.conn.Close()
+	return err
+}
+
+// RollbackTx aborts the transaction pinned on io; a failed ROLLBACK is not
+// reported, because the body error is the answer the caller needs.
+func RollbackTx(io *IO) {
+	if io == nil {
+		return
+	}
+	tx, ok := io.tx.(*pgTx)
+	if !ok || tx == nil {
+		return
+	}
+	if !tx.done {
+		_, _ = tx.query("ROLLBACK")
+		tx.done = true
+	}
+	tx.conn.Close()
+}
+
+// pgQuery routes one store statement through the pinned transaction when io
+// carries one, else dials the one-statement connection.
+func (s *IO) pgQuery(sql string) (*PGResult, error) {
+	if s != nil {
+		if tx, ok := s.tx.(*pgTx); ok && tx != nil {
+			return tx.query(sql)
+		}
+	}
+	client, err := pgFor()
+	if err != nil {
+		return nil, err
+	}
+	return client.Query(sql)
 }
 
 func (pg *PG) startup(conn net.Conn, r *bufio.Reader, w *bufio.Writer) error {
@@ -587,23 +702,15 @@ func pgNow(ttl time.Duration) int64 {
 // StoreSet writes a kv row. The value is the body's payload string; a ttl of
 // zero means no expiry.
 func (s *IO) StoreSet(key, value string, ttl time.Duration) error {
-	client, err := pgFor()
-	if err != nil {
-		return err
-	}
 	sql := "INSERT INTO arcod_kv (k, v, expires_at) VALUES (" + pgQuote(key) + ", " + pgBytes(value) + ", " +
 		strconv.FormatInt(pgNow(ttl), 10) + ") ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, expires_at = EXCLUDED.expires_at"
-	_, err = client.Query(sql)
+	_, err := s.pgQuery(sql)
 	return err
 }
 
 // StoreGet reads a kv row; found is false for a missing or expired key.
 func (s *IO) StoreGet(key string) (string, bool, error) {
-	client, err := pgFor()
-	if err != nil {
-		return "", false, err
-	}
-	result, err := client.Query("SELECT v FROM arcod_kv WHERE k = " + pgQuote(key) +
+	result, err := s.pgQuery("SELECT v FROM arcod_kv WHERE k = " + pgQuote(key) +
 		" AND expires_at > " + strconv.FormatInt(time.Now().UnixMilli(), 10) + " LIMIT 1")
 	if err != nil {
 		return "", false, err
@@ -616,11 +723,7 @@ func (s *IO) StoreGet(key string) (string, bool, error) {
 
 // StoreDel drops a kv row; removed is false when there was nothing to drop.
 func (s *IO) StoreDel(key string) (bool, error) {
-	client, err := pgFor()
-	if err != nil {
-		return false, err
-	}
-	result, err := client.Query("DELETE FROM arcod_kv WHERE k = " + pgQuote(key))
+	result, err := s.pgQuery("DELETE FROM arcod_kv WHERE k = " + pgQuote(key))
 	if err != nil {
 		return false, err
 	}
@@ -629,11 +732,7 @@ func (s *IO) StoreDel(key string) (bool, error) {
 
 // StoreHas answers whether the key is still alive.
 func (s *IO) StoreHas(key string) (bool, error) {
-	client, err := pgFor()
-	if err != nil {
-		return false, err
-	}
-	result, err := client.Query("SELECT k FROM arcod_kv WHERE k = " + pgQuote(key) +
+	result, err := s.pgQuery("SELECT k FROM arcod_kv WHERE k = " + pgQuote(key) +
 		" AND expires_at > " + strconv.FormatInt(time.Now().UnixMilli(), 10) + " LIMIT 1")
 	if err != nil {
 		return false, err
@@ -644,11 +743,7 @@ func (s *IO) StoreHas(key string) (bool, error) {
 // StoreScan lists the alive rows, filtered by prefix when one is named. The
 // shape matches the Node scan: {key, value}.
 func (s *IO) StoreScan(prefix string) ([]StoreItem, error) {
-	client, err := pgFor()
-	if err != nil {
-		return nil, err
-	}
-	result, err := client.Query("SELECT k, v FROM arcod_kv WHERE expires_at > " +
+	result, err := s.pgQuery("SELECT k, v FROM arcod_kv WHERE expires_at > " +
 		strconv.FormatInt(time.Now().UnixMilli(), 10))
 	if err != nil {
 		return nil, err
@@ -802,13 +897,9 @@ func (s *IO) StoreInsert(table string, record StoreRecord) (StoreRecord, error) 
 	if err != nil {
 		return nil, err
 	}
-	client, err := pgFor()
-	if err != nil {
-		return nil, err
-	}
 	names := pgRecordNames(record)
 	if len(names) == 0 {
-		_, err := client.Query("INSERT INTO " + pgIdent(target) + " DEFAULT VALUES")
+		_, err := s.pgQuery("INSERT INTO " + pgIdent(target) + " DEFAULT VALUES")
 		return StoreRecord{}, err
 	}
 	columns := make([]string, 0, len(names))
@@ -817,7 +908,7 @@ func (s *IO) StoreInsert(table string, record StoreRecord) (StoreRecord, error) 
 		columns = append(columns, pgIdent(name))
 		values = append(values, pgLiteral(record[name]))
 	}
-	if _, err := client.Query("INSERT INTO " + pgIdent(target) + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(values, ", ") + ")"); err != nil {
+	if _, err := s.pgQuery("INSERT INTO " + pgIdent(target) + " (" + strings.Join(columns, ", ") + ") VALUES (" + strings.Join(values, ", ") + ")"); err != nil {
 		return nil, err
 	}
 	return record, nil
@@ -829,11 +920,7 @@ func (s *IO) StoreFetch(table, id string) (StoreRecord, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	client, err := pgFor()
-	if err != nil {
-		return nil, false, err
-	}
-	result, err := client.Query("SELECT * FROM " + pgIdent(target) + " WHERE " + pgIdent("id") + " = " + pgQuote(id) + " LIMIT 1")
+	result, err := s.pgQuery("SELECT * FROM " + pgIdent(target) + " WHERE " + pgIdent("id") + " = " + pgQuote(id) + " LIMIT 1")
 	if err != nil {
 		return nil, false, err
 	}
@@ -865,16 +952,12 @@ func (s *IO) StoreUpdate(table, id string, patch StoreRecord) (StoreRecord, erro
 	for name, value := range patch {
 		next[name] = value
 	}
-	client, err := pgFor()
-	if err != nil {
-		return nil, err
-	}
 	names := pgRecordNames(next)
 	sets := make([]string, 0, len(names))
 	for _, name := range names {
 		sets = append(sets, pgIdent(name)+" = "+pgLiteral(next[name]))
 	}
-	if _, err := client.Query("UPDATE " + pgIdent(target) + " SET " + strings.Join(sets, ", ") + " WHERE " + pgIdent("id") + " = " + pgQuote(id)); err != nil {
+	if _, err := s.pgQuery("UPDATE " + pgIdent(target) + " SET " + strings.Join(sets, ", ") + " WHERE " + pgIdent("id") + " = " + pgQuote(id)); err != nil {
 		return nil, err
 	}
 	return next, nil
@@ -887,11 +970,7 @@ func (s *IO) StoreRemove(table, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	client, err := pgFor()
-	if err != nil {
-		return false, err
-	}
-	result, err := client.Query("DELETE FROM " + pgIdent(target) + " WHERE " + pgIdent("id") + " = " + pgQuote(id))
+	result, err := s.pgQuery("DELETE FROM " + pgIdent(target) + " WHERE " + pgIdent("id") + " = " + pgQuote(id))
 	if err != nil {
 		return false, err
 	}

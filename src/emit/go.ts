@@ -787,11 +787,28 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
       lines.push('\t\treturn');
       lines.push('\t}');
     }
-    lines.push('\tout, err := op' + pascal(op.name) + '(arc, in, ' + (hasIdentity ? 'actor' : 'nil') + ')');
+    // B392: a transactional op runs on a facade pinning one connection with
+    // BEGIN..COMMIT; an error rolls back before the handler answers. The
+    // shared facade is untouched, so concurrent requests stay independent.
+    if (op.transactional) {
+      lines.push('\ttxArc, txErr := arcodio.BeginTx(arc)');
+      lines.push('\tif txErr != nil {');
+      lines.push('\t\tfail(w, txErr)');
+      lines.push('\t\treturn');
+      lines.push('\t}');
+    }
+    lines.push('\tout, err := op' + pascal(op.name) + '(' + (op.transactional ? 'txArc' : 'arc') + ', in, ' + (hasIdentity ? 'actor' : 'nil') + ')');
     lines.push('\tif err != nil {');
+    if (op.transactional) lines.push('\t\tarcodio.RollbackTx(txArc)');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
     lines.push('\t}');
+    if (op.transactional) {
+      lines.push('\tif err := arcodio.CommitTx(txArc); err != nil {');
+      lines.push('\t\tfail(w, err)');
+      lines.push('\t\treturn');
+      lines.push('\t}');
+    }
     const named = outcomesByOp.get(op.name);
     if (named) {
       lines.push('\tcode, body, unknown := successOutcome(out, ' + named.fallback + ', ' + named.table + ')');
