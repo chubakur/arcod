@@ -1672,7 +1672,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         if (language !== 'node') {
           diags.push(diag('A140', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
             'internal op ' + op.name + ' is not carried by the ' + language + ' kit yet: it has no route and no in-process runner',
-            'keep the operation in a node service, or publish it with a route'));
+            'keep the operation in a node service, or publish it with a route; see docs/parity-matrix.md'));
         }
         continue;
       }
@@ -1694,7 +1694,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       if (language !== 'node' && (parts[0].toUpperCase() === 'ANY' || parts[1].endsWith('/*'))) {
         diags.push(diag('A129', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
           'route ' + JSON.stringify(route) + ' is carried by the node router only, but service ' + svc.name + ' is language: ' + language,
-          'declare one concrete METHOD /path per operation, or keep the gateway in node'));
+          'declare one concrete METHOD /path per operation, or keep the gateway in node; see docs/parity-matrix.md'));
         continue;
       }
       // A132 — `relay: status` promises the transport code is the result's own
@@ -2609,8 +2609,8 @@ export function checkGoUnsupported(mod: ModuleNode, diags: Diagnostic[]): void {
         diag('A134', 'error', mod.file, svc.languageLoc ?? svc.loc, 'services.' + svc.name,
           'service ' + svc.name + ' is language: go, but the Go kit does not carry ' + missing + ' yet',
           permanent
-            ? 'keep the service in node: the Go kit carries no llm, and a body cannot make one'
-            : 'keep the service in node or wait for the next Go slice'),
+            ? 'keep the service in node: the Go kit carries no llm, and a body cannot make one; see docs/parity-matrix.md'
+            : 'keep the service in node or wait for the next Go slice; see docs/parity-matrix.md'),
       );
     }
   }
@@ -3612,7 +3612,7 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
       if (language !== 'node') {
         diags.push(diag('A127', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
           `transactional op ${op.name} is not carried by the ${language} kit yet: the body would run without a transaction`,
-          'keep the operation in a node service, or drop transactional until the kit opens one'));
+          'keep the operation in a node service, or drop transactional until the kit opens one; see docs/parity-matrix.md'));
         continue;
       }
       // B218: the service block is the base list and the operation clause
@@ -5410,7 +5410,7 @@ export function checkPythonUnsupported(mod: ModuleNode, diags: Diagnostic[]): vo
       diags.push(
         diag('A115', 'error', mod.file, use?.loc ?? loc, 'services.' + svc.name,
           'service ' + svc.name + ' is language: python, but the Python kit does not carry ' + missing + ' yet',
-          'keep the service in node or wait for the next Python slice'),
+          'keep the service in node or wait for the next Python slice; see docs/parity-matrix.md'),
       );
     }
   }

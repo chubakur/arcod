@@ -146,3 +146,17 @@ test('B392: docs/parity-matrix.md publishes every tested row', async () => {
   }
   assert.match(text, /\| sql store, MySQL \| yes \| no at build/);
 });
+
+test('B392: every refused row points at the parity matrix in its hint', () => {
+  for (const row of ROWS) {
+    for (const lang of ['go', 'python'] as const) {
+      const expected = row.codes[lang];
+      if (!expected) continue;
+      const diags = check(parse(spec(row, lang), 'matrix.arc')).filter((d) => d.severity === 'error' && d.code === expected);
+      assert.ok(diags.length > 0, row.name + ' ' + lang + ' reports ' + expected);
+      for (const item of diags) {
+        assert.match(String(item.hint), /docs\/parity-matrix\.md/, row.name + ' ' + lang + ' hint names the matrix');
+      }
+    }
+  }
+});
