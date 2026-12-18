@@ -167,7 +167,7 @@ export interface Column {
 // Column metadata shared by the DDL emitter and the sql runtime codec: the
 // same resolution that picks a column type decides how a value is written and
 // read back, so a field can never drift between schema and runtime.
-export function recordColumns(mod: ModuleNode, decl: TypeDecl, uniques: string[][], dialect: SqlDialect = MYSQL, indexes: string[] = []): Column[] {
+export function recordColumns(mod: ModuleNode, decl: TypeDecl, uniques: string[][], dialect: SqlDialect = MYSQL, indexes: Array<string | string[]> = []): Column[] {
   const fields = decl.type.kind === 'record' ? decl.type.fields : [];
   return fields.map((field) => {
     const base = baseType(mod, field.type);
@@ -175,7 +175,7 @@ export function recordColumns(mod: ModuleNode, decl: TypeDecl, uniques: string[]
     const unique = uniques.some((tuple) => tuple.includes(field.name));
     // A plain index is a key too: MySQL needs its string bounded the same way
     // the DDL row does, or the runtime codec and the table disagree on type.
-    const indexed = field.name === 'id' || indexes.includes(field.name);
+    const indexed = field.name === 'id' || indexes.some((entry) => (Array.isArray(entry) ? entry.includes(field.name) : entry === field.name));
     return {
       name: field.name,
       base,
@@ -203,7 +203,7 @@ function entityTable(
   mod: ModuleNode,
   decl: TypeDecl,
   uniques: string[][],
-  indexes: string[] = [],
+  indexes: string[][] = [],
   dialect: SqlDialect = MYSQL,
 ): { up: string; down: string } {
   const fields = decl.type.kind === 'record' ? decl.type.fields : [];
@@ -215,7 +215,7 @@ function entityTable(
     // length") and a silent failed migration on every table after it. A
     // plain index is a key too, so the string there is bounded the same way.
     const keyed = field.name === 'id' || uniques.some((tuple) => tuple.includes(field.name));
-    const indexed = indexes.includes(field.name);
+    const indexed = indexes.some((tuple) => tuple.includes(field.name));
     cols.push('  ' + columnDef(mod, field, keyed, dialect, indexed));
   }
   if (fields.some((f) => f.name === 'id')) cols.push('  ' + dialect.primaryKey('id'));
@@ -228,15 +228,20 @@ function entityTable(
   // Unique fields already carry a b-tree, so they are skipped here. MySQL
   // spells it inside CREATE TABLE, Postgres as a separate statement.
   const after: string[] = [];
-  for (const field of indexes) {
-    if (uniques.some((tuple) => tuple.length === 1 && tuple[0] === field)) continue;
-    const declField = fields.find((f) => f.name === field);
-    if (!declField) continue;
+  for (const tuple of indexes) {
+    if (tuple.length === 0) continue;
+    if (!tuple.every((field) => fields.some((f) => f.name === field))) continue;
+    if (uniques.some((u) => u.length === tuple.length && u.every((f, i) => f === tuple[i]))) continue;
+    if (uniques.some((u) => u.length === 1 && tuple.length === 1 && u[0] === tuple[0])) continue;
     // A bound wider than MySQL's key width keeps its VARCHAR column and the
     // index takes a prefix: TEXT/VARCHAR + unprefixed KEY is error 1170.
-    const max = lengthBoundsOf(mod, declField.type).max;
-    const prefix = typeof max === 'number' && max > 191 ? 191 : null;
-    const statement = dialect.indexStatement(table, field, prefix);
+    const prefixes = tuple.map((field) => {
+      const declField = fields.find((f) => f.name === field);
+      if (!declField) return null;
+      const max = lengthBoundsOf(mod, declField.type).max;
+      return typeof max === 'number' && max > 191 ? 191 : null;
+    });
+    const statement = dialect.indexStatement(table, tuple, prefixes);
     if (statement === null) continue;
     if (dialect.name === 'mysql') cols.push('  ' + statement);
     else after.push(statement);
@@ -338,7 +343,7 @@ export function migrationPlan(
   // `constructor` would otherwise answer a function where an array of rules is
   // expected. With no prototype an unknown name is simply undefined.
   const uniquesByEntity: Record<string, string[][]> = Object.create(null);
-  const indexesByEntity: Record<string, string[]> = Object.create(null);
+  const indexesByEntity: Record<string, string[][]> = Object.create(null);
   for (const rule of svc.rules) {
     if (rule.kind === 'unique') {
       const entity = rule.path.split('.')[0];
@@ -347,7 +352,8 @@ export function migrationPlan(
     }
     if (rule.kind !== 'index') continue;
     const parts = rule.path.split('.');
-    if (parts.length === 2) (indexesByEntity[parts[0]] ??= []).push(parts[1]);
+    const fields = rule.fields ?? (parts.length === 2 ? [parts[1]] : []);
+    if (parts.length === 2 && fields.length > 0) (indexesByEntity[parts[0]] ??= []).push(fields);
   }
 
   // Base blob store: what the runtime uses today for kv records and unique

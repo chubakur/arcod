@@ -1290,13 +1290,13 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       if (rule.kind !== 'index') continue;
       const parts = rule.path.split('.');
       const decl = parts.length === 2 ? mod.types.find((type) => type.name === parts[0]) : undefined;
-      const field = decl && decl.type.kind === 'record'
-        ? decl.type.fields.find((item) => item.name === parts[1])
-        : undefined;
-      if (!decl || decl.type.kind !== 'record' || !field) {
+      const fields = rule.fields ?? (parts.length === 2 ? [parts[1]] : []);
+      const valid = decl && decl.type.kind === 'record' && fields.length > 0
+        && fields.every((name) => decl.type.kind === 'record' && decl.type.fields.some((item) => item.name === name));
+      if (!valid) {
         diags.push(diag('A062', 'error', mod.file, rule.loc, `services.${svc.name}.rules.index`,
           `index ${rule.path} does not name a field of a record type`,
-          'declare type Task = { … } and write index Task.dueAt'));
+          'declare type Task = { … } and write index Task.dueAt or index Task (tenantId, dueAt)'));
       }
     }
 

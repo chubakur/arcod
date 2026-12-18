@@ -37,7 +37,7 @@ function sqlTtlMs(svc: ServiceNode): number {
 // The same column resolution the DDL uses (recordColumns), so a required
 // column is required in Python too: the build's schema and the runtime can
 // not disagree about nullability or a declared default.
-function tableColumns(mod: ModuleNode, decl: TypeDecl, unique: string[][], indexes: string[] = []) {
+function tableColumns(mod: ModuleNode, decl: TypeDecl, unique: string[][], indexes: Array<string | string[]> = []) {
   if (decl.type.kind !== 'record') return [];
   return recordColumns(mod, decl, unique, undefined, indexes).map((column) => ({
     name: column.name,
@@ -72,11 +72,12 @@ export function pythonLiteral(value: unknown, indent = 0): string {
 
 export function pythonSqlTables(mod: ModuleNode, svc: ServiceNode) {
   const uniques: Record<string, string[][]> = {};
-  const indexes: Record<string, string[]> = Object.create(null);
+  const indexes: Record<string, string[][]> = Object.create(null);
   for (const rule of svc.rules) {
     if (rule.kind === 'index') {
       const parts = rule.path.split('.');
-      if (parts.length === 2) (indexes[parts[0]] ??= []).push(parts[1]);
+      const fields = rule.fields ?? (parts.length === 2 ? [parts[1]] : []);
+      if (parts.length === 2 && fields.length > 0) (indexes[parts[0]] ??= []).push(fields);
       continue;
     }
     if (rule.kind !== 'unique') continue;

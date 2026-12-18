@@ -695,8 +695,20 @@ class Parser {
         continue;
       }
       if (this.accept('index')) {
-        const path = this.parseQName();
-        svc.rules.push({ kind: 'index', path, loc: locOf(this.prev()) });
+        const entity = this.expectIdent('record type').value;
+        const fields: string[] = [];
+        if (this.accept('(')) {
+          while (!this.is(')')) {
+            fields.push(this.expectIdent('field').value);
+            if (!this.accept(',')) break;
+          }
+          this.expect(')');
+        } else {
+          this.expect('.');
+          fields.push(this.expectIdent('field').value);
+        }
+        const path = entity + '.' + (fields.length === 1 ? fields[0] : '(' + fields.join(', ') + ')');
+        svc.rules.push({ kind: 'index', path, fields, loc: locOf(this.prev()) });
         continue;
       }
       // B100: `store Task -> archive` names the sql alias that holds one

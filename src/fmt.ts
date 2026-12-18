@@ -704,7 +704,8 @@ class Printer {
         case 'atomic': this.raw(2, 'atomic ' + r.name + ' { ' + r.steps.join('; ') + ' }'); break;
         case 'ordering': this.raw(2, 'ordering { ' + r.pairs.map(([a, b]) => a + ' before ' + b).join('; ') + ' }'); break;
         case 'unique': this.raw(2, 'unique ' + r.path); break;
-        case 'index': this.raw(2, 'index ' + r.path); break;
+        case 'index': this.raw(2, 'index ' + (r.fields && r.fields.length > 1
+          ? r.path.split('.')[0] + ' (' + r.fields.join(', ') + ')' : r.path)); break;
         case 'store': this.raw(2, 'store ' + r.entity + ' -> ' + r.alias); break;
       }
     }

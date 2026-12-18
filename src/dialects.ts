@@ -31,9 +31,10 @@ export interface SqlDialect {
   // uq_<table>_<field> exactly as before.
   uniqueKey(table: string, fields: string[]): string;
   // Returns a statement to append after CREATE TABLE, or null when the
-  // dialect spells an index inside the table body. `prefix` is the key length
-  // to use when the column itself is too wide to key whole (MySQL only).
-  indexStatement(table: string, field: string, prefix?: number | null): string | null;
+  // dialect spells an index inside the table body. `prefixes` are the key
+  // lengths to use when a column itself is too wide to key whole (MySQL only);
+  // one entry per field of the (possibly composite) index.
+  indexStatement(table: string, fields: string[], prefixes?: Array<number | null>): string | null;
 }
 
 const MYSQL_TYPES: Record<string, string> = {
@@ -130,9 +131,11 @@ export const MYSQL: SqlDialect = {
     'CREATE TABLE IF NOT EXISTS arcod_migrations (version VARCHAR(16) NOT NULL PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL) ENGINE=InnoDB',
   primaryKey: (field) => 'PRIMARY KEY (' + MYSQL.quote(field) + ')',
   uniqueKey: (table, fields) => 'UNIQUE KEY ' + MYSQL.quote('uq_' + table + '_' + fields.join('_')) + ' (' + fields.map((field) => MYSQL.quote(field)).join(', ') + ')',
-  indexStatement: (table, field, prefix) =>
-    'KEY ' + MYSQL.quote('idx_' + table + '_' + field) + ' (' + MYSQL.quote(field)
-    + (typeof prefix === 'number' && prefix > 0 ? '(' + prefix + ')' : '') + ')',
+  indexStatement: (table, fields, prefixes) =>
+    'KEY ' + MYSQL.quote('idx_' + table + '_' + fields.join('_')) + ' (' + fields.map((field, index) => {
+      const prefix = prefixes?.[index];
+      return MYSQL.quote(field) + (typeof prefix === 'number' && prefix > 0 ? '(' + prefix + ')' : '');
+    }).join(', ') + ')',
 };
 
 export const POSTGRES: SqlDialect = {
@@ -161,8 +164,8 @@ export const POSTGRES: SqlDialect = {
   primaryKey: (field) => 'PRIMARY KEY (' + POSTGRES.quote(field) + ')',
   uniqueKey: (table, fields) => 'CONSTRAINT ' + POSTGRES.quote('uq_' + table + '_' + fields.join('_')) + ' UNIQUE (' + fields.map((field) => POSTGRES.quote(field)).join(', ') + ')',
   // Postgres indexes are their own statements; CREATE TABLE has no KEY clause.
-  indexStatement: (table, field) =>
-    'CREATE INDEX IF NOT EXISTS ' + POSTGRES.quote('idx_' + table + '_' + field) + ' ON ' + POSTGRES.quote(table) + ' (' + POSTGRES.quote(field) + ')',
+  indexStatement: (table, fields) =>
+    'CREATE INDEX IF NOT EXISTS ' + POSTGRES.quote('idx_' + table + '_' + fields.join('_')) + ' ON ' + POSTGRES.quote(table) + ' (' + fields.map((field) => POSTGRES.quote(field)).join(', ') + ')',
 };
 
 export const DIALECTS: Record<DialectName, SqlDialect> = { mysql: MYSQL, postgres: POSTGRES };

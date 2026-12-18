@@ -4763,11 +4763,12 @@ function entityShapes(mod: ModuleNode, decl: TypeDecl): Record<string, FieldShap
 function entityStores(mod: ModuleNode, svc: ServiceNode, entities: string[] | null = null): Record<string, { prefix: string; columns: Column[]; bounds: Record<string, FieldBounds>; instants: Record<string, number>; shapes: Record<string, FieldShape>; enums: Record<string, string[]>; formats: Record<string, string>; uniqueGroups: string[][]; defaults: Record<string, DefaultValue> }> {
   const table: Record<string, { prefix: string; columns: Column[]; bounds: Record<string, FieldBounds>; instants: Record<string, number>; shapes: Record<string, FieldShape>; enums: Record<string, string[]>; formats: Record<string, string>; uniqueGroups: string[][]; defaults: Record<string, DefaultValue> }> = {};
   const uniques: Array<[string, string[]]> = [];
-  const indexesByEntity: Record<string, string[]> = Object.create(null);
+  const indexesByEntity: Record<string, string[][]> = Object.create(null);
   for (const rule of svc.rules) {
     if (rule.kind === 'index') {
       const parts = rule.path.split('.');
-      if (parts.length === 2) (indexesByEntity[parts[0]] ??= []).push(parts[1]);
+      const fields = rule.fields ?? (parts.length === 2 ? [parts[1]] : []);
+      if (parts.length === 2 && fields.length > 0) (indexesByEntity[parts[0]] ??= []).push(fields);
       continue;
     }
     if (rule.kind !== 'unique') continue;
@@ -4800,11 +4801,12 @@ function entityStores(mod: ModuleNode, svc: ServiceNode, entities: string[] | nu
 function sqlEntityStores(mod: ModuleNode, svc: ServiceNode, entities: string[] | null = null): Record<string, { table: string; columns: unknown[]; bounds: Record<string, FieldBounds>; instants: Record<string, number>; shapes: Record<string, FieldShape>; enums: Record<string, string[]>; formats: Record<string, string>; uniqueGroups: string[][]; defaults: Record<string, DefaultValue> }> {
   const table: Record<string, { table: string; columns: unknown[]; bounds: Record<string, FieldBounds>; instants: Record<string, number>; shapes: Record<string, FieldShape>; enums: Record<string, string[]>; formats: Record<string, string>; uniqueGroups: string[][]; defaults: Record<string, DefaultValue> }> = {};
   const uniquesByEntity: Record<string, string[][]> = {};
-  const indexesByEntity: Record<string, string[]> = Object.create(null);
+  const indexesByEntity: Record<string, string[][]> = Object.create(null);
   for (const rule of svc.rules) {
     if (rule.kind === 'index') {
       const parts = rule.path.split('.');
-      if (parts.length === 2) (indexesByEntity[parts[0]] ??= []).push(parts[1]);
+      const fields = rule.fields ?? (parts.length === 2 ? [parts[1]] : []);
+      if (parts.length === 2 && fields.length > 0) (indexesByEntity[parts[0]] ??= []).push(fields);
       continue;
     }
     if (rule.kind !== 'unique') continue;
