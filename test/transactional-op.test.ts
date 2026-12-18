@@ -118,7 +118,7 @@ test('a public transactional op keeps both words in fmt', () => {
 test('A127 names a runtime kit that does not open the transaction', () => {
   const lines = [
     'service Shop : http {',
-    '  language: python',
+    '  language: go',
     '  uses store: sql',
     '  contract {',
     '    transactional op place(id: uuid) -> Order {',
@@ -131,7 +131,7 @@ test('A127 names a runtime kit that does not open the transaction', () => {
   ];
   const diags = check(spec(lines)).filter((d) => d.code === 'A127');
   assert.equal(diags.length, 1);
-  assert.match(diags[0].message, /python kit/);
+  assert.match(diags[0].message, /go kit/);
   assert.match(diags[0].message, /without a transaction/);
 });
 

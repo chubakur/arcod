@@ -3609,7 +3609,9 @@ export function checkTransactionalOps(mod: ModuleNode, diags: Diagnostic[]): voi
       // the clause would run the body without one while the model says
       // otherwise, so the gap is named here (B206).
       const language = svc.language ?? 'node';
-      if (language !== 'node') {
+      // B392: the Python kit wraps transactional ops on its thread-local SQL
+      // connection; the Go kit still has no transaction path.
+      if (language === 'go') {
         diags.push(diag('A127', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
           `transactional op ${op.name} is not carried by the ${language} kit yet: the body would run without a transaction`,
           'keep the operation in a node service, or drop transactional until the kit opens one; see docs/parity-matrix.md'));

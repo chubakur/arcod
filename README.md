@@ -2102,8 +2102,10 @@ opens one transaction around the whole body, so every store effect in it
 commits together or not at all (a thrown or declared error rolls back). The
 clause needs a `sql` store (A125) and names a body that declares no store
 write as a warning (A126), because an empty transaction would only serialize
-the service. `publish` inside such a body still goes through the outbox and
-commits with the rows.
+the service. The Node and Python kits carry the clause (Python opens the
+transaction on the handler thread's SQL connection and rolls back on an
+error); the Go kit still refuses it by name. `publish` inside such a body
+still goes through the outbox and commits with the rows.
 
 When a service uses `queue` on the `sql` driver, a publish in an operation that
 also writes a fact goes through the **outbox**: the body runs in a transaction,
@@ -3203,9 +3205,9 @@ Errors:
   the transaction would wrap nothing while still keeping other requests out.
   The service's `effects { allow ... }` is the base list, so a write the
   service already allows counts; a service `deny` keeps its veto;
-- `A127` a `transactional` operation is compiled for `go` or `python`: those
-  kits do not open a transaction yet, and ignoring the clause would run the
-  body without one, so check names the runtime;
+- `A127` a `transactional` operation is compiled for `go`: that kit does not
+  open a transaction yet, and ignoring the clause would run the body without
+  one, so check names the runtime;
 - `A128` a `transactional` operation is named in-process by a saga step, a
   compensation or a job's `on failure` hook: the runner calls the body
   directly, so no transaction opens (a qualified `Service.op` call goes over

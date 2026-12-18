@@ -465,6 +465,11 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const hasHash = svc.uses.some((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
   const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
   const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
+  const txOps = svc.contract.filter((op) => op.kind === 'op' && op.transactional).map((op) => op.name);
+  // A transaction needs the Sql client: in the facade shape it is SQL, in the
+  // plain sql-only shape IO itself (wrapper Io classes delegate through
+  // __getattr__ to the base client).
+  const txClient = hasSql && (hasQueue || hasRemote || hasMixedKv || hasOlap) ? 'SQL' : 'IO';
   const carries = hasStore || hasQueue || hasRemote || hasSql || hasBlob || hasOlap;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
@@ -856,10 +861,30 @@ lines.push('');
   lines.push('    return value');
   lines.push('');
   lines.push('');
+  if (txOps.length > 0) {
+    lines.push('TRANSACTIONAL = frozenset((' + txOps.map((name) => pythonString(name) + ',').join(' ') + '))');
+    lines.push('');
+  }
   lines.push('def dispatch(name, values, from_url):');
   lines.push('    for field, kind in INPUT_KINDS.get(name, {}).items():');
   lines.push('        values[field] = coerce(kind, values.get(field), field in from_url, field)');
-  lines.push('    return globals()[name](values, IO)');
+  if (txOps.length > 0) {
+    lines.push('    if name in TRANSACTIONAL:');
+    lines.push('        ' + txClient + '.begin()');
+    lines.push('        try:');
+    lines.push('            result = globals()[name](values, IO)');
+    lines.push('            ' + txClient + '.commit()');
+    lines.push('            return result');
+    lines.push('        except Exception:');
+    lines.push('            try:');
+    lines.push('                ' + txClient + '.rollback()');
+    lines.push('            except Exception:');
+    lines.push('                pass');
+    lines.push('            raise');
+    lines.push('    return globals()[name](values, IO)');
+  } else {
+    lines.push('    return globals()[name](values, IO)');
+  }
   if (jobs.length > 0) {
     lines.push('');
     lines.push('');

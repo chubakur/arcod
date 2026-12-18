@@ -454,6 +454,18 @@ def _decode_cursor(cursor):
   lines.push('        rows = self.query("SELECT 1 AS ok")');
   lines.push('        return bool(rows) and rows[0].get("ok") == 1');
   lines.push('');
+  // B392: transactional op support. The connection is thread-local, so a
+  // handler thread opens its own transaction and leaves other requests alone.
+  lines.push('    def begin(self):');
+  lines.push('        """Start a transaction on this thread\'s connection."""');
+  lines.push('        self.execute("START TRANSACTION" if DIALECT == "mysql" else "BEGIN")');
+  lines.push('');
+  lines.push('    def commit(self):');
+  lines.push('        self.execute("COMMIT")');
+  lines.push('');
+  lines.push('    def rollback(self):');
+  lines.push('        self.execute("ROLLBACK")');
+  lines.push('');
   lines.push('    def migrate(self):');
   lines.push('        \"\"\"Applies the changelog deterministically. A version already in');
   lines.push('        arcod_migrations is skipped; a checksum that changed refuses to');
