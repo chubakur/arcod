@@ -135,7 +135,13 @@ test('B389: the indexed migration applies on a real MySQL', { skip: (process.env
     assert.equal(response.status, 201, await response.text());
   } finally {
     await service.stop();
-    await store.query('DROP TABLE `order`');
-    await store.query("DELETE FROM arcod_migrations WHERE version = UNHEX('30303032')");
+    try {
+      await store.query('DROP TABLE `order`');
+      await store.query("DELETE FROM arcod_migrations WHERE version = UNHEX('30303032')");
+    } finally {
+      // The live connection keeps a socket in the event loop; without this the
+      // node --test process reports pass and then hangs the CI step forever.
+      store.connection.reset();
+    }
   }
 });
