@@ -520,7 +520,7 @@ test('a Python job is carried by check and build (B143)', async () => {
   assert.match(main, /def fulfil\(input, io\):\n {4}raise ArcError\("NotImplemented"\)/);
 });
 
-test('a Python job that drives a saga is still refused by name (B143)', async () => {
+test('B392: a Python job that drives a saga builds with the runner', async () => {
   const spec = [
     'module pyjob @0.1.0 {}',
     '',
@@ -531,6 +531,7 @@ test('a Python job that drives a saga is still refused by name (B143)', async ()
     '  uses events: queue',
     '',
     '  contract {',
+    '    internal op mark(id: string) -> string {}',
     '    job fulfil(id: string) {',
     '      on: events.orders',
     '      saga: checkout',
@@ -538,18 +539,16 @@ test('a Python job that drives a saga is still refused by name (B143)', async ()
     '  }',
     '',
     '  saga checkout {',
-    '    step mark { call: fulfil }',
+    '    step mark { call: mark }',
     '  }',
     '}',
     '',
-  ].join('\n');
+  ].join(String.fromCharCode(10));
   const dir = await mkdtemp(join(tmpdir(), 'arcod-python-job-saga-'));
   await writeFile(join(dir, 'main.arc'), spec, 'utf8');
-  await assert.rejects(
-    () => buildExample(parse(spec, 'main.arc'), dir),
-    /language: python, but the Python kit does not carry saga yet/,
-  );
+  const built = await buildExample(parse(spec, 'main.arc'), dir);
+  const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+  assert.match(main, /def run_saga\(/);
   const found = check(parse(spec, 'main.arc')).filter((item) => item.code === 'A115');
-  assert.equal(found.length, 1);
-  assert.match(found[0].message, /does not carry saga yet/);
+  assert.equal(found.length, 0, JSON.stringify(found.map((item) => item.message)));
 });
