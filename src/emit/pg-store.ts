@@ -453,6 +453,15 @@ function migrationService() {
   return typeof CONFIG === 'undefined' ? '' : CONFIG.service;
 }
 
+// B390: a replica that starts during a rolling update must not run DDL while
+// old replicas still serve traffic. ARCod_MIGRATE=0 turns the boot pass off;
+// the operator applies the changelog with arcod migrate (or a Job) first.
+function migrationsEnabled() {
+  if (typeof process === 'undefined' || !process.env) return true;
+  const flag = String(process.env.ARCod_MIGRATE ?? process.env.ARCOD_MIGRATE ?? '').trim().toLowerCase();
+  return flag !== '0' && flag !== 'false' && flag !== 'off' && flag !== 'manual';
+}
+
 async function applyMigrations(connection, service) {
   const owner = String(service || '');
   // Two services on one database used to race here: both saw no row for
@@ -598,7 +607,7 @@ class PgStore {
       for (let attempt = 0; attempt < 10; attempt += 1) {
         try {
           await this.connection.connect();
-          await applyMigrations(this.connection, migrationService());
+          if (migrationsEnabled()) await applyMigrations(this.connection, migrationService());
           return;
         } catch (error) {
           lastError = error;
