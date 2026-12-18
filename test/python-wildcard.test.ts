@@ -40,7 +40,7 @@ test('B392: Python wildcard/ANY routes pass check and route like Node', async ()
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     let stderr = '';
-    child.stderr!.on('data', (chunk) => { stderr += chunk; });
+    child.stderr?.on('data', (chunk) => { stderr += chunk; });
     const base = 'http://127.0.0.1:' + port;
     let up = false;
     for (let attempt = 0; attempt < 60; attempt += 1) {
