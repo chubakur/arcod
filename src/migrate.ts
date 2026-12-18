@@ -167,12 +167,15 @@ export interface Column {
 // Column metadata shared by the DDL emitter and the sql runtime codec: the
 // same resolution that picks a column type decides how a value is written and
 // read back, so a field can never drift between schema and runtime.
-export function recordColumns(mod: ModuleNode, decl: TypeDecl, uniques: string[][], dialect: SqlDialect = MYSQL): Column[] {
+export function recordColumns(mod: ModuleNode, decl: TypeDecl, uniques: string[][], dialect: SqlDialect = MYSQL, indexes: string[] = []): Column[] {
   const fields = decl.type.kind === 'record' ? decl.type.fields : [];
   return fields.map((field) => {
     const base = baseType(mod, field.type);
     // A field in any unique tuple is indexed, so its string type is bounded.
     const unique = uniques.some((tuple) => tuple.includes(field.name));
+    // A plain index is a key too: MySQL needs its string bounded the same way
+    // the DDL row does, or the runtime codec and the table disagree on type.
+    const indexed = field.name === 'id' || indexes.includes(field.name);
     return {
       name: field.name,
       base,
@@ -180,16 +183,16 @@ export function recordColumns(mod: ModuleNode, decl: TypeDecl, uniques: string[]
       unique,
       // The spec's own length bound is the column width: an entity field
       // typed Slug(max: 40) becomes VARCHAR(40), not TEXT.
-      sql: dialect.type(base, unique, lengthBoundsOf(mod, field.type).max),
+      sql: dialect.type(base, unique || field.name === 'id', lengthBoundsOf(mod, field.type).max, indexed),
       default: fieldDefault(mod, field),
     };
   });
 }
 
-function columnDef(mod: ModuleNode, field: Param, unique: boolean, dialect: SqlDialect): string {
+function columnDef(mod: ModuleNode, field: Param, unique: boolean, dialect: SqlDialect, indexed = false): string {
   const optional = field.type.kind === 'optional';
   const base = baseType(mod, field.type);
-  let def = dialect.quote(field.name) + ' ' + dialect.type(base, unique, lengthBoundsOf(mod, field.type).max);
+  let def = dialect.quote(field.name) + ' ' + dialect.type(base, unique, lengthBoundsOf(mod, field.type).max, indexed);
   if (!optional) def += ' NOT NULL';
   const resolved = field.default ? defaultValue(mod, field.type, field.default) : null;
   if (resolved && resolved.ok) def += ' DEFAULT ' + dialect.defaultLiteral(resolved.value, base);
@@ -209,9 +212,11 @@ function entityTable(
   for (const field of fields) {
     // The id column is the primary key, so a string there is bounded too: a
     // TEXT key is 1170 on MySQL ("used in key specification without a key
-    // length") and a silent failed migration on every table after it.
-    const indexed = field.name === 'id' || uniques.some((tuple) => tuple.includes(field.name));
-    cols.push('  ' + columnDef(mod, field, indexed, dialect));
+    // length") and a silent failed migration on every table after it. A
+    // plain index is a key too, so the string there is bounded the same way.
+    const keyed = field.name === 'id' || uniques.some((tuple) => tuple.includes(field.name));
+    const indexed = indexes.includes(field.name);
+    cols.push('  ' + columnDef(mod, field, keyed, dialect, indexed));
   }
   if (fields.some((f) => f.name === 'id')) cols.push('  ' + dialect.primaryKey('id'));
   for (const tuple of uniques) {
@@ -225,8 +230,13 @@ function entityTable(
   const after: string[] = [];
   for (const field of indexes) {
     if (uniques.some((tuple) => tuple.length === 1 && tuple[0] === field)) continue;
-    if (!fields.some((f) => f.name === field)) continue;
-    const statement = dialect.indexStatement(table, field);
+    const declField = fields.find((f) => f.name === field);
+    if (!declField) continue;
+    // A bound wider than MySQL's key width keeps its VARCHAR column and the
+    // index takes a prefix: TEXT/VARCHAR + unprefixed KEY is error 1170.
+    const max = lengthBoundsOf(mod, declField.type).max;
+    const prefix = typeof max === 'number' && max > 191 ? 191 : null;
+    const statement = dialect.indexStatement(table, field, prefix);
     if (statement === null) continue;
     if (dialect.name === 'mysql') cols.push('  ' + statement);
     else after.push(statement);

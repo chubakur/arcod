@@ -1,6 +1,6 @@
 import type { CapUse, ModuleNode, OpNode, ServiceNode, TypeDecl, TypeExpr } from '../ast.ts';
 import { implBodyFor, implBodyKeyFor, implBodyPath, topLevelDeclarations } from '../impl.ts';
-import { dialectNamed } from '../dialects.ts';
+import { dialectNamed, MYSQL } from '../dialects.ts';
 import { asOnce } from '../check.ts';
 import { hostLocalUrl } from '../providers.ts';
 import { HANDLER_TEMPLATES, templateFor } from '../templates.ts';
@@ -4735,7 +4735,13 @@ function entityShapes(mod: ModuleNode, decl: TypeDecl): Record<string, FieldShap
 function entityStores(mod: ModuleNode, svc: ServiceNode, entities: string[] | null = null): Record<string, { prefix: string; columns: Column[]; bounds: Record<string, FieldBounds>; instants: Record<string, number>; shapes: Record<string, FieldShape>; enums: Record<string, string[]>; formats: Record<string, string>; uniqueGroups: string[][]; defaults: Record<string, DefaultValue> }> {
   const table: Record<string, { prefix: string; columns: Column[]; bounds: Record<string, FieldBounds>; instants: Record<string, number>; shapes: Record<string, FieldShape>; enums: Record<string, string[]>; formats: Record<string, string>; uniqueGroups: string[][]; defaults: Record<string, DefaultValue> }> = {};
   const uniques: Array<[string, string[]]> = [];
+  const indexesByEntity: Record<string, string[]> = Object.create(null);
   for (const rule of svc.rules) {
+    if (rule.kind === 'index') {
+      const parts = rule.path.split('.');
+      if (parts.length === 2) (indexesByEntity[parts[0]] ??= []).push(parts[1]);
+      continue;
+    }
     if (rule.kind !== 'unique') continue;
     uniques.push([rule.path.split('.')[0], rule.fields]);
   }
@@ -4750,7 +4756,7 @@ function entityStores(mod: ModuleNode, svc: ServiceNode, entities: string[] | nu
       // The kv facade validates an aggregate field against the entity shape,
       // exactly like the sql facade does: without the columns every
       // io.aggregate on kv died on `meta.columns.some` with a 500.
-      columns: recordColumns(mod, decl, groups),
+      columns: recordColumns(mod, decl, groups, MYSQL, indexesByEntity[decl.name] ?? []),
       bounds: entityBounds(mod, decl),
       instants: entityInstants(mod, decl),
       shapes: entityShapes(mod, decl),
@@ -4766,7 +4772,13 @@ function entityStores(mod: ModuleNode, svc: ServiceNode, entities: string[] | nu
 function sqlEntityStores(mod: ModuleNode, svc: ServiceNode, entities: string[] | null = null): Record<string, { table: string; columns: unknown[]; bounds: Record<string, FieldBounds>; instants: Record<string, number>; shapes: Record<string, FieldShape>; enums: Record<string, string[]>; formats: Record<string, string>; uniqueGroups: string[][]; defaults: Record<string, DefaultValue> }> {
   const table: Record<string, { table: string; columns: unknown[]; bounds: Record<string, FieldBounds>; instants: Record<string, number>; shapes: Record<string, FieldShape>; enums: Record<string, string[]>; formats: Record<string, string>; uniqueGroups: string[][]; defaults: Record<string, DefaultValue> }> = {};
   const uniquesByEntity: Record<string, string[][]> = {};
+  const indexesByEntity: Record<string, string[]> = Object.create(null);
   for (const rule of svc.rules) {
+    if (rule.kind === 'index') {
+      const parts = rule.path.split('.');
+      if (parts.length === 2) (indexesByEntity[parts[0]] ??= []).push(parts[1]);
+      continue;
+    }
     if (rule.kind !== 'unique') continue;
     (uniquesByEntity[rule.path.split('.')[0]] ??= []).push(rule.fields);
   }
@@ -4776,7 +4788,7 @@ function sqlEntityStores(mod: ModuleNode, svc: ServiceNode, entities: string[] |
     const groups = uniquesByEntity[decl.name] ?? [];
     table[decl.name] = {
       table: decl.name.toLowerCase(),
-      columns: recordColumns(mod, decl, groups),
+      columns: recordColumns(mod, decl, groups, MYSQL, indexesByEntity[decl.name] ?? []),
       bounds: entityBounds(mod, decl),
       instants: entityInstants(mod, decl),
       shapes: entityShapes(mod, decl),

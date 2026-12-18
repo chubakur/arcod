@@ -15,10 +15,12 @@ export interface SqlDialect {
   name: DialectName;
   quote(identifier: string): string;
   // Column type for a resolved base type. Unique strings are bounded because
-  // an index needs a fixed-width key. A length bound written in the spec
+  // an index needs a fixed-width key; a plain indexed string is bounded the
+  // same way on MySQL (through the indexed flag, ignored where TEXT indexes
+  // are free). A length bound written in the spec
   // (string(max: 40), through aliases) becomes the column's width, so the
   // database refuses the 41st character the contract already refuses.
-  type(base: string, unique: boolean, max?: number | null): string;
+  type(base: string, unique: boolean, max?: number | null, indexed?: boolean): string;
   // `base` is the column's resolved type: a datetime default needs a
   // dialect-specific spelling, every other scalar is a plain literal.
   defaultLiteral(value: string | number | boolean | null, base: string): string;
@@ -29,8 +31,9 @@ export interface SqlDialect {
   // uq_<table>_<field> exactly as before.
   uniqueKey(table: string, fields: string[]): string;
   // Returns a statement to append after CREATE TABLE, or null when the
-  // dialect spells an index inside the table body.
-  indexStatement(table: string, field: string): string | null;
+  // dialect spells an index inside the table body. `prefix` is the key length
+  // to use when the column itself is too wide to key whole (MySQL only).
+  indexStatement(table: string, field: string, prefix?: number | null): string | null;
 }
 
 const MYSQL_TYPES: Record<string, string> = {
@@ -75,6 +78,15 @@ function stringWidth(unique: boolean, max: number | null | undefined, cap: numbe
   return unique ? 191 : null;
 }
 
+// The key width MySQL can index for a utf8mb4 string. A non-unique index on a
+// wider column keeps the column's real width and indexes a 191-character
+// prefix instead of silently truncating valid values.
+const INDEX_KEY_WIDTH = 191;
+
+function indexBounded(max: number | null | undefined): boolean {
+  return typeof max !== 'number' || !(max > 0) || max <= INDEX_KEY_WIDTH;
+}
+
 function quoteWith(open: string, close: string): (name: string) => string {
   return (name: string) => open + String(name).split(close).join(close + close) + close;
 }
@@ -86,10 +98,14 @@ function stringDefault(value: string): string {
 export const MYSQL: SqlDialect = {
   name: 'mysql',
   quote: quoteWith('`', '`'),
-  type(base, unique, max) {
+  type(base, unique, max, indexed = false) {
     if (base === 'string' || base === 'email' || base === 'url' || base === 'uri') {
       // 16383 is the largest VARCHAR utf8mb4 allows.
-      const width = stringWidth(unique, max, 16383);
+      // An indexed (non-unique) string is a key too: MySQL answers 1170 on a
+      // TEXT key, so it gets the same bounded width as a unique one. A bound
+      // wider than the key width stays a VARCHAR and the index takes a prefix.
+      const keyed = unique || (indexed && indexBounded(max));
+      const width = stringWidth(keyed, max, 16383);
       return width === null ? 'TEXT' : 'VARCHAR(' + width + ')';
     }
     // hasOwn first: a field whose type is an undeclared name like `toString`
@@ -114,16 +130,18 @@ export const MYSQL: SqlDialect = {
     'CREATE TABLE IF NOT EXISTS arcod_migrations (version VARCHAR(16) NOT NULL PRIMARY KEY, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL) ENGINE=InnoDB',
   primaryKey: (field) => 'PRIMARY KEY (' + MYSQL.quote(field) + ')',
   uniqueKey: (table, fields) => 'UNIQUE KEY ' + MYSQL.quote('uq_' + table + '_' + fields.join('_')) + ' (' + fields.map((field) => MYSQL.quote(field)).join(', ') + ')',
-  indexStatement: (table, field) =>
-    'KEY ' + MYSQL.quote('idx_' + table + '_' + field) + ' (' + MYSQL.quote(field) + ')',
+  indexStatement: (table, field, prefix) =>
+    'KEY ' + MYSQL.quote('idx_' + table + '_' + field) + ' (' + MYSQL.quote(field)
+    + (typeof prefix === 'number' && prefix > 0 ? '(' + prefix + ')' : '') + ')',
 };
 
 export const POSTGRES: SqlDialect = {
   name: 'postgres',
   quote: quoteWith('"', '"'),
-  type(base, unique, max) {
+  type(base, unique, max, _indexed = false) {
     if (base === 'string' || base === 'email' || base === 'url' || base === 'uri') {
-      // Postgres caps a VARCHAR at 10 MB of characters.
+      // Postgres caps a VARCHAR at 10 MB of characters. A plain index does not
+      // bound a string here: TEXT indexes directly.
       const width = stringWidth(unique, max, 10485760);
       return width === null ? 'TEXT' : 'VARCHAR(' + width + ')';
     }

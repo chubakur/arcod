@@ -37,9 +37,9 @@ function sqlTtlMs(svc: ServiceNode): number {
 // The same column resolution the DDL uses (recordColumns), so a required
 // column is required in Python too: the build's schema and the runtime can
 // not disagree about nullability or a declared default.
-function tableColumns(mod: ModuleNode, decl: TypeDecl, unique: string[][]) {
+function tableColumns(mod: ModuleNode, decl: TypeDecl, unique: string[][], indexes: string[] = []) {
   if (decl.type.kind !== 'record') return [];
-  return recordColumns(mod, decl, unique).map((column) => ({
+  return recordColumns(mod, decl, unique, undefined, indexes).map((column) => ({
     name: column.name,
     base: column.base,
     nullable: column.nullable,
@@ -72,7 +72,13 @@ export function pythonLiteral(value: unknown, indent = 0): string {
 
 export function pythonSqlTables(mod: ModuleNode, svc: ServiceNode) {
   const uniques: Record<string, string[][]> = {};
+  const indexes: Record<string, string[]> = Object.create(null);
   for (const rule of svc.rules) {
+    if (rule.kind === 'index') {
+      const parts = rule.path.split('.');
+      if (parts.length === 2) (indexes[parts[0]] ??= []).push(parts[1]);
+      continue;
+    }
     if (rule.kind !== 'unique') continue;
     const entity = rule.path.split('.')[0];
     (uniques[entity] ??= []).push(rule.fields);
@@ -82,7 +88,7 @@ export function pythonSqlTables(mod: ModuleNode, svc: ServiceNode) {
     if (decl.type.kind !== 'record') continue;
     tables[decl.name] = {
       table: decl.name.toLowerCase(),
-      columns: tableColumns(mod, decl, uniques[decl.name] ?? []),
+      columns: tableColumns(mod, decl, uniques[decl.name] ?? [], indexes[decl.name] ?? []),
       unique: uniques[decl.name] ?? [],
     };
   }

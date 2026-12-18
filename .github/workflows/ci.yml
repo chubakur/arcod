@@ -191,6 +191,18 @@ jobs:
           docker exec -i "$DB_CONTAINER" mysql -h 127.0.0.1 -uroot -parcod -e 'DROP DATABASE IF EXISTS arcod_tx; CREATE DATABASE arcod_tx'
           ARCOD_LIVE_DB=mysql://root:arcod@127.0.0.1:3306/arcod_tx node --test test/transactional-live.test.ts
 
+      # B389: an indexed string column is a key. MySQL refuses TEXT + KEY
+      # with 1170, so the live half applies the generated migration to a real
+      # 8.x server, checks the column types and creates a row through the
+      # built service.
+      - name: mysql — indexed string (issue #151)
+        env:
+          DB_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$DB_CONTAINER" mysql -h 127.0.0.1 -uroot -parcod -e 'DROP DATABASE IF EXISTS arcod_idx; CREATE DATABASE arcod_idx'
+          ARCOD_LIVE_DB=mysql://root:arcod@127.0.0.1:3306/arcod_idx node --test test/mysql-index-string.test.ts
+
       # B108.8o.3: the Python twin of the same contract. The bodies are Python
       # and the facade is arcodsql, so the live proof is the same five examples
       # against the same two real databases — a fake driver would only prove

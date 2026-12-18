@@ -3686,6 +3686,7 @@ examples/
   tasks/               a record store: unique, filter, keyset pages (kv)
   tasks-sql/           the same bodies on sql
   tasks-sql-py/        the same contract with Python bodies (language: python)
+  geofence-pricing/    indexed string is a key: VARCHAR(191) + KEY on MySQL
   shelf/               Python bodies over kv entities: find, count, updateWhere
   mail/                mail + queue: three letters, retry, dead letter
   orders/              sql + queue: an atomic publish+fact via the outbox

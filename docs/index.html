@@ -1039,6 +1039,12 @@ deploy.dev.json          deploy manifest per environment</code></pre>
           <p><code>insert</code>, <code>find</code> and a 409 unique claim, without touching a line of the bodies.</p>
           <div class="tags"><span class="tag">sql</span><span class="tag">providers</span><span class="tag">index</span></div>
         </a>
+        <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/geofence-pricing">
+          <span class="path">examples/geofence-pricing</span>
+          <h3>An indexed string is a key</h3>
+          <p><code>index Zone.label</code> becomes <code>VARCHAR(191)</code> + <code>KEY</code> so MySQL 8.4 accepts the migration.</p>
+          <div class="tags"><span class="tag">sql</span><span class="tag">schema</span><span class="tag">mysql</span></div>
+        </a>
         <a class="example" href="https://github.com/chubakur/arcod/tree/main/examples/tasks-sql-py">
           <span class="path">examples/tasks-sql-py</span>
           <h3>The same board, bodies in Python</h3>
