@@ -325,7 +325,7 @@ test('a python consumer logs one receive failure per outage, as Node does (B143.
   assert.match(main, /receive recovered after /);
 });
 
-test('a python job that drives a saga is still refused by name (B143)', async () => {
+test('B392: a python job that drives a saga emits the runner instead of a refusal', async () => {
   const source = [
     'module pyjob @0.1.0 {}',
     '',
@@ -336,6 +336,7 @@ test('a python job that drives a saga is still refused by name (B143)', async ()
     '  uses events: queue',
     '',
     '  contract {',
+    '    internal op mark(id: string) -> string {}',
     '    job fulfil(id: string) {',
     '      on: events.orders',
     '      saga: checkout',
@@ -343,15 +344,16 @@ test('a python job that drives a saga is still refused by name (B143)', async ()
     '  }',
     '',
     '  saga checkout {',
-    '    step mark { call: fulfil }',
+    '    step mark { call: mark }',
     '  }',
     '}',
     '',
-  ].join('\n');
+  ].join(String.fromCharCode(10));
   const dir = await mkdtemp(join(tmpdir(), 'arcod-python-job-saga-'));
   await writeFile(join(dir, 'main.arc'), source, 'utf8');
-  await assert.rejects(
-    () => buildExample(parse(source, 'main.arc'), dir),
-    /language: python, but the Python kit does not carry saga yet/,
-  );
+  const built = await buildExample(parse(source, 'main.arc'), dir);
+  const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+  assert.match(main, /def run_saga\(/);
+  assert.match(main, /run_saga\("checkout", values, IO/);
+  assert.ok(!main.includes('def fulfil('), 'a saga job has no body stub');
 });
