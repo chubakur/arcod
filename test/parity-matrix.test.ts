@@ -58,7 +58,7 @@ const ROWS: Row[] = [
       '  contract {', '    internal op charge(x: string) -> string { effects: store.get, store.set }',
       '    op seen() -> string { route: "GET /v1/seen" effects: store.get }', '  }', '}',
       'environment dev { bind store -> redis }'],
-    codes: { go: 'A140' },
+    codes: {},
   },
   {
     name: 'wildcard', doc: 'wildcard / ANY route',

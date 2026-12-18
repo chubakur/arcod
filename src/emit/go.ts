@@ -1722,8 +1722,11 @@ function goOpEntries(mod: ModuleNode, svc: ServiceNode): GoOpEntry[] {
   // on the operation kind.
   return [
     ...contractOps(mod, svc.contract)
-      .filter((op) => op.route !== null)
-      .map((op) => ({ name: op.name, comment: 'implements ' + op.route!.method + ' ' + op.route!.path })),
+      .filter((op) => op.route !== null || op.internal === true)
+      .map((op) => ({
+        name: op.name,
+        comment: op.internal ? 'implements internal op ' + op.name : 'implements ' + op.route!.method + ' ' + op.route!.path,
+      })),
     ...goJobs(svc).map((job) => ({ name: job.name, comment: 'implements job ' + job.name + ' off queue ' + job.topic })),
     ...goSchedules(svc).map((job) => ({ name: job.name, comment: 'implements scheduled job ' + job.name })),
   ];
@@ -1773,6 +1776,22 @@ export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, 
     }
     lines.push('func op' + pascal(op.name) + '(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {');
     lines.push('\treturn nil, &OpError{Name: "NotImplemented", Status: 501, Message: "implement ' + op.name + ' according to the .arc contract"}');
+    lines.push('}');
+  }
+  // B392: an internal op has no route and no http door; callInternal is the
+  // in-process runner (the saga runner and a body in this package call it).
+  const internals = contractOps(mod, svc.contract).filter((op) => op.internal === true);
+  if (internals.length > 0) {
+    lines.push('');
+    lines.push('// callInternal runs an internal op in-process by name.');
+    lines.push('func callInternal(io *arcodio.IO, name string, in map[string]any, actor *arcodio.Actor) (any, error) {');
+    lines.push('\tswitch name {');
+    for (const op of internals) {
+      lines.push('\tcase ' + goString(op.name) + ':');
+      lines.push('\t\treturn op' + pascal(op.name) + '(io, in, actor)');
+    }
+    lines.push('\t}');
+    lines.push('\treturn nil, &OpError{Name: "NotFound", Status: 404, Message: "unknown internal op " + name}');
     lines.push('}');
   }
   lines.push('');

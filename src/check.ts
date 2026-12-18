@@ -1665,17 +1665,9 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
             'internal operation ' + op.name + ' declares a route, but an internal op is called in-process and is not published',
             'drop the route clause, or drop `internal` to publish the operation'));
         }
-        // A140: the go kit routes every operation it emits and has no
-        // own-op runner, so an internal op there would build a service that
-        // cannot call it. Name the gap instead of shipping one (B273).
-        // B392: the Python kit now emits the body and dispatch() runs it
-        // in-process, so only Go still refuses.
-        const language = (svc.language ?? 'node').toLowerCase();
-        if (language === 'go') {
-          diags.push(diag('A140', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
-            'internal op ' + op.name + ' is not carried by the ' + language + ' kit yet: it has no route and no in-process runner',
-            'keep the operation in a node service, or publish it with a route; see docs/parity-matrix.md'));
-        }
+        // B392: all three kits emit an internal op body and run it
+        // in-process (Node OWN_OPS, Python dispatch, Go callInternal), so
+        // A140 is no longer emitted; a route on it is still A139.
         continue;
       }
       const route = routeOf(op);

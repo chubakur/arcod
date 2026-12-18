@@ -14,7 +14,7 @@ contract. `test/parity-matrix.test.ts` probes every row through `check`.
 | sql store, Postgres | yes | yes | yes |
 | sql store, MySQL | yes | no at build (goUnsupported) | yes |
 | transactional op | yes | yes | yes |
-| internal op | yes | no (A140) | yes |
+| internal op | yes | yes | yes |
 | wildcard / ANY route | yes | no (A129) | yes |
 | stream / websocket | yes | no (A134) | no (A115) |
 | vector capability | yes | no (A134) | no (A115) |

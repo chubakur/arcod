@@ -53,8 +53,8 @@ test('B392: Python internal op passes check, has no route, runs in-process', asy
   assert.match(run.stdout, /ok/);
 });
 
-test('B392: a Go internal op is still refused with A140', () => {
+test('B392: a Go internal op is accepted too', () => {
   const spec = SPEC.replace('language: python', 'language: go');
   const diags = check(parse(spec, 'main.arc'));
-  assert.ok(diags.some((d) => d.code === 'A140'), JSON.stringify(diags.map((d) => d.code)));
+  assert.deepEqual(diags.filter((d) => d.severity === 'error').map((d) => d.code), []);
 });

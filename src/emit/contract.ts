@@ -113,6 +113,8 @@ export interface ContractOp {
   route: RouteParts | null;
   // B392: a transactional op runs inside one store transaction in every kit.
   transactional?: boolean;
+  // B392: an internal op has no route and is called in-process.
+  internal?: boolean;
   // Every parameter name in declaration order: a raw (non-JSON) body fills
   // the one name the URL did not carry (B310).
   params: string[];
@@ -132,6 +134,7 @@ export function contractOps(mod: ModuleNode, ops: OpNode[]): ContractOp[] {
       name: op.name,
       route: parseRoute(op),
       transactional: op.transactional === true,
+      internal: op.internal === true,
       params: op.params.map((param) => param.name),
       inputKinds: inputKinds(mod, op),
       required: requiredParams(op),

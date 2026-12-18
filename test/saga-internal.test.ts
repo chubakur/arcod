@@ -111,10 +111,10 @@ test('a route clause on an internal op is an error', () => {
 });
 
 
-test('A140 names a go service that declares an internal op', () => {
+test('B392: a go service carries an internal op, no A140', () => {
   const spec = SPEC.replace('service Ledger : http {', 'service Ledger : http {' + String.fromCharCode(10) + '  language: go');
   const diags = check(parse(spec, 'main.arc'));
-  assert.ok(diags.some((d) => d.code === 'A140'), JSON.stringify(diags.map((d) => d.code)));
+  assert.deepEqual(diags.filter((d) => d.code === 'A140'), [], JSON.stringify(diags.map((d) => d.code)));
 });
 
 test('internal is mutually exclusive with public and transactional, and refuses a job', () => {
