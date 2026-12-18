@@ -1064,6 +1064,8 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
               Object.fromEntries(mod.types
                 .filter((decl) => decl.type.kind === 'record')
                 .map((decl) => [decl.name, decl.name.toLowerCase()])),
+              // B390: migrations: manual — the operator applies DDL via a Job.
+              svc.migrations !== 'manual',
             )] as [string, string]]
           : []),
         // The analytical client is a fifth file, emitted only for a service

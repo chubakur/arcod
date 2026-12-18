@@ -22,7 +22,7 @@ export interface PgMigration {
   up: string;
 }
 
-export function arcodioPgSource(migrations: PgMigration[] = [], service = '', tables: Record<string, string> = {}): string {
+export function arcodioPgSource(migrations: PgMigration[] = [], service = '', tables: Record<string, string> = {}, migrateOnBoot = true): string {
   const tableRows = Object.keys(tables)
     .sort()
     .map((type) => '\t' + JSON.stringify(type) + ': ' + JSON.stringify(tables[type]) + ',')
@@ -912,6 +912,10 @@ type Migration struct {
 // without the service would read another plan's 0001 as its own.
 var kitService = ${JSON.stringify(service)}
 
+// B390: migrations: manual — the operator owns DDL, so a replica starting
+// during a rolling update never alters the schema old replicas still serve.
+var kitMigrateOnBoot = ${migrateOnBoot ? 'true' : 'false'}
+
 var migrations = []Migration{
 ${rows}
 }
@@ -929,6 +933,17 @@ func migrationUpgraded(err error) bool {
 // the generated main calls it once at startup and exits with the reason when
 // it fails.
 func (s *IO) Migrate() error {
+	if !kitMigrateOnBoot {
+		return nil
+	}
+	flag := strings.ToLower(strings.TrimSpace(os.Getenv("ARCod_MIGRATE")))
+	if flag == "" {
+		flag = strings.ToLower(strings.TrimSpace(os.Getenv("ARCOD_MIGRATE")))
+	}
+	switch flag {
+	case "0", "false", "off", "manual":
+		return nil
+	}
 	client, err := pgFor()
 	if err != nil {
 		return err

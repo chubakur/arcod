@@ -12,6 +12,8 @@ import { PG_SQL_STORE_SOURCE } from '../src/emit/pg-store.ts';
 import { parse } from '../src/parser.ts';
 import { formatSource } from '../src/fmt.ts';
 import { buildExample } from '../src/build.ts';
+import { pythonSqlModule } from '../src/emit/python-sql.ts';
+import { arcodioPgSource } from '../src/emit/arcodio-pg.ts';
 
 const MIGRATIONS = [{
   version: '0001', name: 'sample', checksum: 'abc',
@@ -105,4 +107,55 @@ test('both emitted stores read the manual-mode flag', () => {
     assert.match(source, /ARCod_MIGRATE/);
     assert.match(source, /if \(migrationsEnabled\(\)\) await applyMigrations\(/);
   }
+});
+
+test('python and go runtimes honor manual mode and the env flag', async () => {
+  const manual = [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'type Item = { id: uuid, label: string }',
+    'service S : http {',
+    '  migrations: manual',
+    '  uses store: sql',
+    '  contract {',
+    '    public op create(label: string) -> Item { route: "POST /v1/i" }',
+    '  }',
+    '}',
+    'environment dev { bind store -> mysql }',
+  ].join('\n');
+  const auto = manual.replace('  migrations: manual\n', '');
+  const manualSvc = parse(manual, 'main.arc').services.find((item) => !item.external)!;
+  const autoSvc = parse(auto, 'main.arc').services.find((item) => !item.external)!;
+  const manualPy = pythonSqlModule(parse(manual, 'main.arc'), manualSvc, 'mysql');
+  assert.match(manualPy, /MIGRATE_ON_BOOT = False/);
+  assert.match(manualPy, /if MIGRATE_ON_BOOT and flag not in \("0", "false", "off", "manual"\):/);
+  const autoPy = pythonSqlModule(parse(auto, 'main.arc'), autoSvc, 'mysql');
+  assert.match(autoPy, /MIGRATE_ON_BOOT = True/);
+  const goManual = arcodioPgSource([], 'S', {}, false);
+  assert.match(goManual, /var kitMigrateOnBoot = false/);
+  assert.match(goManual, /if !kitMigrateOnBoot/);
+  assert.match(goManual, /case "0", "false", "off", "manual":/);
+  assert.match(goManual, /os.Getenv\("ARCod_MIGRATE"\)/);
+  assert.match(arcodioPgSource([], 'S'), /var kitMigrateOnBoot = true/);
+
+  // The build threads migrations: manual into the emitted Go kit.
+  const goSpec = [
+    'module g @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'type Item = { id: uuid, label: string }',
+    'service G : http {',
+    '  language: go',
+    '  migrations: manual',
+    '  uses store: sql',
+    '  contract {',
+    '    public op create(label: string) -> Item { route: "POST /v1/i" }',
+    '  }',
+    '}',
+    'environment dev { bind store -> postgres }',
+  ].join('\n');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-migrations-go-'));
+  await writeFile(join(dir, 'main.arc'), goSpec, 'utf8');
+  const built = await buildExample(parse(goSpec, 'main.arc'), dir, {});
+  const pg = await readFile(join(built.dir, 'service', 'arcodio', 'pg.go'), 'utf8');
+  assert.match(pg, /var kitMigrateOnBoot = false/);
 });

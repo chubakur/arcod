@@ -128,6 +128,9 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('DIALECT = ' + pythonLiteral(dialect));
   lines.push('TTL_MS = ' + String(sqlTtlMs(svc)));
   lines.push('PLACEHOLDER = "%s"');
+  // B390: migrations: manual leaves DDL to the operator (arcod migrate or a
+  // pre-deploy Job); ARCod_MIGRATE=0 does the same per replica at runtime.
+  lines.push('MIGRATE_ON_BOOT = ' + (svc.migrations === 'manual' ? 'False' : 'True'));
   lines.push('');
   lines.push('# The rows a body may name. The compiler emitted the same tables as DDL:');
   lines.push('# the table is the declared record lowercased, its columns keep their');
@@ -1007,7 +1010,9 @@ def _decode_cursor(cursor):
   lines.push('    if not url:');
   lines.push('        raise SqlError("DATABASE_URL is not set: a sql service names its base")');
   lines.push('    client = Sql(url, SERVICE)');
-  lines.push('    client.migrate()');
+  lines.push('    flag = (os.environ.get("ARCod_MIGRATE") or os.environ.get("ARCOD_MIGRATE") or "").strip().lower()');
+  lines.push('    if MIGRATE_ON_BOOT and flag not in ("0", "false", "off", "manual"):');
+  lines.push('        client.migrate()');
   lines.push('    return client');
   lines.push('');
   return lines.join('\n');
