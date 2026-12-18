@@ -1003,7 +1003,7 @@ def _decode_cursor(cursor):
   lines.push("");
   lines.push('');
   lines.push('');
-  lines.push('def connect():');
+  lines.push('def connect(force_migrate=False):');
   lines.push('    """The one client of this process: the alias URL first, the plain');
   lines.push('    DATABASE_URL as the fallback the dev environment binds."""');
   lines.push('    url = os.environ.get(' + pythonLiteral('DATABASE_URL_' + svc.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')) + ') or os.environ.get("DATABASE_URL")');
@@ -1011,7 +1011,7 @@ def _decode_cursor(cursor):
   lines.push('        raise SqlError("DATABASE_URL is not set: a sql service names its base")');
   lines.push('    client = Sql(url, SERVICE)');
   lines.push('    flag = (os.environ.get("ARCod_MIGRATE") or os.environ.get("ARCOD_MIGRATE") or "").strip().lower()');
-  lines.push('    if MIGRATE_ON_BOOT and flag not in ("0", "false", "off", "manual"):');
+  lines.push('    if force_migrate or (MIGRATE_ON_BOOT and flag not in ("0", "false", "off", "manual")):');
   lines.push('        client.migrate()');
   lines.push('    return client');
   lines.push('');

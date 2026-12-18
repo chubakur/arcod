@@ -400,6 +400,15 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('');
   }
   lines.push('func main() {');
+  if (goSqlBound(svc)) {
+    lines.push('	if len(os.Args) > 1 && os.Args[1] == "migrate" {');
+    lines.push('	\tif err := arc.MigrateForce(); err != nil {');
+    lines.push('	\t\tlog.Fatalf("arcod go service %s migrate: %v", ' + goString(svc.name) + ', err)');
+    lines.push('	\t}');
+    lines.push('	\tlog.Printf("arcod migrate: %s up to date", ' + goString(svc.name) + ')');
+    lines.push('	\treturn');
+    lines.push('	}');
+  }
   lines.push('\tmux := http.NewServeMux()');
   lines.push('\t// A probe is a read: POST /healthz stays a 404, as in the Node runtime.');
   lines.push('\tmux.HandleFunc("GET /healthz", health)');

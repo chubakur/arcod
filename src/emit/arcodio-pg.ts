@@ -944,6 +944,12 @@ func (s *IO) Migrate() error {
 	case "0", "false", "off", "manual":
 		return nil
 	}
+	return s.MigrateForce()
+}
+
+// MigrateForce applies the changelog unconditionally: the pre-deploy Job runs
+// the image with a migrate argument even when replicas skip DDL on boot.
+func (s *IO) MigrateForce() error {
 	client, err := pgFor()
 	if err != nil {
 		return err

@@ -128,7 +128,7 @@ test('python and go runtimes honor manual mode and the env flag', async () => {
   const autoSvc = parse(auto, 'main.arc').services.find((item) => !item.external)!;
   const manualPy = pythonSqlModule(parse(manual, 'main.arc'), manualSvc, 'mysql');
   assert.match(manualPy, /MIGRATE_ON_BOOT = False/);
-  assert.match(manualPy, /if MIGRATE_ON_BOOT and flag not in \("0", "false", "off", "manual"\):/);
+  assert.match(manualPy, /if force_migrate or \(MIGRATE_ON_BOOT and flag not in \("0", "false", "off", "manual"\)\):/);
   const autoPy = pythonSqlModule(parse(auto, 'main.arc'), autoSvc, 'mysql');
   assert.match(autoPy, /MIGRATE_ON_BOOT = True/);
   const goManual = arcodioPgSource([], 'S', {}, false);
@@ -158,4 +158,41 @@ test('python and go runtimes honor manual mode and the env flag', async () => {
   const built = await buildExample(parse(goSpec, 'main.arc'), dir, {});
   const pg = await readFile(join(built.dir, 'service', 'arcodio', 'pg.go'), 'utf8');
   assert.match(pg, /var kitMigrateOnBoot = false/);
+});
+
+test('the service image can run migrations and exit for a pre-deploy Job', async () => {
+  const base = [
+    'module jobrun @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'type Item = { id: uuid, label: string }',
+    'service S : http {',
+    '  %LANG%',
+    '  migrations: manual',
+    '  uses store: sql',
+    '  contract {',
+    '    public op create(label: string) -> Item { route: "POST /v1/i" }',
+    '  }',
+    '}',
+    'environment dev { bind store -> mysql }',
+  ];
+  const build = async (lang: string, file: string): Promise<string> => {
+    const spec = base.map((line) => line
+      .replace('%LANG%', lang ? '  language: ' + lang : '')
+      .replace('bind store -> mysql', lang === 'go' ? 'bind store -> postgres' : 'bind store -> mysql')).join('\n');
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-migrate-job-'));
+    await writeFile(join(dir, 'main.arc'), spec, 'utf8');
+    const built = await buildExample(parse(spec, 'main.arc'), dir, {});
+    return await readFile(join(built.dir, 'service', file), 'utf8');
+  };
+  const node = await build('', 'index.mjs');
+  assert.match(node, /process\.argv\[2\] === 'migrate'/);
+  assert.match(node, /MIGRATE_STORES\.push\(store\)/);
+  assert.match(node, /await target\.query\('SELECT 1'\)/);
+  const py = await build('python', 'main.py');
+  assert.match(py, /sys\.argv\[1\] == "migrate"/);
+  assert.match(py, /arcodsql\.connect\(force_migrate=True\)/);
+  assert.match(await build('python', 'arcodsql.py'), /def connect\(force_migrate=False\)/);
+  const go = await build('go', 'main.go');
+  assert.match(go, /os\.Args\[1\] == "migrate"/);
+  assert.match(go, /arc\.MigrateForce\(\)/);
 });

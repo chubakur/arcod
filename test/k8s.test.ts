@@ -559,3 +559,26 @@ test('an external service URL is in every deployment, not only the front one', (
   assert.ok(need(files, 'configmap.yaml').includes('INSURER_URL: ' + url), front);
   assert.equal(files.some((file) => file.path.includes('insurer')), false, 'the endpoint is not a deployment');
 });
+
+test('k8s: an sql service gets a pre-deploy migration Job and replicas skip DDL', () => {
+  const files = k8sManifests(parse(stateless, 'main.arc'), { image: 'acme/kvonly:1' });
+  const job = need(files, 'migrate-job.yaml');
+  assert.match(job, /^apiVersion: batch\/v1\nkind: Job/m);
+  assert.match(job, /name: service-migrate/);
+  assert.match(job, /command: \["node","index.mjs","migrate"\]/);
+  assert.match(job, /restartPolicy: Never/);
+  assert.match(job, /image: acme\/kvonly:1/);
+  assert.match(need(files, 'service.yaml'), /- name: ARCod_MIGRATE\n\s+value: "0"/);
+  // A kv-only module has no schema and gets no Job.
+  const kvOnly = k8sManifests(parse(stateless.replace('uses db: sql', 'uses db: kv').replace('bind db -> postgres()', 'bind db -> redis()'), 'main.arc'), { image: 'acme/kvonly:1' });
+  assert.equal(kvOnly.find((file) => file.path === 'migrate-job.yaml'), undefined);
+});
+
+test('helm: the migration Job is a pre-upgrade hook', () => {
+  const files = helmChart(parse(stateless, 'main.arc'), { image: 'acme/kvonly:1' });
+  const job = need(files, 'templates/migrate-job.yaml');
+  assert.match(job, /helm\.sh\/hook: pre-install,pre-upgrade/);
+  assert.match(job, /helm\.sh\/hook-weight: "-5"/);
+  assert.match(job, /helm\.sh\/hook-delete-policy: before-hook-creation/);
+  assert.match(job, /image: \{\{ \.Values\.image\.repository \}\}:\{\{ \.Values\.image\.tag \}\}/);
+});

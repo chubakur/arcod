@@ -191,6 +191,8 @@ const PAGES = __PAGES__;
 const ERRORS = __ERRORS__;
 const STORES = __STORES__;
 const MIGRATIONS = __MIGRATIONS__;
+// B390: the sql stores a pre-deploy Job migrates; the runtime fills it below.
+const MIGRATE_STORES = [];
 
 let inFlight = 0;
 
@@ -2449,6 +2451,7 @@ const PORT = Number(process.env.PORT || CONFIG.port);
 
 __QUEUE_WIRE__
 
+__MIGRATE_ONLY__
 server.requestTimeout = Number(process.env.ARCod_TIMEOUT_MS || CONFIG.timeoutMs || 30000);
 server.headersTimeout = server.requestTimeout + 5000;
 
@@ -2625,8 +2628,9 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
         'const TABLE_STORE = ' + JSON.stringify(tableStore) + ';',
         ...routedSource(),
         'const ' + name + ' = routedSqlStore(sqlStores, TABLE_STORE, ' + JSON.stringify(sqlAliasesFirst) + ');',
+        'MIGRATE_STORES.push(...Object.values(sqlStores));',
       ]
-      : sqlLine(name, sqlAliasesFirst));
+      : [...sqlLine(name, sqlAliasesFirst), 'MIGRATE_STORES.push(' + name + ');']);
     return streamSource(kvAlias ? SERVICE_TEMPLATE : dropRedis(SERVICE_TEMPLATE), svc)
       .replace('__SQL_STORE__', () => (dialect === 'postgres' ? postgresSources() : SQL_STORE_SOURCE + (hasVector ? '\n' + pgConnectionSource() : '')))
       .replace('__HEALTH_CHECK__', () => (multiSql ? MULTI_HEALTH_CHECK : DEFAULT_HEALTH_CHECK))
@@ -2942,6 +2946,26 @@ function cryptoImportFor(svc: ServiceNode, withBodies: boolean, dialect: 'mysql'
   return "import { " + [...new Set(names)].join(', ') + " } from 'node:crypto';";
 }
 
+// B390: the service image doubles as the pre-deploy migration runner: a
+// `migrate` argument forces the changelog past CONFIG.migrateOnBoot and the
+// replica flag, then exits before the server listens.
+const MIGRATE_ONLY_WIRE = [
+  "if (process.argv[2] === 'migrate' || process.env.ARCod_MIGRATE_ONLY === '1') {",
+  '  CONFIG.migrateOnBoot = true;',
+  '  delete process.env.ARCod_MIGRATE;',
+  '  delete process.env.ARCOD_MIGRATE;',
+  '  try {',
+  "    for (const target of MIGRATE_STORES) await target.query('SELECT 1');",
+  "    console.log('arcod migrate: ' + CONFIG.service + ' up to date');",
+  '    process.exit(0);',
+  '  } catch (error) {',
+  "    console.error('arcod migrate failed:', error && error.message ? error.message : String(error));",
+  '    process.exit(1);',
+  '  }',
+  '}',
+  '',
+].join('\n');
+
 export function emitService(mod: ModuleNode, options: EmitOptions = {}): string {
   const svc = pickService(mod, options.service);
   if (!svc) throw new Error(options.service ? 'no service to emit: ' + options.service : 'no service to emit');
@@ -3058,6 +3082,7 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
     .replace('const CONFIG = __CONFIG__;', () => ipv4FirstPreamble(mod) + 'const CONFIG = __CONFIG__;')
     .replace('__QUEUE_SOURCE__\n', () => queueSourceFor(svc, options.impl) + (outboxActive(svc) && options.impl ? outboxSource(options.dialect) + '\n' : '') + schedulerSource(scheduledJobsFor(svc, options.impl)))
     .replace('__QUEUE_WIRE__', () => (hasQueue(svc) && options.impl ? (outboxActive(svc) ? 'startOutboxDispatcher();\n' : '') + 'startConsumers();\n' : '') + (options.impl && scheduledJobsFor(svc, options.impl).length > 0 ? 'startSchedulers();\n' : ''))
+    .replace('__MIGRATE_ONLY__', () => (storageKind(svc) === 'sql' ? MIGRATE_ONLY_WIRE : ''))
     .replace('__SHUTDOWN__', () => (outboxActive(svc) && options.impl ? OUTBOX_SHUTDOWN : hasQueue(svc) && options.impl ? QUEUE_SHUTDOWN : DEFAULT_SHUTDOWN))
     .replace('__SENTRY_SOURCE__', () => (sentryProviderBound(mod, options.registry) ? sentrySource({ release: mod.name + '@' + mod.version }) : ''))
     .replace('__SENTRY_CAPTURE__', () => (sentryProviderBound(mod, options.registry)

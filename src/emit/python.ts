@@ -1592,7 +1592,14 @@ def _next_cron_delay(expr):
   lines.push('');
   lines.push('');
   lines.push('if __name__ == "__main__":');
-  lines.push('    main()');
+  if (hasSql) {
+    lines.push('    if len(sys.argv) > 1 and sys.argv[1] == "migrate":');
+    lines.push('        arcodsql.connect(force_migrate=True)');
+    lines.push('    else:');
+    lines.push('        main()');
+  } else {
+    lines.push('    main()');
+  }
   lines.push('');
   return lines.join('\n');
 }

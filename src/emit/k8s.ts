@@ -1,4 +1,4 @@
-import type { ModuleNode } from '../ast.ts';
+import type { ModuleNode, ServiceNode } from '../ast.ts';
 import { kebab } from '../plan.ts';
 import { providerFor } from '../providers.ts';
 import { composeModel, localEnvironment, providerImage, routeRoot, serviceContexts, type RenderedProvider } from './compose.ts';
@@ -228,6 +228,90 @@ function workloadYaml(w: Workload): string {
   return lines.join('\n');
 }
 
+// B390: an image with an sql store doubles as the pre-deploy migration Job.
+function isSqlService(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => use.capability === 'sql' || use.capability.endsWith('.sql'));
+}
+
+function migrateCommandFor(svc: ServiceNode): string[] {
+  if (svc.language === 'go') return ['/app/service', 'migrate'];
+  if (svc.language === 'python') return ['python3', 'main.py', 'migrate'];
+  return ['node', 'index.mjs', 'migrate'];
+}
+
+interface MigrateJob {
+  partOf: string;
+  name: string;
+  namespace: string;
+  image: string;
+  command: string[];
+  env?: Record<string, string> | null;
+  envFromConfigMap?: string | null;
+  envFromSecret?: string | null;
+  secretRefs?: Array<{ name: string; key: string; secret: string }>;
+  helm: boolean;
+}
+
+function migrationJobYaml(j: MigrateJob): string {
+  const lines: string[] = [
+    'apiVersion: batch/v1',
+    'kind: Job',
+    'metadata:',
+    '  name: ' + j.name,
+    '  namespace: ' + j.namespace,
+    '  labels:',
+    ...labelPairs(j.partOf, j.name, 'migrate', '    '),
+  ];
+  if (j.helm) {
+    lines.push(
+      '  annotations:',
+      '    helm.sh/hook: pre-install,pre-upgrade',
+      '    helm.sh/hook-weight: "-5"',
+      '    helm.sh/hook-delete-policy: before-hook-creation',
+    );
+  }
+  lines.push(
+    'spec:',
+    '  backoffLimit: 3',
+    '  ttlSecondsAfterFinished: 600',
+    '  template:',
+    '    metadata:',
+    '      labels:',
+    ...labelPairs(j.partOf, j.name, 'migrate', '        '),
+    '    spec:',
+    '      restartPolicy: Never',
+    '      containers:',
+    '        - name: migrate',
+    '          image: ' + j.image,
+    '          imagePullPolicy: IfNotPresent',
+    '          command: ' + JSON.stringify(j.command),
+  );
+  const refs = j.secretRefs ?? [];
+  if ((j.env && Object.keys(j.env).length > 0) || refs.length > 0) {
+    lines.push('          env:');
+    for (const key of Object.keys(j.env ?? {}).sort()) {
+      lines.push('            - name: ' + key, '              value: ' + JSON.stringify(j.env![key]));
+    }
+    for (const ref of refs) {
+      lines.push(
+        '            - name: ' + ref.name,
+        '              valueFrom:',
+        '                secretKeyRef:',
+        '                  name: ' + ref.secret,
+        '                  key: ' + ref.key,
+      );
+    }
+  }
+  const from: string[] = [];
+  if (j.envFromConfigMap) from.push('            - configMapRef:\n                name: ' + j.envFromConfigMap);
+  if (j.envFromSecret) from.push('            - secretRef:\n                name: ' + j.envFromSecret);
+  if (from.length > 0) {
+    lines.push('          envFrom:');
+    for (const item of from) lines.push(item);
+  }
+  return lines.join('\n');
+}
+
 function serviceYaml(partOf: string, name: string, component: string, ports: number[], namespace: string): string {
   const lines: string[] = [
     'apiVersion: v1',
@@ -376,6 +460,9 @@ interface Ctx {
   // drawn for them. Empty on a docker-view render.
   managedHosts: string[];
   tpl: boolean;
+  // The app image runs migrations in a pre-deploy Job, so replicas skip DDL.
+  sql: boolean;
+  migrateCommand: string[] | null;
   // One entry per internal service when the module declares more than one.
   // Empty on the single-service path, which keeps `service.yaml` byte for byte.
   services: AppService[];
@@ -395,6 +482,8 @@ interface AppService {
   // url does not ride along.
   plainEnv: Record<string, string>;
   hiddenEnv: Record<string, string>;
+  sql: boolean;
+  migrateCommand: string[] | null;
 }
 
 function splitImage(image: string): { repository: string; tag: string } {
@@ -499,6 +588,8 @@ function contextOf(mod: ModuleNode, options: K8sOptions, tpl: boolean): Ctx {
           routes,
           plainEnv: ownFrom(env.plain),
           hiddenEnv: ownFrom(env.hidden),
+          sql: isSqlService(context.svc),
+          migrateCommand: isSqlService(context.svc) ? migrateCommandFor(context.svc) : null,
         };
       })
     : new Array<AppService>();
@@ -530,6 +621,8 @@ function contextOf(mod: ModuleNode, options: K8sOptions, tpl: boolean): Ctx {
     endpoints,
     managedHosts,
     tpl,
+    sql: Boolean(service && isSqlService(service)),
+    migrateCommand: service && isSqlService(service) ? migrateCommandFor(service) : null,
     services: appServices,
   };
 }
@@ -692,6 +785,7 @@ function appFiles(ctx: Ctx): EmittedFile[] {
     replicas: ctx.replicas,
     image: ctx.appImage,
     port: ctx.appPort,
+    env: ctx.sql ? { ARCod_MIGRATE: '0' } : undefined,
     envFromConfigMap: Object.keys(ctx.plainEnv).length > 0 ? ctx.name + '-env' : null,
     envFromSecret: Object.keys(ctx.hiddenEnv).length > 0 ? ctx.name + '-env' : null,
     secretRefs: ctx.endpoints ? ctx.endpoints.refs.map((ref) => ({ name: ref.name, key: ref.key, secret: ctx.endpoints!.secret })) : undefined,
@@ -699,13 +793,30 @@ function appFiles(ctx: Ctx): EmittedFile[] {
     resources: true,
   });
   const comment = endpointComment(ctx);
-  return [
+  const files: EmittedFile[] = [
     {
       path: 'service.yaml',
       content: (comment.length > 0 ? comment.join('\n') + '\n' : '') +
         deployment + '\n---\n' + serviceYaml(ctx.name, 'service', 'service', [ctx.appPort], ctx.namespace),
     },
   ];
+  if (ctx.sql && ctx.migrateCommand) {
+    files.push({
+      path: 'migrate-job.yaml',
+      content: migrationJobYaml({
+        partOf: ctx.name,
+        name: 'service-migrate',
+        namespace: ctx.namespace,
+        image: ctx.appImage,
+        command: ctx.migrateCommand,
+        envFromConfigMap: Object.keys(ctx.plainEnv).length > 0 ? ctx.name + '-env' : null,
+        envFromSecret: Object.keys(ctx.hiddenEnv).length > 0 ? ctx.name + '-env' : null,
+        secretRefs: ctx.endpoints ? ctx.endpoints.refs.map((ref) => ({ name: ref.name, key: ref.key, secret: ctx.endpoints!.secret })) : undefined,
+        helm: ctx.tpl,
+      }),
+    });
+  }
+  return files;
 }
 
 // A multi-service module gets one manifest per internal service: its own
@@ -725,7 +836,9 @@ function appServiceFiles(ctx: Ctx): EmittedFile[] {
       replicas: ctx.replicas,
       image: svc.image,
       port: ctx.appPort,
-      env: first ? undefined : svc.plainEnv,
+      env: first
+        ? (svc.sql ? { ARCod_MIGRATE: '0' } : undefined)
+        : (svc.sql ? { ...svc.plainEnv, ARCod_MIGRATE: '0' } : svc.plainEnv),
       envFromConfigMap: first && Object.keys(ctx.plainEnv).length > 0 ? ctx.name + '-env' : null,
       envFromSecret: first && Object.keys(ctx.hiddenEnv).length > 0 ? ctx.name + '-env' : null,
       secretRefs: first
@@ -736,12 +849,36 @@ function appServiceFiles(ctx: Ctx): EmittedFile[] {
       probe: httpProbeLines('/healthz', ctx.appPort, '          '),
       resources: true,
     });
-    return {
-      path: svc.name + '.yaml',
-      content: (first && comment.length > 0 ? comment.join('\n') + '\n' : '') +
-        deployment + '\n---\n' + serviceYaml(ctx.name, svc.name, svc.name, [ctx.appPort], ctx.namespace),
-    };
-  });
+    const files: EmittedFile[] = [
+      {
+        path: svc.name + '.yaml',
+        content: (first && comment.length > 0 ? comment.join('\n') + '\n' : '') +
+          deployment + '\n---\n' + serviceYaml(ctx.name, svc.name, svc.name, [ctx.appPort], ctx.namespace),
+      },
+    ];
+    if (svc.sql && svc.migrateCommand) {
+      files.push({
+        path: svc.name + '-migrate-job.yaml',
+        content: migrationJobYaml({
+          partOf: ctx.name,
+          name: svc.name + '-migrate',
+          namespace: ctx.namespace,
+          image: svc.image,
+          command: svc.migrateCommand,
+          env: first ? undefined : svc.plainEnv,
+          envFromConfigMap: first && Object.keys(ctx.plainEnv).length > 0 ? ctx.name + '-env' : null,
+          envFromSecret: first && Object.keys(ctx.hiddenEnv).length > 0 ? ctx.name + '-env' : null,
+          secretRefs: first
+            ? ctx.endpoints
+              ? ctx.endpoints.refs.map((ref) => ({ name: ref.name, key: ref.key, secret: ctx.endpoints!.secret }))
+              : undefined
+            : Object.keys(svc.hiddenEnv).sort().map((key) => ({ name: key, key, secret: ctx.name + '-env' })),
+          helm: ctx.tpl,
+        }),
+      });
+    }
+    return files;
+  }).flat();
 }
 
 function webFiles(ctx: Ctx): EmittedFile[] {
