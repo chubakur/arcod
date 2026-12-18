@@ -455,6 +455,11 @@ function pythonConsumer(job: PythonJob): string {
 
 export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}, imports: string[] = []): string {
   const ops = opEntries(mod, svc);
+  // B392: an internal op has no route and no http door, but its body is
+  // still emitted and dispatch() runs it in-process (a body in the same
+  // module calls it by name; tests call dispatch()).
+  const internalNames = new Set(svc.contract.filter((item) => item.kind === 'op' && item.internal).map((item) => item.name));
+  const internals = contractOps(mod, svc.contract).filter((op) => internalNames.has(op.name));
   const hasStore = storageKind(svc) === 'kv';
   const hasSql = storageKind(svc) === 'sql';
   // B203: a kv alias beside the sql store. It is not `storageKind` (that is
@@ -677,6 +682,16 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('def ' + op.name + '(input, io):');
     lines.push('    raise ArcError("NotImplemented")');
   }
+  for (const op of internals) {
+    lines.push('');
+    const body = bodies[op.name];
+    if (body !== undefined) {
+      lines.push(body.trimEnd());
+      continue;
+    }
+    lines.push('def ' + op.name + '(input, io):');
+    lines.push('    raise ArcError("NotImplemented")');
+  }
   for (const job of jobs) {
     lines.push('');
     const body = bodies[job.name];
@@ -756,7 +771,7 @@ lines.push('');
   lines.push('}');
   lines.push('');
   lines.push('INPUT_KINDS = {');
-  for (const op of ops) {
+  for (const op of ops.concat(internals)) {
     const table = Object.entries(op.inputKinds);
     if (table.length === 0) continue;
     lines.push('    ' + pythonString(op.name) + ': {');

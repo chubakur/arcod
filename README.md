@@ -2173,8 +2173,10 @@ internal op reserve(orderId: string) -> string { effects: store.insert }
 ```
 
 `A139` refuses a `route:` on an internal op — the route would promise a door
-the emitter never builds — and `A140` refuses one in a `go`/`python` service,
-whose kit routes every operation and carries no in-process runner.
+the emitter never builds — and `A140` refuses one in a `go` service: its kit
+routes every operation and carries no in-process runner. The Python kit
+emits the body and `dispatch()` (or another body in the same module) runs it
+in-process (B392).
 
 A compensated saga is a terminal state, so it needs one place a reader can
 find it besides the log. `on failure: <op>` names an own operation the runtime
@@ -3238,7 +3240,7 @@ Errors:
 - `A137` a Python body (`impl/<op>.py`) does not parse: `check` read only its `def` signature, so a body the interpreter rejects surfaced at build (B255) or at container start. The probe parses the body in memory with the host's `python3` (`ast.parse`, no `__pycache__`) and names the file and line; a host without `python3` skips it, as `build` does;
 - `A138` a Go body (`impl/<service>/<op>.go`) does not parse: the same gap as A137 for `language: go` (B256). The probe wraps the body in a `package` clause — that is how `build` splices it into `ops.go` — and parses it with the host's `gofmt -e`, naming the body's line rather than the wrapper's; a host without `gofmt` skips it;
 - `A139` an `internal op` declares a `route:`: the op is not published, so the route would promise an http door the emitter never builds (B273). The openapi document and the client ignore it, and the route table omits it; drop one of the two;
-- `A140` an `internal op` sits in a `language: go` or `language: python` service: those kits route every op they emit and carry no in-process runner, so the saga could not call it (B273). Keep the op in a node service or publish it;
+- `A140` an `internal op` sits in a `language: go` service: that kit routes every op it emits and carries no in-process runner, so the saga could not call it (B273). Keep the op in a node or python service or publish it;
 - `A142` `readOnly` and `migrations` are sql store options and must be literals (`readOnly: true|false`, `migrations: true|false`) (B287, B354): on any other capability (`kv(readOnly: true)`) or on a computed value the word would be dropped and the service would look constrained while still owning its writes; `readOnly: true` together with `migrations: false` is also refused, because the first forbids writes and the second allows them without DDL;
 - `A143` a `uses store: sql(readOnly: true)` or `uses store: sql(migrations: false)` service names a table that no writer on the same alias creates, or uses an alias no service in the module writes (B287, B354): the reader's plan is empty by design — the database belongs to the writer — so a table it does not find fails at the first query; name the table in the writer's plan or move the reader to the base that has it;
 - `A144` a `uses store: sql(readOnly: true)` service still declares a write effect on the alias it reads (`store.insert`, `store.remove`, `store.updateWhere`, `store.incr`, …) (B287; `migrations: false` allows those writes and is not refused): the flag empties the plan and drops the migrations, but it does not take the verb away — the body can still call it, and a role that allows the write would change a table the reader does not own. check names the effect and the alias; drop it from `effects` and from the body, or make the service a writer with `uses store: sql`;
