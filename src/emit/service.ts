@@ -3017,6 +3017,9 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
 
   const config = {
     service: svc.name,
+    // migrations: manual — the operator (pre-deploy Job / arcod migrate) owns
+    // DDL, so a new replica never races old ones during a rolling update.
+    ...(svc.migrations === 'manual' ? { migrateOnBoot: false } : {}),
     module: mod.name + '@' + mod.version,
     port: options.port ?? 3000,
     ttlMs,

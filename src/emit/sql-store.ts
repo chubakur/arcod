@@ -32,6 +32,7 @@ function migrationService() {
 // old replicas still serve traffic. ARCod_MIGRATE=0 turns the boot pass off;
 // the operator applies the changelog with arcod migrate (or a Job) first.
 function migrationsEnabled() {
+  if (typeof CONFIG !== 'undefined' && CONFIG.migrateOnBoot === false) return false;
   if (typeof process === 'undefined' || !process.env) return true;
   const flag = String(process.env.ARCod_MIGRATE ?? process.env.ARCOD_MIGRATE ?? '').trim().toLowerCase();
   return flag !== '0' && flag !== 'false' && flag !== 'off' && flag !== 'manual';

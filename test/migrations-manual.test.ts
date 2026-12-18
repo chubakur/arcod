@@ -3,23 +3,26 @@
 // boot pass; the default keeps applying the changelog as before.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { SQL_STORE_SOURCE } from '../src/emit/sql-store.ts';
 import { PG_SQL_STORE_SOURCE } from '../src/emit/pg-store.ts';
+import { parse } from '../src/parser.ts';
+import { formatSource } from '../src/fmt.ts';
+import { buildExample } from '../src/build.ts';
 
 const MIGRATIONS = [{
   version: '0001', name: 'sample', checksum: 'abc',
   up: 'CREATE TABLE IF NOT EXISTS `sample` (`id` CHAR(36) NOT NULL)',
 }];
 
-async function loadStore(): Promise<{ store: any; seen: string[] }> {
+async function loadStore(config: Record<string, unknown> = { service: 'S' }): Promise<{ store: any; seen: string[] }> {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-migrations-manual-'));
   const file = join(dir, 'store.mjs');
   const prelude = 'const MIGRATIONS = ' + JSON.stringify(MIGRATIONS) + ';\n'
-    + 'const CONFIG = { service: "S" };\n';
+    + 'const CONFIG = ' + JSON.stringify(config) + ';\n';
   await writeFile(file, prelude + SQL_STORE_SOURCE + '\nexport { SqlStore };\n', 'utf8');
   const mod = await import(pathToFileURL(file).href);
   const store = new mod.SqlStore('mysql://localhost:3306/arcod');
@@ -56,6 +59,41 @@ test('the default still applies the changelog on boot', async () => {
     await store.prepare();
     assert.ok(seen.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS arcod_migrations')), 'ledger table created');
     assert.ok(seen.includes(MIGRATIONS[0]!.up), 'migration applied');
+  } finally {
+    if (previous !== undefined) process.env.ARCod_MIGRATE = previous;
+  }
+});
+
+test('migrations: manual sets migrateOnBoot false and skips the boot pass', async () => {
+  const source = [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'type Item = { id: uuid, label: string }',
+    'service S : http {',
+    '  migrations: manual',
+    '  uses store: sql',
+    '  contract {',
+    '    public op create(label: string) -> Item { route: "POST /v1/i" }',
+    '  }',
+    '}',
+    'environment dev { bind store -> mysql }',
+  ].join('\n');
+  const mod = parse(source, 'main.arc');
+  const svc = mod.services.find((item) => !item.external)!;
+  assert.equal(svc.migrations, 'manual');
+  assert.ok(formatSource(source, 'main.arc').includes('  migrations: manual'), 'fmt keeps the clause');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-migrations-clause-'));
+  await writeFile(join(dir, 'main.arc'), source, 'utf8');
+  const built = await buildExample(mod, dir, {});
+  const code = await readFile(join(built.dir, 'service', 'index.mjs'), 'utf8');
+  assert.match(code, /"migrateOnBoot": false/);
+  // Without the env override, the embedded config alone skips the pass.
+  const previous = process.env.ARCod_MIGRATE;
+  delete process.env.ARCod_MIGRATE;
+  try {
+    const { store, seen } = await loadStore({ service: 'S', migrateOnBoot: false });
+    await store.prepare();
+    assert.deepEqual(seen, [], 'no migration SQL runs when the spec says manual');
   } finally {
     if (previous !== undefined) process.env.ARCod_MIGRATE = previous;
   }

@@ -210,6 +210,11 @@ export interface ServiceNode {
   // spec written before the clause existed keeps its meaning.
   language?: string;
   languageLoc?: Loc;
+  // How this service applies its SQL changelog. Undefined is auto (the
+  // generated store runs it on boot); 'manual' leaves DDL to the operator
+  // (a pre-deploy Job, arcod migrate) so a rolling update cannot race it.
+  migrations?: string;
+  migrationsLoc?: Loc;
   // The `roles:` keyword itself. Roles arrive as plain names, so the list has
   // no offsets of its own: fmt anchors a comment written above or after that
   // line on this token instead of dropping it.

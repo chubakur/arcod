@@ -325,6 +325,15 @@ class Parser {
         svc.language = this.expectIdent('language name').value;
         continue;
       }
+      if (this.is('migrations')) {
+        svc.migrationsLoc = locOf(this.next());
+        this.expect(':');
+        svc.migrations = this.expectIdent('migrations mode').value;
+        if (svc.migrations !== 'manual' && svc.migrations !== 'auto') {
+          this.error('migrations expects manual or auto, got ' + svc.migrations);
+        }
+        continue;
+      }
       if (this.is('roles')) {
         svc.rolesLoc = locOf(this.next());
         this.expect(':');
