@@ -3212,9 +3212,9 @@ Errors:
   compensation or a job's `on failure` hook: the runner calls the body
   directly, so no transaction opens (a qualified `Service.op` call goes over
   http and keeps it);
-- `A129` a route uses `ANY` or ends in `/*`, but the service is not `node`: the
-  wildcard is answered by the Node router only, and the Go/Python kits emit a
-  literal pattern that never matches;
+- `A129` a route uses `ANY` or ends in `/*` in a `go` service: the Go kit emits
+  a literal ServeMux pattern that never matches (the Node and Python routers
+  answer the wildcard);
 - `A130` a body builds the first argument of `io.olapSql` out of untrusted
   text — a template literal or a concatenation that names `input`, `request()`
   or `io.actor()`: the adapter binds values in the second argument, so a value

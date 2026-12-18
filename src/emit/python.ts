@@ -338,10 +338,13 @@ function pythonScheduler(schedule: PythonSchedule): string {
 }
 
 function pathPattern(path: string): string {
-  const parts = path.split('/').map((part) => {
+  const wildcard = path.endsWith('/*');
+  const base = wildcard ? path.slice(0, -2) : path;
+  const parts = base.split('/').map((part) => {
     if (part.startsWith(':')) return '(?P<' + part.slice(1) + '>[^/]+)';
     return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   });
+  if (wildcard) return (base ? '^' + parts.join('/') : '') + '(?:/.*)?$';
   return '^' + parts.join('/') + '$';
 }
 
@@ -723,7 +726,8 @@ lines.push('    return result');
 lines.push('');
 lines.push('');
   lines.push('ROUTES = [');
-  for (const op of ops) lines.push('    (' + pythonString(op.route!.method) + ', re.compile(' + pythonString(pathPattern(op.route!.path)) + '), ' + pythonString(op.name) + '),');
+  const orderedRoutes = ops.filter((op) => !op.route!.path.endsWith('/*')).concat(ops.filter((op) => op.route!.path.endsWith('/*')));
+  for (const op of orderedRoutes) lines.push('    (' + pythonString(op.route!.method) + ', re.compile(' + pythonString(pathPattern(op.route!.path)) + '), ' + pythonString(op.name) + '),');
   lines.push(']');
   lines.push('');
   // B326: the methods a path declares, in net/http's order. A HEAD is implied
@@ -740,7 +744,7 @@ lines.push('');
   lines.push('            if method == "HEAD" and verb == "GET" and pattern.match(path):');
   lines.push('                allowed.append("HEAD")');
   lines.push('                break');
-  lines.push('            if verb == method and pattern.match(path):');
+  lines.push('            if (verb == method or verb == "ANY") and pattern.match(path):');
   lines.push('                allowed.append(method)');
   lines.push('                break');
   lines.push('    return allowed');
@@ -1276,7 +1280,7 @@ def _next_cron_delay(expr):
     lines.push('            return self.reply(200, {"status": "ok", "service": ' + pythonString(svc.name) + '})');
   }
   lines.push('        for verb, pattern, name in ROUTES:');
-  lines.push('            if verb != method:');
+  lines.push('            if verb != method and verb != "ANY":');
   lines.push('                continue');
   lines.push('            match = pattern.match(path)');
   lines.push('            if not match:');

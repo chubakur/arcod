@@ -1691,7 +1691,9 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       // would never match (or the mux refuses the pattern at startup). Name the
       // runtime before a build ships a service that answers nothing.
       const language = (svc.language ?? 'node').toLowerCase();
-      if (language !== 'node' && (parts[0].toUpperCase() === 'ANY' || parts[1].endsWith('/*'))) {
+      // B392: the Python router now compiles wildcard/ANY patterns like the
+      // Node one; the Go ServeMux kit still refuses them.
+      if (language === 'go' && (parts[0].toUpperCase() === 'ANY' || parts[1].endsWith('/*'))) {
         diags.push(diag('A129', 'error', mod.file, op.loc, 'services.' + svc.name + '.contract.' + op.name,
           'route ' + JSON.stringify(route) + ' is carried by the node router only, but service ' + svc.name + ' is language: ' + language,
           'declare one concrete METHOD /path per operation, or keep the gateway in node; see docs/parity-matrix.md'));
