@@ -104,7 +104,8 @@ test('B389: the indexed migration applies on a real MySQL', { skip: (process.env
   const migrations = migrationPlan(mod, svc, { dialect: MYSQL }).migrations.map((item) => ({
     version: item.version, name: item.name, checksum: item.checksum, up: item.up,
   }));
-  const prelude = 'const MIGRATIONS = ' + JSON.stringify(migrations) + ';\n'
+  const prelude = "import { createHash } from 'node:crypto';\n"
+    + 'const MIGRATIONS = ' + JSON.stringify(migrations) + ';\n'
     + 'const CONFIG = { service: ' + JSON.stringify(svc.name) + ' };\n';
   await writeFile(file, prelude + SQL_STORE_SOURCE + '\nexport { SqlStore };\n', 'utf8');
   const { SqlStore } = await import(pathToFileURL(file).href);
