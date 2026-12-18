@@ -2077,17 +2077,18 @@ def importRows(input, io):
 `importRows(rows, io)` receives the whole `{ rows: … }` object in `rows` and
 fails on `.split`.
 
-When a service uses `sql`, the MySQL store carries every statement on one
-connection and queues them: a body's concurrent `io` calls (or a queue
-consumer next to an HTTP request) are serialized on the wire, so two
-operations cannot read each other's rows. `Promise.all` answers the same
-numbers as a sequential run; the price is throughput — one statement at a time
-per replica. The Postgres store keeps a bounded pool instead
-(`ARCod_DB_POOL_MIN`, `ARCod_DB_POOL_MAX`, `ARCod_DB_POOL_IDLE_MS`,
-`ARCod_DB_POOL_HEALTH_MS`, `ARCod_DB_POOL_WAIT_MS`): parallel requests use
-separate sockets up to the max, idle sockets are swept and health-checked,
-and an explicit transaction pins one socket from `BEGIN` to `COMMIT`/`ROLLBACK`
-(so PgBouncer transaction pooling works).
+When a service uses `sql`, both the MySQL and the Postgres store keep a
+bounded pool of sockets (`ARCod_DB_POOL_MIN`, `ARCod_DB_POOL_MAX`,
+`ARCod_DB_POOL_IDLE_MS`, `ARCod_DB_POOL_HEALTH_MS`, `ARCod_DB_POOL_WAIT_MS`):
+parallel requests use separate sockets up to the max, idle sockets are swept
+and health-checked with `SELECT 1`, and a request over the max waits or fails
+with `connection pool wait timeout`. An explicit transaction pins one socket
+from `BEGIN`/`START TRANSACTION` to `COMMIT`/`ROLLBACK` (so PgBouncer
+transaction pooling works), and the MySQL changelog takes one socket for the
+whole pass because `GET_LOCK` is session-scoped. Statements queued on one
+MySQL socket still never interleave: concurrent `io` calls share the pool, and
+two statements that land on the same socket run in arrival order. `Promise.all`
+answers the same rows as a sequential run.
 
 A transactional operation (one that writes a fact and publishes through the
 outbox) holds the whole store for its body: other requests wait until it

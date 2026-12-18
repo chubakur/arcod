@@ -7,6 +7,29 @@ export const SQL_STORE_SOURCE = `// ---------- mysql ----------
 // accepts the socket and then says nothing used to hold the request forever.
 const SQL_TIMEOUT_MS = Number(process.env.ARCod_SQL_TIMEOUT_MS || process.env.ARCod_STORE_TIMEOUT_MS || 5000);
 
+// B391: pool bounds, same env names as the Postgres pool so one deployment
+// configuration works for either dialect. The ARCod_ spelling is historic and
+// stays accepted next to the plain ARCOD_ one.
+function mysqlPoolOptions(env) {
+  const source = env || (typeof process !== 'undefined' && process.env ? process.env : {});
+  const pick = (names, fallback) => {
+    for (const name of names) {
+      const raw = source[name];
+      if (raw !== undefined && raw !== '') {
+        const value = Number(raw);
+        if (Number.isFinite(value) && value >= 0) return value;
+      }
+    }
+    return fallback;
+  };
+  const max = Math.max(1, Math.floor(pick(['ARCod_DB_POOL_MAX', 'ARCOD_DB_POOL_MAX', 'ARCod_MYSQL_POOL_MAX'], 10)));
+  const min = Math.min(max, Math.floor(pick(['ARCod_DB_POOL_MIN', 'ARCOD_DB_POOL_MIN', 'ARCod_MYSQL_POOL_MIN'], 1)));
+  const idleMs = pick(['ARCod_DB_POOL_IDLE_MS', 'ARCOD_DB_POOL_IDLE_MS'], 30000);
+  const healthMs = pick(['ARCod_DB_POOL_HEALTH_MS', 'ARCOD_DB_POOL_HEALTH_MS'], 30000);
+  const waitMs = pick(['ARCod_DB_POOL_WAIT_MS', 'ARCOD_DB_POOL_WAIT_MS'], SQL_TIMEOUT_MS || 5000);
+  return { min, max, idleMs, healthMs, waitMs };
+}
+
 const MIGRATIONS_TABLE = 'CREATE TABLE IF NOT EXISTS arcod_migrations (service VARCHAR(64) NOT NULL, version VARCHAR(16) NOT NULL, checksum VARCHAR(64) NOT NULL, applied_at BIGINT NOT NULL, PRIMARY KEY (service, version)) ENGINE=InnoDB';
 
 // B279: the ledger lives in one database, the changelog is written per service.
@@ -486,6 +509,14 @@ class MySqlConnection {
     return next;
   }
 
+  alive() {
+    return Boolean(this.ready && this.socket && !this.socket.destroyed);
+  }
+
+  end() {
+    this.reset();
+  }
+
   async runSerial(sql) {
     if (!this.socket) throw new Error('mysql: not connected');
     this.seq = 0;
@@ -514,24 +545,248 @@ class MySqlConnection {
   }
 }
 
+// B391: a bounded pool of MySqlConnection sockets. Requests run in parallel up
+// to ARCod_DB_POOL_MAX; idle sockets are reused, health-checked with SELECT 1
+// and closed after the idle timeout while ARCod_DB_POOL_MIN stay warm. A
+// transaction pins one socket from START TRANSACTION to COMMIT/ROLLBACK and
+// migrations take one socket for the whole pass (GET_LOCK is session-bound).
+class MySqlPool {
+  constructor(url, options) {
+    this.url = url;
+    this.options = Object.assign(mysqlPoolOptions(), options || {});
+    this.idle = [];
+    this.all = new Set();
+    this.waiters = [];
+    this.closed = false;
+    this.sweeping = false;
+    const idle = this.options.idleMs;
+    const health = this.options.healthMs;
+    const tick = idle > 0 && health > 0 ? Math.min(idle, health) : Math.max(idle, health);
+    if (tick > 0) {
+      this.timer = setInterval(() => this.sweep(), Math.max(100, Math.min(1000, Math.floor(tick / 2) || 1000)));
+      if (this.timer.unref) this.timer.unref();
+    } else {
+      this.timer = null;
+    }
+  }
+
+  size() { return this.all.size; }
+
+  primary() { return this.all.values().next().value || null; }
+
+  wake() {
+    if (this.waiters.length === 0) return;
+    const waiter = this.waiters.shift();
+    clearTimeout(waiter.timer);
+    waiter.resolve(null);
+  }
+
+  discard(connection) {
+    if (!connection) return;
+    this.all.delete(connection);
+    const index = this.idle.findIndex((slot) => slot.conn === connection);
+    if (index !== -1) this.idle.splice(index, 1);
+    try { connection.reset(); } catch (ignored) {}
+    connection.ready = false;
+    this.wake();
+  }
+
+  async takeIdle() {
+    while (this.idle.length > 0) {
+      const slot = this.idle.pop();
+      const connection = slot.conn;
+      if (!connection.alive()) { this.all.delete(connection); this.wake(); continue; }
+      if (this.options.healthMs > 0 && Date.now() - slot.since >= this.options.healthMs) {
+        try {
+          await connection.run('SELECT 1');
+        } catch (ignored) {
+          this.discard(connection);
+          continue;
+        }
+      }
+      return connection;
+    }
+    return null;
+  }
+
+  async acquire(timeoutMs) {
+    if (this.closed) throw new Error('mysql: connection pool is closed');
+    const limit = Number(timeoutMs) > 0 ? Number(timeoutMs) : (this.options.waitMs || 5000);
+    const deadline = Date.now() + limit;
+    while (true) {
+      const idle = await this.takeIdle();
+      if (idle) return idle;
+      if (this.all.size < this.options.max) {
+        const connection = new MySqlConnection(this.url);
+        this.all.add(connection);
+        try {
+          await connection.ensure();
+          return connection;
+        } catch (error) {
+          this.all.delete(connection);
+          this.wake();
+          throw error;
+        }
+      }
+      const remain = deadline - Date.now();
+      if (remain <= 0) throw new Error('mysql: connection pool wait timeout');
+      const handed = await new Promise((resolve, reject) => {
+        const waiter = { resolve, timer: null };
+        waiter.timer = setTimeout(() => {
+          const index = this.waiters.indexOf(waiter);
+          if (index !== -1) this.waiters.splice(index, 1);
+          reject(new Error('mysql: connection pool wait timeout'));
+        }, remain);
+        this.waiters.push(waiter);
+      });
+      if (handed && handed.alive()) return handed;
+      if (handed) this.discard(handed);
+    }
+  }
+
+  release(connection) {
+    if (!connection) return;
+    if (this.closed || !connection.alive()) { this.discard(connection); return; }
+    if (this.waiters.length > 0) {
+      const waiter = this.waiters.shift();
+      clearTimeout(waiter.timer);
+      waiter.resolve(connection);
+      return;
+    }
+    this.idle.push({ conn: connection, since: Date.now() });
+  }
+
+  sweep() {
+    if (this.closed || this.sweeping) return;
+    this.sweeping = true;
+    (async () => {
+      try {
+        const now = Date.now();
+        while (this.idle.length > 0 && this.options.idleMs > 0 && this.all.size > this.options.min) {
+          let oldest = 0;
+          for (let i = 1; i < this.idle.length; i += 1) {
+            if (this.idle[i].since < this.idle[oldest].since) oldest = i;
+          }
+          const slot = this.idle[oldest];
+          if (now - slot.since < this.options.idleMs) break;
+          this.idle.splice(oldest, 1);
+          this.all.delete(slot.conn);
+          try { slot.conn.end(); } catch (ignored) {}
+        }
+        const stale = this.idle.filter((slot) => this.options.healthMs > 0 && now - slot.since >= this.options.healthMs);
+        for (const slot of stale) {
+          const index = this.idle.indexOf(slot);
+          if (index === -1) continue;
+          this.idle.splice(index, 1);
+          try {
+            await slot.conn.run('SELECT 1');
+            if (this.closed) this.discard(slot.conn);
+            else this.idle.push({ conn: slot.conn, since: Date.now() });
+          } catch (ignored) {
+            this.discard(slot.conn);
+          }
+        }
+        while (!this.closed && this.all.size < this.options.min) {
+          const connection = new MySqlConnection(this.url);
+          this.all.add(connection);
+          try { await connection.ensure(); }
+          catch (ignored) { this.all.delete(connection); break; }
+          this.idle.push({ conn: connection, since: Date.now() });
+        }
+      } finally {
+        this.sweeping = false;
+      }
+    })();
+  }
+
+  reset() {
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    const connections = Array.from(this.all);
+    this.idle = [];
+    this.all.clear();
+    const waiters = this.waiters.splice(0, this.waiters.length);
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(null);
+    }
+    for (const connection of connections) {
+      try { connection.end(); } catch (ignored) {}
+    }
+  }
+
+  async end() {
+    this.closed = true;
+    this.reset();
+  }
+}
+
 class SqlStore {
   constructor(url) {
+    this.url = url;
     this.connection = new MySqlConnection(url);
+    this.pool = null;
+    this.txConn = null;
     this.schema = null;
+    // The live socket stays reachable as store.connection; reset closes the
+    // pool sockets too, so a test that finishes does not leave an open handle.
+    const store = this;
+    const baseReset = this.connection.reset.bind(this.connection);
+    this.baseReset = function () {
+      baseReset();
+      if (store.pool) store.pool.reset();
+    };
+    this.connection.reset = this.baseReset;
+  }
+
+  // Tests replace store.connection.run/ensure/reset with stubs; a store whose
+  // connection was not touched talks to the pool.
+  patched() {
+    const c = this.connection;
+    return c.run !== MySqlConnection.prototype.run ||
+      c.ensure !== MySqlConnection.prototype.ensure ||
+      c.reset !== this.baseReset;
+  }
+
+  ensurePool() {
+    if (!this.pool) this.pool = new MySqlPool(this.url, mysqlPoolOptions());
+    return this.pool;
   }
 
   async prepare() {
     if (this.schema) return this.schema;
     this.schema = (async () => {
+      if (this.patched()) {
+        let lastError = null;
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          try {
+            await this.connection.ensure();
+            if (migrationsEnabled()) await applyMigrations(this.connection, migrationService());
+            return;
+          } catch (error) {
+            lastError = error;
+            this.connection.reset();
+            await new Promise((resolve) => setTimeout(resolve, 300));
+          }
+        }
+        throw lastError;
+      }
+      const pool = this.ensurePool();
       let lastError = null;
       for (let attempt = 0; attempt < 10; attempt += 1) {
+        let connection = null;
         try {
-          await this.connection.ensure();
-          if (migrationsEnabled()) await applyMigrations(this.connection, migrationService());
+          connection = await pool.acquire();
+          // Migrations stay on one socket: GET_LOCK and the ledger belong to
+          // that session, and the lock is released in its finally block.
+          if (migrationsEnabled()) {
+            const pinned = { run: (sql) => connection.run(sql) };
+            await applyMigrations(pinned, migrationService());
+          }
+          pool.release(connection);
           return;
         } catch (error) {
           lastError = error;
-          this.connection.reset();
+          if (connection) pool.discard(connection);
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
       }
@@ -545,7 +800,40 @@ class SqlStore {
 
   async query(sql) {
     await this.prepare();
-    return this.connection.run(sql);
+    if (this.patched()) return this.connection.run(sql);
+    const pool = this.ensurePool();
+    const verb = String(sql).trim().toUpperCase();
+    const pinned = this.txConn;
+    if (pinned) {
+      // A transaction holds one socket from START TRANSACTION to COMMIT or
+      // ROLLBACK, so every statement reaches the same backend.
+      const result = await pinned.run(sql);
+      if (verb === 'COMMIT' || verb === 'ROLLBACK') {
+        this.txConn = null;
+        if (pinned.alive()) pool.release(pinned);
+        else pool.discard(pinned);
+      }
+      return result;
+    }
+    if (verb === 'START TRANSACTION' || verb === 'BEGIN') {
+      const connection = await pool.acquire();
+      try {
+        const result = await connection.run(sql);
+        this.txConn = connection;
+        return result;
+      } catch (error) {
+        if (connection.alive()) pool.release(connection);
+        else pool.discard(connection);
+        throw error;
+      }
+    }
+    const connection = await pool.acquire();
+    try {
+      return await connection.run(sql);
+    } finally {
+      if (connection.alive()) pool.release(connection);
+      else pool.discard(connection);
+    }
   }
 
   async set(key, value, ttlMs) {

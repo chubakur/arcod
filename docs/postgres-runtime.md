@@ -94,6 +94,12 @@ still pipelines in arrival order. A failed statement is not a broken
 connection: Postgres sends `ErrorResponse` and then `ReadyForQuery`, so the
 error rejects only the statement that caused it and the next queued statement
 is written normally.
+
+The MySQL store uses the same `ARCod_DB_POOL_*` knobs and the same shape: one
+socket per statement up to the max, `START TRANSACTION` pins a socket until
+`COMMIT`/`ROLLBACK`, and the changelog pass takes one socket because
+`GET_LOCK` is session-scoped. A statement timeout drops only its own socket;
+the pool replaces it on the next query.
 Unique violations therefore reach `entityInsert`/`entityUpdate` as `Conflict`
 (409), and `/healthz` keeps answering after a duplicate insert instead of
 waiting on a destroyed socket.
