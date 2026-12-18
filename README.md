@@ -665,8 +665,10 @@ which drains `arcod:q:<topic>` on that wire (`LPOP` after promoting `:later`,
 the `{payload, attempts}` envelope, the 250 ms·2^n backoff capped at 30 s, and
 `:dead` with `lastError` once `retry` is spent), maps the payload onto the
 declared parameters as the Node runtime does, and calls the body
-`def <job>(input, io)`. A job that drives a saga is still refused: the kit has
-no saga runner. A module with an `external service` also
+`def <job>(input, io)`. A job with `saga: <name>` has no body: the consumer
+calls `run_saga`, which runs the steps in-process, retries a failed step,
+compensates completed steps in reverse and calls `on failure:` with
+`{step, error}` (B392). A module with an `external service` also
 gives the facade `remote(service, op, input)`: the route comes from the
 contract, the base URL from `<ALIAS>_URL` (`endpointEnv`), path captures are
 substituted, a GET/DELETE/HEAD sends the rest as a query (booleans as
@@ -3384,7 +3386,7 @@ Errors:
 - `A114` a service names two `sql` stores and a record has no `store` rule: one store would take the record by default, two have no default, so the table would land in whichever base the build picked. The error names the record, the aliases and the rule to write (`store Doc -> main`); a service with one `sql` store is unchanged.
 - `A111` a `store` rule names something that is not a record type (`store Taskk -> main`): the binding has no table to point at, so it is a typo, not a default. The hint spells the rule out with a declared record.
 - `A112` a `store` rule names an alias that is not a `sql` store of this service (`store Log -> cold` where the service declares `main` and `archive`): the entity would be bound to a base the service does not open. The message lists the aliases that exist.
-- `A115` a `language: python` service declares a feature the Python kit does not carry (a `ui page`, a `saga`, a capability or a `sql` effect outside the facade): `build --impl` refused it, and `check` used to stay silent, so the gap surfaced only at the build. `check` now names the feature with the build's words before a build starts (a `job` is carried since B143.2; a job that drives a saga is refused through its `saga`). `sql` and `kv` in one service are carried since B203: the kit exposes `io.sql.<method>` and `io.kv.<method>`, and a body that calls a bare store word is A135 instead of a refusal. `olap` is carried since B353 (`arcodio.py` with `olapAppend`/`olapAppendMany`/`olapSelect`/`olapSql`).
+- `A115` a `language: python` service declares a feature the Python kit does not carry (a `ui page`, a capability or a `sql` effect outside the facade): `build --impl` refused it, and `check` used to stay silent, so the gap surfaced only at the build. `check` now names the feature with the build's words before a build starts (a `job` is carried since B143.2; sagas are carried since B392). `sql` and `kv` in one service are carried since B203: the kit exposes `io.sql.<method>` and `io.kv.<method>`, and a body that calls a bare store word is A135 instead of a refusal. `olap` is carried since B353 (`arcodio.py` with `olapAppend`/`olapAppendMany`/`olapSelect`/`olapSql`).
 - `A113` two `store` rules put one entity in two bases (`store Doc -> main` and `store Doc -> archive`): one record type becomes one table in one database, so a disagreement is refused instead of letting the last rule win.
 - `A089` a type or enum is declared with a builtin name (`type int = string`):
   OpenAPI listed the declaration under components while every use site resolved

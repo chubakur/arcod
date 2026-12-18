@@ -73,11 +73,9 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
   }
   if (mod.uis.length > 0) names.push('ui page');
   if (svc.roles.length > 0) names.push('roles');
-  if (svc.sagas.length > 0) names.push('saga');
   // job is carried (B143): the kit runs a consumer per job off
-  // arcod:q:<topic> on the Node wire. A job that drives a saga is still
-  // refused by the `saga` line below: a consumer that silently skips the
-  // saga would be worse than a build error.
+  // arcod:q:<topic> on the Node wire. B392: a job that drives a saga runs
+  // the saga runner in-process, like the Node consumer.
   if (svc.contract.some((op) => op.auth)) names.push('auth');
   return [...new Set(names)];
 }
@@ -268,6 +266,9 @@ export interface PythonJob {
   retry: number;
   declaresResult: boolean;
   inputKinds: Record<string, string>;
+  // B392: a job that names a saga has no body; the consumer runs the saga.
+  saga: string | null;
+  failure: string | null;
 }
 
 export function pythonJobs(mod: ModuleNode, svc: ServiceNode): PythonJob[] {
@@ -277,8 +278,12 @@ export function pythonJobs(mod: ModuleNode, svc: ServiceNode): PythonJob[] {
     const consume = op.clauses.find((clause) => clause.kind === 'consume');
     if (!consume || consume.kind !== 'consume') continue;
     const retry = op.clauses.find((clause) => clause.kind === 'retry');
+    const sagaClause = op.clauses.find((clause) => clause.kind === 'saga');
+    const failureClause = op.clauses.find((clause) => clause.kind === 'failure');
     jobs.push({
       name: op.name,
+      saga: sagaClause && sagaClause.kind === 'saga' ? sagaClause.name : null,
+      failure: failureClause && failureClause.kind === 'failure' ? failureClause.op : null,
       // 'queue.orders.created' is alias plus topic; the wire key carries the
       // topic alone, as in the Node and Go runtimes.
       topic: consume.source.split('.').slice(1).join('.'),
@@ -429,7 +434,11 @@ function pythonConsumer(job: PythonJob): string {
   for (const [name, kind] of Object.entries(job.inputKinds)) {
     lines.push('            values[' + pythonString(name) + '] = coerce(' + pythonString(kind) + ', values.get(' + pythonString(name) + '))');
   }
-  lines.push('            result = ' + job.name + '(values, IO)');
+  lines.push(
+    job.saga !== null
+      ? '            result = run_saga(' + pythonString(job.saga) + ', values, IO' + (job.failure !== null ? ', ' + pythonString(job.failure) : '') + ')'
+      : '            result = ' + job.name + '(values, IO)',
+  );
   if (job.declaresResult) {
     // A job that declares a result promises one: returning nothing means the
     // body fell through, and acking it would lose the work.
@@ -693,6 +702,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     lines.push('    raise ArcError("NotImplemented")');
   }
   for (const job of jobs) {
+    if (job.saga !== null) continue;
     lines.push('');
     const body = bodies[job.name];
     if (body !== undefined) {
@@ -740,6 +750,72 @@ lines.push('        result += "/"');
 lines.push('    return result');
 lines.push('');
 lines.push('');
+  // B392: the saga runner, the Python twin of the Node one. An internal op
+  // body is a module-level function, so call_internal resolves it by name;
+  // a failed step compensates completed steps in reverse and runs the
+  // optional failure hook with {step, error}.
+  if (svc.sagas.length > 0) {
+    lines.push('SAGAS = {');
+    for (const saga of svc.sagas) {
+      lines.push('    ' + pythonString(saga.name) + ': [');
+      for (const step of saga.steps) {
+        lines.push('        {"name": ' + pythonString(step.name) + ', "call": ' + pythonString(step.call ?? '') +
+          ', "compensate": ' + pythonString(step.compensate ?? '') + ', "retry": ' + (step.retry ?? 0) + '},');
+      }
+      lines.push('    ],');
+    }
+    lines.push('}');
+    lines.push('');
+    lines.push('');
+    lines.push('def call_internal(ref, values, io):');
+    lines.push('    fn = globals().get(ref)');
+    lines.push('    if fn is None or not callable(fn):');
+    lines.push('        raise RuntimeError("saga: unknown own op " + ref)');
+    lines.push('    return fn(values, io)');
+    lines.push('');
+    lines.push('');
+    lines.push('def run_saga(name, values, io, failure_op=None):');
+    lines.push('    saga = SAGAS.get(name)');
+    lines.push('    if saga is None:');
+    lines.push('        raise RuntimeError("saga: unknown saga " + name)');
+    lines.push('    completed = []');
+    lines.push('    for step in saga:');
+    lines.push('        attempts = int(step.get("retry") or 0) + 1');
+    lines.push('        ok = False');
+    lines.push('        last_error = None');
+    lines.push('        for _attempt in range(attempts):');
+    lines.push('            try:');
+    lines.push('                out = call_internal(step["call"], values, io)');
+    lines.push('                if isinstance(out, dict) and out.get("error"):');
+    lines.push('                    raise RuntimeError("saga step " + step["name"] + " returned " + str(out["error"]))');
+    lines.push('                ok = True');
+    lines.push('                break');
+    lines.push('            except Exception as error:');
+    lines.push('                last_error = error');
+    lines.push('        if not ok:');
+    lines.push('            for done in reversed(completed):');
+    lines.push('                if not done.get("compensate"):');
+    lines.push('                    continue');
+    lines.push('                try:');
+    lines.push('                    call_internal(done["compensate"], values, io)');
+    lines.push('                except Exception as error:');
+    lines.push('                    sys.stderr.write("arcod: saga compensation failed: " + done["compensate"] + ": " + str(error) + "\\n")');
+    lines.push('            outcome = {"status": "compensated", "step": step["name"], "error": str(last_error) if last_error is not None else ""}');
+    lines.push('            if failure_op:');
+    lines.push('                hook = globals().get(failure_op)');
+    lines.push('                if hook is None or not callable(hook):');
+    lines.push('                    sys.stderr.write("arcod: saga failure hook has no body: " + failure_op + "\\n")');
+    lines.push('                else:');
+    lines.push('                    try:');
+    lines.push('                        hook({"step": outcome["step"], "error": outcome["error"]}, io)');
+    lines.push('                    except Exception as error:');
+    lines.push('                        sys.stderr.write("arcod: saga failure hook failed: " + failure_op + ": " + str(error) + "\\n")');
+    lines.push('            return outcome');
+    lines.push('        completed.append(step)');
+    lines.push('    return {"status": "completed"}');
+    lines.push('');
+    lines.push('');
+  }
   lines.push('ROUTES = [');
   const orderedRoutes = ops.filter((op) => !op.route!.path.endsWith('/*')).concat(ops.filter((op) => op.route!.path.endsWith('/*')));
   for (const op of orderedRoutes) lines.push('    (' + pythonString(op.route!.method) + ', re.compile(' + pythonString(pathPattern(op.route!.path)) + '), ' + pythonString(op.name) + '),');
