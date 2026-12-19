@@ -2848,7 +2848,8 @@ record-тип), потому что отличить сущность от DTO �
   `python`: в питоновском ките нет identity, актор не запрашивается, стража
   нет и маршрут отвечает всем (Go-кит проверяет bearer по JWKS с B305);
 - `A134` сервис `language: go` объявляет то, чего Go-кит не несёт (`llm`,
-  `stream`, `graphql`, ui-страница, сага, job с сагой):
+  `graphql`, ui-страница, сага, job с сагой); `stream` проводится с B392
+  (`arcodio/stream.go`: handshake на `/ws`, хаб топиков, `io.Publish`):
   `build` это отклонял, а `check` молчал, и редактор не показывал ничего до
   сборки. Вызов другого сервиса несёт `io.Call` (B227), а `auth: identity`
   с `auth op`/`roles`/`owner` — `arcodio/identity.go` (B305), и больше не

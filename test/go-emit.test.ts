@@ -119,7 +119,8 @@ test('every feature the go kit cannot carry is named', () => {
   // kv is carried by the arcodio facade, so it is not a refusal any more.
   assert.deepEqual(named({ uses: [{ alias: 'store', capability: 'arcod.std.kv', params: {}, loc }] }), []);
   assert.deepEqual(named({ uses: [{ alias: 'store', capability: 'arcod.std.sql', params: {}, loc }] }), ['store: sql']);
-  assert.deepEqual(named({ uses: [{ alias: 'live', capability: 'arcod.std.stream', params: {}, loc }] }), ['stream']);
+  // stream is carried by arcodio/stream.go (B392).
+  assert.deepEqual(named({ uses: [{ alias: 'live', capability: 'arcod.std.stream', params: {}, loc }] }), []);
   // The queue is carried whole: arcodio/queue.go publishes, and a job op is
   // run by the consumer loop in main.go.
   assert.deepEqual(named({ uses: [{ alias: 'events', capability: 'arcod.std.queue', params: {}, loc }] }), []);
@@ -290,15 +291,17 @@ test('a kv store comes with the arcodio facade, its env and its Dockerfile copy'
   }
 });
 
-test('the go kit names an unsupported stream instead of generating half a service', async () => {
+test('the go kit carries stream and emits arcodio/stream.go', async () => {
   const source = 'module live @0.1.0 {}\n\nuse capability arcod.std.stream @1\n\nservice Feed : http {\n  language: go\n  uses live: stream\n\n  contract {\n    public op watch() -> string {\n      route: "GET /v1/watch"\n    }\n  }\n}\n\nenvironment dev {}\n';
   const dir = await mkdtemp(join(tmpdir(), 'arcod-go-'));
   try {
     const mod = parse(source, 'main.arc');
-    await assert.rejects(
-      buildExample(mod, dir, { reference: true, implDir: null }),
-      /does not carry stream/,
-    );
+    const built = await buildExample(mod, dir, { reference: true, implDir: null });
+    const stream = await readFile(join(built.dir, 'service', 'arcodio', 'stream.go'), 'utf8');
+    assert.match(stream, /func WSHandler/);
+    assert.match(stream, /func \(s \*IO\) Publish/);
+    const main = await readFile(join(built.dir, 'service', 'main.go'), 'utf8');
+    assert.match(main, /mux\.HandleFunc\("\/ws", arcodio\.WSHandler\)/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

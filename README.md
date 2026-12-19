@@ -975,10 +975,11 @@ and the letter.
 | `files: blob` | `arcodio/blob.go` | `go-blob-live` |
 | `auth: identity` | `arcodio/identity.go` | `go-identity` |
 | `vector` | `arcodio/vector.go` | `go-vector` |
+| `stream` | `arcodio/stream.go` | `go-stream` |
 
 The row is the parity answer: an effect the table names is carried by its own
 file and proven against a store in this process, so a Go service writes what a
-Node service reads. The effects not in the table — `stream`, `graphql`, `llm`,
+Node service reads. The effects not in the table — `graphql`, `llm`,
 a ui page — are refused by name at build time (A134). Sagas run in-process
 from a saga job (`runSaga` over `callInternal`, tested by `go-saga`).
 The URL is `DATABASE_URL` (or `PG_URL`). mysql is still refused by name: one
@@ -3236,7 +3237,7 @@ Errors:
 - `A133` an operation is `auth`, carries `roles:` or `owner:`, but the service
   is `go` or `python`: those kits carry no identity and never ask for an actor,
   so the guard would not exist and the route would answer everyone;
-- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `stream`, `graphql`, a ui page, a saga, a job that drives a saga): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227), `auth: identity` with `auth op`/`roles`/`owner` is carried (B305), and neither is refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
+- `A134` a `language: go` service declares a feature the Go kit does not carry (an `llm`, `graphql`, a ui page, a saga, a job that drives a saga); `stream` is carried since B392 (`arcodio/stream.go`: `/ws` handshake, topic hub, `io.Publish`): `build` refused it and `check` stayed silent, so the editor showed nothing until a build ran. A call to another service is carried (`io.Call`, B227), `auth: identity` with `auth op`/`roles`/`owner` is carried (B305), and neither is refused. The mysql-vs-postgres `store: sql` stays a build decision, because `check` sees no environment;
 - `A135` a `language: python` body in a service that has both `sql` and `kv` calls a bare store word (`io.insert`, `io.get`, `io.counter`): the two stores disagree on what that name means, so the kit carries `io.sql.<method>` and `io.kv.<method>` and the call must pick a door. The diagnostic names both spellings for the method it caught; `io.new`/`io.publish` stay bare because one kit owns each;
 - `A136` a Node body (`impl/<op>.mjs`, and the shared `impl/lib.mjs`) does not parse as JavaScript (`return` at the top level, an unclosed brace): the emitter splices the body into the generated module, so the error used to surface only when the container started (and since B252 only at `build`). `check` parses the body after the same `export` rewrite the emitter applies and names the file and line; the import statements the bundler removes are stripped first (line-neutral), so a body that imports a module is parsed too and a broken brace under an import no longer waits for `build` (a shape the bundler refuses stays with A109);
 - `A137` a Python body (`impl/<op>.py`) does not parse: `check` read only its `def` signature, so a body the interpreter rejects surfaced at build (B255) or at container start. The probe parses the body in memory with the host's `python3` (`ast.parse`, no `__pycache__`) and names the file and line; a host without `python3` skips it, as `build` does;

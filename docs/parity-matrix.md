@@ -16,7 +16,7 @@ contract. `test/parity-matrix.test.ts` probes every row through `check`.
 | transactional op | yes | yes | yes |
 | internal op | yes | yes | yes |
 | wildcard / ANY route | yes | yes | yes |
-| stream / websocket | yes | no (A134) | yes |
+| stream / websocket | yes | yes | yes |
 | vector capability | yes | yes | yes |
 | saga | yes | yes | yes |
 | llm capability | yes | no (A134) | no (A115) |
@@ -27,8 +27,8 @@ Notes:
 - Go refuses a mysql `sql` store at build time (`goUnsupported` names
   `store: sql`), while `check` defers the dialect to the build because it sees
   no environment; the matrix test pins both facts.
-- The Python stream carries the in-process topic hub and `/ws`; the redis
-  fan-out (`STREAM_REDIS_URL`) is still Node-only, so one Python replica is
+- The Go and Python streams carry the in-process topic hub and `/ws`; the
+  redis fan-out (`STREAM_REDIS_URL`) is still Node-only, so one Go/Python replica is
 the current answer.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.

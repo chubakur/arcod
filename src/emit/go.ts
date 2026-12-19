@@ -27,7 +27,8 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
     // chat/embed call, so a declared model endpoint would be a service that
     // answers without ever asking.
     if (capability === 'llm') names.push('llm');
-    if (capability === 'stream') names.push('stream');
+    // stream is carried by arcodio/stream.go since B392: /ws handshake, topic
+    // hub and io.Publish.
     // queue is carried whole (B107.5b publishes, B111.2 consumes): a job op
     // runs in the consumer loop of main.go.
     if (capability === 'graphql') names.push('graphql');
@@ -73,6 +74,15 @@ export function goVectorBound(svc: ServiceNode): boolean {
   return svc.uses.some((use) => {
     const capability = use.capability.replace(/^arcod\.std\./, '');
     return capability === 'vector';
+  });
+}
+
+// A stream-bound Go service gets the websocket server in its own file
+// (arcodio/stream.go, B392): /ws handshake, topic hub and io.Publish.
+export function goStreamBound(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => {
+    const capability = use.capability.replace(/^arcod\.std\./, '');
+    return capability === 'stream';
   });
 }
 
@@ -336,6 +346,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   const schedules = goSchedules(svc);
   const errors = errorsIn(svc);
   const hasIdentity = goIdentityBound(svc);
+  const hasStream = goStreamBound(svc);
   const authzByOp = new Map<string, { auth: boolean; roles: string[]; owner: string | null }>();
   for (const decl of svc.contract) {
     if (decl.kind !== 'op') continue;
@@ -355,6 +366,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('package main');
   lines.push('');
   lines.push('import (');
+  if (hasStream) lines.push('\t"bufio"');
   lines.push('\t"bytes"');
   lines.push('\t"encoding/json"');
   lines.push('\t"errors"');
@@ -439,6 +451,11 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\tmux := http.NewServeMux()');
   lines.push('\t// A probe is a read: POST /healthz stays a 404, as in the Node runtime.');
   lines.push('\tmux.HandleFunc("GET /healthz", health)');
+  if (hasStream) {
+    // B392: the websocket server borrows the root mux at /ws; a plain GET
+    // there stays 404 inside WSHandler, like the Node router.
+    lines.push('\tmux.HandleFunc("/ws", arcodio.WSHandler)');
+  }
   // B392: exact routes register first so a wildcard base pattern never
   // replaces a concrete route at the same path; duplicate patterns (an exact
   // route and a wildcard base) are kept once, exact wins.
@@ -465,7 +482,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\tif err != nil {');
   lines.push('\t\tlog.Fatal(err)');
   lines.push('\t}');
-  const guardPaths = ['/healthz', ...ops.map((op) => op.route!.path)];
+  const guardPaths = ['/healthz', ...(hasStream ? ['/ws'] : []), ...ops.map((op) => op.route!.path)];
   const wildcardPrefixes = ops.filter((op) => op.route!.path.endsWith('/*')).map((op) => op.route!.path.slice(0, -2));
   lines.push('\tlog.Fatal(http.Serve(headerGuard{ln}, connectReject(normalizePath(encodedRouteGuard([]string{');
   lines.push('\t\t' + guardPaths.map(goString).join(', ') + ',');
@@ -1517,6 +1534,17 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t}');
   lines.push('\treturn w.ResponseWriter.Write(b)');
   lines.push('}');
+  if (hasStream) {
+    // B392: the websocket handler hijacks the connection; the 404 wrapper
+    // embeds the ResponseWriter interface, so it has to forward Hijack.
+    lines.push('func (w *jsonNotFound) Hijack() (net.Conn, *bufio.ReadWriter, error) {');
+    lines.push('\th, ok := w.ResponseWriter.(http.Hijacker)');
+    lines.push('\tif !ok {');
+    lines.push('\t\treturn nil, nil, errors.New("hijack unsupported")');
+    lines.push('\t}');
+    lines.push('\treturn h.Hijack()');
+    lines.push('}');
+  }
   lines.push('// B359: net/http unfolds an obs-fold header line ("X: a\\r\\n b" becomes "a b")');
   lines.push('// and serves the request, while llhttp and the Python kit answer 400. A');
   lines.push('// listener wrapper checks each request head on the raw stream before net/http');
