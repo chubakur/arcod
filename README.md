@@ -582,7 +582,7 @@ first, and a higher score is nearer. `topK` defaults to 10 and is capped at
 1000; `filter` is a metadata containment test (`{ tenant: "a" }`) applied
 before the distance order. A declared `dim` is a promise checked for every
 vector, and a mismatch is `Invalid` before a statement leaves the process.
-Node carries the adapter; a Go or Python service that names `vector` is
+Node and Python carry the adapter; a Go service that names `vector` is
 refused by `build` instead of answering 500.
 
 Rows in a Postgres table need no second collection: `io.find('Note', { near:

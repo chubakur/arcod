@@ -14,6 +14,7 @@ import { PYTHON_SQL_EFFECTS, pythonLiteral, pythonSqlDockerLine } from './python
 import { pythonBlobSource } from './python-blob.ts';
 import { olapTablesFromTypes, olapUseOptions } from './olap.ts';
 import { pythonOlapSource } from './python-olap.ts';
+import { pythonVectorSource } from './python-vector.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
@@ -44,6 +45,9 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     // olap (B353): the kit carries the ClickHouse adapter, checked columns and
     // the same request shape as Node and Go.
     if (use.capability === 'olap' || use.capability.endsWith('.olap')) continue;
+    // vector (B392): the kit carries the pgvector adapter in arcodio.py with
+    // the same table, validation and memory driver as the Node one.
+    if (use.capability === 'vector' || use.capability.endsWith('.vector')) continue;
     if (sqlAlias !== undefined && use.alias === sqlAlias) continue;
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
@@ -482,12 +486,13 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const hasHash = svc.uses.some((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
   const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
   const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
+  const hasVector = svc.uses.some((use) => use.capability === 'vector' || use.capability.endsWith('.vector'));
   const txOps = svc.contract.filter((op) => op.kind === 'op' && op.transactional).map((op) => op.name);
   // A transaction needs the Sql client: in the facade shape it is SQL, in the
   // plain sql-only shape IO itself (wrapper Io classes delegate through
   // __getattr__ to the base client).
   const txClient = hasSql && (hasQueue || hasRemote || hasMixedKv || hasOlap) ? 'SQL' : 'IO';
-  const carries = hasStore || hasQueue || hasRemote || hasSql || hasBlob || hasOlap;
+  const carries = hasStore || hasQueue || hasRemote || hasSql || hasBlob || hasOlap || hasVector;
   const status = new Map<string, number>();
   for (const op of svc.contract) if (op.kind === 'op') status.set(op.name, successStatus(op as OpNode));
   const lines: string[] = [];
@@ -521,7 +526,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   lines.push('from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer');
   lines.push('from urllib.parse import parse_qs, unquote, urlsplit');
-  if (hasStore || hasQueue || hasRemote || hasBlob || hasMixedKv || hasOlap) lines.push('import arcodio');
+  if (hasStore || hasQueue || hasRemote || hasBlob || hasMixedKv || hasOlap || hasVector) lines.push('import arcodio');
   if (hasSql) lines.push('import arcodsql');
   if (hasIds) lines.push('import uuid');
   if (hasHash) {
@@ -677,6 +682,10 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     // io a body already had, so io.get and io.blobGet work on one object.
     lines.push('');
     ioExpr = 'arcodio.BlobIo(' + ioExpr + ')';
+  }
+  if (hasVector) {
+    lines.push('');
+    ioExpr = 'arcodio.VectorIo(' + ioExpr + ')';
   }
   lines.push('IO = ' + ioExpr);
   lines.push('');
@@ -1557,7 +1566,7 @@ def _next_cron_delay(expr):
   lines.push('            except ArcError as error:');
   lines.push('                name = error.name');
   lines.push('                return self.reply(ERROR_STATUS.get(name, 500), {"error": name, "message": error.message})');
-  if (hasStore || hasOlap) {
+  if (hasStore || hasOlap || hasVector) {
     // B185: an entity failure out of arcodio.py is the declared error the
     // contract names (a taken id is Conflict, a bad record Invalid), the same
     // way the Node adapter raises it — not a 500 with a Python trace.
@@ -1724,7 +1733,7 @@ def _next_cron_delay(expr):
   return lines.join('\n');
 }
 
-export function pythonDockerfile(carries = false, sql: 'mysql' | 'postgres' | null = null): string {
+export function pythonDockerfile(carries = false, sql: 'mysql' | 'postgres' | null = null, vector = false): string {
   // A sql service carries arcodsql.py, and carries arcodio.py too when the
   // same service also declares a queue or an external service: the wrapper
   // imports both, so a one-file COPY would fail at import time.
@@ -1737,7 +1746,7 @@ export function pythonDockerfile(carries = false, sql: 'mysql' | 'postgres' | nu
     'WORKDIR /app',
     // The only third-party dependencies of the kit: the client of the store
     // the service declared. A service without sql installs nothing.
-    ...(sql !== null ? [pythonSqlDockerLine(sql)] : []),
+    ...(sql !== null ? [pythonSqlDockerLine(sql)] : vector ? ['RUN pip install --no-cache-dir "psycopg[binary]==3.2.3"'] : []),
     copies,
     'EXPOSE 3000',
     'CMD ["python3", "main.py"]',
@@ -1799,6 +1808,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     || (storageKind(svc) === 'sql' && svc.uses.some((use) => use.capability === 'kv' || use.capability.endsWith('.kv')));
   const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
   const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
+  const hasVector = svc.uses.some((use) => use.capability === 'vector' || use.capability.endsWith('.vector'));
   const hasQueue = queueBound(svc);
   // An external service is a client, not a store: the facade carries
   // io.remote(service, op, input) for every declared route, with the base URL
@@ -2155,6 +2165,16 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('');
     lines.push('');
   }
+  if (hasVector && !hasKv && !hasOlap) {
+    lines.push('class ArcodioError(Exception):');
+    lines.push('    """A typed entity failure: main.py maps .name to the declared status."""');
+    lines.push('');
+    lines.push('    def __init__(self, name, message=None):');
+    lines.push('        super().__init__(message or name)');
+    lines.push('        self.name = name');
+    lines.push('');
+    lines.push('');
+  }
   if (hasOlap) {
     if (!hasKv) {
       lines.push('class ArcodioError(Exception):');
@@ -2169,6 +2189,11 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     const olapUse = svc.uses.find((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
     const tables = olapUse ? olapTablesFromTypes(mod.types, olapUseOptions(olapUse.params)).tables : [];
     lines.push(...pythonOlapSource(tables).split('\n'));
+    lines.push('');
+    lines.push('');
+  }
+  if (hasVector) {
+    lines.push(...pythonVectorSource().split('\n'));
     lines.push('');
     lines.push('');
   }

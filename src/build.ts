@@ -957,7 +957,9 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       // B353: an olap service carries the ClickHouse adapter in arcodio.py, the
       // same facade the kv and queue sides share.
       const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
-      const carries = hasKv || hasQueue || hasRemote || hasBlob || hasMixedKv || hasOlap;
+      // B392: vector is carried by arcodio.py too (pgvector over psycopg).
+      const hasVector = svc.uses.some((use) => use.capability === 'vector' || use.capability.endsWith('.vector'));
+      const carries = hasKv || hasQueue || hasRemote || hasBlob || hasMixedKv || hasOlap || hasVector;
       if (hasOlap) {
         const olapUse = svc.uses.find((use) => use.capability === 'olap' || use.capability.endsWith('.olap'))!;
         const olapTables = olapTablesFromTypes(mod.types, olapUseOptions(olapUse.params)).tables;
@@ -965,7 +967,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       }
       files.push(
         [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies, imports)],
-        [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null)],
+        [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null, hasVector)],
       );
       if (carries) files.push([join(serviceDir, 'arcodio.py'), pythonArcodio(mod, svc)]);
       if (hasSql) files.push([join(serviceDir, 'arcodsql.py'), pythonSqlModule(mod, svc, dialect, serviceEntities.get(svc.name) ?? null)]);

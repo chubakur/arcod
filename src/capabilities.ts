@@ -275,7 +275,7 @@ export const CAPABILITIES: Record<string, CapabilitySpec> = {
       upsert: 'vectorUpsert(collection, id, embedding, metadata?)',
       search: 'vectorSearch(collection, embedding, {topK,filter}?) -> list<{id,score,metadata}>',
     },
-    notes: 'A collection is a name, not a table: the adapter owns the one table and the ANN index. score is cosine similarity (1 - distance), so a higher score is nearer and the list is already in that order; topK defaults to 10 and is capped at 1000. filter is a metadata containment test ({ tenant: "a" }), applied before the distance order. The binding may declare dim, and then every vector must have that width — a mismatch is Invalid. Only Postgres with pgvector serves this capability today; a Go or Python service that names it is refused by build.',
+    notes: 'A collection is a name, not a table: the adapter owns the one table and the ANN index. score is cosine similarity (1 - distance), so a higher score is nearer and the list is already in that order; topK defaults to 10 and is capped at 1000. filter is a metadata containment test ({ tenant: "a" }), applied before the distance order. The binding may declare dim, and then every vector must have that width — a mismatch is Invalid. Only Postgres with pgvector serves this capability today; Node and Python carry it, and a Go service that names it is refused by build.',
   },
 };
 
