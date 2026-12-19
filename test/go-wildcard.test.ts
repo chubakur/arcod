@@ -111,3 +111,59 @@ test('B392: Go wildcard/ANY routes pass check and route like Node', { skip: hasG
     if (child) child.kill('SIGTERM');
   }
 });
+
+test('B392: a root Go wildcard captures the suffix and leaves healthz exact', { skip: hasGo ? false : 'no go toolchain' }, async () => {
+  const spec = [
+    'module groot @0.1.0 {}',
+    'service Root : http {',
+    '  language: go',
+    '  contract {',
+    '    public op catchall() -> string { route: "ANY /*" }',
+    '  }',
+    '}',
+  ].join(String.fromCharCode(10));
+  const ops = [
+    'func opCatchall(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+    '\treq := io.Request()',
+    '\treturn map[string]any{"path": req.Path, "suffix": req.Suffix}, nil',
+    '}',
+    '',
+  ].join(String.fromCharCode(10));
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-goroot-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'ops.go'), ops, 'utf8');
+  const built = await buildExample(parse(spec, 'main.arc'), dir, { implDir });
+  const serviceDir = join(built.dir, 'service');
+  const binary = join(dir, 'groot');
+  const compile = spawnSync('go', ['build', '-o', binary, '.'], {
+    cwd: serviceDir, encoding: 'utf8', env: { ...process.env, GOFLAGS: '-mod=mod' },
+  });
+  assert.equal(compile.status, 0, compile.stderr + compile.stdout);
+  const port = await freePort();
+  const base = 'http://127.0.0.1:' + port;
+  let child: ReturnType<typeof spawn> | null = null;
+  let log = '';
+  try {
+    child = spawn(binary, [], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout?.on('data', (chunk: Buffer) => { log += chunk.toString(); });
+    child.stderr?.on('data', (chunk: Buffer) => { log += chunk.toString(); });
+    let up = false;
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      try {
+        const probe = await fetch(base + '/healthz');
+        if (probe.ok) { up = true; break; }
+      } catch (ignored) {}
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.ok(up, 'go service started: ' + log);
+    const deep = await fetch(base + '/a/b');
+    assert.deepEqual(await deep.json(), { path: '/a/b', suffix: '/a/b' }, 'root wildcard keeps the whole path as suffix');
+    const root = await fetch(base + '/');
+    assert.deepEqual(await root.json(), { path: '/', suffix: '/' }, 'the root itself keeps the slash');
+    const health = await fetch(base + '/healthz');
+    assert.deepEqual(await health.json(), { status: 'ok', service: 'Root' }, 'healthz stays the exact probe');
+  } finally {
+    if (child) child.kill('SIGTERM');
+  }
+});

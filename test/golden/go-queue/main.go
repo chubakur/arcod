@@ -198,7 +198,8 @@ func requestInfo(r *http.Request, wildcard bool) *arcodio.RequestInfo {
 	}
 	suffix := ""
 	if wildcard {
-		suffix = "/" + r.PathValue("arcodRest")
+		rest := strings.TrimRight(r.PathValue("arcodRest"), "/")
+		suffix = "/" + rest
 	}
 	return &arcodio.RequestInfo{Method: r.Method, Path: path, Suffix: suffix, Query: query, Headers: headers}
 }

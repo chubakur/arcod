@@ -251,7 +251,7 @@ function goRoutePatterns(method: string, path: string): string[] {
   const prefix = verb === 'ANY' ? '' : verb + ' ';
   if (!path.endsWith('/*')) return [prefix + goPattern(path)];
   const base = path.slice(0, -2);
-  if (base === '') return [prefix + '/'];
+  if (base === '') return [prefix + '/{arcodRest...}'];
   return [prefix + goPattern(base), prefix + goPattern(base) + '/{arcodRest...}'];
 }
 
@@ -1052,7 +1052,8 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t}');
   lines.push('\tsuffix := ""');
   lines.push('\tif wildcard {');
-  lines.push('\t\tsuffix = "/" + r.PathValue("arcodRest")');
+  lines.push('\t\trest := strings.TrimRight(r.PathValue("arcodRest"), "/")');
+  lines.push('\t\tsuffix = "/" + rest');
   lines.push('\t}');
   lines.push('\treturn &arcodio.RequestInfo{Method: r.Method, Path: path, Suffix: suffix, Query: query, Headers: headers}');
   lines.push('}');
