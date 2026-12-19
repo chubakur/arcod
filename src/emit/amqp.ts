@@ -346,4 +346,91 @@ function createAmqpClient(url) {
     close,
   };
 }
+
+// The queueDriver of a RabbitMQ-bound Node service (B393 slice 2): the same
+// publish/receive/requeue/dead/cancel surface the memory and redis drivers
+// expose. Delivery is basic.get + ack (the consumer republishes a failed body),
+// delayed messages are held by a timer in this process, and the dead letter is
+// a durable queue per topic whose bodies are read and re-published by dead()
+// so listing does not lose them.
+function createAmqpQueueDriver(url) {
+  const client = createAmqpClient(url);
+  const prefix = 'arcod.q.';
+  const deadSuffix = '.dead';
+  const cancelSets = new Map();
+  function deadQueue(topic) {
+    return prefix + topic + deadSuffix;
+  }
+  async function drain(topic) {
+    const items = [];
+    for (;;) {
+      const got = await client.get(deadQueue(topic));
+      if (!got) break;
+      await client.ack(got.deliveryTag);
+      items.push(got.body);
+    }
+    return items;
+  }
+  async function restore(topic, items) {
+    for (const item of items) await client.publish(deadQueue(topic), item);
+  }
+  return {
+    async publish(topic, text) {
+      return client.publish(prefix + topic, text);
+    },
+    async later(topic, text, delayMs) {
+      const wait = Math.max(0, Number(delayMs) || 0);
+      const timer = setTimeout(() => {
+        client.publish(prefix + topic, String(text)).catch(() => {});
+      }, wait);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      return true;
+    },
+    async receive(topic) {
+      const got = await client.get(prefix + topic);
+      if (!got) return null;
+      await client.ack(got.deliveryTag);
+      return got.body;
+    },
+    async requeue(topic, text) {
+      return client.publish(prefix + topic, text);
+    },
+    async dead(topic) {
+      const items = await drain(topic);
+      await restore(topic, items);
+      return items;
+    },
+    async removeDead(topic, text) {
+      const items = await drain(topic);
+      const index = items.indexOf(text);
+      if (index < 0) {
+        await restore(topic, items);
+        return false;
+      }
+      items.splice(index, 1);
+      await restore(topic, items);
+      return true;
+    },
+    async cancel(topic, id) {
+      const key = String(topic);
+      const set = cancelSets.get(key) || new Set();
+      set.add(String(id));
+      cancelSets.set(key, set);
+      return true;
+    },
+    async isCancelled(topic, id) {
+      const set = cancelSets.get(String(topic));
+      return !!(set && set.has(String(id)));
+    },
+    async forgetCancel(topic, id) {
+      const set = cancelSets.get(String(topic));
+      if (set) set.delete(String(id));
+      return true;
+    },
+    async toDead(topic, text) {
+      return client.publish(deadQueue(topic), text);
+    },
+    close: () => client.close(),
+  };
+}
 `;

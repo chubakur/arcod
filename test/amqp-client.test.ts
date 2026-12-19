@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import * as net from 'node:net';
 import { createServer, type Socket } from 'node:net';
 import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
 import { AMQP_SOURCE } from '../src/emit/amqp.ts';
+import { QUEUE_SOURCE } from '../src/emit/queue.ts';
 
 type FakeAmqp = {
   port: number;
@@ -221,9 +223,26 @@ type AmqpClient = {
   close: () => Promise<void>;
 };
 
-function loadClient() {
-  const factory = new Function('net', 'URL', 'Buffer', 'process', AMQP_SOURCE + '\nreturn createAmqpClient;');
-  return factory as (netModule: unknown, urlClass: unknown, bufferClass: unknown, processObject: unknown) => (url: string) => AmqpClient;
+type AmqpQueueDriver = {
+  publish: (topic: string, text: string) => Promise<boolean>;
+  later: (topic: string, text: string, delayMs: number) => Promise<boolean>;
+  receive: (topic: string) => Promise<string | null>;
+  requeue: (topic: string, text: string) => Promise<boolean>;
+  dead: (topic: string) => Promise<string[]>;
+  removeDead: (topic: string, text: string) => Promise<boolean>;
+  cancel: (topic: string, id: string) => Promise<boolean>;
+  isCancelled: (topic: string, id: string) => Promise<boolean>;
+  forgetCancel: (topic: string, id: string) => Promise<boolean>;
+  toDead: (topic: string, text: string) => Promise<boolean>;
+  close: () => Promise<void>;
+};
+
+function loadFactory() {
+  const factory = new Function('net', 'URL', 'Buffer', 'process', AMQP_SOURCE + '\nreturn { createAmqpClient, createAmqpQueueDriver };');
+  return (factory as (n: unknown, u: unknown, b: unknown, p: unknown) => {
+    createAmqpClient: (url: string) => AmqpClient;
+    createAmqpQueueDriver: (url: string) => AmqpQueueDriver;
+  })(net, URL, Buffer, process);
 }
 
 async function waitFor(what: string, check: () => boolean): Promise<void> {
@@ -234,10 +253,15 @@ async function waitFor(what: string, check: () => boolean): Promise<void> {
   throw new Error('timed out waiting for ' + what);
 }
 
+test('B393: a queue service selects the AMQP driver from AMQP_URL and ships its source', async () => {
+  assert.match(QUEUE_SOURCE, /process\.env\.AMQP_URL \? createAmqpQueueDriver\(process\.env\.AMQP_URL\)/);
+  const service = await readFile(new URL('../src/emit/service.ts', import.meta.url), 'utf8');
+  assert.match(service, /QUEUE_SOURCE \+ AMQP_SOURCE/);
+});
+
 test('B393: the Node AMQP client connects, publishes, gets, acks and nacks', async () => {
   const amqp = await fakeAmqp();
-  const factory = loadClient();
-  const createAmqpClient = factory(net, URL, Buffer, process);
+  const { createAmqpClient } = loadFactory();
   const client = createAmqpClient('amqp://arcod:arcod@127.0.0.1:' + amqp.port + '/');
   try {
     assert.throws(() => createAmqpClient('http://127.0.0.1:5672/'), /cannot parse AMQP_URL/);
@@ -277,6 +301,41 @@ test('B393: the Node AMQP client connects, publishes, gets, acks and nacks', asy
     assert.equal(amqp.methods.filter((item) => item === '50.10').length, 1, 'the queue is declared once');
   } finally {
     await client.close();
+    await amqp.close();
+  }
+});
+
+test('B393: the AMQP queue driver publishes, consumes, dead-letters and cancels', async () => {
+  const amqp = await fakeAmqp();
+  const { createAmqpQueueDriver } = loadFactory();
+  const driver = createAmqpQueueDriver('amqp://arcod:arcod@127.0.0.1:' + amqp.port + '/');
+  try {
+    await driver.publish('jobs', 'one');
+    await waitFor('publish to reach the broker', () => (amqp.messages.get('arcod.q.jobs') || []).length === 1);
+    assert.equal(await driver.receive('jobs'), 'one');
+    assert.equal(await driver.receive('jobs'), null);
+
+    await driver.requeue('jobs', 'two');
+    await waitFor('requeue to reach the broker', () => (amqp.messages.get('arcod.q.jobs') || []).length === 1);
+    assert.equal(await driver.receive('jobs'), 'two');
+
+    await driver.toDead('jobs', 'bad');
+    await waitFor('dead letter to reach the broker', () => (amqp.messages.get('arcod.q.jobs.dead') || []).length === 1);
+    assert.deepEqual(await driver.dead('jobs'), ['bad']);
+    await waitFor('dead list restored', () => (amqp.messages.get('arcod.q.jobs.dead') || []).length === 1);
+    assert.equal(await driver.removeDead('jobs', 'bad'), true);
+    assert.equal(await driver.removeDead('jobs', 'bad'), false);
+    assert.deepEqual(await driver.dead('jobs'), []);
+
+    await driver.later('jobs', 'later', 20);
+    await waitFor('delayed message to arrive', () => (amqp.messages.get('arcod.q.jobs') || []).includes('later'));
+
+    await driver.cancel('jobs', 'job-1');
+    assert.equal(await driver.isCancelled('jobs', 'job-1'), true);
+    await driver.forgetCancel('jobs', 'job-1');
+    assert.equal(await driver.isCancelled('jobs', 'job-1'), false);
+  } finally {
+    await driver.close();
     await amqp.close();
   }
 });

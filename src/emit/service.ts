@@ -18,6 +18,7 @@ import { olapTableNamesFromBodies, olapTablesFromTypes, olapUseOptions } from '.
 import { STREAM_SOURCE } from './stream.ts';
 import { TX_GATE_SOURCE } from './tx-gate.ts';
 import { QUEUE_SOURCE, QUEUE_SHUTDOWN, OUTBOX_SHUTDOWN, OUTBOX_SOURCE, outboxSource, consumerSource, schedulerSource } from './queue.ts';
+import { AMQP_SOURCE } from './amqp.ts';
 import { storageKind, storageUse } from '../capabilities.ts';
 import { sentryProviderBound, sentrySource } from './sentry.ts';
 import { localEnvironment } from './compose.ts';
@@ -2880,7 +2881,7 @@ function queueSourceFor(svc: ServiceNode, impl?: Record<string, string>): string
         declaresResult: op.returns !== null,
       }];
     });
-  return sagaSource(svc, impl) + QUEUE_SOURCE + '\n' + consumerSource(consumers);
+  return sagaSource(svc, impl) + QUEUE_SOURCE + AMQP_SOURCE + '\n' + consumerSource(consumers);
 }
 
 // B271: jobs with `every:` or `cron:` become runtime-owned timers. The handler

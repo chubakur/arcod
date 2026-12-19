@@ -2061,11 +2061,15 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   consume them. The adapter speaks Redis lists — `rabbitmq` and `kafka` are
   provisioned, but there is no zero-dependency client for them yet, and
   `check` rejects a `queue` bind on them (`A083`) instead of running in memory.
-  B393 slice 1 adds the RabbitMQ AMQP 0-9-1 wire client (`src/emit/amqp.ts`:
-  PLAIN handshake, queue.declare, basic.publish, basic.get, ack/nack, content
-  frames, tested against an in-process broker in `test/amqp-client.test.ts`);
-  the queueDriver wrapper, broker DLQ/ack flow and the Kafka driver are the
-  next slices, so the providers stay `noRuntime` until a broker-backed e2e;
+  B393 adds the RabbitMQ AMQP 0-9-1 wire client and queueDriver wrapper
+  (`src/emit/amqp.ts`: PLAIN handshake, queue.declare, basic.publish,
+  basic.get, ack/nack, content frames; a service with `AMQP_URL` selects the
+  driver — receive acks after get, failed jobs are republished by the consumer,
+  dead letters live in a durable `arcod.q.<topic>.dead` queue, delayed
+  messages are timer-held in-process, tested against an in-process broker in
+  `test/amqp-client.test.ts`). Broker-side prefetch/consumer groups, the Kafka
+  driver and removing `A083` are the next slices, so the providers stay
+  `noRuntime` until a broker-backed e2e;
 - a broker restart does not stall the consumer: a closed socket fails the call
   in flight (`redis connection closed`) and the next one opens a fresh
   connection. The same rule holds for the `kv` Redis client.
