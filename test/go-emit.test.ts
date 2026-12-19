@@ -133,14 +133,12 @@ test('every feature the go kit cannot carry is named', () => {
   // roles and auth are carried by arcodio/identity.go (B305): a guarded
   // operation passes check and its handler verifies the bearer token.
   assert.deepEqual(named({ roles: ['admin'] }), []);
-  assert.deepEqual(named({ sagas: [{}] }), ['saga']);
+  // Sagas and saga jobs are carried in-process since B392 (runSaga).
+  assert.deepEqual(named({ sagas: [{}] }), []);
   assert.deepEqual(named({ contract: [{ kind: 'job', name: 'fulfil', clauses: [], loc }] }), []);
-  // A job that drives a saga instead of a body is still refused by name: the
-  // Go kit carries no saga runner, and a loop that dropped the message would
-  // lose the work silently.
   assert.deepEqual(
     named({ contract: [{ kind: 'job', name: 'fulfil', clauses: [{ kind: 'saga', name: 'checkout', loc }], loc }] }),
-    ['saga job fulfil'],
+    [],
   );
   assert.deepEqual(named({ contract: [{ kind: 'op', auth: true, loc }] }), []);
   // The facade has no chat/embed call, so an llm-bound service would answer

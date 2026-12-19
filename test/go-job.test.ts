@@ -45,15 +45,16 @@ test('a queue-backed job is carried, not refused', () => {
   const svc = mod.services[0]!;
   assert.deepEqual(goUnsupported(mod, svc), []);
   assert.equal(goQueueBound(svc), true);
-  assert.deepEqual(goJobs(svc), [{ name: 'fulfil', topic: 'orders', params: ['id'], retry: 2, declaresResult: false }]);
+  assert.deepEqual(goJobs(svc), [{ name: 'fulfil', topic: 'orders', params: ['id'], retry: 2, declaresResult: false, saga: null, failure: null }]);
 });
 
-test('a job that drives a saga is still refused by name', () => {
+test('a job that drives a saga is carried since B392', () => {
   const source = module([
     '  uses store: kv',
     '  uses events: queue',
     '',
     '  contract {',
+    '    internal op mark(id: OrderId) -> string {}',
     '    job fulfil(id: OrderId) {',
     '      on: events.orders',
     '      saga: checkout',
@@ -61,12 +62,15 @@ test('a job that drives a saga is still refused by name', () => {
     '  }',
     '',
     '  saga checkout {',
-    '    step mark { call: fulfil }',
+    '    step mark { call: mark }',
     '  }',
   ].join('\n'));
   const mod = parse(source, 'main.arc');
-  const names = goUnsupported(mod, mod.services[0]!);
-  assert.ok(names.includes('saga job fulfil'), names.join(', '));
+  const svc = mod.services[0]!;
+  assert.deepEqual(goUnsupported(mod, svc), []);
+  const jobs = goJobs(svc);
+  assert.equal(jobs[0]!.saga, 'checkout');
+  assert.match(goMain(mod, svc), /runSaga\("checkout"/);
 });
 
 test('the queue file is emitted for a job-only service, and the loop starts with the service', () => {
