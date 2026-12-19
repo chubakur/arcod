@@ -52,12 +52,12 @@ const SEARCH = [
   '',
 ].join(LINES);
 
-test('B392: Python carries vector, Go still refuses it by name', () => {
+test('B392: Python carries vector and the Go kit carries it too', () => {
   const mod = parse(SPEC, 'main.arc');
   const errors = check(mod).filter((d) => d.severity === 'error');
   assert.equal(errors.length, 0, JSON.stringify(errors));
   const svc = mod.services[0]!;
-  assert.deepEqual(goUnsupported(mod, svc), ['vector'], 'Go vector is the next slice');
+  assert.deepEqual(goUnsupported(mod, svc), [], 'Go vector is carried since B392');
 });
 
 test('B392: the built Python vector service upserts and searches like Node', async () => {
