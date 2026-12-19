@@ -840,7 +840,9 @@ a signature migration, and the emitter always passes it. `io.Request()`
 returns the served HTTP request as `*arcodio.RequestInfo` (`Method`, `Path`,
 `Suffix`, `Query`, `Headers`, the Go twin of `request()` in Node); a wildcard
 route leaves the rest of the path in `Suffix` (B392). The handler builds a
-per-request copy of the facade, and a job sees `nil`. `arcodio` (`arcodio/arcodio.go` in the build context,
+per-request copy of the facade, and a job sees `nil`. A wildcard relay with
+`relay: status` in Go answers the numeric `status` field of its result instead
+of the fixed code, as the Node router does (B392). `arcodio` (`arcodio/arcodio.go` in the build context,
 copied by the `Dockerfile`) opens one RESP connection lazily to
 `KV_HOST`/`KV_PORT` (or `REDIS_URL`) and carries `Get`, `Set` (with a
 `time.Duration` TTL), `GetValue`/`SetValue` for a value that is not a string,

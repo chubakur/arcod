@@ -804,7 +804,9 @@ Node (`ID`, `Name`, `Email`, `Admin`, `Roles`, `HasRole(role)`). Сервис с
 HTTP-запрос как `*arcodio.RequestInfo` (`Method`, `Path`, `Suffix`, `Query`,
 `Headers` — Go-двойник `request()` в Node); wildcard-маршрут оставляет
 остаток пути в `Suffix` (B392). Обработчик строит копию фасада на запрос,
-а job видит `nil`.
+а job видит `nil`. Wildcard-relay с `relay: status` в Go отвечает числовым
+полем `status` своего результата вместо фиксированного кода, как Node-роутер
+(B392).
 
 Свою строку `import` тело добавить не может: в Go импорты
 живут в файле, и импорты `main.go` в `ops.go` не видны. Сборка сама

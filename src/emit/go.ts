@@ -773,6 +773,36 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
       declared: outcomes.map((item) => (item.name ? item.name + ' ' : '') + item.code).join(', '),
     });
   }
+  // B392: relay: status answers the numeric status field of the result, as the
+  // Node kit does; check A132 keeps the clause to a wildcard route whose result
+  // record has a numeric status.
+  const relayOps = new Set(ops.filter((op) => opOf(svc, op).clauses.some((clause) => clause.kind === 'relay')).map((op) => op.name));
+  if (relayOps.size > 0) {
+    lines.push('');
+    lines.push('// relayStatus reads the numeric status field a relay returns (B392);');
+    lines.push('// the code must be an integer 100..599, as Node requires.');
+    lines.push('func relayStatus(out any) (int, bool) {');
+    lines.push('\tfields, ok := out.(map[string]any)');
+    lines.push('\tif !ok {');
+    lines.push('\t\treturn 0, false');
+    lines.push('\t}');
+    lines.push('\tswitch value := fields["status"].(type) {');
+    lines.push('\tcase int:');
+    lines.push('\t\tif value >= 100 && value <= 599 {');
+    lines.push('\t\t\treturn value, true');
+    lines.push('\t\t}');
+    lines.push('\tcase int64:');
+    lines.push('\t\tif value >= 100 && value <= 599 {');
+    lines.push('\t\t\treturn int(value), true');
+    lines.push('\t\t}');
+    lines.push('\tcase float64:');
+    lines.push('\t\tif value == float64(int(value)) && value >= 100 && value <= 599 {');
+    lines.push('\t\t\treturn int(value), true');
+    lines.push('\t\t}');
+    lines.push('\t}');
+    lines.push('\treturn 0, false');
+    lines.push('}');
+  }
   if (outcomesByOp.size > 0) {
     lines.push('');
     lines.push('// successOutcome reads the successful answer a body named (B94). The');
@@ -931,7 +961,14 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
       lines.push('\t}');
     }
     const named = outcomesByOp.get(op.name);
-    if (named) {
+    if (relayOps.has(op.name)) {
+      lines.push('\tcode, ok := relayStatus(out)');
+      lines.push('\tif !ok {');
+      lines.push('\t\tfail(w, &OpError{Name: "Internal", Status: 500, Message: "relay operation ' + op.name + ' answered no status"})');
+      lines.push('\t\treturn');
+      lines.push('\t}');
+      lines.push('\twriteJSON(w, code, out)');
+    } else if (named) {
       lines.push('\tcode, body, unknown := successOutcome(out, ' + named.fallback + ', ' + named.table + ')');
       lines.push('\tif unknown != "" {');
       lines.push('\t\tfail(w, errors.New("operation ' + op.name + ' answered outcome " + unknown + ", but the contract declares ' + named.declared + '"))');
