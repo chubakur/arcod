@@ -12,7 +12,7 @@ contract. `test/parity-matrix.test.ts` probes every row through `check`.
 | queue publish / job consumer | yes | yes | yes |
 | blob store | yes | yes | yes |
 | sql store, Postgres | yes | yes | yes |
-| sql store, MySQL | yes | no at build (goUnsupported) | yes |
+| sql store, MySQL | yes | yes | yes |
 | transactional op | yes | yes | yes |
 | internal op | yes | yes | yes |
 | wildcard / ANY route | yes | yes | yes |
@@ -24,9 +24,10 @@ contract. `test/parity-matrix.test.ts` probes every row through `check`.
 
 Notes:
 
-- Go refuses a mysql `sql` store at build time (`goUnsupported` names
-  `store: sql`), while `check` defers the dialect to the build because it sees
-  no environment; the matrix test pins both facts.
+- Go carries both SQL dialects: the build picks `arcodio/pg.go` for postgres
+  and `arcodio/mysql.go` for mysql (handshake v10, native and caching_sha2
+  auth, text protocol, transactions and migrations). `check` still defers the
+  dialect to the build because it sees no environment; the matrix test pins it.
 - The Go and Python streams carry the in-process topic hub and `/ws`; the
   redis fan-out (`STREAM_REDIS_URL`) is still Node-only, so one Go/Python replica is
 the current answer. A Go stream with identity refuses a handshake without a

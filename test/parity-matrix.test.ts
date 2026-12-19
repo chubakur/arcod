@@ -113,7 +113,7 @@ test('B392: every matrix row matches what check reports for each language', () =
   }
 });
 
-test('B392: Go refuses a MySQL sql store at build while check defers the dialect', () => {
+test('B392: Go carries both SQL dialects at build while check defers the dialect', () => {
   const mod = parse([
     'module m @0.1.0 {}',
     'use capability arcod.std.sql @1',
@@ -130,7 +130,7 @@ test('B392: Go refuses a MySQL sql store at build while check defers the dialect
   const errors = check(mod).filter((d) => d.severity === 'error');
   assert.deepEqual(errors.map((d) => d.code), [], 'check leaves the dialect to build');
   const svc = mod.services.find((item) => !item.external)!;
-  assert.ok(goUnsupported(mod, svc, 'mysql').includes('store: sql'), 'the Go build refuses mysql');
+  assert.deepEqual(goUnsupported(mod, svc, 'mysql'), [], 'the Go kit carries mysql');
   assert.deepEqual(goUnsupported(mod, svc, 'postgres'), [], 'the Go kit carries postgres');
 });
 
@@ -144,7 +144,7 @@ test('B392: docs/parity-matrix.md publishes every tested row', async () => {
     assert.ok(row.codes.go ? cells[3].includes(row.codes.go) || cells[3].startsWith('no') : cells[3] === 'yes', row.doc + ' go cell');
     assert.ok(row.codes.python ? cells[4].includes(row.codes.python) : cells[4] === 'yes', row.doc + ' python cell');
   }
-  assert.match(text, /\| sql store, MySQL \| yes \| no at build/);
+  assert.match(text, /\| sql store, MySQL \| yes \| yes \| yes \|/);
 });
 
 test('B392: every refused row points at the parity matrix in its hint', () => {

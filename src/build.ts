@@ -15,6 +15,7 @@ import { pythonSqlModule } from './emit/python-sql.ts';
 import { arcodioQueueSource, arcodioSource } from './emit/arcodio.ts';
 import { arcodioBlobSource } from './emit/arcodio-blob.ts';
 import { arcodioPgSource } from './emit/arcodio-pg.ts';
+import { arcodioMysqlSource } from './emit/arcodio-mysql.ts';
 import { arcodioOlapSource } from './emit/arcodio-olap.ts';
 import { arcodioMailSource } from './emit/arcodio-mail.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
@@ -1056,10 +1057,20 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         ...(goBlobBound(svc)
           ? [[join(serviceDir, 'arcodio', 'blob.go'), arcodioBlobSource()] as [string, string]]
           : []),
-        // The postgres client is a fourth file, emitted only for a service
-        // bound to sql (B144): a body reads and writes the same arcod_kv rows
-        // a Node or Python service writes.
-        ...(goSqlBound(svc) || goVectorBound(svc)
+        // The sql client is a fourth file, emitted only for a service bound
+        // to sql (B144): a body reads and writes the same arcod_kv rows a Node
+        // or Python service writes. B392: the mysql build speaks the MySQL
+        // wire protocol (mysql.go), the postgres build and pgvector keep pg.go.
+        ...(goSqlBound(svc) && dialectNamed(dialect).name === 'mysql' && !goVectorBound(svc)
+          ? [[join(serviceDir, 'arcodio', 'mysql.go'), arcodioMysqlSource(
+              goMigrations,
+              svc.name,
+              Object.fromEntries(mod.types
+                .filter((decl) => decl.type.kind === 'record')
+                .map((decl) => [decl.name, decl.name.toLowerCase()])),
+              svc.migrations !== 'manual',
+            )] as [string, string]]
+          : (goSqlBound(svc) || goVectorBound(svc)
           ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource(
               goMigrations,
               svc.name,
@@ -1071,7 +1082,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
               // B390: migrations: manual — the operator applies DDL via a Job.
               svc.migrations !== 'manual',
             )] as [string, string]]
-          : []),
+          : [])),
         // The vector adapter is emitted only for a service bound to vector
         // (B392): pgvector over the pg.go client, same table as Node/Python.
         ...(goVectorBound(svc)

@@ -118,7 +118,8 @@ test('every feature the go kit cannot carry is named', () => {
     goUnsupported(mod as never, { ...base, ...svc } as never);
   // kv is carried by the arcodio facade, so it is not a refusal any more.
   assert.deepEqual(named({ uses: [{ alias: 'store', capability: 'arcod.std.kv', params: {}, loc }] }), []);
-  assert.deepEqual(named({ uses: [{ alias: 'store', capability: 'arcod.std.sql', params: {}, loc }] }), ['store: sql']);
+  // sql is carried for both dialects since B392 (pg.go and mysql.go).
+  assert.deepEqual(named({ uses: [{ alias: 'store', capability: 'arcod.std.sql', params: {}, loc }] }), []);
   // stream is carried by arcodio/stream.go (B392).
   assert.deepEqual(named({ uses: [{ alias: 'live', capability: 'arcod.std.stream', params: {}, loc }] }), []);
   // The queue is carried whole: arcodio/queue.go publishes, and a job op is
@@ -248,15 +249,14 @@ test('a go service without a queue carries no queue code', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
-test('the go kit refuses the stores it cannot serve, by name', async () => {
+test('a go sql store builds the mysql client by default', async () => {
   const source = 'module gosql @0.1.0 {}\n\nservice Catalog : http {\n  language: go\n  uses store: sql\n\n  contract {\n    public op list() -> string {\n      route: "GET /v1/items"\n    }\n  }\n}\n\nenvironment dev {}\n';
   const dir = await mkdtemp(join(tmpdir(), 'arcod-go-'));
   try {
     const mod = parse(source, 'main.arc');
-    await assert.rejects(
-      buildExample(mod, dir, { reference: true, implDir: null }),
-      /service Catalog is language: go, but the Go kit does not carry store: sql/,
-    );
+    const result = await buildExample(mod, dir, { reference: true, implDir: null });
+    assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'mysql.go'))), 'mysql.go is emitted');
+    assert.equal(result.files.some((file) => file.endsWith(join('arcodio', 'pg.go'))), false, 'pg.go is not emitted');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

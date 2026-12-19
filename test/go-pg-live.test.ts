@@ -421,11 +421,11 @@ test('the go kit carries postgres text protocol, not a driver', () => {
   assert.equal(/"golang\.org|"github\.com/.test(source), false);
 });
 
-test('only a postgres bind lets a go service use sql', () => {
+test('both sql dialects let a go service use sql', () => {
   const loc = { line: 1, column: 1, offset: 0 };
   const base = { contract: [], sagas: [], roles: [], uses: [] };
   const svc = { ...base, uses: [{ alias: 'store', capability: 'arcod.std.sql', params: {}, loc }] };
-  assert.deepEqual(goUnsupported({ uis: [] } as never, svc as never), ['store: sql']);
+  assert.deepEqual(goUnsupported({ uis: [] } as never, svc as never), []);
   assert.deepEqual(goUnsupported({ uis: [] } as never, svc as never, 'postgres'), []);
 });
 

@@ -139,8 +139,10 @@ StoreScan` write the same `arcod_kv` rows as the Node and Python runtimes
 (bytea cells, `ON CONFLICT` upsert, the no-expiry stamp); `PG.Query(sql)` is
 the raw escape hatch. One connection per statement for now — a pool is a
 later slice, and a shared socket with a pending reply would be worse than a
-dial. mysql is refused for Go by name; the live test is
-`test/go-pg-live.test.ts` against an in-process server.
+dial. `mysql://` builds `mysql.go` instead (B392): handshake v10,
+mysql_native_password and caching_sha2_password, COM_QUERY text protocol and
+the same Store* facade. The live tests are `test/go-pg-live.test.ts` and
+`test/go-mysql.test.ts` against in-process servers.
 
 The kit also carries its changelog (B283): the same plan the build writes to
 `migrations-*/changelog.json` is embedded in `pg.go`, and the generated `main`

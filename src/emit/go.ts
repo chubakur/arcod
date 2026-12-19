@@ -15,11 +15,10 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
   const names: string[] = [];
   for (const use of svc.uses) {
     const capability = use.capability.replace(/^arcod\.std\./, '');
-    // kv is carried by the arcodio facade, sql by the hand-written postgres
-    // client (B144). mysql is still refused: one dialect in the kit, not two
-    // without a test.
+    // kv is carried by the arcodio facade, sql by the hand-written clients:
+    // pg.go for postgres (B144) and mysql.go for mysql (B392).
     if (use.alias === 'store') {
-      const carried = capability === 'kv' || capability === 'olap' || (capability === 'sql' && dialect === 'postgres');
+      const carried = capability === 'kv' || capability === 'olap' || capability === 'sql';
       if (!carried) names.push('store: ' + capability);
       continue;
     }
