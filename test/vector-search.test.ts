@@ -174,10 +174,10 @@ test('the model accepts vector, and the emitted service carries the adapter', ()
   assert.match(code, /health\.vector = 'down'/);
 });
 
-test('the Go kit refuses vector by name instead of emitting a dead call', () => {
+test('the Go kit carries vector now (B392), so the model is not refused', () => {
   const mod = parse(spec, 'main.arc');
   const svc = mod.services[0]!;
-  assert.deepEqual(goUnsupported(mod, svc), ['vector']);
+  assert.deepEqual(goUnsupported(mod, svc), []);
 });
 
 test('the provider registry sells vector as pgvector with a URL and a dim', () => {

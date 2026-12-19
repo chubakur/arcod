@@ -6,7 +6,8 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
-import { goBlobBound, goDockerfile, goIdentityBound, goMain, goMailBound, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goIdentityBound, goMain, goMailBound, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goUnsupported, goVectorBound } from './emit/go.ts';
+import { arcodioVectorSource } from './emit/arcodio-vector.ts';
 import { arcodioIdentitySource } from './emit/arcodio-identity.ts';
 import { PYTHON_KV_MISSING_METHODS, PYTHON_STDLIB_IMPORTS, pythonArcodio, pythonBodyIoMethods, pythonDockerfile, pythonFileAccess, pythonImportSplit, pythonKvIoSurface, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
@@ -1057,7 +1058,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // The postgres client is a fourth file, emitted only for a service
         // bound to sql (B144): a body reads and writes the same arcod_kv rows
         // a Node or Python service writes.
-        ...(goSqlBound(svc)
+        ...(goSqlBound(svc) || goVectorBound(svc)
           ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource(
               goMigrations,
               svc.name,
@@ -1069,6 +1070,11 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
               // B390: migrations: manual — the operator applies DDL via a Job.
               svc.migrations !== 'manual',
             )] as [string, string]]
+          : []),
+        // The vector adapter is emitted only for a service bound to vector
+        // (B392): pgvector over the pg.go client, same table as Node/Python.
+        ...(goVectorBound(svc)
+          ? [[join(serviceDir, 'arcodio', 'vector.go'), arcodioVectorSource()] as [string, string]]
           : []),
         // The analytical client is a fifth file, emitted only for a service
         // bound to olap (B275): the table list is the model's, so a Go append

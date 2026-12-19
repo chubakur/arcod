@@ -27,10 +27,6 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
     // chat/embed call, so a declared model endpoint would be a service that
     // answers without ever asking.
     if (capability === 'llm') names.push('llm');
-    // vector is a Node adapter over pgvector (B276); the Go kit has no
-    // distance operator yet, so the name is refused instead of a body that
-    // compiles to an undefined io method.
-    if (capability === 'vector') names.push('vector');
     if (capability === 'stream') names.push('stream');
     // queue is carried whole (B107.5b publishes, B111.2 consumes): a job op
     // runs in the consumer loop of main.go.
@@ -73,6 +69,16 @@ export function goBlobBound(svc: ServiceNode): boolean {
   return svc.uses.some((use) => {
     const capability = use.capability.replace(/^arcod\.std\./, '');
     return capability === 'blob' || capability === 'files' || use.alias === 'files';
+  });
+}
+
+// A vector-bound Go service gets the pgvector adapter in its own file
+// (arcodio/vector.go) beside pg.go (B392): same table, validation and score
+// as the Node and Python adapters.
+export function goVectorBound(svc: ServiceNode): boolean {
+  return svc.uses.some((use) => {
+    const capability = use.capability.replace(/^arcod\.std\./, '');
+    return capability === 'vector';
   });
 }
 
@@ -1094,6 +1100,19 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\twriteJSON(w, declared.Status, map[string]any{"error": declared.Name, "message": declared.Message})');
   lines.push('\t\treturn');
   lines.push('\t}');
+  if (goVectorBound(svc)) {
+    lines.push('\tvar vectorErr *arcodio.VectorError');
+    lines.push('\tif errors.As(err, &vectorErr) {');
+    lines.push('\t\tswitch vectorErr.Kind {');
+    lines.push('\t\tcase "Invalid":');
+    lines.push('\t\t\twriteJSON(w, http.StatusBadRequest, map[string]any{"error": "Invalid", "message": vectorErr.Message})');
+    lines.push('\t\t\treturn');
+    lines.push('\t\tcase "Unavailable":');
+    lines.push('\t\t\twriteJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Unavailable", "message": vectorErr.Message})');
+    lines.push('\t\t\treturn');
+    lines.push('\t\t}');
+    lines.push('\t}');
+  }
   if (goMailBound(svc)) {
     lines.push('\tvar mailErr *arcodio.MailError');
     lines.push('\tif errors.As(err, &mailErr) {');

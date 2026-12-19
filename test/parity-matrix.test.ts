@@ -78,7 +78,7 @@ const ROWS: Row[] = [
     body: ['service Notes : http {', '__LANG__  uses vectors: vector', '  effects { allow vectors.upsert }',
       '  contract {', '    op add(text: string) -> string { route: "POST /v1/add" effects: vectors.upsert }',
       '  }', '}', 'environment dev { bind vectors -> pgvector(dim: 3) }'],
-    codes: { go: 'A134' },
+    codes: {},
   },
   {
     name: 'saga', doc: 'saga',
