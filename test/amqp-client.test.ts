@@ -1,0 +1,282 @@
+// B393 slice 1: the AMQP 0-9-1 wire client. An in-process broker speaks the
+// protocol header, connection.start/tune/open, channel.open, queue.declare,
+// basic.publish (header + body frames), basic.get (get-ok/get-empty) and
+// basic.ack/nack, so the generated client's framing and auth are under test.
+import assert from 'node:assert/strict';
+import * as net from 'node:net';
+import { createServer, type Socket } from 'node:net';
+import { test } from 'node:test';
+import { AMQP_SOURCE } from '../src/emit/amqp.ts';
+
+type FakeAmqp = {
+  port: number;
+  methods: string[];
+  auth: string;
+  messages: Map<string, string[]>;
+  acked: bigint[];
+  nacked: Array<{ tag: bigint; requeue: boolean }>;
+  close: () => Promise<void>;
+};
+
+function frame(type: number, channel: number, payload: Buffer): Buffer {
+  const head = Buffer.alloc(7);
+  head[0] = type;
+  head.writeUInt16BE(channel, 1);
+  head.writeUInt32BE(payload.length, 3);
+  return Buffer.concat([head, payload, Buffer.from([0xce])]);
+}
+
+function method(channel: number, classId: number, methodId: number, args: Buffer = Buffer.alloc(0)): Buffer {
+  const head = Buffer.alloc(4);
+  head.writeUInt16BE(classId, 0);
+  head.writeUInt16BE(methodId, 2);
+  return frame(1, channel, Buffer.concat([head, args]));
+}
+
+function shortstr(text: string): Buffer {
+  const body = Buffer.from(text, 'utf8');
+  return Buffer.concat([Buffer.from([body.length]), body]);
+}
+
+function longstr(text: string): Buffer {
+  const body = Buffer.from(text, 'utf8');
+  const head = Buffer.alloc(4);
+  head.writeUInt32BE(body.length, 0);
+  return Buffer.concat([head, body]);
+}
+
+function readShortstr(buf: Buffer, offset: number): { value: string; next: number } {
+  const length = buf[offset]!;
+  return { value: buf.toString('utf8', offset + 1, offset + 1 + length), next: offset + 1 + length };
+}
+
+function fakeAmqp(): Promise<FakeAmqp> {
+  const methods: string[] = [];
+  const messages = new Map<string, string[]>();
+  const acked: bigint[] = [];
+  const nacked: Array<{ tag: bigint; requeue: boolean }> = [];
+  const delivered = new Map<bigint, { queue: string; text: string }>();
+  const record = { auth: '' };
+  let nextTag = 0n;
+  const server = createServer((socket: Socket) => {
+    let buffer = Buffer.alloc(0);
+    let header = false;
+    let publish: { queue: string; size: number; parts: Buffer[]; got: number } | null = null;
+    const send = (data: Buffer): void => { socket.write(data); };
+    const getReply = (queue: string): void => {
+      const list = messages.get(queue) || [];
+      const text = list.shift();
+      if (text === undefined) {
+        send(method(1, 60, 72, shortstr('')));
+        return;
+      }
+      nextTag += 1n;
+      const tag = nextTag;
+      delivered.set(tag, { queue, text });
+      const tagBytes = Buffer.alloc(8);
+      tagBytes.writeBigUInt64BE(tag, 0);
+      const args = Buffer.concat([tagBytes, Buffer.from([0]), shortstr(''), shortstr(queue), Buffer.alloc(4)]);
+      send(method(1, 60, 71, args));
+      const body = Buffer.from(text, 'utf8');
+      const head = Buffer.alloc(14);
+      head.writeUInt16BE(60, 0);
+      head.writeUInt16BE(0, 2);
+      head.writeUInt32BE(Math.floor(body.length / 0x100000000), 4);
+      head.writeUInt32BE(body.length >>> 0, 8);
+      send(frame(2, 1, head));
+      send(frame(3, 1, body));
+    };
+    const handle = (type: number, _channel: number, payload: Buffer): void => {
+      if (type === 8) return;
+      if (type === 2) {
+        if (publish) publish.size = Number(payload.readBigUInt64BE(4));
+        return;
+      }
+      if (type === 3) {
+        if (!publish) return;
+        publish.parts.push(payload);
+        publish.got += payload.length;
+        if (publish.got >= publish.size) {
+          const list = messages.get(publish.queue) || [];
+          list.push(Buffer.concat(publish.parts).toString('utf8'));
+          messages.set(publish.queue, list);
+          publish = null;
+        }
+        return;
+      }
+      if (type !== 1) return;
+      const classId = payload.readUInt16BE(0);
+      const methodId = payload.readUInt16BE(2);
+      methods.push(classId + '.' + methodId);
+      if (classId === 10 && methodId === 11) {
+        const mechanism = readShortstr(payload, 8);
+        const responseLength = payload.readUInt32BE(mechanism.next);
+        record.auth = payload.subarray(mechanism.next + 4, mechanism.next + 4 + responseLength).toString('utf8');
+        send(method(0, 10, 30, Buffer.concat([
+          Buffer.from([0x07, 0xff]),
+          Buffer.from([0x00, 0x02, 0x00, 0x00]),
+          Buffer.from([0x00, 0x00]),
+        ])));
+        return;
+      }
+      if (classId === 10 && methodId === 40) {
+        send(method(0, 10, 41, shortstr('')));
+        return;
+      }
+      if (classId === 20 && methodId === 10) {
+        send(method(1, 20, 11, longstr('')));
+        return;
+      }
+      if (classId === 50 && methodId === 10) {
+        const queue = readShortstr(payload, 6).value;
+        send(method(1, 50, 11, Buffer.concat([shortstr(queue), Buffer.alloc(8)])));
+        return;
+      }
+      if (classId === 60 && methodId === 40) {
+        const exchange = readShortstr(payload, 6);
+        const routing = readShortstr(payload, exchange.next);
+        publish = { queue: routing.value, size: 0, parts: [], got: 0 };
+        return;
+      }
+      if (classId === 60 && methodId === 70) {
+        getReply(readShortstr(payload, 6).value);
+        return;
+      }
+      if (classId === 60 && methodId === 80) {
+        const tag = payload.readBigUInt64BE(4);
+        acked.push(tag);
+        delivered.delete(tag);
+        return;
+      }
+      if (classId === 60 && methodId === 120) {
+        const tag = payload.readBigUInt64BE(4);
+        const requeue = payload[13] === 1;
+        nacked.push({ tag, requeue });
+        const entry = delivered.get(tag);
+        if (entry) {
+          delivered.delete(tag);
+          if (requeue) {
+            const list = messages.get(entry.queue) || [];
+            list.unshift(entry.text);
+            messages.set(entry.queue, list);
+          }
+        }
+        return;
+      }
+      if (classId === 10 && methodId === 50) {
+        send(method(0, 10, 51));
+        socket.end();
+      }
+    };
+    socket.on('data', (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (!header) {
+        if (buffer.length < 8) return;
+        assert.deepEqual([...buffer.subarray(0, 8)], [0x41, 0x4d, 0x51, 0x50, 0, 0, 9, 1]);
+        buffer = buffer.subarray(8);
+        header = true;
+        send(method(0, 10, 10, Buffer.concat([
+          Buffer.from([0, 9]),
+          Buffer.alloc(4),
+          longstr('PLAIN'),
+          longstr('en_US'),
+        ])));
+      }
+      for (;;) {
+        if (buffer.length < 7) return;
+        const size = buffer.readUInt32BE(3);
+        if (buffer.length < 7 + size + 1) return;
+        const type = buffer[0]!;
+        const channel = buffer.readUInt16BE(1);
+        const payload = buffer.subarray(7, 7 + size);
+        buffer = buffer.subarray(7 + size + 1);
+        handle(type, channel, payload);
+      }
+    });
+    socket.on('error', () => {});
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      resolve({
+        port,
+        methods,
+        get auth() { return record.auth; },
+        messages,
+        acked,
+        nacked,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+type AmqpClient = {
+  connect: () => Promise<void>;
+  publish: (topic: string, text: string) => Promise<boolean>;
+  get: (topic: string) => Promise<null | { body: string; deliveryTag: bigint; redelivered: boolean; exchange: string; routingKey: string }>;
+  ack: (tag: bigint, multiple?: boolean) => Promise<boolean>;
+  nack: (tag: bigint, requeue?: boolean, multiple?: boolean) => Promise<boolean>;
+  close: () => Promise<void>;
+};
+
+function loadClient() {
+  const factory = new Function('net', 'URL', 'Buffer', 'process', AMQP_SOURCE + '\nreturn createAmqpClient;');
+  return factory as (netModule: unknown, urlClass: unknown, bufferClass: unknown, processObject: unknown) => (url: string) => AmqpClient;
+}
+
+async function waitFor(what: string, check: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('timed out waiting for ' + what);
+}
+
+test('B393: the Node AMQP client connects, publishes, gets, acks and nacks', async () => {
+  const amqp = await fakeAmqp();
+  const factory = loadClient();
+  const createAmqpClient = factory(net, URL, Buffer, process);
+  const client = createAmqpClient('amqp://arcod:arcod@127.0.0.1:' + amqp.port + '/');
+  try {
+    assert.throws(() => createAmqpClient('http://127.0.0.1:5672/'), /cannot parse AMQP_URL/);
+    await client.publish('jobs', '{"id":1}');
+    await client.publish('jobs', 'hello');
+    await waitFor('both publishes to reach the broker', () => (amqp.messages.get('jobs') || []).length === 2);
+    assert.deepEqual(amqp.messages.get('jobs'), ['{"id":1}', 'hello']);
+    assert.equal(amqp.auth, String.fromCharCode(0) + 'arcod' + String.fromCharCode(0) + 'arcod');
+
+    const first = await client.get('jobs');
+    assert.ok(first);
+    assert.equal(first!.body, '{"id":1}');
+    assert.equal(first!.routingKey, 'jobs');
+    assert.equal(first!.deliveryTag, 1n);
+    await client.ack(first!.deliveryTag);
+
+    const second = await client.get('jobs');
+    assert.ok(second);
+    assert.equal(second!.body, 'hello');
+    await client.nack(second!.deliveryTag, true);
+    await waitFor('the nack to reach the broker', () => amqp.nacked.length === 1);
+    assert.deepEqual(amqp.nacked, [{ tag: 2n, requeue: true }]);
+
+    // The broker requeued the body; it arrives again with a fresh tag.
+    const again = await client.get('jobs');
+    assert.ok(again);
+    assert.equal(again!.body, 'hello');
+    assert.equal(again!.deliveryTag, 3n);
+    await client.ack(again!.deliveryTag);
+    await waitFor('both acks to reach the broker', () => amqp.acked.length === 2);
+    assert.deepEqual(amqp.acked, [1n, 3n]);
+    assert.equal(await client.get('jobs'), null);
+
+    for (const seen of ['10.11', '10.31', '10.40', '20.10', '50.10', '60.40', '60.70', '60.80', '60.120']) {
+      assert.ok(amqp.methods.includes(seen), 'method ' + seen + ' was on the wire');
+    }
+    assert.equal(amqp.methods.filter((item) => item === '50.10').length, 1, 'the queue is declared once');
+  } finally {
+    await client.close();
+    await amqp.close();
+  }
+});

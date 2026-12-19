@@ -2060,7 +2060,12 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   `bind events -> redis(...)` messages live in the broker and any replica may
   consume them. The adapter speaks Redis lists — `rabbitmq` and `kafka` are
   provisioned, but there is no zero-dependency client for them yet, and
-  `check` rejects a `queue` bind on them (`A083`) instead of running in memory;
+  `check` rejects a `queue` bind on them (`A083`) instead of running in memory.
+  B393 slice 1 adds the RabbitMQ AMQP 0-9-1 wire client (`src/emit/amqp.ts`:
+  PLAIN handshake, queue.declare, basic.publish, basic.get, ack/nack, content
+  frames, tested against an in-process broker in `test/amqp-client.test.ts`);
+  the queueDriver wrapper, broker DLQ/ack flow and the Kafka driver are the
+  next slices, so the providers stay `noRuntime` until a broker-backed e2e;
 - a broker restart does not stall the consumer: a closed socket fails the call
   in flight (`redis connection closed`) and the next one opens a fresh
   connection. The same rule holds for the `kv` Redis client.
