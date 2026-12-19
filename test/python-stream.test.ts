@@ -3,9 +3,9 @@
 // the Node kit. Memory hub: no broker needed for one replica.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { connect } from 'node:net';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from '../src/parser.ts';
@@ -154,5 +154,36 @@ test('B392: Python stream serves /ws, ready frame and io.publish', async () => {
   } finally {
     for (const client of clients) client.close();
     if (child) child.kill('SIGTERM');
+  }
+});
+
+const KV_SPEC = [
+  'module pstreamkv @0.1.0 {}',
+  'use capability arcod.std.stream @1',
+  'use capability arcod.std.kv @1',
+  'service Hub : http {',
+  '  language: python',
+  '  uses store: kv',
+  '  uses stream: stream',
+  '  effects { allow store.get, stream.publish }',
+  '  contract {',
+  '    public op send(x: string) -> int { route: "POST /v1/send" effects: stream.publish }',
+  '    public op get(k: string) -> string { route: "GET /v1/k/:k" effects: store.get }',
+  '  }',
+  '}',
+  'environment dev { bind store -> redis bind stream -> websocket }',
+].join(String.fromCharCode(10));
+
+test('B392: Python stream wraps the store facade instead of replacing it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pystream-kv-'));
+  try {
+    const built = await buildExample(parse(KV_SPEC, 'main.arc'), dir, { reference: true, implDir: null });
+    const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
+    assert.match(main, /IO = StreamIo\(arcodio\.connect\(\)\)/);
+    assert.match(main, /def publish\(self, topic, message\):\n        return ws_publish\(topic, message\)/);
+    const py = spawnSync('python3', ['-m', 'py_compile', join(built.dir, 'service', 'main.py'), join(built.dir, 'service', 'arcodio.py')], { encoding: 'utf8' });
+    assert.equal(py.status, 0, py.stderr || py.stdout);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
