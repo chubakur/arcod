@@ -2,7 +2,7 @@
 // ?topic= and ready frame, same JSON delivery as src/emit/stream.ts, with
 // stdlib only: the handshake is one SHA-1 accept, the frames are server to
 // client text with ping/pong and close, and the hub keeps topics in process.
-export function arcodioStreamSource(): string {
+export function arcodioStreamSource(auth = false): string {
   return [
     '// ---------- stream (websocket) (B392) ----------',
     'package arcodio',
@@ -175,6 +175,19 @@ export function arcodioStreamSource(): string {
     '\t\thttp.NotFound(w, r)',
     '\t\treturn',
     '\t}',
+    ...(auth ? [
+      '\t// B210: with identity the handshake checks the same bearer token as',
+      '\t// the http routes; a browser may carry it as ?token=.',
+      '\tif token := r.URL.Query().Get("token"); token != "" {',
+      '\t\tr.Header.Set("Authorization", "Bearer "+token)',
+      '\t}',
+      '\tif ActorFromRequest(r) == nil {',
+      '\t\tw.Header().Set("WWW-Authenticate", "Bearer realm=\\"arcod\\"")',
+      '\t\tw.Header().Set("Content-Length", "0")',
+      '\t\tw.WriteHeader(http.StatusUnauthorized)',
+      '\t\treturn',
+      '\t}',
+    ] : []),
     '\tupgrade := ""',
     '\tfor _, token := range strings.Split(r.Header.Get("Upgrade"), ",") {',
     '\t\tif strings.EqualFold(strings.TrimSpace(token), "websocket") {',

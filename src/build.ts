@@ -1080,7 +1080,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // The websocket server is emitted only for a service bound to stream
         // (B392): /ws handshake, topic hub and io.Publish over the same wire.
         ...(goStreamBound(svc)
-          ? [[join(serviceDir, 'arcodio', 'stream.go'), arcodioStreamSource()] as [string, string]]
+          ? [[join(serviceDir, 'arcodio', 'stream.go'), arcodioStreamSource(goIdentityBound(svc))] as [string, string]]
           : []),
         // The analytical client is a fifth file, emitted only for a service
         // bound to olap (B275): the table list is the model's, so a Go append

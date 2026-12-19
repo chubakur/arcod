@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { connect } from 'node:net';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from '../src/parser.ts';
@@ -165,5 +165,34 @@ test('B392: Go stream serves /ws, ready frame and io.Publish', { skip: hasGo ? f
   } finally {
     for (const client of clients) client.close();
     if (child) child.kill('SIGTERM');
+  }
+});
+
+const AUTH_SPEC = [
+  'module gauth @0.1.0 {}',
+  'use capability arcod.std.stream @1',
+  'use capability arcod.std.identity @1',
+  'service Feed : http {',
+  '  language: go',
+  '  uses stream: stream',
+  '  uses auth: identity',
+  '  contract {',
+  '    auth op me() -> string { route: "GET /v1/me" }',
+  '    op send(x: string) -> int { route: "POST /v1/send" }',
+  '  }',
+  '}',
+  'environment dev { bind stream -> websocket }',
+].join(String.fromCharCode(10));
+
+test('B392: a Go stream with identity checks the bearer token in the handshake', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-gostream-auth-'));
+  try {
+    const built = await buildExample(parse(AUTH_SPEC, 'main.arc'), dir, { reference: true, implDir: null });
+    const stream = await readFile(join(built.dir, 'service', 'arcodio', 'stream.go'), 'utf8');
+    assert.match(stream, /ActorFromRequest\(r\)/);
+    assert.match(stream, /StatusUnauthorized/);
+    assert.match(stream, /r\.URL\.Query\(\)\.Get\("token"\)/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
