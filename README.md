@@ -836,7 +836,11 @@ without the operation's role before reading the input, and checks `owner:`
 against the stored record (admins bypass). The verified actor reaches the body;
 a public operation receives the token's actor when one is sent and `nil`
 otherwise. Bodies written before B305 add the third parameter: it is
-a signature migration, and the emitter always passes it. `arcodio` (`arcodio/arcodio.go` in the build context,
+a signature migration, and the emitter always passes it. `io.Request()`
+returns the served HTTP request as `*arcodio.RequestInfo` (`Method`, `Path`,
+`Suffix`, `Query`, `Headers`, the Go twin of `request()` in Node); a wildcard
+route leaves the rest of the path in `Suffix` (B392). The handler builds a
+per-request copy of the facade, and a job sees `nil`. `arcodio` (`arcodio/arcodio.go` in the build context,
 copied by the `Dockerfile`) opens one RESP connection lazily to
 `KV_HOST`/`KV_PORT` (or `REDIS_URL`) and carries `Get`, `Set` (with a
 `time.Duration` TTL), `GetValue`/`SetValue` for a value that is not a string,
@@ -3213,9 +3217,6 @@ Errors:
   compensation or a job's `on failure` hook: the runner calls the body
   directly, so no transaction opens (a qualified `Service.op` call goes over
   http and keeps it);
-- `A129` a route uses `ANY` or ends in `/*` in a `go` service: the Go kit emits
-  a literal ServeMux pattern that never matches (the Node and Python routers
-  answer the wildcard);
 - `A130` a body builds the first argument of `io.olapSql` out of untrusted
   text — a template literal or a concatenation that names `input`, `request()`
   or `io.actor()`: the adapter binds values in the second argument, so a value

@@ -214,7 +214,14 @@ export function goPatternCollisions(mod: ModuleNode, svc: ServiceNode): string[]
   const seen = new Map<string, { display: string; names: string[] }>();
   for (const op of contractOps(mod, svc.contract)) {
     if (!op.route) continue;
-    const display = op.route.method + ' ' + goPattern(op.route.path);
+    // B392: a wildcard route registers the ServeMux subtree pattern; its
+    // shape is the one Go compares, not the literal '*'. The base pattern is
+    // shared with an exact route of the same path on purpose (main keeps the
+    // exact one), so only the subtree pattern is compared here.
+    const path = op.route.path.endsWith('/*')
+      ? (op.route.path.length > 2 ? goPattern(op.route.path.slice(0, -2)) : '') + '/{arcodRest...}'
+      : goPattern(op.route.path);
+    const display = op.route.method + ' ' + path;
     // The wildcard name does not affect matching, so '{id}' and '{key}' are the
     // same pattern to ServeMux even though the text differs.
     const shape = display.replace(/\{[^}]*\}/g, '{}');
@@ -233,6 +240,19 @@ function goPattern(path: string): string {
     .split('/')
     .map((segment) => (segment.startsWith(':') ? '{' + segment.slice(1) + '}' : segment))
     .join('/');
+}
+
+// B392: the ServeMux patterns one route registers. A wildcard route answers
+// its base path and every path below it (the subtree pattern captures the
+// remainder in PathValue("arcodRest")), and ANY carries no method prefix, so
+// ServeMux accepts every verb. A concrete route stays one METHOD pattern.
+function goRoutePatterns(method: string, path: string): string[] {
+  const verb = method.toUpperCase();
+  const prefix = verb === 'ANY' ? '' : verb + ' ';
+  if (!path.endsWith('/*')) return [prefix + goPattern(path)];
+  const base = path.slice(0, -2);
+  if (base === '') return [prefix + '/'];
+  return [prefix + goPattern(base), prefix + goPattern(base) + '/{arcodRest...}'];
 }
 
 function kindsLiteral(op: ContractOp): string {
@@ -419,8 +439,17 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\tmux := http.NewServeMux()');
   lines.push('\t// A probe is a read: POST /healthz stays a 404, as in the Node runtime.');
   lines.push('\tmux.HandleFunc("GET /healthz", health)');
-  for (const op of ops) {
-    lines.push('\tmux.HandleFunc(' + goString(op.route!.method + ' ' + goPattern(op.route!.path)) + ', ' + handlerName(op.name) + ')');
+  // B392: exact routes register first so a wildcard base pattern never
+  // replaces a concrete route at the same path; duplicate patterns (an exact
+  // route and a wildcard base) are kept once, exact wins.
+  const orderedOps = ops.filter((op) => !op.route!.path.endsWith('/*')).concat(ops.filter((op) => op.route!.path.endsWith('/*')));
+  const seenPatterns = new Set<string>();
+  for (const op of orderedOps) {
+    for (const pattern of goRoutePatterns(op.route!.method, op.route!.path)) {
+      if (seenPatterns.has(pattern)) continue;
+      seenPatterns.add(pattern);
+      lines.push('\tmux.HandleFunc(' + goString(pattern) + ', ' + handlerName(op.name) + ')');
+    }
   }
   for (const job of jobs) {
     lines.push('\t// The consumer starts with the service: a message that arrived while');
@@ -437,9 +466,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\tlog.Fatal(err)');
   lines.push('\t}');
   const guardPaths = ['/healthz', ...ops.map((op) => op.route!.path)];
+  const wildcardPrefixes = ops.filter((op) => op.route!.path.endsWith('/*')).map((op) => op.route!.path.slice(0, -2));
   lines.push('\tlog.Fatal(http.Serve(headerGuard{ln}, connectReject(normalizePath(encodedRouteGuard([]string{');
   lines.push('\t\t' + guardPaths.map(goString).join(', ') + ',');
-  lines.push('\t}, exactPath(mux))))))');
+  lines.push('\t}, exactPath([]string{' + wildcardPrefixes.map(goString).join(', ') + '}, mux))))))');
   lines.push('}');
   lines.push('');
   lines.push('func addr() string {');
@@ -873,17 +903,22 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
       lines.push('\t\treturn');
       lines.push('\t}');
     }
+    // B392: the request snapshot rides on a per-request copy of the facade,
+    // as message ids do for jobs, so a body reads io.Request() without a
+    // shared mutable field between concurrent requests.
+    const isWildcard = op.route!.path.endsWith('/*');
+    lines.push('\treqArc := arc.WithRequest(requestInfo(r, ' + (isWildcard ? 'true' : 'false') + '))');
     // B392: a transactional op runs on a facade pinning one connection with
     // BEGIN..COMMIT; an error rolls back before the handler answers. The
     // shared facade is untouched, so concurrent requests stay independent.
     if (op.transactional) {
-      lines.push('\ttxArc, txErr := arcodio.BeginTx(arc)');
+      lines.push('\ttxArc, txErr := arcodio.BeginTx(reqArc)');
       lines.push('\tif txErr != nil {');
       lines.push('\t\tfail(w, txErr)');
       lines.push('\t\treturn');
       lines.push('\t}');
     }
-    lines.push('\tout, err := op' + pascal(op.name) + '(' + (op.transactional ? 'txArc' : 'arc') + ', in, ' + (hasIdentity ? 'actor' : 'nil') + ')');
+    lines.push('\tout, err := op' + pascal(op.name) + '(' + (op.transactional ? 'txArc' : 'reqArc') + ', in, ' + (hasIdentity ? 'actor' : 'nil') + ')');
     lines.push('\tif err != nil {');
     if (op.transactional) lines.push('\t\tarcodio.RollbackTx(txArc)');
     lines.push('\t\tfail(w, err)');
@@ -990,6 +1025,36 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('	default:');
   lines.push('		return c - \'A\' + 10');
   lines.push('	}');
+  lines.push('}');
+  lines.push('');
+  lines.push('// requestInfo builds the snapshot an operation body reads through');
+  lines.push('// io.Request(): method, escaped path, wildcard suffix, query and headers.');
+  lines.push('// Query keeps the last value of a repeated key (URLSearchParams) and header');
+  lines.push('// names are lowercase, as Node request() carries them. A wildcard route');
+  lines.push('// passes wildcard true so Suffix is the remainder after the prefix.');
+  lines.push('func requestInfo(r *http.Request, wildcard bool) *arcodio.RequestInfo {');
+  lines.push('\tquery := map[string]string{}');
+  lines.push('\tfor name, values := range queryForm(r.URL.RawQuery) {');
+  lines.push('\t\tif len(values) > 0 {');
+  lines.push('\t\t\tquery[name] = values[len(values)-1]');
+  lines.push('\t\t}');
+  lines.push('\t}');
+  lines.push('\theaders := map[string]string{}');
+  lines.push('\tfor name, values := range r.Header {');
+  lines.push('\t\theaders[strings.ToLower(name)] = strings.Join(values, ", ")');
+  lines.push('\t}');
+  lines.push('\tif r.Host != "" {');
+  lines.push('\t\theaders["host"] = r.Host');
+  lines.push('\t}');
+  lines.push('\tpath := r.URL.EscapedPath()');
+  lines.push('\tif path == "" {');
+  lines.push('\t\tpath = "/"');
+  lines.push('\t}');
+  lines.push('\tsuffix := ""');
+  lines.push('\tif wildcard {');
+  lines.push('\t\tsuffix = "/" + r.PathValue("arcodRest")');
+  lines.push('\t}');
+  lines.push('\treturn &arcodio.RequestInfo{Method: r.Method, Path: path, Suffix: suffix, Query: query, Headers: headers}');
   lines.push('}');
   lines.push('');
   lines.push('// input reads the path captures, the query string and the JSON body into');
@@ -1239,11 +1304,26 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('// B357: ServeMux cleans a double slash with a 307 redirect to the collapsed');
   lines.push('// path; Node and Python match routes against the exact path and answer 404.');
   lines.push('// A request target with \'//\' in its path is no route here either.');
-  lines.push('func exactPath(next http.Handler) http.Handler {');
+  lines.push('func exactPath(prefixes []string, next http.Handler) http.Handler {');
   lines.push('	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {');
-  lines.push('		if strings.Contains(r.URL.Path, "//") || (len(r.URL.Path) > 1 && strings.HasSuffix(r.URL.Path, "/")) {');
+  lines.push('		if strings.Contains(r.URL.Path, "//") {');
   lines.push('			writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "no such route"})');
   lines.push('			return');
+  lines.push('		}');
+  // B392: a wildcard route accepts a trailing slash in its subtree (Node's
+  // segment walk and Python's regex both do); an exact route still refuses it.
+  lines.push('		if len(r.URL.Path) > 1 && strings.HasSuffix(r.URL.Path, "/") {');
+  lines.push('			allowed := false');
+  lines.push('			for _, prefix := range prefixes {');
+  lines.push('				if prefix == "" || r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {');
+  lines.push('					allowed = true');
+  lines.push('					break');
+  lines.push('				}');
+  lines.push('			}');
+  lines.push('			if !allowed {');
+  lines.push('				writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "no such route"})');
+  lines.push('				return');
+  lines.push('			}');
   lines.push('		}');
   lines.push('		next.ServeHTTP(w, r)');
   lines.push('	})');
@@ -1309,8 +1389,16 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t\t}');
   lines.push('\t\tsegments := strings.Split(escaped, "/")');
   lines.push('\t\tfor _, pattern := range patterns {');
-  lines.push('\t\t\tparts := strings.Split(pattern, "/")');
-  lines.push('\t\t\tif len(parts) != len(segments) {');
+  lines.push('\t\t\twildcard := strings.HasSuffix(pattern, "/*")');
+  lines.push('\t\t\tbase := pattern');
+  lines.push('\t\t\tif wildcard {');
+  lines.push('\t\t\t\tbase = strings.TrimSuffix(pattern, "/*")');
+  lines.push('\t\t\t}');
+  lines.push('\t\t\tparts := strings.Split(base, "/")');
+  lines.push('\t\t\tif wildcard && len(segments) < len(parts) {');
+  lines.push('\t\t\t\tcontinue');
+  lines.push('\t\t\t}');
+  lines.push('\t\t\tif !wildcard && len(parts) != len(segments) {');
   lines.push('\t\t\t\tcontinue');
   lines.push('\t\t\t}');
   lines.push('\t\t\tmatched := true');

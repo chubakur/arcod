@@ -84,6 +84,42 @@ type IO struct {
 	// nil outside one. Any keeps arcodio.go independent of pg.go, which is
 	// emitted only for a sql-bound service.
 	tx any
+	// request is the HTTP request an operation body serves (B392), the twin
+	// of request() in Node; nil in a job or an internal call.
+	request *RequestInfo
+}
+
+// RequestInfo is the HTTP request an operation body serves (B392): method,
+// path, the wildcard suffix, query and headers. Query keeps one value per key
+// (last wins) and header names are lowercase, as Node's request() carries
+// them. Suffix is the part a wildcard route left for the body ("/" for the
+// prefix itself) and is empty on an exact route. A job has no request, so
+// Request returns nil.
+type RequestInfo struct {
+	Method  string
+	Path    string
+	Suffix  string
+	Query   map[string]string
+	Headers map[string]string
+}
+
+// Request returns the HTTP request being served, or nil outside one.
+func (io *IO) Request() *RequestInfo {
+	if io == nil {
+		return nil
+	}
+	return io.request
+}
+
+// WithRequest returns a copy of the facade that reports info as Request;
+// the handler builds one per request so concurrent calls stay independent.
+func (io *IO) WithRequest(info *RequestInfo) *IO {
+	copied := IO{}
+	if io != nil {
+		copied = *io
+	}
+	copied.request = info
+	return &copied
 }
 
 // MessageID is the id the publisher stamped on the message being handled, the

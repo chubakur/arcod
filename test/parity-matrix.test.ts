@@ -64,7 +64,7 @@ const ROWS: Row[] = [
     name: 'wildcard', doc: 'wildcard / ANY route',
     body: ['service Gw : http {', '__LANG__  contract {',
       '    op catchall() -> string { route: "ANY /v1/*" }', '  }', '}'],
-    codes: { go: 'A129' },
+    codes: {},
   },
   {
     name: 'stream', doc: 'stream / websocket',

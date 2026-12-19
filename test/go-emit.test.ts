@@ -84,7 +84,9 @@ test('a go service gets main.go with the contract routes and input kinds', async
     assert.match(ops, /func opRead\(io \*arcodio\.IO, in map\[string\]any, actor \*arcodio\.Actor\) \(any, error\)/);
     assert.match(ops, /func opRename\(io \*arcodio\.IO, in map\[string\]any, actor \*arcodio\.Actor\) \(any, error\)/);
     assert.match(ops, /import arcodio "arcod\/catalog\/arcodio"/);
-    assert.match(main, /out, err := opRead\(arc, in, nil\)/);
+    // B392: the body receives a per-request copy carrying the request snapshot.
+    assert.match(main, /reqArc := arc\.WithRequest\(requestInfo\(r, false\)\)/);
+    assert.match(main, /out, err := opRead\(reqArc, in, nil\)/);
     // The facade is package-level: every handler closure reads it, and a
     // service with no op keeps it unused (legal for a package var, not a local).
     assert.match(main, /var arc = arcodio\.Connect\(\)/);

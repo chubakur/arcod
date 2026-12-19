@@ -48,7 +48,7 @@ func main() {
 	}
 	log.Fatal(http.Serve(headerGuard{ln}, connectReject(normalizePath(encodedRouteGuard([]string{
 		"/healthz", "/v1/orders",
-	}, exactPath(mux))))))
+	}, exactPath([]string{}, mux))))))
 }
 
 func addr() string {
@@ -81,7 +81,8 @@ func handlePlace(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	out, err := opPlace(arc, in, nil)
+	reqArc := arc.WithRequest(requestInfo(r, false))
+	out, err := opPlace(reqArc, in, nil)
 	if err != nil {
 		fail(w, err)
 		return
@@ -170,6 +171,36 @@ func hexValue(c byte) byte {
 	default:
 		return c - 'A' + 10
 	}
+}
+
+// requestInfo builds the snapshot an operation body reads through
+// io.Request(): method, escaped path, wildcard suffix, query and headers.
+// Query keeps the last value of a repeated key (URLSearchParams) and header
+// names are lowercase, as Node request() carries them. A wildcard route
+// passes wildcard true so Suffix is the remainder after the prefix.
+func requestInfo(r *http.Request, wildcard bool) *arcodio.RequestInfo {
+	query := map[string]string{}
+	for name, values := range queryForm(r.URL.RawQuery) {
+		if len(values) > 0 {
+			query[name] = values[len(values)-1]
+		}
+	}
+	headers := map[string]string{}
+	for name, values := range r.Header {
+		headers[strings.ToLower(name)] = strings.Join(values, ", ")
+	}
+	if r.Host != "" {
+		headers["host"] = r.Host
+	}
+	path := r.URL.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	suffix := ""
+	if wildcard {
+		suffix = "/" + r.PathValue("arcodRest")
+	}
+	return &arcodio.RequestInfo{Method: r.Method, Path: path, Suffix: suffix, Query: query, Headers: headers}
 }
 
 // input reads the path captures, the query string and the JSON body into
@@ -387,11 +418,24 @@ func connectReject(next http.Handler) http.Handler {
 // B357: ServeMux cleans a double slash with a 307 redirect to the collapsed
 // path; Node and Python match routes against the exact path and answer 404.
 // A request target with '//' in its path is no route here either.
-func exactPath(next http.Handler) http.Handler {
+func exactPath(prefixes []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "//") || (len(r.URL.Path) > 1 && strings.HasSuffix(r.URL.Path, "/")) {
+		if strings.Contains(r.URL.Path, "//") {
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "no such route"})
 			return
+		}
+		if len(r.URL.Path) > 1 && strings.HasSuffix(r.URL.Path, "/") {
+			allowed := false
+			for _, prefix := range prefixes {
+				if prefix == "" || r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/") {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				writeJSON(w, http.StatusNotFound, map[string]any{"error": "NotFound", "message": "no such route"})
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -456,8 +500,16 @@ func encodedRouteGuard(patterns []string, next http.Handler) http.Handler {
 		}
 		segments := strings.Split(escaped, "/")
 		for _, pattern := range patterns {
-			parts := strings.Split(pattern, "/")
-			if len(parts) != len(segments) {
+			wildcard := strings.HasSuffix(pattern, "/*")
+			base := pattern
+			if wildcard {
+				base = strings.TrimSuffix(pattern, "/*")
+			}
+			parts := strings.Split(base, "/")
+			if wildcard && len(segments) < len(parts) {
+				continue
+			}
+			if !wildcard && len(parts) != len(segments) {
 				continue
 			}
 			matched := true
