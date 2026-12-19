@@ -15,6 +15,7 @@ import { pythonBlobSource } from './python-blob.ts';
 import { olapTablesFromTypes, olapUseOptions } from './olap.ts';
 import { pythonOlapSource } from './python-olap.ts';
 import { pythonVectorSource } from './python-vector.ts';
+import { pythonStreamSource } from './python-stream.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
@@ -48,6 +49,9 @@ export function pythonUnsupported(mod: ModuleNode, svc: ServiceNode): string[] {
     // vector (B392): the kit carries the pgvector adapter in arcodio.py with
     // the same table, validation and memory driver as the Node one.
     if (use.capability === 'vector' || use.capability.endsWith('.vector')) continue;
+    // stream (B392): main.py carries the RFC 6455 server on /ws, the topic
+    // hub and io.publish over it, the same memory driver as the Node kit.
+    if (use.capability === 'stream' || use.capability.endsWith('.stream')) continue;
     if (sqlAlias !== undefined && use.alias === sqlAlias) continue;
     names.push('uses ' + use.alias + ': ' + use.capability.replace(/^arcod\.std\./, ''));
   }
@@ -487,6 +491,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const hasBlob = svc.uses.some((use) => use.capability === 'blob' || use.capability.endsWith('.blob'));
   const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
   const hasVector = svc.uses.some((use) => use.capability === 'vector' || use.capability.endsWith('.vector'));
+  const hasStream = svc.uses.some((use) => use.capability === 'stream' || use.capability.endsWith('.stream'));
   const txOps = svc.contract.filter((op) => op.kind === 'op' && op.transactional).map((op) => op.name);
   // A transaction needs the Sql client: in the facade shape it is SQL, in the
   // plain sql-only shape IO itself (wrapper Io classes delegate through
@@ -686,6 +691,27 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   if (hasVector) {
     lines.push('');
     ioExpr = 'arcodio.VectorIo(' + ioExpr + ')';
+  }
+  if (hasStream) {
+    // B392: io.publish in a stream service reaches the websocket hub, as
+    // Node's wsPublish does; a queue body keeps io.queuePublish for the
+    // broker. Everything else falls through to the wrapped facade.
+    lines.push('');
+    lines.push('');
+    lines.push('class StreamIo:');
+    lines.push('    def __init__(self, base):');
+    lines.push('        self._base = base');
+    lines.push('');
+    lines.push('    def publish(self, topic, message):');
+    lines.push('        return ws_publish(topic, message)');
+    lines.push('');
+    lines.push('    def __getattr__(self, name):');
+    lines.push('        if self._base is None:');
+    lines.push('            raise AttributeError(name)');
+    lines.push('        return getattr(self._base, name)');
+    lines.push('');
+    lines.push('');
+    ioExpr = 'StreamIo(' + ioExpr + ')';
   }
   lines.push('IO = ' + ioExpr);
   lines.push('');
@@ -1228,6 +1254,40 @@ def _next_cron_delay(expr):
   // pass the token to the route table and answer 405 with Allow on a declared
   // path (404 on an unknown one), so every method reaches the same lookup.
   lines.push('');
+  if (hasStream) {
+    // B392: the websocket handshake sits on /ws with ?topic=, the same path
+    // and ready frame as Node. Every refusal is an http answer before 101,
+    // so a client can tell a bad topic from an outage.
+    lines.push('    def ws_refuse(self, code, reason):');
+    lines.push('        self.close_connection = True');
+    lines.push('        try:');
+    lines.push('            self.wfile.write(("HTTP/1.1 " + str(code) + " " + reason + "\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n").encode("utf-8"))');
+    lines.push('            self.wfile.flush()');
+    lines.push('        except OSError:');
+    lines.push('            pass');
+    lines.push('');
+    lines.push('    def ws_upgrade(self):');
+    lines.push('        parsed = urlsplit(self.path)');
+    lines.push('        if parsed.path != WS_PATH:');
+    lines.push('            return self.ws_refuse(404, "Not Found")');
+    lines.push('        key = (self.headers.get("sec-websocket-key") or "").strip()');
+    lines.push('        topic = (parse_qs(parsed.query, keep_blank_values=True).get("topic") or [""])[0][:200]');
+    lines.push('        if not key or not topic:');
+    lines.push('            return self.ws_refuse(400, "Bad Request")');
+    lines.push('        with WS_LOCK:');
+    lines.push('            if len(WS_TOPICS.get(topic) or ()) >= WS_MAX_CLIENTS:');
+    lines.push('                return self.ws_refuse(503, "Service Unavailable")');
+    lines.push('        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode("utf-8")).digest()).decode("ascii")');
+    lines.push('        self.wfile.write(("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: " + accept + "\\r\\n\\r\\n").encode("utf-8"))');
+    lines.push('        self.wfile.flush()');
+    lines.push('        self.close_connection = True');
+    lines.push('        client = WSClient(self.connection, topic)');
+    lines.push('        with WS_LOCK:');
+    lines.push('            WS_TOPICS.setdefault(topic, set()).add(client)');
+    lines.push('        client.send(0x1, json.dumps({"type": "ready", "topic": topic}, separators=(",", ":"), ensure_ascii=False))');
+    lines.push('        _ws_loop(client, self.rfile)');
+    lines.push('');
+  }
   lines.push('    def __getattr__(self, name):');
   lines.push('        if name.startswith("do_") and len(name) > 3:');
   lines.push('            return lambda: self.route(name[3:])');
@@ -1328,6 +1388,10 @@ def _next_cron_delay(expr):
   lines.push('        host_line = (self.headers.get_all("host") or [""])[0]');
   lines.push('        if any(ch not in HOST_CHARS for ch in host_line):');
   lines.push('            return self.reply(400, {"error": "Invalid", "message": "malformed Host header"})');
+  if (hasStream) {
+    lines.push('        if (self.headers.get("upgrade") or "").strip().lower() == "websocket":');
+    lines.push('            return self.ws_upgrade()');
+  }
   lines.push('        parsed = urlsplit(self.path)');
   // B208: a route value may carry %2F — the body names an object key with a
   // slash, and Node/Go read exactly that key. Unquoting the path before the
@@ -1706,6 +1770,9 @@ def _next_cron_delay(expr):
   lines.push('        sys.stderr.write("arcod: " + (fmt % args) + "\\n")');
   lines.push('');
   lines.push('');
+  if (hasStream) {
+    lines.push(...pythonStreamSource().split('\n'));
+  }
   lines.push('def main():');
   lines.push('    port = int(os.environ.get("PORT") or 3000)');
   if (jobs.length > 0 || schedules.length > 0) {

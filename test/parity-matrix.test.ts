@@ -71,7 +71,7 @@ const ROWS: Row[] = [
     body: ['service Quiz : http {', '__LANG__  uses stream: stream',
       '  contract {', '    op start() -> string { route: "POST /v1/start" }', '  }', '}',
       'environment dev { bind stream -> websocket }'],
-    codes: { go: 'A134', python: 'A115' },
+    codes: { go: 'A134' },
   },
   {
     name: 'vector', doc: 'vector capability',
