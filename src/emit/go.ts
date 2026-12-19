@@ -36,15 +36,9 @@ export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql
     // object by key, and a job no longer needs the file inside the message.
   }
   if (mod.uis.length > 0) names.push('ui page');
-  if (svc.sagas.length > 0) names.push('saga');
-  // A job body is a plain function of one message, so the consumer loop runs
-  // it (B111.2). A job that drives a saga instead of a body is still refused:
-  // the Go kit carries no saga runner, and a loop that dropped such a message
-  // would lose the work silently.
-  for (const op of svc.contract) {
-    if (op.kind !== 'job') continue;
-    if ((op.clauses ?? []).some((clause) => clause.kind === 'saga')) names.push('saga job ' + op.name);
-  }
+  // B392: sagas are carried in-process: the job consumer calls runSaga over
+  // callInternal, retries a step, compensates completed steps in reverse and
+  // runs the failure hook.
   // A call to another service is carried by arcodio.Call since B227: the
   // emitter writes the route table, the body names the service and the
   // operation, and the answer keeps the far side's status (B173). A service
@@ -134,6 +128,9 @@ export interface GoJob {
   // A job that declares `-> Type` promises a result; a bare job's nil is
   // success (B114), exactly as in the Node runtime.
   declaresResult: boolean;
+  // B392: a job with `saga:` has no body; its consumer calls runSaga.
+  saga: string | null;
+  failure: string | null;
 }
 
 export function goJobs(svc: ServiceNode): GoJob[] {
@@ -143,6 +140,8 @@ export function goJobs(svc: ServiceNode): GoJob[] {
     const consume = op.clauses.find((clause) => clause.kind === 'consume');
     if (!consume || consume.kind !== 'consume') continue;
     const retry = op.clauses.find((clause) => clause.kind === 'retry');
+    const sagaClause = op.clauses.find((clause) => clause.kind === 'saga');
+    const failureClause = op.clauses.find((clause) => clause.kind === 'failure');
     jobs.push({
       name: op.name,
       // 'queue.orders.created' is alias plus topic; the wire key carries the
@@ -151,6 +150,8 @@ export function goJobs(svc: ServiceNode): GoJob[] {
       params: op.params.map((param) => param.name),
       retry: retry && retry.kind === 'retry' ? retry.value : 3,
       declaresResult: op.returns !== null,
+      saga: sagaClause && sagaClause.kind === 'saga' ? sagaClause.name : null,
+      failure: failureClause && failureClause.kind === 'failure' ? failureClause.op : null,
     });
   }
   return jobs;
@@ -337,7 +338,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t"bytes"');
   lines.push('\t"encoding/json"');
   lines.push('\t"errors"');
-  if (hasIdentity) lines.push('\t"fmt"');
+  if (hasIdentity || svc.sagas.length > 0) lines.push('\t"fmt"');
   lines.push('\t"io"');
   lines.push('\t"log"');
   lines.push('\t"mime"');
@@ -503,7 +504,11 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     // bind the first value to _ unless the guard below reads it.
     // B300: before the body runs, name the payload keys it will not get.
     lines.push('\t\twarnExtraKeys(topic, ' + paramsLiteral(job.params) + ', envelope.Payload)');
-    lines.push('\t\t' + (job.declaresResult ? 'out, err :=' : '_, err =') + ' op' + name + '(arc.WithMessageID(envelopeID(envelope.ID)), jobInput(' + paramsLiteral(job.params) + ', envelope.Payload), nil)');
+    if (job.saga !== null) {
+      lines.push('\t\t' + (job.declaresResult ? 'out, err :=' : '_, err =') + ' runSaga(' + goString(job.saga) + ', jobInput(' + paramsLiteral(job.params) + ', envelope.Payload), arc.WithMessageID(envelopeID(envelope.ID)), ' + goString(job.failure ?? '') + ')');
+    } else {
+      lines.push('\t\t' + (job.declaresResult ? 'out, err :=' : '_, err =') + ' op' + name + '(arc.WithMessageID(envelopeID(envelope.ID)), jobInput(' + paramsLiteral(job.params) + ', envelope.Payload), nil)');
+    }
     if (job.declaresResult) {
       // A job that declares a result promises one: nil means the body fell
       // through. A bare job has no result to promise, so nil is success and
@@ -535,6 +540,81 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\t\t}');
     lines.push('\t}');
     lines.push('}');
+  }
+  if (svc.sagas.length > 0) {
+    lines.push('');
+    lines.push('type sagaStep struct {');
+    lines.push('\tname       string');
+    lines.push('\tcall       string');
+    lines.push('\tcompensate string');
+    lines.push('\tretry      int');
+    lines.push('}');
+    lines.push('');
+    lines.push('var sagas = map[string][]sagaStep{');
+    for (const saga of svc.sagas) {
+      lines.push('\t' + goString(saga.name) + ': {');
+      for (const step of saga.steps) {
+        lines.push('\t\t{name: ' + goString(step.name) + ', call: ' + goString(step.call ?? '') + ', compensate: ' + goString(step.compensate ?? '') + ', retry: ' + (step.retry ?? 0) + '},');
+      }
+      lines.push('\t},');
+    }
+    lines.push('}');
+    lines.push('');
+    lines.push('// runSaga runs saga steps in order through callInternal (B392): a failed');
+    lines.push('// step is retried, then completed steps are compensated in reverse and the');
+    lines.push('// optional failure hook receives {step, error}, as in Node and Python.');
+    lines.push('func runSaga(name string, in map[string]any, io *arcodio.IO, failureOp string) (map[string]any, error) {');
+    lines.push('\tsteps, ok := sagas[name]');
+    lines.push('\tif !ok {');
+    lines.push('\t\treturn nil, fmt.Errorf("saga: unknown saga %s", name)');
+    lines.push('\t}');
+    lines.push('\tcompleted := make([]sagaStep, 0, len(steps))');
+    lines.push('\tfor _, step := range steps {');
+    lines.push('\t\tattempts := step.retry + 1');
+    lines.push('\t\tvar lastErr error');
+    lines.push('\t\tpassed := false');
+    lines.push('\t\tfor attempt := 0; attempt < attempts; attempt++ {');
+    lines.push('\t\t\tout, err := callInternal(io, step.call, in, nil)');
+    lines.push('\t\t\tif err == nil {');
+    lines.push('\t\t\t\tif result, isMap := out.(map[string]any); isMap {');
+    lines.push('\t\t\t\t\tif value, has := result["error"]; has && value != nil && fmt.Sprint(value) != "" {');
+    lines.push('\t\t\t\t\t\terr = fmt.Errorf("saga step %s returned %v", step.name, value)');
+    lines.push('\t\t\t\t\t}');
+    lines.push('\t\t\t\t}');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\tif err == nil {');
+    lines.push('\t\t\t\tpassed = true');
+    lines.push('\t\t\t\tbreak');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\tlastErr = err');
+    lines.push('\t\t}');
+    lines.push('\t\tif !passed {');
+    lines.push('\t\t\tfor index := len(completed) - 1; index >= 0; index-- {');
+    lines.push('\t\t\t\tdone := completed[index]');
+    lines.push('\t\t\t\tif done.compensate == "" {');
+    lines.push('\t\t\t\t\tcontinue');
+    lines.push('\t\t\t\t}');
+    lines.push('\t\t\t\tif _, err := callInternal(io, done.compensate, in, nil); err != nil {');
+    lines.push('\t\t\t\t\tlog.Printf("arcod: saga compensation failed: %s: %v", done.compensate, err)');
+    lines.push('\t\t\t\t}');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\tmessage := ""');
+    lines.push('\t\t\tif lastErr != nil {');
+    lines.push('\t\t\t\tmessage = lastErr.Error()');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\toutcome := map[string]any{"status": "compensated", "step": step.name, "error": message}');
+    lines.push('\t\t\tif failureOp != "" {');
+    lines.push('\t\t\t\tif _, err := callInternal(io, failureOp, map[string]any{"step": outcome["step"], "error": outcome["error"]}, nil); err != nil {');
+    lines.push('\t\t\t\t\tlog.Printf("arcod: saga failure hook failed: %s: %v", failureOp, err)');
+    lines.push('\t\t\t\t}');
+    lines.push('\t\t\t}');
+    lines.push('\t\t\treturn outcome, nil');
+    lines.push('\t\t}');
+    lines.push('\t\tcompleted = append(completed, step)');
+    lines.push('\t}');
+    lines.push('\treturn map[string]any{"status": "completed"}, nil');
+    lines.push('}');
+    lines.push('');
   }
   if (jobs.length > 0) {
     lines.push('');
@@ -1746,7 +1826,7 @@ function goOpEntries(mod: ModuleNode, svc: ServiceNode): GoOpEntry[] {
         name: op.name,
         comment: op.internal ? 'implements internal op ' + op.name : 'implements ' + op.route!.method + ' ' + op.route!.path,
       })),
-    ...goJobs(svc).map((job) => ({ name: job.name, comment: 'implements job ' + job.name + ' off queue ' + job.topic })),
+    ...goJobs(svc).filter((job) => job.saga === null).map((job) => ({ name: job.name, comment: 'implements job ' + job.name + ' off queue ' + job.topic })),
     ...goSchedules(svc).map((job) => ({ name: job.name, comment: 'implements scheduled job ' + job.name })),
   ];
 }
@@ -1800,7 +1880,7 @@ export function goOps(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, 
   // B392: an internal op has no route and no http door; callInternal is the
   // in-process runner (the saga runner and a body in this package call it).
   const internals = contractOps(mod, svc.contract).filter((op) => op.internal === true);
-  if (internals.length > 0) {
+  if (internals.length > 0 || svc.sagas.length > 0) {
     lines.push('');
     lines.push('// callInternal runs an internal op in-process by name.');
     lines.push('func callInternal(io *arcodio.IO, name string, in map[string]any, actor *arcodio.Actor) (any, error) {');

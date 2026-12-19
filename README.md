@@ -678,7 +678,7 @@ connection failure or an unreadable body raises `RemoteError`. `uses uuid:
 ids` adds `new()`, a v4 uuid from the stdlib, and every other name still goes
 to the store facade underneath. Without a store, a queue or an external
 service `io` is `None`;
-a service that uses any other capability, a ui page, roles, a saga or `auth`
+a service that uses any other capability, a ui page, roles or `auth`
 is refused by name at build time rather than answering half the contract. A
 parameter is typed by where it came from, as in the Go kit (B233): a JSON body
 keeps its JSON type, so an `int` refuses `3.7` and `"3"` with the same 400 the
@@ -803,12 +803,12 @@ and a multi-stage `Dockerfile`; the route pattern uses Go 1.22's `{id}` form.
 The kit is deliberately narrow: `store: kv` comes with the generated
 `arcodio` package, a postgres `store: sql` comes with `arcodio/pg.go`, a
 bound `queue` comes with both halves, an `olap` uses comes with
-`arcodio/olap.go`, a `mail` uses comes with `arcodio/mail.go`, and
+`arcodio/olap.go`, a `vector` uses comes with `arcodio/vector.go`, a `mail` uses comes with
+`arcodio/mail.go`, and
 `uses auth: identity` comes with `arcodio/identity.go`; a service
 that uses a mysql `sql`
 store, `stream`, `graphql`, an `llm`, a call to another
-service,
-a ui page, a saga, or a job that drives a saga is refused by
+service, or a ui page is refused by
 name at build time. The capability × language matrix in
 `docs/parity-matrix.md` lists what each kit carries and the diagnostic `check`
 gives for every gap. A Go body at `impl/<op>.go` (or
@@ -968,11 +968,13 @@ and the letter.
 | `queue` | `arcodio/queue.go` | `go-job-live`, `mixed-queue-live` |
 | `files: blob` | `arcodio/blob.go` | `go-blob-live` |
 | `auth: identity` | `arcodio/identity.go` | `go-identity` |
+| `vector` | `arcodio/vector.go` | `go-vector` |
 
 The row is the parity answer: an effect the table names is carried by its own
 file and proven against a store in this process, so a Go service writes what a
 Node service reads. The effects not in the table — `stream`, `graphql`, `llm`,
-`saga`, a ui page — are refused by name at build time (A134).
+a ui page — are refused by name at build time (A134). Sagas run in-process
+from a saga job (`runSaga` over `callInternal`, tested by `go-saga`).
 The URL is `DATABASE_URL` (or `PG_URL`). mysql is still refused by name: one
 dialect in the kit, not two without a test. `test/go-pg-live.test.ts` builds
 the service and drives it against an in-process postgres server that answers

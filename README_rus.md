@@ -700,7 +700,7 @@ healthcheck, томом и env; порты публикуются только �
 собираются, `uses auth: identity` несёт `arcodio/identity.go`, а сервис с
 mysql-стором, `stream`, `graphql`, `llm`,
 вызовом другого сервиса,
-ui-страницей, сагой или job-с-saga получает отказ по имени на
+ui-страницей или auth получает отказ по имени на
 сборке. Сервис с `uses events: olap` получает `arcodio/olap.go`:
 `io.OlapAppend(table, map[string]any{…}, arcodio.OlapOptions{…})` и
 `io.OlapAppendMany` шлют тот же запрос, что Node-адаптер — `INSERT INTO

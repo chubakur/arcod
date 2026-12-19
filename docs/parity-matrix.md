@@ -18,7 +18,7 @@ contract. `test/parity-matrix.test.ts` probes every row through `check`.
 | wildcard / ANY route | yes | no (A129) | yes |
 | stream / websocket | yes | no (A134) | no (A115) |
 | vector capability | yes | yes | yes |
-| saga | yes | no (A134) | yes |
+| saga | yes | yes | yes |
 | llm capability | yes | no (A134) | no (A115) |
 | ui page | yes | no (A134) | no (A115) |
 

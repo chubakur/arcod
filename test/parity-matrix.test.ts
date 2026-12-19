@@ -89,7 +89,7 @@ const ROWS: Row[] = [
       '    job drive(x: string) { on: events.work saga: deposit }', '  }',
       '  saga deposit { step charge { call: charge } }', '}',
       'environment dev { bind store -> redis bind events -> redis }'],
-    codes: { go: 'A134' },
+    codes: {},
   },
 ];
 
