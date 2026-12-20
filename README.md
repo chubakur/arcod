@@ -528,12 +528,11 @@ a `Buffer` as bytes: `io.digest('sha256', Buffer.from([0xff, 0xfe]))` is
 `shasum -a 256` over those two bytes in Node, Go and Python alike, where Node
 used to hash `String(buffer)` — two U+FFFD replacement characters (B267).
 
-`rabbitmq` and `kafka` also declare `queue` and are provisioned, but the
-emitted adapter speaks only the Redis list protocol. Binding a service's
-`queue` to either is `A083`: the container would start, jobs would run
-in-process and messages would vanish on restart, so `check` refuses instead.
-`arcod providers` prints the same reason next to the row. Bind `queue` to
-Redis for delivery across processes.
+`rabbitmq` and `kafka` also declare `queue` and are provisioned, and the
+emitted Node runtime now drives both: `AMQP_URL` selects the AMQP 0-9-1
+driver, `KAFKA_BROKERS` selects the Kafka driver (consumer groups, manual
+offset commit on ack, dead-letter topic), and `QUEUE_REDIS_URL`/memory stays
+the fallback. `check` no longer refuses those binds with `A083`.
 
 **Infrastructure only** — the provider is provisioned in compose, but the
 capability has no effect signatures yet and no adapter reaches the service:
@@ -2058,21 +2057,24 @@ Semantics, enforced by the generated runtime rather than written in bodies:
 - delivery is at-least-once; a consumer body should be idempotent;
 - without a redis binding the queue is in-process (memory driver); with
   `bind events -> redis(...)` messages live in the broker and any replica may
-  consume them. The adapter speaks Redis lists — `rabbitmq` and `kafka` are
-  provisioned, but there is no zero-dependency client for them yet, and
-  `check` rejects a `queue` bind on them (`A083`) instead of running in memory.
-  B393 adds the RabbitMQ AMQP 0-9-1 wire client and queueDriver wrapper
-  (`src/emit/amqp.ts`: PLAIN handshake, queue.declare, basic.qos, basic.publish,
-  basic.get, ack/nack, content frames; a service with `AMQP_URL` selects the
-  driver — a delivery stays unacked while the handler runs and is acked only
+  consume them. Three broker drivers live in the emitted Node runtime:
+  Redis lists, RabbitMQ AMQP 0-9-1 and Kafka. A service with `AMQP_URL`
+  selects the RabbitMQ driver (`src/emit/amqp.ts`: PLAIN handshake,
+  queue.declare, basic.qos, basic.publish, basic.get, ack/nack, content
+  frames; a delivery stays unacked while the handler runs and is acked only
   after success, failed jobs are republished then the original is acked, and
   the consumer polls only up to `ARCod_AMQP_PREFETCH` (default 8) unacked
   deliveries so a crash redelivers instead of losing the message; dead letters
-  live in a durable `arcod.q.<topic>.dead` queue, delayed messages are
-  timer-held in-process, tested against an in-process broker in
-  `test/amqp-client.test.ts`). Broker-native consume/prefetch, consumer groups,
-  the Kafka driver and removing `A083` are the next slices, so the providers
-  stay `noRuntime` until a broker-backed e2e;
+  live in a durable `arcod.q.<topic>.dead` queue; `test/amqp-client.test.ts`).
+  A service with `KAFKA_BROKERS` selects the Kafka driver
+  (`src/emit/kafka.ts`: Metadata v1, Produce/Fetch v0 with the legacy message
+  set, FindCoordinator/JoinGroup/SyncGroup/Heartbeat/OffsetCommit v2/
+  OffsetFetch v1/LeaveGroup consumer groups; ack commits offset+1, requeue
+  and dead-letter publish then commit, dead letters live in
+  `arcod.<topic>.dead`, `removeDead` is a no-op because the Kafka log is
+  append-only; `test/kafka-client.test.ts`). `rabbitmq` and `kafka` no
+  longer carry `noRuntime` and `A083` is gone for queue binds; delayed
+  messages are timer-held in-process in both broker drivers;
 - a broker restart does not stall the consumer: a closed socket fails the call
   in flight (`redis connection closed`) and the next one opens a fresh
   connection. The same rule holds for the `kv` Redis client.
@@ -3283,9 +3285,10 @@ Errors:
 - `A082` an operation declares a singleton clause twice (`route:`, `roles:`,
   `owner:`): the router, OpenAPI, the auth guard and the generated client all
   read the first one, so the second was dead text that looked live.
-- `A083` a service uses `queue` on a provider the runtime has no driver for
-  (`rabbitmq`, `kafka`): the broker container starts, jobs run in process and
-  messages are lost on restart. The hint names the providers that can serve it.
+- `A083` a service uses `queue` on a provider that declares the capability
+  but marks itself `noRuntime`: the broker container starts, jobs run in
+  process and messages are lost on restart. The hint names the providers that
+  can serve it. (No built-in provider is in that state since B393.)
 - `A084` a bind argument `image` is not an image reference: the compose emitter
   writes the value into the image line verbatim, and a spec string may carry a
   line break, so a malformed one rewrote the file instead of pinning it.

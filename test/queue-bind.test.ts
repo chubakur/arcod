@@ -17,13 +17,10 @@ function withBroker(provider: string): string {
   return source.replace('bind events -> redis(host: "kv", port: 6379)', 'bind events -> ' + provider + '(host: "mq")');
 }
 
-test('A083: a queue bind on rabbitmq or kafka is refused', () => {
+test('B393: rabbitmq and kafka serve queue at runtime, no A083', () => {
   for (const provider of ['rabbitmq', 'kafka']) {
     const diags = check(parse(withBroker(provider), 'saga.arc')).filter((item) => item.code === 'A083');
-    assert.equal(diags.length, 1, 'one diagnostic for ' + provider);
-    assert.match(diags[0].message, new RegExp('provider ' + provider + ' cannot serve queue at runtime'));
-    assert.match(diags[0].hint ?? '', /redis/, 'the hint names the provider that can serve it');
-    assert.equal(diags[0].severity, 'error');
+    assert.equal(diags.length, 0, provider + ' is driven by the generated runtime');
   }
 });
 
@@ -47,8 +44,8 @@ test('providers lists the reason next to a broker the runtime cannot drive', () 
   const rabbit = rows.find((row) => row.provider === 'rabbitmq');
   const kafka = rows.find((row) => row.provider === 'kafka');
   const redis = rows.find((row) => row.provider === 'redis');
-  assert.match(rabbit?.noRuntime ?? '', /AMQP/);
-  assert.match(kafka?.noRuntime ?? '', /Kafka/);
+  assert.equal(rabbit?.noRuntime, null, 'rabbitmq is driven by the AMQP runtime');
+  assert.equal(kafka?.noRuntime, null, 'kafka is driven by the Kafka runtime');
   assert.equal(redis?.noRuntime, null, 'redis is driven by the runtime');
 });
 

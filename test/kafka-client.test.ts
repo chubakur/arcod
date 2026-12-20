@@ -6,6 +6,7 @@ import * as net from 'node:net';
 import { createServer, type Socket } from 'node:net';
 import { test } from 'node:test';
 import { KAFKA_SOURCE } from '../src/emit/kafka.ts';
+import { startService } from './harness.ts';
 
 type FakeKafka = {
   port: number;
@@ -426,6 +427,71 @@ test('B393: the Kafka queue driver publishes, consumes with a group, acks and de
     assert.equal(await restarted.receive('jobs'), 'three');
   } finally {
     await restarted.close();
+    await kafka.close();
+  }
+});
+
+test('B393: a generated service with KAFKA_BROKERS publishes to Kafka and its job runs', async () => {
+  const kafka = await fakeKafka();
+  const spec = [
+    'module kafkajobs @0.1.0 {}',
+    'use capability arcod.std.queue @1',
+    'error Invalid',
+    'service Jobs : http {',
+    '  uses events: queue',
+    '  effects { allow events.publish }',
+    '  contract {',
+    '    public op send(id: string) -> bool {',
+    '      route: "POST /v1/send"',
+    '      effects: events.publish',
+    '      errors: Invalid',
+    '    }',
+    '    public op seen() -> { ids: list<string> } {',
+    '      route: "GET /v1/seen"',
+    '      errors: Invalid',
+    '    }',
+    '    job work(id: string) { on: events.jobs retry: 0 }',
+    '  }',
+    '}',
+  ].join(String.fromCharCode(10));
+  const impl = {
+    send: 'export async function send(input, io) { return { result: await io.queuePublish("jobs", { id: String(input.id) }) }; }',
+    seen: 'export async function seen(input, io) { return { result: { ids: JSON.parse(await io.get("seen") || "[]") } }; }',
+    work: [
+      'export async function work(input, io) {',
+      '  const ids = JSON.parse(await io.get("seen") || "[]");',
+      '  ids.push(String(input.id));',
+      '  await io.set("seen", JSON.stringify(ids));',
+      '  return { result: true };',
+      '}',
+    ].join(String.fromCharCode(10)),
+  };
+  const svc = await startService(spec, {
+    impl,
+    env: { KAFKA_BROKERS: '127.0.0.1:' + kafka.port, AMQP_URL: '', QUEUE_REDIS_URL: '' },
+  });
+  try {
+    const res = await fetch(svc.base + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'k1' }),
+    });
+    assert.equal(res.status, 201, 'send answered ' + res.status);
+    assert.equal(await res.json(), true);
+    let ids: string[] = [];
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const body = await (await fetch(svc.base + '/v1/seen')).json() as { ids: string[] };
+      ids = body.ids;
+      if (ids.length > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.deepEqual(ids, ['k1'], 'the job ran from the Kafka-delivered message');
+    assert.ok(kafka.methods.includes('0.0'), 'the service produced over Produce v0');
+    assert.ok(kafka.methods.includes('1.0'), 'the consumer fetched with Fetch v0');
+    assert.ok(kafka.methods.includes('11.0'), 'the consumer joined a group');
+    assert.ok(kafka.methods.includes('8.2'), 'the consumer committed its offset after the handler');
+  } finally {
+    await svc.stop();
     await kafka.close();
   }
 });

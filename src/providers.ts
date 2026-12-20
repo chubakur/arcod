@@ -337,7 +337,6 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
     name: 'rabbitmq',
     secrets: ['RABBITMQ_DEFAULT_PASS', 'AMQP_URL'],
     capability: 'queue',
-    noRuntime: 'the generated service has no AMQP driver: jobs would run in process and lose messages on restart',
     image: 'rabbitmq:3.13-management-alpine',
     port: 5672,
     extraPorts: [15672],
@@ -349,7 +348,6 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
   kafka: {
     name: 'kafka',
     capability: 'queue',
-    noRuntime: 'the generated service has no Kafka driver: jobs would run in process and lose messages on restart',
     image: 'apache/kafka:3.8.0',
     port: 9092,
     env: {
