@@ -144,3 +144,53 @@ function continues(wf: WorkflowNode, run: WorkflowRun, state: WorkflowStepRun): 
   }
   return false;
 }
+
+// Persistence shape (slice 2): one JSON record per run under
+// `workflow:run:<id>` in the service store, versioned so a future runner can
+// migrate old records instead of guessing.
+export const WORKFLOW_RUN_VERSION = 1;
+
+export function workflowRunKey(id: string): string {
+  return WORKFLOW_RUN_PREFIX + id;
+}
+
+export function encodeWorkflowRun(run: WorkflowRun): string {
+  return JSON.stringify({ v: WORKFLOW_RUN_VERSION, run });
+}
+
+const STEP_STATUSES: WorkflowStepStatus[] = ['pending', 'running', 'succeeded', 'failed', 'skipped'];
+const RUN_STATUSES: WorkflowRunStatus[] = ['running', 'succeeded', 'failed'];
+
+export function decodeWorkflowRun(text: string): WorkflowRun | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const envelope = parsed as { v?: unknown; run?: unknown };
+  if (envelope.v !== WORKFLOW_RUN_VERSION || !envelope.run || typeof envelope.run !== 'object') return null;
+  const run = envelope.run as Partial<WorkflowRun>;
+  if (typeof run.id !== 'string' || typeof run.workflow !== 'string') return null;
+  if (!RUN_STATUSES.includes(run.status as WorkflowRunStatus)) return null;
+  if (typeof run.createdAt !== 'number' || typeof run.updatedAt !== 'number') return null;
+  if (!run.steps || typeof run.steps !== 'object') return null;
+  const steps: Record<string, WorkflowStepRun> = {};
+  for (const [name, value] of Object.entries(run.steps as Record<string, unknown>)) {
+    const state = value as Partial<WorkflowStepRun> | null;
+    if (!state || typeof state !== 'object') return null;
+    if (!STEP_STATUSES.includes(state.status as WorkflowStepStatus)) return null;
+    if (typeof state.attempts !== 'number' || !Number.isInteger(state.attempts) || state.attempts < 0) return null;
+    if (state.dueAt !== null && typeof state.dueAt !== 'number') return null;
+    steps[name] = { status: state.status as WorkflowStepStatus, attempts: state.attempts, dueAt: state.dueAt ?? null };
+  }
+  return {
+    id: run.id,
+    workflow: run.workflow,
+    status: run.status as WorkflowRunStatus,
+    steps,
+    createdAt: run.createdAt,
+    updatedAt: run.updatedAt,
+  };
+}

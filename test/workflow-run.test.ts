@@ -95,3 +95,17 @@ test('a step due in the future waits for its timer', () => {
   assert.deepEqual(readyWorkflowSteps(wf, run, 499), []);
   assert.deepEqual(readyWorkflowSteps(wf, run, 500), ['cleanup']);
 });
+
+test('run persists as versioned JSON and rejects malformed records', async () => {
+  const { decodeWorkflowRun, encodeWorkflowRun, workflowRunKey } = await import('../src/workflow.ts');
+  const run = createWorkflowRun(DAG, 'r6', 100);
+  beginWorkflowStep(run, 'reserve', 101);
+  finishWorkflowStep(DAG, run, 'reserve', true, 102);
+  assert.equal(workflowRunKey('r6'), 'workflow:run:r6');
+  const round = decodeWorkflowRun(encodeWorkflowRun(run));
+  assert.deepEqual(round, run);
+  assert.equal(decodeWorkflowRun('{'), null);
+  assert.equal(decodeWorkflowRun(JSON.stringify({ v: 99, run })), null);
+  assert.equal(decodeWorkflowRun(JSON.stringify({ v: 1, run: { ...run, status: 'weird' } })), null);
+  assert.equal(decodeWorkflowRun(JSON.stringify({ v: 1, run: { ...run, steps: { a: { status: 'running', attempts: -1, dueAt: null } } } })), null);
+});
