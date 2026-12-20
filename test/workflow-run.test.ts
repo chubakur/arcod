@@ -112,6 +112,7 @@ test('run persists as versioned JSON and rejects malformed records', async () =>
 
 test('W022 stays only for triggers the emitted runner cannot drive', async () => {
   const { check } = await import('../src/check.ts');
+  const { parse } = await import('../src/parser.ts');
   const impl = { a: 'export async function a(input, io) { return { result: "x" }; }' };
   const NL = String.fromCharCode(10);
   const diagnostics = (trigger: string) => check(parse([
@@ -133,5 +134,4 @@ test('W022 stays only for triggers the emitted runner cannot drive', async () =>
   ].join(NL), 'main.arc'), { impl }).filter((item) => item.code === 'W022');
   assert.equal(diagnostics('trigger after 30s').length, 0, 'a timer workflow with bodies is executable');
   assert.equal(diagnostics('trigger manual').length, 1, 'manual trigger still warns');
-  assert.equal(diagnostics('trigger after 30s').length, 0);
 });
