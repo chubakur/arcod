@@ -339,7 +339,7 @@ function createRedisQueueDriver(url) {
   };
 }
 
-const queueDriver = process.env.AMQP_URL ? createAmqpQueueDriver(process.env.AMQP_URL) : QUEUE_REDIS_URL ? createRedisQueueDriver(QUEUE_REDIS_URL) : memoryQueueDriver;
+const queueDriver = process.env.AMQP_URL ? createAmqpQueueDriver(process.env.AMQP_URL) : process.env.KAFKA_BROKERS ? createKafkaQueueDriver(process.env.KAFKA_BROKERS) : QUEUE_REDIS_URL ? createRedisQueueDriver(QUEUE_REDIS_URL) : memoryQueueDriver;
 `;
 
 // Consumer wiring, emitted per service: one entry per queue-backed job. The

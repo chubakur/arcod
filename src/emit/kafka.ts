@@ -22,6 +22,11 @@ function kafkaError(code) {
     5: 'LEADER_NOT_AVAILABLE',
     6: 'NOT_LEADER_FOR_PARTITION',
     7: 'REQUEST_TIMED_OUT',
+    15: 'COORDINATOR_NOT_AVAILABLE',
+    16: 'NOT_COORDINATOR',
+    22: 'ILLEGAL_GENERATION',
+    25: 'UNKNOWN_MEMBER_ID',
+    27: 'REBALANCE_IN_PROGRESS',
   };
   return new Error('kafka: ' + (names[code] || 'error ' + code));
 }
@@ -619,6 +624,190 @@ function createKafkaClient(brokers) {
     leaveGroup: (group, memberId) => leaveGroup(group, memberId),
     joinConsumer: (group, topics, callbacks) => joinConsumer(group, topics, callbacks),
     close,
+  };
+}
+
+// The queueDriver of a Kafka-bound Node service (B393 slice 6): publish appends
+// to the topic, receive reads the next record of the consumer group from its
+// committed offset, and ack commits offset+1. Requeue and dead-letter publish
+// the message to the topic or the .dead topic and then commit the consumed
+// offset, so a crash after publish duplicates (at-least-once) instead of losing.
+function createKafkaQueueDriver(brokers) {
+  const client = createKafkaClient(brokers);
+  const prefix = 'arcod.';
+  const deadSuffix = '.dead';
+  const cancelSets = new Map();
+  const consumers = new Map();
+  const pendingByTopic = new Map();
+
+  function groupFor(topic) {
+    return 'arcod-q-' + topic;
+  }
+  function topicName(topic) {
+    return prefix + topic;
+  }
+  function deadTopic(topic) {
+    return prefix + topic + deadSuffix;
+  }
+  function pendingFor(topic) {
+    const key = String(topic);
+    if (!pendingByTopic.has(key)) pendingByTopic.set(key, []);
+    return pendingByTopic.get(key);
+  }
+  function settle(topic, text, exact) {
+    const list = pendingFor(topic);
+    let index = exact ? list.findIndex((item) => item.value === text) : -1;
+    if (index < 0 && list.length > 0 && !exact) index = 0;
+    if (index < 0) return null;
+    return list.splice(index, 1)[0];
+  }
+
+  async function openConsumer(topic) {
+    const name = topicName(topic);
+    const state = { topic, name, member: null, parts: [], offsets: new Map(), buffer: [], needsRejoin: false };
+    async function join() {
+      const member = await client.joinConsumer(groupFor(topic), [name], {
+        onError: () => { state.needsRejoin = true; },
+      });
+      const parts = member.partitions.length > 0 ? member.partitions : [{ topic: name, partition: 0 }];
+      const fetched = await client.offsetFetch(groupFor(topic), [{ topic: name, partitions: parts.map((item) => item.partition) }]);
+      state.member = member;
+      state.parts = parts;
+      state.offsets = new Map();
+      for (const part of parts) {
+        const committed = fetched.get(name + ':' + part.partition);
+        state.offsets.set(part.partition, committed == null || committed < 0 ? 0 : committed);
+      }
+      state.needsRejoin = false;
+    }
+    await join();
+    state.rejoin = join;
+    return state;
+  }
+
+  async function ensureConsumer(topic) {
+    const key = String(topic);
+    let state = consumers.get(key);
+    if (state && !state.needsRejoin) return state;
+    if (state) {
+      try { await state.member.leave(); } catch (ignored) {}
+      consumers.delete(key);
+    }
+    state = await openConsumer(topic);
+    consumers.set(key, state);
+    return state;
+  }
+
+  async function receive(topic) {
+    const state = await ensureConsumer(topic);
+    if (state.buffer.length === 0) {
+      for (const part of state.parts) {
+        const offset = state.offsets.get(part.partition) || 0;
+        const got = await client.fetch(state.name, offset, part.partition, 1048576);
+        for (const item of got.messages) {
+          state.buffer.push({ partition: part.partition, offset: item.offset, value: item.value });
+        }
+      }
+    }
+    const next = state.buffer.shift();
+    if (!next) return null;
+    pendingFor(topic).push(next);
+    return next.value;
+  }
+
+  async function settleCommit(topic, item) {
+    if (!item) return false;
+    const state = await ensureConsumer(topic);
+    await client.offsetCommit(groupFor(topic), state.member.generationId, state.member.memberId, [
+      { topic: state.name, partition: item.partition, offset: item.offset + 1 },
+    ]);
+    const current = state.offsets.get(item.partition) || 0;
+    if (item.offset + 1 > current) state.offsets.set(item.partition, item.offset + 1);
+    return true;
+  }
+
+  return {
+    async publish(topic, text) {
+      await client.produce(topicName(topic), text, 0);
+      return true;
+    },
+    async later(topic, text, delayMs) {
+      const wait = Math.max(0, Number(delayMs) || 0);
+      const timer = setTimeout(() => {
+        client.produce(topicName(topic), String(text), 0).catch(() => {});
+      }, wait);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      return true;
+    },
+    async receive(topic) {
+      return receive(topic);
+    },
+    async ack(topic, text) {
+      const item = settle(topic, text, true);
+      if (!item) return false;
+      return settleCommit(topic, item);
+    },
+    async requeue(topic, text) {
+      // Publish the retry first, then commit the original: a crash between
+      // the two duplicates the attempt instead of dropping the message.
+      await client.produce(topicName(topic), text, 0);
+      const item = settle(topic, text, false);
+      if (item) await settleCommit(topic, item);
+      return true;
+    },
+    async dead(topic) {
+      const name = deadTopic(topic);
+      const info = await client.metadata(name);
+      const items = [];
+      for (const part of info.partitions) {
+        let offset = 0;
+        for (;;) {
+          const got = await client.fetch(name, offset, part.partition, 1048576);
+          if (!got.messages || got.messages.length === 0) break;
+          for (const item of got.messages) {
+            if (item.value != null) items.push(item.value);
+            offset = item.offset + 1;
+          }
+          if (offset >= got.highWatermark) break;
+        }
+      }
+      return items;
+    },
+    async removeDead() {
+      // A Kafka log is append-only: the dead-letter topic keeps history and
+      // there is no broker delete-record before v2 tombstones. Report that
+      // the entry was not removed instead of pretending it was.
+      return false;
+    },
+    async cancel(topic, id) {
+      const key = String(topic);
+      const set = cancelSets.get(key) || new Set();
+      set.add(String(id));
+      cancelSets.set(key, set);
+      return true;
+    },
+    async isCancelled(topic, id) {
+      const set = cancelSets.get(String(topic));
+      return !!(set && set.has(String(id)));
+    },
+    async forgetCancel(topic, id) {
+      const set = cancelSets.get(String(topic));
+      if (set) set.delete(String(id));
+      return true;
+    },
+    async toDead(topic, text) {
+      await client.produce(deadTopic(topic), text, 0);
+      const item = settle(topic, text, false);
+      if (item) await settleCommit(topic, item);
+      return true;
+    },
+    async close() {
+      for (const state of consumers.values()) {
+        try { await state.member.leave(); } catch (ignored) {}
+      }
+      consumers.clear();
+      await client.close();
+    },
   };
 }
 `;

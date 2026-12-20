@@ -387,3 +387,45 @@ test('B393: a Kafka consumer joins a group, commits offsets and fetches them bac
     await kafka.close();
   }
 });
+
+test('B393: the Kafka queue driver publishes, consumes with a group, acks and dead-letters', async () => {
+  const kafka = await fakeKafka();
+  const factory = new Function('net', 'Buffer', 'process', KAFKA_SOURCE + '\nreturn { createKafkaQueueDriver };');
+  const load = factory as (n: unknown, b: unknown, p: unknown) => {
+    createKafkaQueueDriver: (brokers: string) => {
+      publish: (topic: string, text: string) => Promise<boolean>;
+      receive: (topic: string) => Promise<string | null>;
+      ack: (topic: string, text: string) => Promise<boolean>;
+      toDead: (topic: string, text: string) => Promise<boolean>;
+      dead: (topic: string) => Promise<string[]>;
+      close: () => Promise<void>;
+    };
+  };
+  const { createKafkaQueueDriver } = load(net, Buffer, process);
+  const driver = createKafkaQueueDriver('127.0.0.1:' + kafka.port);
+  try {
+    await driver.publish('jobs', 'one');
+    const got = await driver.receive('jobs');
+    assert.equal(got, 'one');
+    assert.equal(await driver.ack('jobs', 'one'), true);
+    assert.equal(await driver.receive('jobs'), null);
+
+    await driver.publish('jobs', 'two');
+    const second = await driver.receive('jobs');
+    assert.equal(second, 'two');
+    assert.equal(await driver.toDead('jobs', 'two'), true);
+    assert.deepEqual(await driver.dead('jobs'), ['two']);
+  } finally {
+    await driver.close();
+  }
+
+  const restarted = createKafkaQueueDriver('127.0.0.1:' + kafka.port);
+  try {
+    assert.equal(await restarted.receive('jobs'), null, 'the committed offset survives a worker restart');
+    await restarted.publish('jobs', 'three');
+    assert.equal(await restarted.receive('jobs'), 'three');
+  } finally {
+    await restarted.close();
+    await kafka.close();
+  }
+});
