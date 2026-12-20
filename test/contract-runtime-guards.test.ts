@@ -418,3 +418,46 @@ test('go runtime guards: pre 422, post 500 on result.id', async () => {
     child.kill();
   }
 });
+
+const PROBE_SPEC = [
+  'module probeguards @0.1.0 {}',
+  '',
+  'type Receipt = { id: string }',
+  'error Invalid',
+  '',
+  'service ProbeGuards : http {',
+  '  contract {',
+  '    public op reserve(amount: int, id: string) -> Receipt {',
+  '      route: "POST /v1/reserve"',
+  '      errors: Invalid',
+  '      pre: amount > 0',
+  '      post: result != null',
+  '    }',
+  '',
+  '    public op broken(id: string) -> Receipt {',
+  '      route: "POST /v1/broken"',
+  '      errors: Invalid',
+  '      post: result != null',
+  '    }',
+  '  }',
+  '}',
+].join('\n');
+
+test('arcod test synthesizes a pre: violation and catches a false post:', async () => {
+  const { runExamples } = await import('../src/test.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-probeguards-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'reserve.mjs'), 'export async function reserve(input, io) { return { result: { id: input.id } }; }\n', 'utf8');
+  await writeFile(join(implDir, 'broken.mjs'), 'export async function broken(input, io) { return { result: null }; }\n', 'utf8');
+  const ast = parse(PROBE_SPEC, 'main.arc');
+  const built = await buildExample(ast, dir, { implDir });
+  const report = await runExamples(ast, built.dir);
+  const byGuard = new Map(report.guards.map((item) => [item.guard, item]));
+  assert.equal(byGuard.get('pre: reserve')?.ok, true, JSON.stringify(report.guards));
+  assert.equal(byGuard.get('post: reserve')?.ok, true, JSON.stringify(report.guards));
+  const broken = byGuard.get('post: broken');
+  assert.ok(broken, 'post probe ran for broken');
+  assert.equal(broken.ok, false);
+  assert.match(broken.detail ?? '', /postcondition|post:/);
+});

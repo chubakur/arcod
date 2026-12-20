@@ -3882,6 +3882,9 @@ This is a vertical slice, not a finished language.
   rejects anything else with `A150`. `arcod build --guards off` leaves the
   clauses declarative. Python and Go evaluate the same subset (storage calls map to
   `IO.*` in Python, `io.KV`/`io.Store*` in Go for `has`, `get` and `counter`).
+  `arcod test` synthesizes an input that violates each `pre:` and expects
+  `PreconditionFailed`, and probes each `post:` with a valid input to catch a
+  500 violation.
 - a `job` without an `on:` consumer is still parsed but not executed
   (`W017`): there is no state model or selection condition yet. Queue-backed
   consumers do run, with retry and dead letters.

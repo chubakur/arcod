@@ -1619,7 +1619,10 @@ async function runTest(flags: Flags): Promise<void> {
   // Nothing to run means nothing to build: say it once, before paying for a
   // build and a service spawn that can only report the same thing.
   const own = loaded.mod.services.filter((svc) => !svc.external);
-  const declared = own.reduce((total, svc) => total + svc.examples.length + svc.rules.length, 0);
+  const guardClauseCount = (svc: (typeof own)[number]): number => svc.contract
+    .filter((op) => op.kind === 'op' && op.clauses.some((clause) => clause.kind === 'pre' || clause.kind === 'post'))
+    .length;
+  const declared = own.reduce((total, svc) => total + svc.examples.length + svc.rules.length + guardClauseCount(svc), 0);
   if (declared === 0) {
     // --json is a contract: a caller that parses stdout must not get prose.
     // An empty report is still a report, so both paths print the same shape.
@@ -1692,7 +1695,7 @@ async function runUrlTest(flags: Flags, mod: ModuleNode, own: ModuleNode['servic
 
 function printReport(report: TestReport, flags: Flags, meta: Record<string, string>): void {
   const json = { ...report, ...meta };
-  if (report.examples.length === 0 && report.rules.length === 0) {
+  if (report.examples.length === 0 && report.rules.length === 0 && report.guards.length === 0) {
     // --json is a contract: a caller that parses stdout must not get prose.
     // An empty report is still a report.
     if (flags.json) console.log(JSON.stringify(json, null, 2));
@@ -1718,8 +1721,15 @@ function printReport(report: TestReport, flags: Flags, meta: Record<string, stri
         console.log('  ' + mark + rule.rule + (rule.detail ? '  — ' + rule.detail : ''));
       }
     }
+    if (report.guards.length > 0) {
+      console.log('guards:');
+      for (const guard of report.guards) {
+        const mark = guard.skipped ? 'skip  ' : guard.ok ? 'ok    ' : 'fail  ';
+        console.log('  ' + mark + guard.guard + (guard.detail ? '  — ' + guard.detail : ''));
+      }
+    }
 
-    const items = [...report.examples, ...report.rules];
+    const items = [...report.examples, ...report.rules, ...report.guards];
     const failed = items.filter((item) => !item.ok).length;
     // A skipped item is neither passed nor failed: count it apart so a green
     // summary never hides a predicate v0.1 did not run or a service the host
@@ -1729,7 +1739,7 @@ function printReport(report: TestReport, flags: Flags, meta: Record<string, stri
     console.log((items.length - failed - skipped) + ' passed, ' + failed + ' failed' + (skipped > 0 ? ', ' + skipped + ' skipped' : ''));
   }
 
-  const all = [...report.examples, ...report.rules];
+  const all = [...report.examples, ...report.rules, ...report.guards];
   process.exitCode = all.every((item) => item.ok) ? 0 : 1;
 }
 

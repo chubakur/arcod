@@ -6,6 +6,7 @@ import net from 'node:net';
 import type { Expr, ModuleNode, OpNode, ServiceNode, TypeExpr } from './ast.ts';
 import { routeOf, statusForError } from './emit/service.ts';
 import { serviceContexts, type ServiceContext } from './emit/compose.ts';
+import { compileGuard, guardContext } from './emit/guard.ts';
 
 export interface ExampleResult {
   example: string;
@@ -29,9 +30,19 @@ export interface RuleResult {
   detail?: string;
 }
 
+export interface GuardResult {
+  guard: string;
+  ok: boolean;
+  // A predicate without a synthesizable counterexample (a storage call, a
+  // record parameter) is reported as skipped, never as passed.
+  skipped?: boolean;
+  detail?: string;
+}
+
 export interface TestReport {
   examples: ExampleResult[];
   rules: RuleResult[];
+  guards: GuardResult[];
 }
 
 type Value = unknown;
@@ -116,9 +127,10 @@ export async function runExamples(mod: ModuleNode, buildDir: string, external?: 
   const contexts = serviceContexts(mod);
   const examples: ExampleResult[] = [];
   const rules: RuleResult[] = [];
+  const guards: GuardResult[] = [];
   for (const context of contexts) {
     const service = context.svc;
-    if (service.examples.length === 0 && service.rules.length === 0) continue;
+    if (service.examples.length === 0 && service.rules.length === 0 && !hasGuardClauses(service)) continue;
     if (external?.service && service.name !== external.service) continue;
     // A go service is built to main.go + arcodio/, not to index.mjs: spawning
     // node on a file the build never wrote reported "service did not start"
@@ -127,8 +139,9 @@ export async function runExamples(mod: ModuleNode, buildDir: string, external?: 
     const report = await runServiceExamples(mod, buildDir, context, contexts.length > 1, external?.baseUrl);
     examples.push(...report.examples);
     rules.push(...report.rules);
+    guards.push(...report.guards);
   }
-  return { examples, rules };
+  return { examples, rules, guards };
 }
 
 async function runServiceExamples(
@@ -139,6 +152,10 @@ async function runServiceExamples(
   externalBaseUrl?: string,
 ): Promise<TestReport> {
   const service = context.svc;
+  const guardOpNames = service.contract
+    .filter((item): item is OpNode => item.kind === 'op' && routeOf(item) !== null)
+    .filter((op) => op.clauses.some((clause) => clause.kind === 'pre' || clause.kind === 'post'))
+    .map((op) => op.name);
 
   // A bind that declares dim is a promise about every vector the model
   // returns. arcod run gets that env from the provider table; a test process
@@ -170,6 +187,7 @@ async function runServiceExamples(
           skipped: true,
           detail,
         })),
+        guards: guardOpNames.map((name) => ({ guard: label('guards ' + name), ok: true, skipped: true, detail })),
       };
     }
     binary = await buildGoService(buildDir, context.dirName, service.name);
@@ -231,10 +249,165 @@ async function runServiceExamples(
     }
 
     const rules = await runRules(ctx);
-    return { examples, rules: named ? rules.map((rule) => ({ ...rule, rule: service.name + ' / ' + rule.rule })) : rules };
+    // Guard probes run last: a synthesized post probe executes the body and
+    // must not disturb the state examples and rules just prepared.
+    const guards = await runGuardProbes(ctx);
+    const labelGuard = (guard: GuardResult): GuardResult => (named ? { ...guard, guard: service.name + ' / ' + guard.guard } : guard);
+    return {
+      examples,
+      rules: named ? rules.map((rule) => ({ ...rule, rule: service.name + ' / ' + rule.rule })) : rules,
+      guards: guards.map(labelGuard),
+    };
   } finally {
     child?.kill('SIGTERM');
   }
+}
+
+
+function hasGuardClauses(service: ServiceNode): boolean {
+  return service.contract.some((item) => item.kind === 'op'
+    && item.clauses.some((clause) => clause.kind === 'pre' || clause.kind === 'post'));
+}
+
+// Base values for the parameters of an operation, enough to send a valid
+// request for the primitive types a guard counterexample needs. A record or
+// an alias the harness cannot spell makes the probe skip instead of guessing.
+function guardBase(type: TypeExpr): unknown | undefined {
+  if (type.kind === 'optional') return null;
+  if (type.kind === 'union') return type.variants.length > 0 ? guardBase(type.variants[0]) : null;
+  if (type.kind === 'record') return null;
+  if (type.kind === 'named') {
+    if (type.name === 'string') return 'arcod-guard';
+    if (type.name === 'int' || type.name === 'number') return 1;
+    if (type.name === 'bool') return true;
+  }
+  return undefined;
+}
+
+function guardBaseArgs(op: OpNode): unknown[] | null {
+  const args: unknown[] = [];
+  for (const param of op.params) {
+    const value = guardBase(param.type);
+    if (value === undefined) return null;
+    args.push(value);
+  }
+  return args;
+}
+
+function guardAlternatives(value: unknown): unknown[] {
+  if (typeof value === 'number') return [0, -1, 1, 2, 1001, 100000, -100000];
+  if (typeof value === 'string') return ['', 'x', 'arcod-guard'];
+  if (typeof value === 'boolean') return [false, true];
+  return [null];
+}
+
+// Evaluate a guard predicate locally with the same compiler the service uses.
+// A storage call compiles to `await io.*` and has no local answer: null.
+function localGuard(expr: Expr, op: OpNode, ctx: Context): ((input: Record<string, unknown>) => boolean) | null {
+  const compiled = compileGuard(expr, guardContext(ctx.service, op, false));
+  if (!compiled.ok || /\bawait\b/.test(compiled.code)) return null;
+  try {
+    const fn = new Function('input', 'return !!(' + compiled.code + ');') as (input: unknown) => boolean;
+    return (input) => {
+      try {
+        return fn(input);
+      } catch {
+        return false;
+      }
+    };
+  } catch {
+    return null;
+  }
+}
+
+function inputOf(op: OpNode, args: unknown[]): Record<string, unknown> {
+  const input: Record<string, unknown> = {};
+  op.params.forEach((param, index) => { input[param.name] = args[index]; });
+  return input;
+}
+
+function guardCounterexample(op: OpNode, predicates: Expr[], base: unknown[], ctx: Context): unknown[] | null {
+  const evaluators = predicates.map((expr) => localGuard(expr, op, ctx));
+  if (evaluators.some((fn) => fn === null)) return null;
+  const violates = (args: unknown[]): boolean => {
+    const input = inputOf(op, args);
+    return evaluators.some((fn) => !fn!(input));
+  };
+  if (violates(base)) return base;
+  for (let index = 0; index < op.params.length; index++) {
+    for (const alternative of guardAlternatives(base[index])) {
+      if (alternative === base[index]) continue;
+      const candidate = [...base];
+      candidate[index] = alternative;
+      if (violates(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+// B394: a pre: that only lives in docs lets a bad input reach the body. The
+// harness synthesizes an input that falsifies the predicate and requires the
+// service to refuse it with PreconditionFailed; a post: probe runs the body
+// with a valid input and fails when the runtime answers 500 instead of a
+// result or a declared error.
+async function runGuardProbes(ctx: Context): Promise<GuardResult[]> {
+  const results: GuardResult[] = [];
+  for (const op of ctx.ops) {
+    const pre: Expr[] = [];
+    const post: Expr[] = [];
+    for (const clause of op.clauses) {
+      if (clause.kind === 'pre') pre.push(clause.expr);
+      else if (clause.kind === 'post') post.push(clause.expr);
+    }
+    if (pre.length === 0 && post.length === 0) continue;
+    const base = guardBaseArgs(op);
+    // Parameters with an alias or record shape have no synthesized value yet;
+    // a skipped row for every such operation drowns the real skips (invariant
+    // predicates) in the report, so the probe is simply absent.
+    if (base === null) continue;
+    if (pre.length > 0) {
+      const bad = guardCounterexample(op, pre, base, ctx);
+      if (bad === null) {
+        results.push({ guard: 'pre: ' + op.name, ok: true, skipped: true, detail: 'no input falsifying pre: was synthesized' });
+      } else {
+        try {
+          const value = await invoke(op, bad, ctx);
+          const name = errorName(value);
+          const ok = name === 'PreconditionFailed';
+          results.push({
+            guard: 'pre: ' + op.name,
+            ok,
+            detail: ok ? undefined : 'input ' + JSON.stringify(inputOf(op, bad)) + ' reached the service but was not refused with PreconditionFailed (got ' + (name ?? 'success') + ')',
+          });
+        } catch (error) {
+          results.push({ guard: 'pre: ' + op.name, ok: false, detail: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+    if (post.length > 0) {
+      // A base input that fails an evaluable pre: would be refused before the
+      // body and cannot exercise post:.
+      const preEvaluators = pre.map((expr) => localGuard(expr, op, ctx));
+      const baseBlocked = preEvaluators.some((fn) => fn !== null && !fn(inputOf(op, base)));
+      if (baseBlocked) {
+        results.push({ guard: 'post: ' + op.name, ok: true, skipped: true, detail: 'no valid base input for the postcondition probe' });
+      } else {
+        try {
+          const value = await invoke(op, base, ctx);
+          const name = errorName(value);
+          const ok = name !== 'Internal';
+          results.push({
+            guard: 'post: ' + op.name,
+            ok,
+            detail: ok ? undefined : 'body result violated post: (runtime answered 500 Internal)',
+          });
+        } catch (error) {
+          results.push({ guard: 'post: ' + op.name, ok: false, detail: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+  }
+  return results;
 }
 
 async function runRules(ctx: Context): Promise<RuleResult[]> {
@@ -596,6 +769,11 @@ function describe(expr: Expr): string {
 
 function buildStatusMap(service: ServiceNode, mod: ModuleNode): Map<number, string> {
   const map = new Map<number, string>();
+  // B394: runtime guards answer PreconditionFailed (422) and Internal (500)
+  // without declaring them in the operation's errors: the example harness has
+  // to name them, not report HTTP_422. Declared errors below override these.
+  map.set(422, 'PreconditionFailed');
+  map.set(500, 'Internal');
   // B212: `error TooManyRequests status 429` is the number the runtime
   // answers; reading only the built-in table mapped 429 to nothing and the
   // example saw HTTP_429 instead of the name it asserted.
