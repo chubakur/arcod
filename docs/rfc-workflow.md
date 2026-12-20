@@ -83,5 +83,6 @@ Workflow компилируется в Temporal / Airflow / Step Functions (ма
 - Срез 5 (2026-12-20): триггер manual — `POST /v1/workflows/<name>/run`
   отвечает 202 с id прогона и запускает граф в фоне; W022 снят для manual.
 - W022 остаётся для event и неполных body-режимов; after <Job> запускает workflow по завершении scheduled job.
-- Открыто: event-триггеры, саги Go/Python, таймер-
-  планировщик для шаговых dueAt без sweep, паритет раннера в Go/Python.
+- Срез 6 (2026-12-20): явный отказ A151 для workflow, шаги которого зовут
+  Go/Python-сервис (вместо общего W022); саги Go/Python работают с B392.
+- Открыто: event-триггеры, таймер-планировщик для шаговых dueAt без sweep.

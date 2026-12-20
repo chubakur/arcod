@@ -136,3 +136,32 @@ test('W022 stays only for triggers the emitted runner cannot drive', async () =>
   assert.equal(diagnostics('trigger manual').length, 0, 'a manual workflow with bodies is executable');
   assert.equal(diagnostics('trigger event("topic")').length, 1, 'event trigger still warns');
 });
+
+test('A151 refuses a workflow targeting a Go/Python service instead of W022', async () => {
+  const { check } = await import('../src/check.ts');
+  const { parse } = await import('../src/parser.ts');
+  const NL = String.fromCharCode(10);
+  const source = [
+    'module m @0.1.0 {}',
+    '',
+    'type Text = string',
+    '',
+    'service Py : http {',
+    '  language: python',
+    '  contract {',
+    '    public op a() -> Text { route: "POST /v1/a" }',
+    '  }',
+    '}',
+    '',
+    'workflow W {',
+    '  trigger cron("0 3 * * *")',
+    '  step a() -> Text { call: Py.a }',
+    '}',
+    '',
+  ].join(NL);
+  const all = check(parse(source, 'main.arc'));
+  const refused = all.filter((item) => item.code === 'A151');
+  assert.equal(refused.length, 1);
+  assert.match(refused[0]!.message, /python service Py/);
+  assert.equal(all.filter((item) => item.code === 'W022').length, 0, 'no generic warning next to the refusal');
+});

@@ -4024,6 +4024,23 @@ function workflowExecutable(mod: ModuleNode, wf: WorkflowNode, options: CheckOpt
   return wf.steps.length > 0;
 }
 
+// B395: the built-in runner is emitted only for Node services. A workflow
+// whose steps call a Go or Python operation is refused at build time instead
+// of silently landing in the manifest as a W022 warning.
+function workflowNonNodeService(mod: ModuleNode, wf: WorkflowNode): { name: string; language: string } | null {
+  for (const step of wf.steps) {
+    const call = step.call;
+    if (!call) continue;
+    const dot = call.indexOf('.');
+    if (dot < 0) continue;
+    const svc = mod.services.find((item) => item.name === call.slice(0, dot) && !item.external);
+    if (!svc) continue;
+    const language = svc.language ?? 'node';
+    if (language !== 'node') return { name: svc.name, language };
+  }
+  return null;
+}
+
 function checkWorkflows(mod: ModuleNode, diags: Diagnostic[], options: CheckOptions): void {
   const knownOps = new Set<string>();
   for (const svc of mod.services) {
@@ -4033,10 +4050,17 @@ function checkWorkflows(mod: ModuleNode, diags: Diagnostic[], options: CheckOpti
   for (const wf of mod.workflows) {
     const path = 'workflows.' + wf.name;
 
+    const nonNode = workflowNonNodeService(mod, wf);
+    if (nonNode) {
+      diags.push(diag('A151', 'error', mod.file, wf.loc, path,
+        'workflow calls ' + nonNode.language + ' service ' + nonNode.name + '; the built-in runner is Node-only',
+        'move the workflow steps to a Node service, or run the workflow in an external engine'));
+    }
+
     // W022 — the emitted Node runner drives workflows whose trigger is
     // cron/after/at and whose steps all call implemented ops of one local
     // node service. Anything else is still a declaration only, like job W017.
-    if (!workflowExecutable(mod, wf, options)) {
+    if (!nonNode && !workflowExecutable(mod, wf, options)) {
       diags.push(diag('W022', 'warning', mod.file, wf.loc, path,
         'workflow is described but not executed in v0.1',
         'the graph lands in the deploy.<env>.json manifest; execution arrives with the runner'));
