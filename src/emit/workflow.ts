@@ -98,6 +98,7 @@ const WORKFLOW_OPS = {
 };
 const WORKFLOW_RUN_PREFIX = 'workflow:run:';
 const WORKFLOW_OWNER = ` + JSON.stringify(svc.name) + String.raw`;
+const WORKFLOW_MANUAL_PREFIX = '/v1/workflows/';
 const workflowActive = new Set();
 let workflowSweeping = false;
 let workflowTimer = null;
@@ -389,6 +390,29 @@ async function workflowAfterJob(jobName) {
       console.error('[arcod] workflow ' + wf.name + ' after job ' + jobName + ' failed: ' + (error && error.message ? error.message : String(error)));
     }
   }
+}
+
+async function wfStartManual(name) {
+  const wf = WORKFLOWS.find((item) => item.name === name);
+  if (!wf || !wf.trigger || wf.trigger.kind !== 'manual') return null;
+  const run = wfCreate(wf, randomUUID(), Date.now());
+  await wfSave(run);
+  wfDrive(wf, run).catch((error) => {
+    console.error('[arcod] workflow ' + wf.name + ' manual run failed: ' + (error && error.message ? error.message : String(error)));
+  });
+  return run;
+}
+
+async function workflowManual(req, res, url) {
+  if (String(req.method || '').toUpperCase() !== 'POST') return false;
+  if (!url.pathname.startsWith(WORKFLOW_MANUAL_PREFIX)) return false;
+  const rest = url.pathname.slice(WORKFLOW_MANUAL_PREFIX.length);
+  const cut = rest.indexOf('/run');
+  if (cut <= 0 || cut + 4 !== rest.length) return false;
+  const run = await wfStartManual(rest.slice(0, cut));
+  if (!run) return false;
+  send(res, 202, JSON.stringify({ workflow: run.workflow, runId: run.id }), 'application/json');
+  return true;
 }
 
 function startWorkflows() {

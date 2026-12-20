@@ -3987,12 +3987,12 @@ export function checkSqlInterpolation(mod: ModuleNode, diags: Diagnostic[], impl
 // Workflows are graphs, so the interesting checks are structural: names,
 // edges, cycles and whether every input port has exactly one producer.
 // Mirrors the emitter: a workflow runs when its trigger is a clock (cron,
-// after a duration, at an instant) and every step calls an operation of one
+// after a duration, at an instant) or manual, and every step calls an operation of one
 // local node service whose impl body exists. The runner is emitted only in
 // impl mode, so a spec checked without bodies keeps the warning.
 function workflowExecutable(mod: ModuleNode, wf: WorkflowNode, options: CheckOptions): boolean {
   const trigger = wf.trigger;
-  if (!trigger || !['cron', 'after', 'at'].includes(trigger.kind)) return false;
+  if (!trigger || !['cron', 'after', 'at', 'manual'].includes(trigger.kind)) return false;
   let afterJob: string | null = null;
   if (trigger.kind === 'after') {
     const only = trigger.args.length === 1 ? trigger.args[0] : null;

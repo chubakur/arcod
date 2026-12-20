@@ -80,6 +80,8 @@ Workflow компилируется в Temporal / Airflow / Step Functions (ма
   восстановление на старте и периодический sweep.
 - Срез 4: пример examples/workflow-triage (ветвление, typed join, retry,
   onFail: continue, таймер after 500ms) и e2e test/workflow-emit.test.ts.
-- W022 остаётся для manual/event и неполных body-режимов; after <Job> запускает workflow по завершении scheduled job.
-- Открыто: manual/event триггеры, саги Go/Python, таймер-
+- Срез 5 (2026-12-20): триггер manual — `POST /v1/workflows/<name>/run`
+  отвечает 202 с id прогона и запускает граф в фоне; W022 снят для manual.
+- W022 остаётся для event и неполных body-режимов; after <Job> запускает workflow по завершении scheduled job.
+- Открыто: event-триггеры, саги Go/Python, таймер-
   планировщик для шаговых dueAt без sweep, паритет раннера в Go/Python.

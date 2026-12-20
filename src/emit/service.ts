@@ -2407,6 +2407,7 @@ __HEALTH_CHECK__
       return;
     }
 
+__WORKFLOW_MANUAL__
     const route = matchRoute(req.method || 'GET', url.pathname);
     if (!route) {
       // B326: a path that exists is not a missing route. net/http answers 405
@@ -3116,6 +3117,12 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
       return (hasQueue(svc) && options.impl ? (outboxActive(svc) ? 'startOutboxDispatcher();\n' : '') + 'startConsumers();\n' : '')
         + (options.impl && jobs.length + cron.length > 0 ? 'startSchedulers();\n' : '')
         + (workflows.length > 0 ? 'startWorkflows();\n' : '');
+    })
+    .replace('__WORKFLOW_MANUAL__', () => {
+      const workflows = serviceWorkflows(svc, mod, options.impl);
+      return workflows.some((wf) => wf.trigger && wf.trigger.kind === 'manual')
+        ? '    if (await workflowManual(req, res, url)) { finish(url.pathname, \'workflow\', res.statusCode, start, req); return; }\n'
+        : '';
     })
     .replace('__MIGRATE_ONLY__', () => (storageKind(svc) === 'sql' ? MIGRATE_ONLY_WIRE : ''))
     .replace('__SHUTDOWN__', () => (outboxActive(svc) && options.impl ? OUTBOX_SHUTDOWN : hasQueue(svc) && options.impl ? QUEUE_SHUTDOWN : DEFAULT_SHUTDOWN))

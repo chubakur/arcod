@@ -133,5 +133,6 @@ test('W022 stays only for triggers the emitted runner cannot drive', async () =>
     '',
   ].join(NL), 'main.arc'), { impl }).filter((item) => item.code === 'W022');
   assert.equal(diagnostics('trigger after 30s').length, 0, 'a timer workflow with bodies is executable');
-  assert.equal(diagnostics('trigger manual').length, 1, 'manual trigger still warns');
+  assert.equal(diagnostics('trigger manual').length, 0, 'a manual workflow with bodies is executable');
+  assert.equal(diagnostics('trigger event("topic")').length, 1, 'event trigger still warns');
 });

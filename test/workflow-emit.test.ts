@@ -194,3 +194,71 @@ test('after <Job> trigger starts the workflow when the scheduled job finishes', 
     child.kill('SIGKILL');
   }
 });
+
+test('manual trigger starts the workflow through POST /v1/workflows/<name>/run', async () => {
+  const spec = [
+    'module wfmanual @0.1.0 {}',
+    '',
+    'use capability arcod.std.kv @1',
+    '',
+    'type Text = string',
+    '',
+    'service S : http {',
+    '  uses store: kv',
+    '  contract {',
+    '    public op work() -> Text { route: "POST /v1/work" }',
+    '    public op state() -> string { route: "GET /v1/state" }',
+    '  }',
+    '}',
+    '',
+    'workflow W {',
+    '  trigger manual',
+    '  step a() -> Text { call: S.work }',
+    '}',
+    '',
+  ].join('\n');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-wf-manual-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'work.mjs'), "export async function work(input, io) {\n  const n = Number((await io.get('runs')) || 0) + 1;\n  await io.set('runs', String(n));\n  return { result: 'ok' };\n}\n");
+  await writeFile(join(implDir, 'state.mjs'), "export async function state(input, io) { return { result: String((await io.get('runs')) || '0') }; }\n");
+  const built = await buildExample(parse(spec, 'main.arc'), dir, { implDir });
+  const entry = join(built.dir, 'service', 'index.mjs');
+  const port = await freePort();
+  const child = spawn(process.execPath, [entry], {
+    env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  drainStderr(child);
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    let up = false;
+    for (let attempt = 0; attempt < 100 && !up; attempt++) {
+      try {
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(up, 'service answers /healthz');
+    const idle = await fetch(base + '/v1/state');
+    assert.equal(String(await idle.text()), '0', 'manual workflow does not run on boot');
+    const started = await fetch(base + '/v1/workflows/W/run', { method: 'POST' });
+    assert.equal(started.status, 202);
+    const body = await started.json();
+    assert.equal(body.workflow, 'W');
+    assert.equal(typeof body.runId, 'string');
+    let runs = 0;
+    for (let attempt = 0; attempt < 100 && runs < 1; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const res = await fetch(base + '/v1/state');
+      assert.equal(res.status, 200);
+      runs = Number(String(await res.text()) || 0);
+    }
+    assert.equal(runs, 1, 'the manual run executed its step');
+    const unknown = await fetch(base + '/v1/workflows/Nope/run', { method: 'POST' });
+    assert.equal(unknown.status, 404);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
