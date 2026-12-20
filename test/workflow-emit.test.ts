@@ -1,0 +1,95 @@
+// B395 slice 3a: the emitted Node service runs a declared workflow itself.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parse } from '../src/parser.ts';
+import { buildExample } from '../src/build.ts';
+import { freePort } from './harness.ts';
+import { drainStderr } from './child.ts';
+
+const SPEC = [
+  'module wfdemo @0.1.0 {',
+  '  meta { owner: "@test" }',
+  '}',
+  '',
+  'use capability arcod.std.kv @1',
+  '',
+  'type Text = string',
+  '',
+  'service S : http {',
+  '  uses store: kv',
+  '  contract {',
+  '    public op first() -> Text { route: "POST /v1/first" }',
+  '    public op second(x: Text) -> Text { route: "POST /v1/second" }',
+  '    public op third(x: Text) -> Text { route: "POST /v1/third" }',
+  '    public op state() -> Text { route: "GET /v1/state" }',
+  '  }',
+  '}',
+  '',
+  'workflow W {',
+  '  trigger after 80ms',
+  '  step a() -> Text { call: S.first }',
+  '  step b(x: Text) -> Text {',
+  '    call: S.second',
+  '    needs: a',
+  '    retry: 1',
+  '  }',
+  '  step c(x: Text) -> Text {',
+  '    call: S.third',
+  '    needs: b',
+  '    onFail: skip',
+  '  }',
+  '}',
+  '',
+].join('\n');
+
+test('emitted Node service runs a workflow with needs, retry, onFail and an after timer', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-wf-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'first.mjs'), "export async function first(input, io) { await io.set('log', 'first'); return { result: 'one' }; }\n");
+  await writeFile(join(implDir, 'second.mjs'), [
+    "export async function second(input, io) {",
+    "  const n = await io.counter('tries');",
+    "  if (n === 1) return { error: 'Transient' };",
+    "  await io.set('log', (await io.get('log')) + '|second:' + String(input.x));",
+    "  return { result: 'two' };",
+    "}",
+    "",
+  ].join('\n'));
+  await writeFile(join(implDir, 'third.mjs'), "export async function third(input, io) { await io.set('log', (await io.get('log')) + '|third:' + String(input.x)); return { result: 'three' }; }\n");
+  await writeFile(join(implDir, 'state.mjs'), "export async function state(input, io) { return { result: String((await io.get('log')) || '') }; }\n");
+  const built = await buildExample(parse(SPEC, 'main.arc'), dir, { implDir });
+  const entry = join(built.dir, 'service', 'index.mjs');
+  const port = await freePort();
+  const child = spawn(process.execPath, [entry], {
+    env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  drainStderr(child);
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    let up = false;
+    for (let attempt = 0; attempt < 100 && !up; attempt++) {
+      try {
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(up, 'service answers /healthz');
+    let log = '';
+    for (let attempt = 0; attempt < 100 && !log.includes('third:two'); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const res = await fetch(base + '/v1/state');
+      assert.equal(res.status, 200);
+      log = String(await res.text() || '');
+    }
+    assert.equal(log, 'first|second:one|third:two', 'needs order, retry and typed port value all reached the log');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});

@@ -1,6 +1,7 @@
-import type { CapUse, ModuleNode, OpNode, ServiceNode, TypeDecl, TypeExpr } from '../ast.ts';
+import type { CapUse, ModuleNode, OpNode, ServiceNode, TypeDecl, TypeExpr, WorkflowNode } from '../ast.ts';
 import { compileGuard, guardContext } from './guard.ts';
 import { implBodyFor, implBodyKeyFor, implBodyPath, topLevelDeclarations } from '../impl.ts';
+import { workflowCronSchedules, workflowSource, workflowsForService } from './workflow.ts';
 import { dialectNamed, MYSQL } from '../dialects.ts';
 import { asOnce } from '../check.ts';
 import { hostLocalUrl } from '../providers.ts';
@@ -2707,6 +2708,14 @@ function streamSource(template: string, svc: ServiceNode): string {
       : '');
 }
 
+function serviceWorkflows(svc: ServiceNode, mod: ModuleNode, impl?: Record<string, string>): WorkflowNode[] {
+  // The runner is emitted only where bodies exist: reference and scaffold
+  // handlers are built-ins the runtime cannot call by name, and W022 stays
+  // for them until those modes get a runner too.
+  if (!impl) return [];
+  return workflowsForService(mod.workflows, svc);
+}
+
 export function hasStream(svc: ServiceNode | null): boolean {
   return Boolean(svc && svc.uses.some((use) => use.capability === 'stream' || use.capability.endsWith('.stream')));
 }
@@ -3088,8 +3097,26 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
   const template = withHandlers(serviceTemplate(svc, options.dialect, Boolean(kvAlias)), reference && !derivedMode, svc, bodies, externals, mod, plugins, options.implLib)
     .replace(CRYPTO_IMPORT, () => cryptoImportFor(svc, reference || Boolean(bodies), options.dialect))
     .replace('const CONFIG = __CONFIG__;', () => ipv4FirstPreamble(mod) + 'const CONFIG = __CONFIG__;')
-    .replace('__QUEUE_SOURCE__\n', () => queueSourceFor(svc, options.impl) + (outboxActive(svc) && options.impl ? outboxSource(options.dialect) + '\n' : '') + schedulerSource(scheduledJobsFor(svc, options.impl)))
-    .replace('__QUEUE_WIRE__', () => (hasQueue(svc) && options.impl ? (outboxActive(svc) ? 'startOutboxDispatcher();\n' : '') + 'startConsumers();\n' : '') + (options.impl && scheduledJobsFor(svc, options.impl).length > 0 ? 'startSchedulers();\n' : ''))
+    .replace('__QUEUE_SOURCE__\n', () => {
+      const workflows = serviceWorkflows(svc, mod, options.impl);
+      const jobs = scheduledJobsFor(svc, options.impl);
+      const cron = workflowCronSchedules(workflows);
+      const implOps = options.impl
+        ? svc.contract.filter((op) => op.kind === 'op' && implBodyKeyFor(options.impl!, svc.name, op.name) !== null).map((op) => op.name)
+        : [];
+      return queueSourceFor(svc, options.impl)
+        + (outboxActive(svc) && options.impl ? outboxSource(options.dialect) + '\n' : '')
+        + schedulerSource([...jobs, ...cron])
+        + workflowSource(svc, workflows, implOps);
+    })
+    .replace('__QUEUE_WIRE__', () => {
+      const workflows = serviceWorkflows(svc, mod, options.impl);
+      const jobs = scheduledJobsFor(svc, options.impl);
+      const cron = workflowCronSchedules(workflows);
+      return (hasQueue(svc) && options.impl ? (outboxActive(svc) ? 'startOutboxDispatcher();\n' : '') + 'startConsumers();\n' : '')
+        + (options.impl && jobs.length + cron.length > 0 ? 'startSchedulers();\n' : '')
+        + (workflows.length > 0 ? 'startWorkflows();\n' : '');
+    })
     .replace('__MIGRATE_ONLY__', () => (storageKind(svc) === 'sql' ? MIGRATE_ONLY_WIRE : ''))
     .replace('__SHUTDOWN__', () => (outboxActive(svc) && options.impl ? OUTBOX_SHUTDOWN : hasQueue(svc) && options.impl ? QUEUE_SHUTDOWN : DEFAULT_SHUTDOWN))
     .replace('__SENTRY_SOURCE__', () => (sentryProviderBound(mod, options.registry) ? sentrySource({ release: mod.name + '@' + mod.version }) : ''))
