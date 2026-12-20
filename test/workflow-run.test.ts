@@ -109,3 +109,29 @@ test('run persists as versioned JSON and rejects malformed records', async () =>
   assert.equal(decodeWorkflowRun(JSON.stringify({ v: 1, run: { ...run, status: 'weird' } })), null);
   assert.equal(decodeWorkflowRun(JSON.stringify({ v: 1, run: { ...run, steps: { a: { status: 'running', attempts: -1, dueAt: null } } } })), null);
 });
+
+test('W022 stays only for triggers the emitted runner cannot drive', async () => {
+  const { check } = await import('../src/check.ts');
+  const impl = { a: 'export async function a(input, io) { return { result: "x" }; }' };
+  const NL = String.fromCharCode(10);
+  const diagnostics = (trigger: string) => check(parse([
+    'module m @0.1.0 {}',
+    '',
+    'type Text = string',
+    '',
+    'service S : http {',
+    '  contract {',
+    '    public op a() -> Text { route: "POST /v1/a" }',
+    '  }',
+    '}',
+    '',
+    'workflow W {',
+    '  ' + trigger,
+    '  step a() -> Text { call: S.a }',
+    '}',
+    '',
+  ].join(NL), 'main.arc'), { impl }).filter((item) => item.code === 'W022');
+  assert.equal(diagnostics('trigger after 30s').length, 0, 'a timer workflow with bodies is executable');
+  assert.equal(diagnostics('trigger manual').length, 1, 'manual trigger still warns');
+  assert.equal(diagnostics('trigger after 30s').length, 0);
+});
