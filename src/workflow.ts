@@ -21,6 +21,8 @@ export interface WorkflowStepRun {
   // Epoch milliseconds before which the step must not start (timer/backoff);
   // null means immediately.
   dueAt: number | null;
+  // Output of the last successful attempt, handed to dependent steps.
+  output?: unknown;
 }
 
 export interface WorkflowRun {
@@ -85,16 +87,20 @@ export function finishWorkflowStep(
   name: string,
   ok: boolean,
   now: number,
+  output?: unknown,
 ): void {
   const step = workflowStep(wf, name);
   const state = run.steps[name];
   if (!step || !state || state.status !== 'running') return;
   if (ok) {
     state.status = 'succeeded';
+    if (output !== undefined) state.output = output;
   } else if (state.attempts < allowedAttempts(step)) {
     state.status = 'pending';
     state.dueAt = now;
+    delete state.output;
   } else if (step.onFail === 'skip') {
+    delete state.output;
     state.status = 'skipped';
   } else {
     state.status = 'failed';
@@ -145,6 +151,35 @@ function continues(wf: WorkflowNode, run: WorkflowRun, state: WorkflowStepRun): 
   return false;
 }
 
+// Data travels through typed ports: a step's parameter takes the output of
+// the step in its needs whose return type names the same type. A031 already
+// guarantees one producer per port at check time; a missing output (an old
+// record or a failed producer) simply leaves the parameter out.
+function portTypeName(type: { kind: string; name?: string } | null | undefined): string | null {
+  return type && type.kind === 'named' && typeof type.name === 'string' ? type.name : null;
+}
+
+export function workflowStepInput(
+  wf: WorkflowNode,
+  step: WorkflowStepNode,
+  run: WorkflowRun,
+): Record<string, unknown> {
+  const input: Record<string, unknown> = {};
+  for (const param of step.params) {
+    const want = portTypeName(param.type);
+    if (!want) continue;
+    for (const need of step.needs) {
+      const producer = workflowStep(wf, need);
+      const state = run.steps[need];
+      if (!producer || !state || state.status !== 'succeeded') continue;
+      if (portTypeName(producer.returns) !== want) continue;
+      if (state.output !== undefined) input[param.name] = state.output;
+      break;
+    }
+  }
+  return input;
+}
+
 // Persistence shape (slice 2): one JSON record per run under
 // `workflow:run:<id>` in the service store, versioned so a future runner can
 // migrate old records instead of guessing.
@@ -184,6 +219,7 @@ export function decodeWorkflowRun(text: string): WorkflowRun | null {
     if (typeof state.attempts !== 'number' || !Number.isInteger(state.attempts) || state.attempts < 0) return null;
     if (state.dueAt !== null && typeof state.dueAt !== 'number') return null;
     steps[name] = { status: state.status as WorkflowStepStatus, attempts: state.attempts, dueAt: state.dueAt ?? null };
+    if (Object.hasOwn(state, 'output') && state.output !== undefined) steps[name].output = state.output;
   }
   return {
     id: run.id,

@@ -15,6 +15,7 @@ import {
   finishWorkflowStep,
   readyWorkflowSteps,
   workflowRunKey,
+  workflowStepInput,
   type WorkflowRun,
 } from './workflow.ts';
 
@@ -67,6 +68,8 @@ export interface WorkflowStepContext {
   attempt: number;
   idempotencyKey: string;
   now: number;
+  // Ports wired from the needs' outputs, keyed by parameter name.
+  input: Record<string, unknown>;
 }
 
 export type WorkflowStepExecutor = (step: WorkflowStepNode, ctx: WorkflowStepContext) => Promise<WorkflowStepResult>;
@@ -108,12 +111,13 @@ export async function advanceWorkflowRun(
       const key = workflowStepIdempotencyKey(run, name, attempt);
       await saveWorkflowRun(deps.store, run);
       let result: WorkflowStepResult;
+      const input = workflowStepInput(wf, step, run);
       try {
-        result = await deps.execute(step, { runId: run.id, attempt, idempotencyKey: key, now: now() });
+        result = await deps.execute(step, { runId: run.id, attempt, idempotencyKey: key, now: now(), input });
       } catch (error) {
         result = { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
-      finishWorkflowStep(wf, run, name, Boolean(result && result.ok), now());
+      finishWorkflowStep(wf, run, name, Boolean(result && result.ok), now(), result ? result.output : undefined);
       outcomes.push({ step: name, attempt, ok: Boolean(result && result.ok), ...(result && result.error ? { error: result.error } : {}) });
       await saveWorkflowRun(deps.store, run);
     }

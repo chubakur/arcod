@@ -185,3 +185,42 @@ test('a store without outboxAppend still persists terminal state', async () => {
   assert.equal((await loadWorkflowRun(bare, 'r5'))?.status, 'succeeded');
   assert.equal(await notifyWorkflowFinished(bare, run), false);
 });
+
+test('typed ports carry the producer output into the dependent step input', async () => {
+  const store = new MemStore();
+  const named = (name: string) => ({ kind: 'named' as const, name, args: [], loc });
+  const param = (name: string, type: string) => ({ name, type: named(type), loc });
+  const produce = (name: string, needs: string[], from: string, to: string): WorkflowStepNode => ({
+    ...step(name, needs),
+    params: from ? [param(from, from)] : [],
+    returns: named(to),
+  });
+  const wf = workflow('Pipeline', [
+    produce('prepare', [], '', 'Snapshot'),
+    produce('render', ['prepare'], 'Snapshot', 'Report'),
+    produce('send', ['render'], 'Report', 'Receipt'),
+  ]);
+  const seen: Array<{ step: string; input: Record<string, unknown> }> = [];
+  const run = createWorkflowRun(wf, 'r6', 100);
+  await advanceWorkflowRun(wf, run, {
+    store,
+    now: () => 500,
+    execute: async (item, ctx) => {
+      seen.push({ step: item.name, input: ctx.input });
+      if (item.name === 'prepare') return { ok: true, output: { rows: 3 } };
+      if (item.name === 'render') return { ok: true, output: 'report-1' };
+      return { ok: true, output: true };
+    },
+  });
+  assert.deepEqual(seen, [
+    { step: 'prepare', input: {} },
+    { step: 'render', input: { Snapshot: { rows: 3 } } },
+    { step: 'send', input: { Report: 'report-1' } },
+  ]);
+  assert.equal(run.status, 'succeeded');
+  assert.deepEqual(run.steps.prepare.output, { rows: 3 });
+  assert.equal(run.steps.render.output, 'report-1');
+  const saved = (await loadWorkflowRun(store, 'r6'))!;
+  assert.deepEqual(saved.steps.prepare.output, { rows: 3 });
+  assert.equal(saved.steps.send.output, true);
+});
