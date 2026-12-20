@@ -39,7 +39,8 @@ and a renamed operation cannot leave the row behind.
 | `export-csv` | report | hash | A Python body exporting CSV: `from io import StringIO` gives `csv.writer` an in-memory sink, `io.digest` is the export's ETag, and the build still refuses `io.open`/`open()`. `arcod test` runs it with no store at all. |
 | `relay` | notify | endpoint | Outbound HTTP: the bind owns the host and the body names only the path (`io.call`); W053 rejects a literal absolute URL at check time. |
 | `gateway` | forward | kv + endpoint | An API gateway: one `ANY /gateway/*` route reads `X-Api-Key` through `request()`, counts the caller with `kv.counter` (the third request is a declared 429, answered before the upstream is called) and hands the rest of the path and the payload to the host the bind owns. |
-| `nightly` | prepare, render, send | kv | A `workflow`: three steps with typed ports and explicit `needs` edges, triggered on a cron. The graph is declarative in v0.1 (W022) — it lands in `deploy.<env>.json`, and the ops it calls still run over HTTP. |
+| `nightly` | prepare, render, send | kv | A `workflow`: three steps with typed ports and explicit `needs` edges, triggered on a cron. The emitted Node runner (impl mode) executes the graph itself and persists each run; W022 remains only for triggers or steps it cannot drive yet. |
+| `workflow-triage` | intake, summarize, label, decide, latest | kv | A runnable `workflow`: two branches after intake (`retry` on one, `onFail: continue` on the other), a typed join and an `after 500ms` timer fired by the emitted Node runner. |
 
 Run one:
 

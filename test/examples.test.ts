@@ -39,7 +39,6 @@ async function examples(): Promise<Array<{ name: string; spec: string; source: s
 // the orders W046 both sat green in this suite until they were named here.
 const DOCUMENTED_WARNINGS: Record<string, Record<string, string>> = {
   'tasks-sql': { W046: 'prod keeps mysql so the missing managed resource stays visible' },
-  nightly: { W022: 'workflows are declarative in v0.1: the graph lands in the deploy manifest, no runner yet' },
 };
 
 test('every example parses and checks with no errors and only documented warnings', async () => {

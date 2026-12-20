@@ -1,6 +1,6 @@
 import { Script } from 'node:vm';
 import type { Diagnostic } from './diagnostics.ts';
-import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode, TypeArg, TypeExpr, UiComponent, UiNode } from './ast.ts';
+import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode, TypeArg, TypeExpr, UiComponent, UiNode, WorkflowNode } from './ast.ts';
 import { templateFor } from './templates.ts';
 import { BIND_ARGS, providerImplements } from './providers.ts';
 import { builtinRegistry, type ProviderRegistry } from './registry.ts';
@@ -2357,7 +2357,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   }
 
   checkExternalServices(mod, diags);
-  checkWorkflows(mod, diags);
+  checkWorkflows(mod, diags, options);
   checkSagas(mod, diags);
   checkTransactionalOps(mod, diags);
   checkSharedSqlBase(mod, diags);
@@ -3986,7 +3986,41 @@ export function checkSqlInterpolation(mod: ModuleNode, diags: Diagnostic[], impl
 
 // Workflows are graphs, so the interesting checks are structural: names,
 // edges, cycles and whether every input port has exactly one producer.
-function checkWorkflows(mod: ModuleNode, diags: Diagnostic[]): void {
+// Mirrors the emitter: a workflow runs when its trigger is a clock (cron,
+// after a duration, at an instant) and every step calls an operation of one
+// local node service whose impl body exists. The runner is emitted only in
+// impl mode, so a spec checked without bodies keeps the warning.
+function workflowExecutable(mod: ModuleNode, wf: WorkflowNode, options: CheckOptions): boolean {
+  const trigger = wf.trigger;
+  if (!trigger || !['cron', 'after', 'at'].includes(trigger.kind)) return false;
+  if (trigger.kind === 'after') {
+    const only = trigger.args.length === 1 ? trigger.args[0] : null;
+    if (!only || only.value.kind !== 'duration') return false;
+  }
+  if (trigger.kind === 'at') {
+    const only = trigger.args.length === 1 ? trigger.args[0] : null;
+    if (!only || only.value.kind !== 'literal' || typeof only.value.value !== 'string') return false;
+  }
+  let owner: ServiceNode | null = null;
+  for (const step of wf.steps) {
+    if (!step.call) return false;
+    const dot = step.call.indexOf('.');
+    if (dot < 0) return false;
+    const serviceName = step.call.slice(0, dot);
+    const opName = step.call.slice(dot + 1);
+    if (!owner) {
+      owner = mod.services.find((svc) => svc.name === serviceName && !svc.external) ?? null;
+      if (!owner || (owner.language ?? 'node') !== 'node') return false;
+    }
+    if (owner.name !== serviceName) return false;
+    const op = owner.contract.find((item) => item.kind === 'op' && item.name === opName);
+    if (!op) return false;
+    if (!options.impl || implBodyKeyFor(options.impl, owner.name, opName) === null) return false;
+  }
+  return wf.steps.length > 0;
+}
+
+function checkWorkflows(mod: ModuleNode, diags: Diagnostic[], options: CheckOptions): void {
   const knownOps = new Set<string>();
   for (const svc of mod.services) {
     for (const op of svc.contract) knownOps.add(svc.name + '.' + op.name);
@@ -3995,10 +4029,14 @@ function checkWorkflows(mod: ModuleNode, diags: Diagnostic[]): void {
   for (const wf of mod.workflows) {
     const path = 'workflows.' + wf.name;
 
-    // W022 — declarative only in v0.1, like job (W017).
-    diags.push(diag('W022', 'warning', mod.file, wf.loc, path,
-      'workflow is described but not executed in v0.1',
-      'the graph lands in the deploy.<env>.json manifest; execution arrives with the runner'));
+    // W022 — the emitted Node runner drives workflows whose trigger is
+    // cron/after/at and whose steps all call implemented ops of one local
+    // node service. Anything else is still a declaration only, like job W017.
+    if (!workflowExecutable(mod, wf, options)) {
+      diags.push(diag('W022', 'warning', mod.file, wf.loc, path,
+        'workflow is described but not executed in v0.1',
+        'the graph lands in the deploy.<env>.json manifest; execution arrives with the runner'));
+    }
 
     // A033 — a graph without a start is dead weight.
     if (!wf.trigger) {

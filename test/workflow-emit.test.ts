@@ -93,3 +93,43 @@ test('emitted Node service runs a workflow with needs, retry, onFail and an afte
     child.kill('SIGKILL');
   }
 });
+
+test('workflow-triage example branches after intake and publishes the verdict', async () => {
+  const { cp } = await import('node:fs/promises');
+  const { loadExample } = await import('./helpers/module.ts');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-wf-example-'));
+  await cp(new URL('../examples/workflow-triage', import.meta.url), dir, { recursive: true });
+  const { mod } = loadExample(dir, 'main.arc');
+  const built = await buildExample(mod, dir, { implDir: join(dir, 'impl') });
+  const entry = join(built.dir, 'service', 'index.mjs');
+  const port = await freePort();
+  const child = spawn(process.execPath, [entry], {
+    env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  drainStderr(child);
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    let up = false;
+    for (let attempt = 0; attempt < 100 && !up; attempt++) {
+      try {
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(up, 'service answers /healthz');
+    let verdict = '';
+    for (let attempt = 0; attempt < 120 && !verdict.includes('"words":2'); attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const res = await fetch(base + '/v1/latest');
+      assert.equal(res.status, 200);
+      verdict = String(await res.text());
+    }
+    const parsed = JSON.parse(verdict);
+    assert.equal(parsed.label, 'short');
+    assert.equal(parsed.words, 2);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});

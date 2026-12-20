@@ -1717,21 +1717,29 @@ Rules:
 `examples/nightly` is the demo: the three operations the steps call live in a
 service — `prepare` stores a snapshot, `render` reads it back through a
 record-typed parameter, `send` answers — so `arcod test` runs them over HTTP
-while the graph itself stays declarative.
+while the workflow runs the same bodies. `examples/workflow-triage` shows
+branching after a step (`retry` and `onFail: continue`), a typed join and an
+`after 500ms` timer.
 
-The graph is declarative: it lands in `deploy.<env>.json`, but no runner is
-generated yet — a workflow is described, not executed (`W022`). The manifest
-carries the trigger as data: `kind`, `args`, and for the delayed forms
-`at` (the instant) or `afterSeconds` (the delay), so a runner schedules
-without re-parsing the spec.
+Building in impl mode emits a Node runner for workflows whose steps all call
+implemented operations of one local service and whose trigger is `cron`,
+`after <duration>` or `at(<instant>)`. Each run is a record under
+`workflow:run:<id>` in the service store: ready steps follow `needs`, typed
+ports carry the producer's output, retries and `onFail` come from the graph,
+and a restart recovers a step left `running`. A terminal run appends one
+`workflow.<Name>.<status>` event through the outbox (with an outbox-capable
+store). Steps that cannot be driven yet — `manual`/`event` triggers,
+`after <Job>`, or missing bodies — keep the `W022` warning. The graph also
+lands in `deploy.<env>.json` with the trigger as data: `kind`, `args`, and
+for the delayed forms `at` (the instant) or `afterSeconds` (the delay).
 
-A delayed trigger is a declaration for a runner, **not a timer**: v0.1 does
-not fire `at`/`after` by itself, and work that must happen on a deadline stays
-the application's responsibility until a runner exists. An impossible instant,
-a missing zone or a non-positive delay is rejected at build time (`A034`).
-For a delay an operation really needs, `io.queuePublishLater(topic, message,
-seconds)` hands the wait to the broker instead: the consumer's poll delivers the
-message once it is due, so a job behind it runs late rather than on a timer.
+The `at`/`after` triggers are one-shot: the runner fires them once per
+workflow (a persisted `workflow:triggered:<name>` marker stops a restart from
+re-firing), and `after <duration>` counts from process start. A step can also
+wait on a timer through its `dueAt`, persisted with the run. An impossible
+instant, a missing zone or a non-positive delay is rejected at build time
+(`A034`). For a delay an operation really needs, `io.queuePublishLater(topic,
+message, seconds)` hands the wait to the broker instead.
 
 ### Files, sign-in and rights
 
@@ -3437,7 +3445,7 @@ Warnings:
 - `W018` operation bodies are not in the spec: they come from `arcod impl`,
   `--reference` or a TODO in the scaffold;
 - `W020` `onFail: skip` on a step others depend on;
-- `W022` a workflow is described but not executed in v0.1;
+- `W022` a workflow trigger or step is not driven by the emitted Node runner yet;
 - `W023` a step's `call` is not declared in the module;
 - `W024` a step without `call`: its body would have to be generated;
 - `W026` an external service is called but no address is configured;
