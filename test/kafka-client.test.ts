@@ -60,6 +60,10 @@ function messageSet(offset: number, value: string): Buffer {
 function fakeKafka(): Promise<FakeKafka> {
   const methods: string[] = [];
   const topics = new Map<string, string[]>();
+  const committed = new Map<string, number>();
+  let generation = 0;
+  let leaderMember = '';
+  const assignmentByMember = new Map<string, Buffer>();
   const server = createServer((socket: Socket) => {
     let buffer = Buffer.alloc(0);
     const send = (correlation: number, body: Buffer): void => {
@@ -74,6 +78,119 @@ function fakeKafka(): Promise<FakeKafka> {
       const clientLen = frame.readInt16BE(pos);
       pos += 2 + clientLen;
       methods.push(apiKey + '.' + apiVersion);
+      const readStr = (): string => {
+        const len = frame.readInt16BE(pos);
+        pos += 2;
+        const value = frame.toString('utf8', pos, pos + len);
+        pos += len;
+        return value;
+      };
+      if (apiKey === 10) {
+        readStr();
+        send(correlation, Buffer.concat([int16(0), int32(0), str('127.0.0.1'), int32(port)]));
+        return;
+      }
+      if (apiKey === 11) {
+        readStr();
+        pos += 4;
+        let memberId = readStr();
+        readStr();
+        const protocolCount = frame.readInt32BE(pos);
+        pos += 4;
+        let protocolName = '';
+        for (let i = 0; i < protocolCount; i += 1) {
+          protocolName = readStr();
+          const size = frame.readInt32BE(pos);
+          pos += 4 + size;
+        }
+        if (!memberId) memberId = 'member-1';
+        leaderMember = memberId;
+        generation += 1;
+        const metadata = Buffer.concat([int16(0), int32(1), str('jobs'), int32(-1)]);
+        const member = Buffer.concat([str(memberId), int32(metadata.length), metadata]);
+        send(correlation, Buffer.concat([
+          int16(0), int32(generation), str(protocolName), str(leaderMember), str(memberId), int32(1), member,
+        ]));
+        return;
+      }
+      if (apiKey === 14) {
+        readStr();
+        pos += 4;
+        const memberId = readStr();
+        const count = frame.readInt32BE(pos);
+        pos += 4;
+        for (let i = 0; i < count; i += 1) {
+          const id = readStr();
+          const size = frame.readInt32BE(pos);
+          pos += 4;
+          assignmentByMember.set(id, frame.subarray(pos, pos + size));
+          pos += size;
+        }
+        const assigned = assignmentByMember.get(memberId) || Buffer.concat([int16(0), int32(0), int32(-1)]);
+        send(correlation, Buffer.concat([int16(0), int32(assigned.length), assigned]));
+        return;
+      }
+      if (apiKey === 12) {
+        readStr();
+        pos += 4;
+        readStr();
+        send(correlation, int16(0));
+        return;
+      }
+      if (apiKey === 8) {
+        readStr();
+        pos += 4;
+        readStr();
+        pos += 8;
+        const topicCount = frame.readInt32BE(pos);
+        pos += 4;
+        const out: Buffer[] = [int32(topicCount)];
+        for (let t = 0; t < topicCount; t += 1) {
+          const name = readStr();
+          const partCount = frame.readInt32BE(pos);
+          pos += 4;
+          const parts: Buffer[] = [int32(partCount)];
+          for (let p = 0; p < partCount; p += 1) {
+            const partition = frame.readInt32BE(pos);
+            pos += 4;
+            const offset = Number(frame.readBigInt64BE(pos));
+            pos += 8;
+            readStr();
+            committed.set(name + ':' + partition, offset);
+            parts.push(int32(partition), int16(0));
+          }
+          out.push(str(name), ...parts);
+        }
+        send(correlation, Buffer.concat(out));
+        return;
+      }
+      if (apiKey === 9) {
+        readStr();
+        const topicCount = frame.readInt32BE(pos);
+        pos += 4;
+        const out: Buffer[] = [int32(topicCount)];
+        for (let t = 0; t < topicCount; t += 1) {
+          const name = readStr();
+          const partCount = frame.readInt32BE(pos);
+          pos += 4;
+          const parts: Buffer[] = [int32(partCount)];
+          for (let p = 0; p < partCount; p += 1) {
+            const partition = frame.readInt32BE(pos);
+            pos += 4;
+            const offset = committed.has(name + ':' + partition) ? committed.get(name + ':' + partition)! : -1;
+            parts.push(int32(partition), int64(offset), str(''), int16(0));
+          }
+          out.push(str(name), ...parts);
+        }
+        send(correlation, Buffer.concat(out));
+        return;
+      }
+      if (apiKey === 13) {
+        readStr();
+        readStr();
+        send(correlation, int16(0));
+        return;
+      }
       if (apiKey === 3) {
         const count = frame.readInt32BE(pos);
         pos += 4;
@@ -185,6 +302,13 @@ type KafkaClient = {
   metadata: (topic: string) => Promise<{ topic: string; partitions: Array<{ partition: number; leader: { host: string; port: number } }> }>;
   produce: (topic: string, text: string, partition?: number) => Promise<{ partition: number; baseOffset: number }>;
   fetch: (topic: string, offset: number, partition?: number, maxBytes?: number) => Promise<{ partition: number; highWatermark: number; messages: Array<{ offset: number; value: string | null }> }>;
+  joinGroup: (group: string, memberId: string, topics: string[], options?: { sessionTimeoutMs?: number }) => Promise<{ generationId: number; leaderId: string; memberId: string; members: Array<{ memberId: string; metadata: Buffer | null }> }>;
+  syncGroup: (group: string, generationId: number, memberId: string, assignments: Array<{ memberId: string; assignment: Buffer }>) => Promise<Array<{ topic: string; partition: number }>>;
+  heartbeat: (group: string, generationId: number, memberId: string) => Promise<boolean>;
+  offsetFetch: (group: string, topics: Array<{ topic: string; partitions: number[] }>) => Promise<Map<string, number>>;
+  offsetCommit: (group: string, generationId: number, memberId: string, offsets: Array<{ topic: string; partition: number; offset: number }>) => Promise<boolean>;
+  leaveGroup: (group: string, memberId: string) => Promise<boolean>;
+  joinConsumer: (group: string, topics: string[], callbacks?: { onAssigned?: (parts: Array<{ topic: string; partition: number }>) => void; onError?: (error: unknown) => void }) => Promise<{ memberId: string; generationId: number; partitions: Array<{ topic: string; partition: number }>; leave: () => Promise<void> }>;
   close: () => Promise<void>;
 };
 
@@ -222,6 +346,42 @@ test('B393: the Kafka client looks up a leader, produces and fetches by offset',
     assert.ok(kafka.methods.includes('3.1'), 'metadata v1 on the wire');
     assert.ok(kafka.methods.includes('0.0'), 'produce v0 on the wire');
     assert.ok(kafka.methods.includes('1.0'), 'fetch v0 on the wire');
+  } finally {
+    await client.close();
+    await kafka.close();
+  }
+});
+
+test('B393: a Kafka consumer joins a group, commits offsets and fetches them back', async () => {
+  const kafka = await fakeKafka();
+  const { createKafkaClient } = loadFactory();
+  const client = createKafkaClient('127.0.0.1:' + kafka.port);
+  try {
+    const joined = await client.joinGroup('arcod-jobs', '', ['jobs']);
+    assert.equal(joined.memberId, 'member-1');
+    assert.equal(joined.leaderId, 'member-1');
+    assert.equal(joined.generationId, 1);
+
+    const before = await client.offsetFetch('arcod-jobs', [{ topic: 'jobs', partitions: [0] }]);
+    assert.equal(before.get('jobs:0'), -1);
+
+    assert.equal(await client.heartbeat('arcod-jobs', joined.generationId, joined.memberId), true);
+    assert.equal(await client.offsetCommit('arcod-jobs', joined.generationId, joined.memberId, [{ topic: 'jobs', partition: 0, offset: 2 }]), true);
+    const after = await client.offsetFetch('arcod-jobs', [{ topic: 'jobs', partitions: [0] }]);
+    assert.equal(after.get('jobs:0'), 2);
+
+    const consumer = await client.joinConsumer('arcod-jobs', ['jobs']);
+    assert.deepEqual(consumer.partitions, [{ topic: 'jobs', partition: 0 }]);
+    await consumer.leave();
+    await client.leaveGroup('arcod-jobs', joined.memberId);
+
+    assert.ok(kafka.methods.includes('10.0'), 'find coordinator v0');
+    assert.ok(kafka.methods.includes('11.0'), 'join group v0');
+    assert.ok(kafka.methods.includes('14.0'), 'sync group v0');
+    assert.ok(kafka.methods.includes('12.0'), 'heartbeat v0');
+    assert.ok(kafka.methods.includes('8.2'), 'offset commit v2');
+    assert.ok(kafka.methods.includes('9.1'), 'offset fetch v1');
+    assert.ok(kafka.methods.includes('13.0'), 'leave group v0');
   } finally {
     await client.close();
     await kafka.close();

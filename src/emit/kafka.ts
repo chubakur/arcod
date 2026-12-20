@@ -358,6 +358,246 @@ function createKafkaClient(brokers) {
     return { partition: part.partition, highWatermark: part.highWatermark, messages };
   }
 
+  // B393 slice 5: consumer groups. The client joins a group, takes the
+  // leader's partition assignment (range over topic partitions), heartbeats
+  // and commits/fetches offsets. Wire versions: FindCoordinator v0,
+  // JoinGroup v0, SyncGroup v0, Heartbeat v0, OffsetCommit v2, OffsetFetch
+  // v1, LeaveGroup v0 — all served by Kafka 3.x.
+  const coordinators = new Map();
+  let memberSeq = 0;
+
+  function expectOk(api, code, what) {
+    if (code !== 0) throw new Error(what + ': ' + kafkaError(code).message);
+    return api;
+  }
+
+  async function findCoordinator(group, force) {
+    if (!force && coordinators.has(group)) return coordinators.get(group);
+    const body = writer().str(group).build();
+    const response = reader(await request(bootstrap[0], 10, 0, body));
+    expectOk(response, response.int16(), 'find coordinator');
+    const nodeId = response.int32();
+    const host = response.str();
+    const port = response.int32();
+    if (!host || !Number(port)) throw new Error('kafka: bad coordinator endpoint');
+    const endpoint = { nodeId, host, port };
+    coordinators.set(group, endpoint);
+    return endpoint;
+  }
+
+  function subscriptionBytes(topics) {
+    const api = writer().int16(0).int32(topics.length);
+    for (const topic of topics) api.str(topic);
+    api.nullable(null);
+    return api.build();
+  }
+
+  function parseSubscription(bytes) {
+    if (!bytes) return [];
+    const r = reader(bytes);
+    r.int16();
+    return r.array((x) => x.str()) || [];
+  }
+
+  function assignmentBytes(assignments) {
+    const api = writer().int16(0).int32(assignments.length);
+    for (const item of assignments) {
+      api.str(item.topic).int32(item.partitions.length);
+      for (const part of item.partitions) api.int32(part);
+    }
+    api.nullable(null);
+    return api.build();
+  }
+
+  function parseAssignment(bytes) {
+    const out = [];
+    if (!bytes || bytes.length === 0) return out;
+    const r = reader(bytes);
+    r.int16();
+    const topics = r.array((x) => {
+      const topic = x.str();
+      const partitions = x.array((p) => p.int32()) || [];
+      return { topic, partitions };
+    }) || [];
+    for (const topic of topics) {
+      for (const partition of topic.partitions) out.push({ topic: topic.topic, partition });
+    }
+    return out;
+  }
+
+  async function joinGroup(group, memberId, topics, options) {
+    const opts = options || {};
+    const sessionTimeout = Math.max(1000, Number(opts.sessionTimeoutMs || process.env.ARCod_KAFKA_SESSION_MS || 10000));
+    const protocol = 'arcod';
+    const body = writer()
+      .str(group)
+      .int32(sessionTimeout)
+      .str(memberId || '')
+      .str('consumer')
+      .int32(1).str(protocol).nullable(subscriptionBytes(topics))
+      .build();
+    let coord = await findCoordinator(group);
+    let response = reader(await request(coord, 11, 0, body));
+    let errorCode = response.int16();
+    if (errorCode === 15 || errorCode === 16) {
+      coordinators.delete(group);
+      coord = await findCoordinator(group, true);
+      response = reader(await request(coord, 11, 0, body));
+      errorCode = response.int16();
+    }
+    expectOk(response, errorCode, 'join group');
+    const generationId = response.int32();
+    const groupProtocol = response.str();
+    const leaderId = response.str();
+    const assignedMemberId = response.str();
+    const members = response.array((r) => ({ memberId: r.str(), metadata: r.nullableBytes() })) || [];
+    return { generationId, protocol: groupProtocol, leaderId, memberId: assignedMemberId, members };
+  }
+
+  async function syncGroup(group, generationId, memberId, assignments) {
+    const list = assignments || [];
+    const api = writer().str(group).int32(generationId).str(memberId).int32(list.length);
+    for (const item of list) api.str(item.memberId).nullable(item.assignment);
+    const coord = await findCoordinator(group);
+    const response = reader(await request(coord, 14, 0, api.build()));
+    expectOk(response, response.int16(), 'sync group');
+    return parseAssignment(response.nullableBytes());
+  }
+
+  async function heartbeat(group, generationId, memberId) {
+    const body = writer().str(group).int32(generationId).str(memberId).build();
+    const coord = await findCoordinator(group);
+    const response = reader(await request(coord, 12, 0, body));
+    const errorCode = response.int16();
+    if (errorCode === 15 || errorCode === 16) coordinators.delete(group);
+    expectOk(response, errorCode, 'heartbeat');
+    return true;
+  }
+
+  async function offsetFetch(group, topics) {
+    const api = writer().str(group).int32(topics.length);
+    for (const item of topics) {
+      api.str(item.topic).int32(item.partitions.length);
+      for (const part of item.partitions) api.int32(part);
+    }
+    const coord = await findCoordinator(group);
+    const response = reader(await request(coord, 9, 1, api.build()));
+    const out = new Map();
+    const list = response.array((r) => ({
+      topic: r.str(),
+      partitions: r.array((p) => ({ partition: p.int32(), offset: p.int64(), metadata: p.str(), errorCode: p.int16() })) || [],
+    })) || [];
+    for (const topic of list) {
+      for (const part of topic.partitions) {
+        if (part.errorCode !== 0) throw kafkaError(part.errorCode);
+        out.set(topic.topic + ':' + part.partition, part.offset);
+      }
+    }
+    return out;
+  }
+
+  async function offsetCommit(group, generationId, memberId, offsets) {
+    const api = writer()
+      .str(group)
+      .int32(generationId)
+      .str(memberId)
+      .int64(-1)
+      .int32(offsets.length);
+    for (const item of offsets) {
+      api.str(item.topic).int32(1).int32(item.partition).int64(item.offset).str(item.metadata || '');
+    }
+    const coord = await findCoordinator(group);
+    const response = reader(await request(coord, 8, 2, api.build()));
+    const topics = response.array((r) => ({
+      topic: r.str(),
+      partitions: r.array((p) => ({ partition: p.int32(), errorCode: p.int16() })) || [],
+    })) || [];
+    for (const topic of topics) {
+      for (const part of topic.partitions) {
+        if (part.errorCode !== 0) throw kafkaError(part.errorCode);
+      }
+    }
+    return true;
+  }
+
+  async function leaveGroup(group, memberId) {
+    if (!memberId) return true;
+    const body = writer().str(group).str(memberId).build();
+    const coord = await findCoordinator(group);
+    const response = reader(await request(coord, 13, 0, body));
+    coordinators.delete(group);
+    const errorCode = response.int16();
+    if (errorCode !== 0 && errorCode !== 25) throw kafkaError(errorCode);
+    return true;
+  }
+
+  // The leader's assignment: all partitions of every subscribed topic split
+  // by range across the members, in member order. One consumer gets all
+  // partitions; a second takes the tail half, and so on.
+  async function assign(group, generationId, memberId, members) {
+    const topicSet = new Set();
+    const decoded = members.map((member) => {
+      const topics = parseSubscription(member.metadata);
+      for (const topic of topics) topicSet.add(topic);
+      return { memberId: member.memberId, topics };
+    });
+    const partitionsByTopic = new Map();
+    for (const topic of topicSet) {
+      const info = await metadata(topic);
+      partitionsByTopic.set(topic, info.partitions.map((item) => item.partition).sort((a, b) => a - b));
+    }
+    const assignments = decoded.map((member) => ({ memberId: member.memberId, assignment: [] }));
+    for (const topic of topicSet) {
+      const parts = partitionsByTopic.get(topic) || [];
+      const eligible = decoded.filter((member) => member.topics.includes(topic));
+      if (eligible.length === 0) continue;
+      eligible.forEach((member, index) => {
+        const share = parts.filter((part, partIndex) => partIndex % eligible.length === index);
+        assignments.find((item) => item.memberId === member.memberId).assignment.push({ topic, partitions: share });
+      });
+    }
+    return assignments.map((item) => ({ memberId: item.memberId, assignment: assignmentBytes(item.assignment) }));
+  }
+
+  // joinConsumer subscribes to topics and keeps a member alive: JoinGroup,
+  // leader computes the assignment, SyncGroup, Heartbeat. onRebalance gets
+  // the assigned partitions. Handlers do not run here; the driver polls.
+  async function joinConsumer(group, topics, callbacks) {
+    const cb = callbacks || {};
+    const memberId = 'arcod-' + process.pid + '-' + (++memberSeq) + '-' + Math.random().toString(36).slice(2, 8);
+    const joined = await joinGroup(group, memberId, topics);
+    let assignments;
+    if (joined.leaderId === joined.memberId) {
+      assignments = await assign(group, joined.generationId, joined.memberId, joined.members);
+    } else {
+      assignments = [];
+    }
+    const assigned = await syncGroup(group, joined.generationId, joined.memberId, assignments);
+    const state = {
+      group,
+      memberId: joined.memberId,
+      generationId: joined.generationId,
+      partitions: assigned,
+      timer: null,
+      closed: false,
+    };
+    const interval = Math.max(1000, Number(process.env.ARCod_KAFKA_HEARTBEAT_MS || 3000));
+    state.timer = setInterval(() => {
+      if (state.closed) return;
+      heartbeat(group, state.generationId, state.memberId).catch((error) => {
+        if (cb.onError) cb.onError(error);
+      });
+    }, interval);
+    if (state.timer && typeof state.timer.unref === 'function') state.timer.unref();
+    if (cb.onAssigned) cb.onAssigned(assigned);
+    state.leave = async () => {
+      state.closed = true;
+      if (state.timer) clearInterval(state.timer);
+      await leaveGroup(group, state.memberId).catch(() => {});
+    };
+    return state;
+  }
+
   async function close() {
     if (socket && !socket.destroyed) {
       try { socket.end(); } catch (ignored) {}
@@ -371,6 +611,13 @@ function createKafkaClient(brokers) {
     metadata: (topic) => metadata(topic, true),
     produce: (topic, text, partition) => produce(topic, text, partition),
     fetch: (topic, offset, partition, maxBytes) => fetch(topic, offset, partition, maxBytes),
+    joinGroup: (group, memberId, topics, options) => joinGroup(group, memberId, topics, options),
+    syncGroup: (group, generationId, memberId, assignments) => syncGroup(group, generationId, memberId, assignments),
+    heartbeat: (group, generationId, memberId) => heartbeat(group, generationId, memberId),
+    offsetFetch: (group, topics) => offsetFetch(group, topics),
+    offsetCommit: (group, generationId, memberId, offsets) => offsetCommit(group, generationId, memberId, offsets),
+    leaveGroup: (group, memberId) => leaveGroup(group, memberId),
+    joinConsumer: (group, topics, callbacks) => joinConsumer(group, topics, callbacks),
     close,
   };
 }
