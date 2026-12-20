@@ -222,13 +222,43 @@ func gIndex(v any, i any) any {
 	return nil
 }
 
-var preGuards = map[string]func(map[string]any) bool{
+func gKVHas(io *arcodio.IO, key any) any {
+	if io == nil || io.KV == nil {
+		return false
+	}
+	ok, err := io.KV.Has(fmt.Sprint(key))
+	return err == nil && ok
 }
 
-var postGuards = map[string]func(map[string]any, any) bool{
+func gKVGet(io *arcodio.IO, key any) any {
+	if io == nil || io.KV == nil {
+		return nil
+	}
+	value, ok, err := io.KV.GetValue(fmt.Sprint(key))
+	if err != nil || !ok {
+		return nil
+	}
+	return value
 }
 
-func preGuard(name string, in map[string]any) error {
+func gKVCounter(io *arcodio.IO, key any) any {
+	if io == nil || io.KV == nil {
+		return int64(0)
+	}
+	n, _, err := io.KV.Counter(fmt.Sprint(key))
+	if err != nil {
+		return int64(0)
+	}
+	return n
+}
+
+var preGuards = map[string]func(map[string]any, *arcodio.IO) bool{
+}
+
+var postGuards = map[string]func(map[string]any, any, *arcodio.IO) bool{
+}
+
+func preGuard(name string, in map[string]any, io *arcodio.IO) error {
 	fn, ok := preGuards[name]
 	if !ok {
 		return nil
@@ -240,7 +270,7 @@ func preGuard(name string, in map[string]any) error {
 				passed = false
 			}
 		}()
-		passed = fn(in)
+		passed = fn(in, io)
 	}()
 	if !passed {
 		return &OpError{Name: "PreconditionFailed", Status: 422, Message: "precondition failed: " + name}
@@ -248,7 +278,7 @@ func preGuard(name string, in map[string]any) error {
 	return nil
 }
 
-func postGuard(name string, in map[string]any, result any) error {
+func postGuard(name string, in map[string]any, result any, io *arcodio.IO) error {
 	fn, ok := postGuards[name]
 	if !ok {
 		return nil
@@ -260,7 +290,7 @@ func postGuard(name string, in map[string]any, result any) error {
 				passed = false
 			}
 		}()
-		passed = fn(in, result)
+		passed = fn(in, result, io)
 	}()
 	if !passed {
 		return &OpError{Name: "Internal", Status: 500, Message: "postcondition failed: " + name}
@@ -275,7 +305,7 @@ func handlePlace(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if err := preGuard("place", in); err != nil {
+	if err := preGuard("place", in, arc); err != nil {
 		fail(w, err)
 		return
 	}
@@ -285,7 +315,7 @@ func handlePlace(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	if err := postGuard("place", in, out); err != nil {
+	if err := postGuard("place", in, out, arc); err != nil {
 		fail(w, err)
 		return
 	}

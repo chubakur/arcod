@@ -272,6 +272,10 @@ const GO_SPEC = [
   '',
   'service GoGuards : http {',
   '  language: go',
+  '  uses store: kv',
+  '  effects {',
+  '    allow store.has, store.set, store.del',
+  '  }',
   '  contract {',
   '    public op reserve(amount: int, id: string) -> Receipt {',
   '      route: "POST /v1/reserve"',
@@ -284,6 +288,19 @@ const GO_SPEC = [
   '      route: "POST /v1/broken"',
   '      errors: Invalid',
   '      post: result.id != null',
+  '    }',
+  '',
+  '    public op claim(id: string) -> Receipt {',
+  '      route: "POST /v1/claim"',
+  '      errors: Invalid',
+  '      pre: !store.has(id)',
+  '      post: store.has(id)',
+  '    }',
+  '',
+  '    public op leak(id: string) -> Receipt {',
+  '      route: "POST /v1/leak"',
+  '      errors: Invalid',
+  '      post: !store.has(id)',
   '    }',
   '  }',
   '}',
@@ -303,6 +320,28 @@ const GO_BROKEN = [
   '',
 ].join('\n');
 
+const GO_CLAIM = [
+  'func opClaim(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+  '\tid, _ := in["id"].(string)',
+  '\tif err := io.KV.Set(id, id, 0); err != nil {',
+  '\t\treturn nil, err',
+  '\t}',
+  '\treturn map[string]any{"id": id}, nil',
+  '}',
+  '',
+].join('\n');
+
+const GO_LEAK = [
+  'func opLeak(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+  '\tid, _ := in["id"].(string)',
+  '\tif err := io.KV.Set(id, id, 0); err != nil {',
+  '\t\treturn nil, err',
+  '\t}',
+  '\treturn map[string]any{"id": id}, nil',
+  '}',
+  '',
+].join('\n');
+
 test('go runtime guards: pre 422, post 500 on result.id', async () => {
   const { spawnSync } = await import('node:child_process');
   if (spawnSync('go', ['version'], { stdio: 'ignore' }).status !== 0) return;
@@ -311,6 +350,8 @@ test('go runtime guards: pre 422, post 500 on result.id', async () => {
   await mkdir(implDir, { recursive: true });
   await writeFile(join(implDir, 'reserve.go'), GO_RESERVE, 'utf8');
   await writeFile(join(implDir, 'broken.go'), GO_BROKEN, 'utf8');
+  await writeFile(join(implDir, 'claim.go'), GO_CLAIM, 'utf8');
+  await writeFile(join(implDir, 'leak.go'), GO_LEAK, 'utf8');
   await buildExample(parse(GO_SPEC, 'main.arc'), dir, {});
   const serviceDir = join(dir, '.arcod', 'build', 'service');
   const binary = join(dir, 'service');
@@ -319,7 +360,7 @@ test('go runtime guards: pre 422, post 500 on result.id', async () => {
   });
   assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
   const port = await pyPort();
-  const child = spawn(binary, [], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(binary, [], { env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' }, stdio: ['ignore', 'pipe', 'pipe'] });
   drainStderr(child);
   const base = 'http://127.0.0.1:' + port;
   try {
@@ -352,6 +393,27 @@ test('go runtime guards: pre 422, post 500 on result.id', async () => {
     const body = await broken.json();
     assert.equal(body.error, 'Internal');
     assert.match(body.message, /postcondition failed: broken/);
+
+    // Storage calls in guards: pre: !store.has(id) passes once, rejects the
+    // second claim with 422; post: store.has(id) passes after the body sets it.
+    const claimed = await fetch(base + '/v1/claim', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'k1' }),
+    });
+    assert.equal(claimed.status, 201);
+    const again = await fetch(base + '/v1/claim', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'k1' }),
+    });
+    assert.equal(again.status, 422);
+    assert.equal((await again.json()).error, 'PreconditionFailed');
+
+    const leaked = await fetch(base + '/v1/leak', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'k2' }),
+    });
+    assert.equal(leaked.status, 500);
+    assert.equal((await leaked.json()).error, 'Internal');
   } finally {
     child.kill();
   }

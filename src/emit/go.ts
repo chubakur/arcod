@@ -506,14 +506,65 @@ function goGuardSource(svc: ServiceNode, ops: OpNode[], guardsOn: boolean): stri
     '\treturn nil',
     '}',
     '',
-    'var preGuards = map[string]func(map[string]any) bool{',
   ];
-  for (const name of Object.keys(pre)) lines.push('\t' + goString(name) + ': func(in map[string]any) bool { return ' + pre[name].join(' && ') + ' },');
-  lines.push('}', '', 'var postGuards = map[string]func(map[string]any, any) bool{');
-  for (const name of Object.keys(post)) lines.push('\t' + goString(name) + ': func(in map[string]any, result any) bool { return ' + post[name].join(' && ') + ' },');
+  lines.push(
+    'func gKVHas(io *arcodio.IO, key any) any {',
+    '\tif io == nil || io.KV == nil {',
+    '\t\treturn false',
+    '\t}',
+    '\tok, err := io.KV.Has(fmt.Sprint(key))',
+    '\treturn err == nil && ok',
+    '}',
+    '',
+    'func gKVGet(io *arcodio.IO, key any) any {',
+    '\tif io == nil || io.KV == nil {',
+    '\t\treturn nil',
+    '\t}',
+    '\tvalue, ok, err := io.KV.GetValue(fmt.Sprint(key))',
+    '\tif err != nil || !ok {',
+    '\t\treturn nil',
+    '\t}',
+    '\treturn value',
+    '}',
+    '',
+    'func gKVCounter(io *arcodio.IO, key any) any {',
+    '\tif io == nil || io.KV == nil {',
+    '\t\treturn int64(0)',
+    '\t}',
+    '\tn, _, err := io.KV.Counter(fmt.Sprint(key))',
+    '\tif err != nil {',
+    '\t\treturn int64(0)',
+    '\t}',
+    '\treturn n',
+    '}',
+    '',
+  );
+  // The sql helpers call io.StoreHas/io.StoreGet, which only exist when the
+  // sql (or pgvector, which rides on it) client is emitted with the service.
+  if (goSqlBound(svc) || goVectorBound(svc)) {
+    lines.push(
+      'func gSQLHas(io *arcodio.IO, key any) any {',
+      '\tok, err := io.StoreHas(fmt.Sprint(key))',
+      '\treturn err == nil && ok',
+      '}',
+      '',
+      'func gSQLGet(io *arcodio.IO, key any) any {',
+      '\tvalue, ok, err := io.StoreGet(fmt.Sprint(key))',
+      '\tif err != nil || !ok {',
+      '\t\treturn nil',
+      '\t}',
+      '\treturn value',
+      '}',
+      '',
+    );
+  }
+  lines.push('var preGuards = map[string]func(map[string]any, *arcodio.IO) bool{');
+  for (const name of Object.keys(pre)) lines.push('\t' + goString(name) + ': func(in map[string]any, io *arcodio.IO) bool { return ' + pre[name].join(' && ') + ' },');
+  lines.push('}', '', 'var postGuards = map[string]func(map[string]any, any, *arcodio.IO) bool{');
+  for (const name of Object.keys(post)) lines.push('\t' + goString(name) + ': func(in map[string]any, result any, io *arcodio.IO) bool { return ' + post[name].join(' && ') + ' },');
   lines.push('}',
     '',
-    'func preGuard(name string, in map[string]any) error {',
+    'func preGuard(name string, in map[string]any, io *arcodio.IO) error {',
     '\tfn, ok := preGuards[name]',
     '\tif !ok {',
     '\t\treturn nil',
@@ -525,7 +576,7 @@ function goGuardSource(svc: ServiceNode, ops: OpNode[], guardsOn: boolean): stri
     '\t\t\t\tpassed = false',
     '\t\t\t}',
     '\t\t}()',
-    '\t\tpassed = fn(in)',
+    '\t\tpassed = fn(in, io)',
     '\t}()',
     '\tif !passed {',
     '\t\treturn &OpError{Name: "PreconditionFailed", Status: 422, Message: "precondition failed: " + name}',
@@ -533,7 +584,7 @@ function goGuardSource(svc: ServiceNode, ops: OpNode[], guardsOn: boolean): stri
     '\treturn nil',
     '}',
     '',
-    'func postGuard(name string, in map[string]any, result any) error {',
+    'func postGuard(name string, in map[string]any, result any, io *arcodio.IO) error {',
     '\tfn, ok := postGuards[name]',
     '\tif !ok {',
     '\t\treturn nil',
@@ -545,7 +596,7 @@ function goGuardSource(svc: ServiceNode, ops: OpNode[], guardsOn: boolean): stri
     '\t\t\t\tpassed = false',
     '\t\t\t}',
     '\t\t}()',
-    '\t\tpassed = fn(in, result)',
+    '\t\tpassed = fn(in, result, io)',
     '\t}()',
     '\tif !passed {',
     '\t\treturn &OpError{Name: "Internal", Status: 500, Message: "postcondition failed: " + name}',
@@ -1171,7 +1222,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
     // B392: the request snapshot rides on a per-request copy of the facade,
     // as message ids do for jobs, so a body reads io.Request() without a
     // shared mutable field between concurrent requests.
-    lines.push('\tif err := preGuard(' + goString(op.name) + ', in); err != nil {');
+    lines.push('\tif err := preGuard(' + goString(op.name) + ', in, arc); err != nil {');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
     lines.push('\t}');
@@ -1199,7 +1250,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
       lines.push('\t\treturn');
       lines.push('\t}');
     }
-    lines.push('\tif err := postGuard(' + goString(op.name) + ', in, out); err != nil {');
+    lines.push('\tif err := postGuard(' + goString(op.name) + ', in, out, arc); err != nil {');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
     lines.push('\t}');

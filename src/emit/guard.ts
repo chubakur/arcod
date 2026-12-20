@@ -26,6 +26,8 @@ export interface GuardContext {
   result: boolean;
   // Aliases whose methods the runtime io adapter answers by the same name.
   storageAliases: Set<string>;
+  // Which adapter each alias belongs to: kv (io.KV) or sql (io.StoreX).
+  storageKinds: Map<string, 'kv' | 'sql'>;
 }
 
 export function guardContext(svc: ServiceNode, op: OpNode, post: boolean): GuardContext {
@@ -35,7 +37,13 @@ export function guardContext(svc: ServiceNode, op: OpNode, post: boolean): Guard
         || use.capability === 'sql' || use.capability.endsWith('.sql'))
       .map((use) => use.alias),
   );
-  return { params: new Set(op.params.map((param) => param.name)), result: post, storageAliases };
+  const storageKinds = new Map<string, 'kv' | 'sql'>();
+  for (const use of svc.uses) {
+    if (storageAliases.has(use.alias)) {
+      storageKinds.set(use.alias, use.capability === 'sql' || use.capability.endsWith('.sql') ? 'sql' : 'kv');
+    }
+  }
+  return { params: new Set(op.params.map((param) => param.name)), result: post, storageAliases, storageKinds };
 }
 
 export type GuardCompile = { ok: true; code: string } | { ok: false; error: string };
@@ -234,9 +242,15 @@ export function compileGuardPython(expr: Expr, ctx: GuardContext): GuardCompile 
 }
 
 // Go flavour: predicates over `any` boxes, evaluated by g* helpers emitted
-// with the service. Storage capability calls are not compiled yet (the Go
-// KV/SQL surfaces differ from the contract names), so the Go emitter skips a
-// predicate it cannot compile instead of guessing.
+// with the service. kv calls go through io.KV (Has/Get/GetValue/Counter), sql
+// through io.StoreHas/io.StoreGet; any other method has no binding and the
+// predicate stays uncompiled.
+const KV_GUARD_HELPERS: Record<string, string> = {
+  has: 'gKVHas', get: 'gKVGet', counter: 'gKVCounter',
+};
+const SQL_GUARD_HELPERS: Record<string, string> = {
+  has: 'gSQLHas', get: 'gSQLGet',
+};
 export function compileGuardGo(expr: Expr, ctx: GuardContext): GuardCompile {
   const bin = (left: string, right: string, op: string): string => {
     if (op === '&&') return '(gTruth(' + left + ') && gTruth(' + right + '))';
@@ -272,6 +286,23 @@ export function compileGuardGo(expr: Expr, ctx: GuardContext): GuardCompile {
         const compiled = compileGuardGo(index.value, ctx);
         if (!compiled.ok) return compiled;
         return { ok: true, code: 'gIndex(' + object.code + ', ' + compiled.code + ')' };
+      }
+      // Storage capability calls map onto the Go IO facade: kv answers
+      // through io.KV (Has/Get/GetValue/Counter), sql through io.StoreX.
+      if (callee.kind === 'member' && callee.object.kind === 'ident' && ctx.storageAliases.has(callee.object.name)) {
+        const kind = ctx.storageKinds.get(callee.object.name) ?? 'kv';
+        const method = callee.property;
+        const args: string[] = [];
+        for (const arg of expr.args) {
+          if (arg.name) return fail('named argument ' + arg.name + ' is not supported in a guard call');
+          const compiled = compileGuardGo(arg.value, ctx);
+          if (!compiled.ok) return compiled;
+          args.push(compiled.code);
+        }
+        const helper = kind === 'sql' ? SQL_GUARD_HELPERS[method] : KV_GUARD_HELPERS[method];
+        if (!helper) return fail('storage call ' + callee.object.name + '.' + method + ' has no direct runtime guard binding in Go');
+        if (args.length !== 1) return fail('storage call ' + callee.object.name + '.' + method + ' expects one argument in a Go guard');
+        return { ok: true, code: helper + '(io, ' + args[0] + ')' };
       }
       return fail('calls are not evaluated by the Go runtime guard yet');
     }
