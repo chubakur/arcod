@@ -65,7 +65,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   graphql: ['--service', '--out'],
   grpc: ['--service', '--out'],
   migrate: ['--json', '--dialect', '--service', '--olap-url', '--check'],
-  build: ['--reference', '--impl', '--port', '--dialect', '--env', '--json'],
+  build: ['--reference', '--impl', '--port', '--dialect', '--env', '--guards', '--json'],
   test: ['--impl', '--reference', '--port', '--json', '--url', '--service'],
   make: ['--force', '--skip-impl', '--no-test', '--model', '--endpoint', '--max-tokens', '--allow-remote', '--reference', '--port', '--json'],
   run: ['--impl', '--scaffold', '--port', '--detach', '--down', '--json'],
@@ -1484,6 +1484,12 @@ async function runImplCmd(flags: Flags): Promise<void> {
 
 // --dialect names a dialect the same way `arcod migrate` does. An unknown
 // value is a usage error, not a silent fall back to mysql.
+function guardsFlag(flags: Flags): 'enforce' | 'off' | undefined {
+  if (flags.guards === undefined) return undefined;
+  if (flags.guards === 'enforce' || flags.guards === 'off') return flags.guards;
+  throw new UsageError('unknown guards policy ' + flags.guards + ' (enforce, off)');
+}
+
 function dialectFlag(flags: Flags): 'mysql' | 'postgres' | undefined {
   if (flags.dialect === undefined) return undefined;
   if (flags.dialect === 'mysql') return 'mysql';
@@ -1541,7 +1547,7 @@ async function runBuild(flags: Flags): Promise<void> {
     return;
   }
   try {
-    const result = await buildExample(loaded.mod, loaded.dir, { port: flags.port, reference: flags.reference, implDir: flags.impl ? undefined : null, registry: loadRegistry(loaded.dir), dialect: dialectFlag(flags), env: flags.env });
+    const result = await buildExample(loaded.mod, loaded.dir, { port: flags.port, reference: flags.reference, implDir: flags.impl ? undefined : null, registry: loadRegistry(loaded.dir), dialect: dialectFlag(flags), env: flags.env, guards: guardsFlag(flags) });
     const mode = result.impl.length > 0 ? 'impl' : result.reference ? 'reference' : 'scaffold';
     // A build is the step CI wants to gate and script; the same facts the human
     // lines carry go out as one object, so no output has to be parsed.
@@ -1973,6 +1979,7 @@ interface Flags {
   ingressClass?: string;
   out?: string;
   olapUrl?: string;
+  guards?: string;
 }
 
 // A numeric flag that silently becomes NaN ends up in a manifest
@@ -2054,6 +2061,7 @@ function parseFlags(args: string[], command?: string): Flags {
     else if (arg === '--helm') flags.helm = true;
     else if (arg === '--plugins') flags.plugins = true;
     else if (arg === '--dialect') flags.dialect = valueFlag('--dialect', args, ++i);
+    else if (arg === '--guards') flags.guards = valueFlag('--guards', args, ++i);
     else if (arg === '--image') flags.image = valueFlag('--image', args, ++i);
     else if (arg === '--host') flags.host = valueFlag('--host', args, ++i);
     else if (arg === '--namespace') flags.namespace = valueFlag('--namespace', args, ++i);
@@ -2259,9 +2267,10 @@ Ask a local Ollama-compatible model for the operation bodies.`,
 
 Run the loop: check, prompts, bodies, build, test. Stops at the first failure.`,
   build: `usage: arcod build [dir|spec.arc] [--reference | --impl] [--port 8080]
-                     [--dialect mysql|postgres] [--env <name>] [--json]
+                     [--dialect mysql|postgres] [--env <name>] [--guards enforce|off] [--json]
 
-Emit the service, migrations, compose and pages into .arcod/build.`,
+Emit the service, migrations, compose and pages into .arcod/build. --guards off
+leaves pre:/post: declarative; the default enforce compiles them into runtime guards.`,
   test: `usage: arcod test [dir|spec.arc] [--impl] [--reference] [--port 8080]
                      [--json] [--url http://host:port [--service name]]
 

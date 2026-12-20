@@ -52,6 +52,8 @@ export interface BuildOptions {
   // Same registry check() uses: a plugin provider's runtime adapter travels
   // with the build instead of being imported from the package at runtime.
   registry?: ProviderRegistry;
+  // B394: 'off' leaves pre:/post: declarative; default is enforce.
+  guards?: 'enforce' | 'off';
 }
 
 export interface BuildResult {
@@ -1115,6 +1117,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       implLib,
       registry: options.registry,
       dialect,
+      guards: options.guards,
       // An ssr page is served by the service the ui names; only the first
       // service carries it today, so the page cannot be emitted twice.
       pages: index === 0 ? pages : [],

@@ -17,6 +17,7 @@ import { goUnsupported } from './emit/go.ts';
 import { goSignatureProblem, goSourceProblem, pythonSourceProblem } from './syntax.ts';
 import { VERSIONS, isKnownVersion } from './versions.ts';
 import { uiAssetsPathProblem } from './ui-assets.ts';
+import { compileGuard, guardContext } from './emit/guard.ts';
 import { UI_KIT_COMPONENTS, UI_KIT_ICONS } from './ui-kit.ts';
 
 const WRITE_OPS = new Set(['set', 'del', 'put', 'push', 'incr', 'decr', 'update', 'write', 'delete']);
@@ -1297,6 +1298,23 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         diags.push(diag('A062', 'error', mod.file, rule.loc, `services.${svc.name}.rules.index`,
           `index ${rule.path} does not name a field of a record type`,
           'declare type Task = { … } and write index Task.dueAt or index Task (tenantId, dueAt)'));
+      }
+    }
+
+    // A150 — a pre/post predicate the emitted runtime cannot evaluate is a
+    // comment, not a guard. B394 compiles the subset below into runtime
+    // guards; a call, `is`, record literal or unknown name has no honest
+    // translation and must be caught here instead of silently staying
+    // declarative.
+    for (const op of svc.contract) {
+      if (op.kind !== 'op') continue;
+      for (const clause of op.clauses) {
+        if (clause.kind !== 'pre' && clause.kind !== 'post') continue;
+        const compiled = compileGuard(clause.expr, guardContext(svc, op, clause.kind === 'post'));
+        if (compiled.ok) continue;
+        diags.push(diag('A150', 'error', mod.file, clause.expr.loc, `services.${svc.name}.contract.${op.name}.${clause.kind}`,
+          `${clause.kind} predicate cannot run as a runtime guard: ${compiled.error}`,
+          `write a plain predicate over the parameters${clause.kind === 'post' ? ' and result' : ''} (comparisons, logic, arithmetic, storage calls) or enforce it inside the body`));
       }
     }
 

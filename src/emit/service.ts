@@ -1,4 +1,5 @@
 import type { CapUse, ModuleNode, OpNode, ServiceNode, TypeDecl, TypeExpr } from '../ast.ts';
+import { compileGuard, guardContext } from './guard.ts';
 import { implBodyFor, implBodyKeyFor, implBodyPath, topLevelDeclarations } from '../impl.ts';
 import { dialectNamed, MYSQL } from '../dialects.ts';
 import { asOnce } from '../check.ts';
@@ -46,6 +47,9 @@ export interface EmitOptions {
   // Pages the service itself serves (ui render: ssr): route and final HTML.
   // dataOp names the parameterless GET whose result is folded into the page
   pages?: Array<{ route: string; html: string; dataOp?: string | null }>;
+  // B394: compile pre:/post: into runtime guards. 'off' leaves the clauses in
+  // the contract and the prompt only, for a build that wants the old shape.
+  guards?: 'enforce' | 'off';
   // A module may declare several services; naming one emits that service.
   // Omitted, the first internal service is emitted, which is what every
   // single-service module means.
@@ -2047,6 +2051,7 @@ const BUILTIN_ERRORS = {
   NotFound: { status: 404, message: 'not found' },
   Gone: { status: 410, message: 'already consumed' },
   Conflict: { status: 409, message: 'conflict' },
+  PreconditionFailed: { status: 422, message: 'precondition failed' },
   RateLimited: { status: 429, message: 'too many requests' },
   Unavailable: { status: 503, message: 'temporarily unavailable' },
 };
@@ -2059,7 +2064,7 @@ function sendError(res, name, values) {
   // An Internal error carries the sentence about what broke inside; Invalid
   // carries the field the caller forgot (insert Room: missing id). Both are
   // written by us and are the only clue the client gets.
-  const own = (name === 'Internal' || name === 'Invalid') && values && typeof values.message === 'string';
+  const own = (name === 'Internal' || name === 'Invalid' || name === 'PreconditionFailed') && values && typeof values.message === 'string';
   const detail = own && values.message !== 'Internal' && values.message !== 'Invalid'
     ? values.message
     : info.message;
@@ -3066,6 +3071,7 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
     // operator nothing about what was checked.
     store: storageKind(svc) ?? 'kv',
     consumedError: consumedErrorName(svc) ?? (errors.Gone ? 'Gone' : 'NotFound'),
+    guards: options.guards ?? 'enforce',
   };
 
   const readOp = svc.contract.find((op) => op.name === 'read');
@@ -3676,6 +3682,35 @@ function sqlEntityIoLines(): string[] {
   ];
 }
 
+// B394: compile the pre:/post: clauses of the operations this emitter serves
+// into async predicate functions. A predicate A150 rejects is skipped here;
+// check already refused the spec, so an emitter called without check still
+// builds.
+function guardTables(svc: ServiceNode, ops: OpNode[]): string {
+  const pre: Record<string, string[]> = {};
+  const post: Record<string, string[]> = {};
+  for (const op of ops) {
+    for (const clause of op.clauses) {
+      if (clause.kind !== 'pre' && clause.kind !== 'post') continue;
+      const compiled = compileGuard(clause.expr, guardContext(svc, op, clause.kind === 'post'));
+      if (!compiled.ok) continue;
+      const table = clause.kind === 'pre' ? pre : post;
+      if (!Object.hasOwn(table, op.name)) table[op.name] = [];
+      table[op.name].push('(' + compiled.code + ')');
+    }
+  }
+  const lines: string[] = ['const PRE_GUARDS = {'];
+  for (const name of Object.keys(pre)) {
+    lines.push('  ' + JSON.stringify(name) + ': async function(io, input) { return (' + pre[name].join(' && ') + '); },');
+  }
+  lines.push('};', 'const POST_GUARDS = {');
+  for (const name of Object.keys(post)) {
+    lines.push('  ' + JSON.stringify(name) + ': async function(io, input, result) { return (' + post[name].join(' && ') + '); },');
+  }
+  lines.push('};', '');
+  return lines.join('\n');
+}
+
 function implHandlers(
   svc: ServiceNode,
   impl: Record<string, string>,
@@ -4256,6 +4291,7 @@ function implHandlers(
     '',
   );
   parts.push(TX_GATE_SOURCE);
+  parts.push(guardTables(svc, ops));
 
   parts.push(
     "const BODYLESS_METHODS = new Set(['GET', 'HEAD', 'DELETE']);",
@@ -4383,6 +4419,19 @@ function implHandlers(
     '  if (invalid) return send(res, 400, JSON.stringify({ error: \'Invalid\', message: invalid }));',
     '  const denied = await authorizeOwner(AUTHZ[opName], io, input);',
     '  if (denied) return sendError(res, denied);',
+    // B394: a pre: clause runs before the body on the boundary input; a
+    // violation is a 422 PreconditionFailed with the operation named, not a
+    // body that has to remember the check. CONFIG.guards === 'off' turns the
+    // emitted guards off without rebuilding the spec.
+    '  if (CONFIG.guards !== "off" && PRE_GUARDS[opName]) {',
+    '    let allowed = false;',
+    '    try { allowed = !!(await PRE_GUARDS[opName](io, input)); } catch { allowed = false; }',
+    '    if (!allowed) {',
+    '      metricCapability("guard.pre." + opName);',
+    '      console.warn("precondition failed: " + opName);',
+    '      return sendError(res, "PreconditionFailed", { message: "precondition failed: " + opName });',
+    '    }',
+    '  }',
     '  const tx = TX_OPS.has(opName);',
     '  let out;',
     '  try {',
@@ -4422,6 +4471,18 @@ function implHandlers(
     // record that carries both result and a spread status keeps the marker.
     '  const envelope = Object.hasOwn(out, "result");',
     '  const result = envelope ? out.result : out;',
+    // B394: a post: clause judges the result before it is sent. A violation
+    // is a 500: the service must not quietly hand out an answer its own
+    // contract says impossible.
+    '  if (CONFIG.guards !== "off" && POST_GUARDS[opName]) {',
+    '    let held = false;',
+    '    try { held = !!(await POST_GUARDS[opName](io, input, result)); } catch { held = false; }',
+    '    if (!held) {',
+    '      metricCapability("guard.post." + opName);',
+    '      console.error("postcondition failed: " + opName);',
+    '      return sendError(res, "Internal", { message: "postcondition failed: " + opName });',
+    '    }',
+    '  }',
     '  let status = statuses[0].code;',
     '  const chosen = envelope ? out.status : undefined;',
     '  if (chosen !== undefined && chosen !== null && chosen !== \"\") {',
@@ -4972,6 +5033,7 @@ function errorInfo(name: string): { status: number; message: string } {
     NotFound: { status: 404, message: 'not found' },
     Gone: { status: 410, message: 'already consumed' },
     Conflict: { status: 409, message: 'conflict' },
+    PreconditionFailed: { status: 422, message: 'precondition failed' },
     RateLimited: { status: 429, message: 'too many requests' },
     Unavailable: { status: 503, message: 'temporarily unavailable' },
   };

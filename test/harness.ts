@@ -29,6 +29,8 @@ export interface StartOptions {
   reference?: boolean;
   // Plugin providers reach the build the same way check sees them.
   registry?: ProviderRegistry;
+  // B394: build-time guards policy (enforce default, off keeps clauses declarative).
+  guards?: 'enforce' | 'off';
 }
 
 const MEMORY_DRIVERS = {
@@ -57,6 +59,7 @@ export async function startService(source: string, options: StartOptions = {}): 
     implLib: options.implLib ?? null,
     reference: options.reference,
     registry: options.registry,
+    guards: options.guards,
   });
 
   // A hardcoded port range races other test files: a losing child dies on
