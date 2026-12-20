@@ -56,6 +56,9 @@ interface Context {
   // below collapses any value carrying `id` to that id, which is right for a
   // path capture or a scalar id and wrong for a record-typed parameter.
   recordTypes: Set<string>;
+  // Type aliases of the module, so a guard probe can synthesize a primitive
+  // value for a parameter typed `type Key = string` instead of skipping it.
+  aliases: Map<string, TypeExpr>;
 }
 
 function declaredEmbedDim(mod: ModuleNode): number | null {
@@ -223,13 +226,18 @@ async function runServiceExamples(
   if (!child && !externalBaseUrl) throw lastError ?? new Error('service did not start');
   const baseUrl = externalBaseUrl ? externalBaseUrl.replace(/\/+$/, '') : 'http://127.0.0.1:' + port;
   const recordTypes = new Set<string>();
-  for (const decl of mod.types) if (decl.type.kind === 'record') recordTypes.add(decl.name);
+  const aliases = new Map<string, TypeExpr>();
+  for (const decl of mod.types) {
+    if (decl.type.kind === 'record') recordTypes.add(decl.name);
+    else aliases.set(decl.name, decl.type);
+  }
   const ctx: Context = {
     service,
     ops: service.contract.filter((op) => op.kind === 'op'),
     baseUrl,
     statusToError: buildStatusMap(service, mod),
     recordTypes,
+    aliases,
   };
 
   try {
@@ -272,22 +280,29 @@ function hasGuardClauses(service: ServiceNode): boolean {
 // Base values for the parameters of an operation, enough to send a valid
 // request for the primitive types a guard counterexample needs. A record or
 // an alias the harness cannot spell makes the probe skip instead of guessing.
-function guardBase(type: TypeExpr): unknown | undefined {
+function guardBase(type: TypeExpr, aliases: Map<string, TypeExpr>, seen: Set<string> = new Set()): unknown | undefined {
   if (type.kind === 'optional') return null;
-  if (type.kind === 'union') return type.variants.length > 0 ? guardBase(type.variants[0]) : null;
+  if (type.kind === 'union') return type.variants.length > 0 ? guardBase(type.variants[0], aliases, seen) : null;
   if (type.kind === 'record') return null;
   if (type.kind === 'named') {
     if (type.name === 'string') return 'arcod-guard';
     if (type.name === 'int' || type.name === 'number') return 1;
     if (type.name === 'bool') return true;
+    // Only primitive aliases are resolved: a uuid/bytes/instant shape needs
+    // a valid value the probe cannot invent, and an invalid one would be
+    // refused by input validation before the guard runs.
+    const alias = aliases.get(type.name);
+    if (alias && !seen.has(type.name)) {
+      return guardBase(alias, aliases, new Set([...seen, type.name]));
+    }
   }
   return undefined;
 }
 
-function guardBaseArgs(op: OpNode): unknown[] | null {
+function guardBaseArgs(op: OpNode, aliases: Map<string, TypeExpr>): unknown[] | null {
   const args: unknown[] = [];
   for (const param of op.params) {
-    const value = guardBase(param.type);
+    const value = guardBase(param.type, aliases);
     if (value === undefined) return null;
     args.push(value);
   }
@@ -360,7 +375,7 @@ async function runGuardProbes(ctx: Context): Promise<GuardResult[]> {
       else if (clause.kind === 'post') post.push(clause.expr);
     }
     if (pre.length === 0 && post.length === 0) continue;
-    const base = guardBaseArgs(op);
+    const base = guardBaseArgs(op, ctx.aliases);
     // Parameters with an alias or record shape have no synthesized value yet;
     // a skipped row for every such operation drowns the real skips (invariant
     // predicates) in the report, so the probe is simply absent.
