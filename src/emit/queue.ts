@@ -746,6 +746,7 @@ async function runScheduled(spec) {
     const controller = new AbortController();
     const out = await spec.fn({}, makeIo({ headers: {}, signal: controller.signal, messageId: null }));
     if (out && out.error) console.error('[arcod] scheduled job ' + spec.name + ' failed: ' + out.error);
+    else if (typeof workflowAfterJob === 'function') await workflowAfterJob(spec.name);
   } catch (error) {
     console.error('[arcod] scheduled job ' + spec.name + ' failed: ' + (error && error.message ? error.message : String(error)));
   } finally {

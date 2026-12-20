@@ -3993,9 +3993,12 @@ export function checkSqlInterpolation(mod: ModuleNode, diags: Diagnostic[], impl
 function workflowExecutable(mod: ModuleNode, wf: WorkflowNode, options: CheckOptions): boolean {
   const trigger = wf.trigger;
   if (!trigger || !['cron', 'after', 'at'].includes(trigger.kind)) return false;
+  let afterJob: string | null = null;
   if (trigger.kind === 'after') {
     const only = trigger.args.length === 1 ? trigger.args[0] : null;
-    if (!only || only.value.kind !== 'duration') return false;
+    if (!only) return false;
+    if (only.value.kind === 'ident') afterJob = only.value.name;
+    else if (only.value.kind !== 'duration') return false;
   }
   if (trigger.kind === 'at') {
     const only = trigger.args.length === 1 ? trigger.args[0] : null;
@@ -4011,6 +4014,7 @@ function workflowExecutable(mod: ModuleNode, wf: WorkflowNode, options: CheckOpt
     if (!owner) {
       owner = mod.services.find((svc) => svc.name === serviceName && !svc.external) ?? null;
       if (!owner || (owner.language ?? 'node') !== 'node') return false;
+      if (afterJob !== null && !owner.contract.some((item) => item.kind === 'job' && item.name === afterJob)) return false;
     }
     if (owner.name !== serviceName) return false;
     const op = owner.contract.find((item) => item.kind === 'op' && item.name === opName);

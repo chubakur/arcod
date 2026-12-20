@@ -131,3 +131,66 @@ test('workflow-triage example branches after intake and publishes the verdict', 
     child.kill('SIGKILL');
   }
 });
+
+test('after <Job> trigger starts the workflow when the scheduled job finishes', async () => {
+  const spec = [
+    'module wfafterjob @0.1.0 {}',
+    '',
+    'use capability arcod.std.kv @1',
+    '',
+    'type Text = string',
+    '',
+    'service S : http {',
+    '  uses store: kv',
+    '  contract {',
+    '    public op work() -> Text { route: "POST /v1/work" }',
+    '    public op state() -> string { route: "GET /v1/state" }',
+    '    job tick() {',
+    '      every: 120ms',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'workflow W {',
+    '  trigger after tick',
+    '  step a() -> Text { call: S.work }',
+    '}',
+    '',
+  ].join('\n');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-wf-job-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'work.mjs'), "export async function work(input, io) {\n  const n = Number((await io.get('runs')) || 0) + 1;\n  await io.set('runs', String(n));\n  return { result: 'ok' };\n}\n");
+  await writeFile(join(implDir, 'tick.mjs'), "export async function tick(input, io) { return {}; }\n");
+  await writeFile(join(implDir, 'state.mjs'), "export async function state(input, io) { return { result: String((await io.get('runs')) || '0') }; }\n");
+  const built = await buildExample(parse(spec, 'main.arc'), dir, { implDir });
+  const entry = join(built.dir, 'service', 'index.mjs');
+  const port = await freePort();
+  const child = spawn(process.execPath, [entry], {
+    env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  drainStderr(child);
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    let up = false;
+    for (let attempt = 0; attempt < 100 && !up; attempt++) {
+      try {
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(up, 'service answers /healthz');
+    let runs = 0;
+    for (let attempt = 0; attempt < 100 && runs < 1; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const res = await fetch(base + '/v1/state');
+      assert.equal(res.status, 200);
+      runs = Number(String(await res.text()) || 0);
+    }
+    assert.ok(runs >= 1, 'workflow started after the scheduled job finished');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});

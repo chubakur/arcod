@@ -15,7 +15,7 @@ function typeName(type: { kind: string; name?: string } | null): string | null {
   return type && type.kind === 'named' && typeof type.name === 'string' ? type.name : null;
 }
 
-function triggerInfo(trigger: TriggerNode | null): { kind: string; cron?: string; delayMs?: number; atMs?: number } {
+function triggerInfo(trigger: TriggerNode | null): { kind: string; cron?: string; delayMs?: number; atMs?: number; job?: string } {
   if (!trigger) return { kind: 'none' };
   if (trigger.kind === 'cron') {
     const first = trigger.args[0];
@@ -30,6 +30,11 @@ function triggerInfo(trigger: TriggerNode | null): { kind: string; cron?: string
     if (value && value.kind === 'duration') {
       const ms = value.value * (UNITS_MS[String(value.unit).toLowerCase()] ?? 0);
       if (ms > 0) return { kind: 'after', delayMs: ms };
+    }
+    if (value && value.kind === 'ident') return { kind: 'after-job', job: value.name };
+    if (value && value.kind === 'member') {
+      const property = value.property;
+      return { kind: 'after-job', job: property };
     }
     return { kind: 'after' };
   }
@@ -372,6 +377,18 @@ function wfArmOneShot(wf, runAt) {
     }
   }, delay);
   return timer;
+}
+
+async function workflowAfterJob(jobName) {
+  for (const wf of WORKFLOWS) {
+    const trigger = wf.trigger || { kind: 'none' };
+    if (trigger.kind !== 'after-job' || trigger.job !== jobName) continue;
+    try {
+      await wfStart(wf.name);
+    } catch (error) {
+      console.error('[arcod] workflow ' + wf.name + ' after job ' + jobName + ' failed: ' + (error && error.message ? error.message : String(error)));
+    }
+  }
 }
 
 function startWorkflows() {
