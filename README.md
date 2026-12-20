@@ -3880,7 +3880,9 @@ This is a vertical slice, not a finished language.
   parameters, `result` (post), member access, arithmetic, comparisons, logic,
   `in` over lists and storage capability calls such as `store.has(id)`; `check`
   rejects anything else with `A150`. `arcod build --guards off` leaves the
-  clauses declarative. Go and Python runtimes do not evaluate them yet.
+  clauses declarative. Python evaluates the same subset (storage calls map to
+  the io facade); Go evaluates the pure subset (literals, parameters, `result`,
+  fields, operators, lists) and skips a predicate that needs a storage call.
 - a `job` without an `on:` consumer is still parsed but not executed
   (`W017`): there is no state model or selection condition yet. Queue-backed
   consumers do run, with retry and dead letters.

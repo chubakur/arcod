@@ -971,7 +971,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         if (olapTables.length > 0) emittedOlapTables.set(svc.name, olapTables.map((table) => table.name));
       }
       files.push(
-        [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies, imports)],
+        [join(serviceDir, 'main.py'), pythonMain(mod, svc, bodies, imports, options.guards !== 'off')],
         [join(serviceDir, 'Dockerfile'), pythonDockerfile(carries, hasSql ? dialect : null, hasVector)],
       );
       if (carries) files.push([join(serviceDir, 'arcodio.py'), pythonArcodio(mod, svc)]);
@@ -1037,7 +1037,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
             .map((migration) => ({ version: migration.version, name: migration.name, checksum: migration.checksum, up: migration.up }))
         : [];
       files.push(
-        [join(serviceDir, 'main.go'), goMain(mod, svc)],
+        [join(serviceDir, 'main.go'), goMain(mod, svc, options.guards !== 'off')],
         [join(serviceDir, 'ops.go'), goOps(mod, svc, bodies, helpers)],
         // The facade is part of every Go service: op signatures name
         // *arcodio.IO even when no store is declared.

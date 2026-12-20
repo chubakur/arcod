@@ -1,4 +1,10 @@
 import { test } from 'node:test';
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildExample } from '../src/build.ts';
+import { drainStderr } from './child.ts';
 import assert from 'node:assert/strict';
 import { startService } from './harness.ts';
 import { parse } from '../src/parser.ts';
@@ -155,4 +161,198 @@ test('check rejects predicates the runtime cannot evaluate (A150)', () => {
   assert.deepEqual(diagnosticsFor('pre: missing > 0'), ['A150']);
   assert.deepEqual(diagnosticsFor('pre: len(amount) > 0'), ['A150']);
   assert.deepEqual(diagnosticsFor('post: result is NotFound'), ['A150']);
+});
+
+const PY_SPEC = [
+  'module pyguards @0.1.0 {',
+  '}',
+  '',
+  'type Receipt = { id: string }',
+  'error Invalid',
+  '',
+  'service PyGuards : http {',
+  '  language: python',
+  '  contract {',
+  '    public op reserve(amount: int, id: string) -> Receipt {',
+  '      route: "POST /v1/reserve"',
+  '      errors: Invalid',
+  '      pre: amount > 0',
+  '      post: result.id != null',
+  '    }',
+  '',
+  '    public op broken(id: string) -> Receipt {',
+  '      route: "POST /v1/broken"',
+  '      errors: Invalid',
+  '      post: result.id != null',
+  '    }',
+  '  }',
+  '}',
+].join('\n');
+
+const PY_RESERVE = [
+  'def reserve(input, io):',
+  '    return {"id": input.get("id")}',
+  '',
+].join('\n');
+
+const PY_BROKEN = [
+  'def broken(input, io):',
+  '    return None',
+  '',
+].join('\n');
+
+async function pyPort(): Promise<number> {
+  const net = await import('node:net');
+  return await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+test('python runtime guards: pre 422, post 500 on result.id', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pyguards-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'reserve.py'), PY_RESERVE, 'utf8');
+  await writeFile(join(implDir, 'broken.py'), PY_BROKEN, 'utf8');
+  const built = await buildExample(parse(PY_SPEC, 'main.arc'), dir, { implDir });
+  const port = await pyPort();
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port) },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  drainStderr(child);
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    let up = false;
+    for (let attempt = 0; attempt < 80 && !up; attempt++) {
+      try {
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(up, 'python service answers /healthz');
+    const denied = await fetch(base + '/v1/reserve', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 0, id: 'a' }),
+    });
+    assert.equal(denied.status, 422);
+    assert.equal((await denied.json()).error, 'PreconditionFailed');
+    const ok = await fetch(base + '/v1/reserve', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 3, id: 'b' }),
+    });
+    assert.equal(ok.status, 201);
+    assert.deepEqual(await ok.json(), { id: 'b' });
+    const broken = await fetch(base + '/v1/broken', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'c' }),
+    });
+    assert.equal(broken.status, 500);
+    const body = await broken.json();
+    assert.equal(body.error, 'Internal');
+    assert.match(body.message, /postcondition failed: broken/);
+  } finally {
+    child.kill();
+  }
+});
+
+const GO_SPEC = [
+  'module goguards @0.1.0 {',
+  '}',
+  '',
+  'type Receipt = { id: string }',
+  'error Invalid',
+  '',
+  'service GoGuards : http {',
+  '  language: go',
+  '  contract {',
+  '    public op reserve(amount: int, id: string) -> Receipt {',
+  '      route: "POST /v1/reserve"',
+  '      errors: Invalid',
+  '      pre: amount > 0',
+  '      post: result.id != null',
+  '    }',
+  '',
+  '    public op broken(id: string) -> Receipt {',
+  '      route: "POST /v1/broken"',
+  '      errors: Invalid',
+  '      post: result.id != null',
+  '    }',
+  '  }',
+  '}',
+].join('\n');
+
+const GO_RESERVE = [
+  'func opReserve(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+  '\treturn map[string]any{"id": in["id"]}, nil',
+  '}',
+  '',
+].join('\n');
+
+const GO_BROKEN = [
+  'func opBroken(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+  '\treturn nil, nil',
+  '}',
+  '',
+].join('\n');
+
+test('go runtime guards: pre 422, post 500 on result.id', async () => {
+  const { spawnSync } = await import('node:child_process');
+  if (spawnSync('go', ['version'], { stdio: 'ignore' }).status !== 0) return;
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-goguards-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'reserve.go'), GO_RESERVE, 'utf8');
+  await writeFile(join(implDir, 'broken.go'), GO_BROKEN, 'utf8');
+  await buildExample(parse(GO_SPEC, 'main.arc'), dir, {});
+  const serviceDir = join(dir, '.arcod', 'build', 'service');
+  const binary = join(dir, 'service');
+  const built = spawnSync('go', ['build', '-o', binary, '.'], {
+    cwd: serviceDir, encoding: 'utf8', env: { ...process.env, GOFLAGS: '-mod=mod' },
+  });
+  assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+  const port = await pyPort();
+  const child = spawn(binary, [], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  drainStderr(child);
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    let up = false;
+    for (let attempt = 0; attempt < 80 && !up; attempt++) {
+      try {
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(up, 'go service answers /healthz');
+    const denied = await fetch(base + '/v1/reserve', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 0, id: 'a' }),
+    });
+    assert.equal(denied.status, 422);
+    assert.equal((await denied.json()).error, 'PreconditionFailed');
+    const ok = await fetch(base + '/v1/reserve', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ amount: 3, id: 'b' }),
+    });
+    assert.equal(ok.status, 201);
+    assert.deepEqual(await ok.json(), { id: 'b' });
+    const broken = await fetch(base + '/v1/broken', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'c' }),
+    });
+    assert.equal(broken.status, 500);
+    const body = await broken.json();
+    assert.equal(body.error, 'Internal');
+    assert.match(body.message, /postcondition failed: broken/);
+  } finally {
+    child.kill();
+  }
 });

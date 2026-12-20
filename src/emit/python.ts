@@ -16,6 +16,7 @@ import { olapTablesFromTypes, olapUseOptions } from './olap.ts';
 import { pythonOlapSource } from './python-olap.ts';
 import { pythonVectorSource } from './python-vector.ts';
 import { pythonStreamSource } from './python-stream.ts';
+import { compileGuardPython, guardContext } from './guard.ts';
 
 // Features the first Python kit does not carry. It refuses by name instead of
 // generating a service that answers half the contract: a stub that 404s a
@@ -377,7 +378,7 @@ function pythonValue(value: string | number | boolean | null): string {
 
 const ERROR_TABLE: Array<[string, number]> = [
   ['Invalid', 400], ['Unauthorized', 401], ['Forbidden', 403], ['NotFound', 404],
-  ['Gone', 410], ['Conflict', 409], ['RateLimited', 429], ['Unavailable', 503],
+  ['Gone', 410], ['Conflict', 409], ['PreconditionFailed', 422], ['RateLimited', 429], ['Unavailable', 503],
   ['NotImplemented', 501],
 ];
 
@@ -470,7 +471,58 @@ function pythonConsumer(job: PythonJob): string {
   return lines.join('\n');
 }
 
-export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}, imports: string[] = []): string {
+// B394: pre:/post: predicates as Python guard callables. When guards are off
+// the tables stay empty and dispatch's _pre_guard/_post_guard become no-ops.
+function pythonGuardTables(svc: ServiceNode, guardsOn: boolean): string[] {
+  const pre: Record<string, string[]> = {};
+  const post: Record<string, string[]> = {};
+  if (guardsOn) {
+    for (const op of svc.contract) {
+      if (op.kind !== 'op') continue;
+      for (const clause of op.clauses) {
+        if (clause.kind !== 'pre' && clause.kind !== 'post') continue;
+        const compiled = compileGuardPython(clause.expr, guardContext(svc, op, clause.kind === 'post'));
+        if (!compiled.ok) continue;
+        const table = clause.kind === 'pre' ? pre : post;
+        if (!Object.hasOwn(table, op.name)) table[op.name] = [];
+        table[op.name].push('(' + compiled.code + ')');
+      }
+    }
+  }
+  const lines: string[] = [
+    'def _gfield(value, name):',
+    '    if isinstance(value, dict):',
+    '        return value.get(name)',
+    '    return getattr(value, name, None)',
+    '',
+    'def _guard_ok(fn, *args):',
+    '    try:',
+    '        return bool(fn(*args))',
+    '    except Exception:',
+    '        return False',
+    '',
+    'PRE_GUARDS = {',
+  ];
+  for (const name of Object.keys(pre)) lines.push('    ' + pythonString(name) + ': lambda values: ' + pre[name].join(' and ') + ',');
+  lines.push('}', 'POST_GUARDS = {');
+  for (const name of Object.keys(post)) lines.push('    ' + pythonString(name) + ': lambda values, result: ' + post[name].join(' and ') + ',');
+  lines.push('}',
+    '',
+    'def _pre_guard(name, values):',
+    '    fn = PRE_GUARDS.get(name)',
+    '    if fn is not None and not _guard_ok(fn, values):',
+    '        raise ArcError("PreconditionFailed", "precondition failed: " + name)',
+    '',
+    'def _post_guard(name, values, result):',
+    '    fn = POST_GUARDS.get(name)',
+    '    if fn is not None and not _guard_ok(fn, values, result):',
+    '        raise ArcError("Internal", "postcondition failed: " + name)',
+    '',
+  );
+  return lines;
+}
+
+export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}, imports: string[] = [], guardsOn = true): string {
   const ops = opEntries(mod, svc);
   // B392: an internal op has no route and no http door, but its body is
   // still emitted and dispatch() runs it in-process (a body in the same
@@ -995,15 +1047,18 @@ lines.push('');
     lines.push('TRANSACTIONAL = frozenset((' + txOps.map((name) => pythonString(name) + ',').join(' ') + '))');
     lines.push('');
   }
+  lines.push(...pythonGuardTables(svc, guardsOn));
   lines.push('def dispatch(name, values, from_url):');
   lines.push('    for field, kind in INPUT_KINDS.get(name, {}).items():');
   lines.push('        values[field] = coerce(kind, values.get(field), field in from_url, field)');
+  lines.push('    _pre_guard(name, values)');
   if (txOps.length > 0) {
     lines.push('    if name in TRANSACTIONAL:');
     lines.push('        ' + txClient + '.begin()');
     lines.push('        try:');
     lines.push('            result = globals()[name](values, IO)');
     lines.push('            ' + txClient + '.commit()');
+    lines.push('            _post_guard(name, values, result)');
     lines.push('            return result');
     lines.push('        except Exception:');
     lines.push('            try:');
@@ -1011,9 +1066,13 @@ lines.push('');
     lines.push('            except Exception:');
     lines.push('                pass');
     lines.push('            raise');
-    lines.push('    return globals()[name](values, IO)');
+    lines.push('    result = globals()[name](values, IO)');
+    lines.push('    _post_guard(name, values, result)');
+    lines.push('    return result');
   } else {
-    lines.push('    return globals()[name](values, IO)');
+    lines.push('    result = globals()[name](values, IO)');
+    lines.push('    _post_guard(name, values, result)');
+    lines.push('    return result');
   }
   if (jobs.length > 0) {
     lines.push('');

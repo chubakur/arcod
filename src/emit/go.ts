@@ -2,7 +2,8 @@
 // Node emitter, but in Go. The contract parts — routes, input kinds, success
 // status — are read from the contract IR, so a fix there reaches both languages
 // and the two emitters cannot drift into two contracts.
-import type { ModuleNode, ServiceNode } from '../ast.ts';
+import type { ModuleNode, OpNode, ServiceNode } from '../ast.ts';
+import { compileGuardGo, guardContext } from './guard.ts';
 import { contractOps, successOutcomes, successStatus, type ContractOp, type ParamDefault } from './contract.ts';
 import { bodyLimits, bytesParamOf, messageForError, routeOf, statusForError } from './service.ts';
 import { endpointEnv } from '../providers.ts';
@@ -339,7 +340,224 @@ function statusLiteral(op: ContractOp, svc: ServiceNode): string {
   return String(successStatus(opOf(svc, op)));
 }
 
-export function goMain(mod: ModuleNode, svc: ServiceNode): string {
+// B394: runtime pre:/post: guards for the Go handlers. The helpers compare
+// boxed JSON values (map[string]any, []any, float64, string, bool); a
+// predicate the Go compiler cannot translate is skipped by the emitter.
+function goGuardSource(svc: ServiceNode, ops: OpNode[], guardsOn: boolean): string[] {
+  const pre: Record<string, string[]> = {};
+  const post: Record<string, string[]> = {};
+  if (guardsOn) {
+    for (const op of ops) {
+      for (const clause of op.clauses) {
+        if (clause.kind !== 'pre' && clause.kind !== 'post') continue;
+        const compiled = compileGuardGo(clause.expr, guardContext(svc, op, clause.kind === 'post'));
+        if (!compiled.ok) continue;
+        const table = clause.kind === 'pre' ? pre : post;
+        if (!Object.hasOwn(table, op.name)) table[op.name] = [];
+        table[op.name].push('gTruth(' + compiled.code + ')');
+      }
+    }
+  }
+  const lines: string[] = [
+    'func gTruth(v any) bool {',
+    '\tswitch x := v.(type) {',
+    '\tcase nil:',
+    '\t\treturn false',
+    '\tcase bool:',
+    '\t\treturn x',
+    '\tcase string:',
+    '\t\treturn x != ""',
+    '\tcase float64:',
+    '\t\treturn x != 0',
+    '\tcase int:',
+    '\t\treturn x != 0',
+    '\tcase int64:',
+    '\t\treturn x != 0',
+    '\t}',
+    '\treturn true',
+    '}',
+    '',
+    'func gNumber(v any) (float64, bool) {',
+    '\tswitch x := v.(type) {',
+    '\tcase float64:',
+    '\t\treturn x, true',
+    '\tcase int:',
+    '\t\treturn float64(x), true',
+    '\tcase int64:',
+    '\t\treturn float64(x), true',
+    '\t}',
+    '\treturn 0, false',
+    '}',
+    '',
+    'func gEq(a, b any) bool {',
+    '\tan, aok := gNumber(a)',
+    '\tbn, bok := gNumber(b)',
+    '\tif aok && bok {',
+    '\t\treturn an == bn',
+    '\t}',
+    '\tja, ea := json.Marshal(a)',
+    '\tjb, eb := json.Marshal(b)',
+    '\treturn ea == nil && eb == nil && string(ja) == string(jb)',
+    '}',
+    '',
+    'func gCmp(op string, a, b any) bool {',
+    '\tan, aok := gNumber(a)',
+    '\tbn, bok := gNumber(b)',
+    '\tif aok && bok {',
+    '\t\tswitch op {',
+    '\t\tcase "<":',
+    '\t\t\treturn an < bn',
+    '\t\tcase ">":',
+    '\t\t\treturn an > bn',
+    '\t\tcase "<=":',
+    '\t\t\treturn an <= bn',
+    '\t\tcase ">=":',
+    '\t\t\treturn an >= bn',
+    '\t\t}',
+    '\t}',
+    '\tas, aok := a.(string)',
+    '\tbs, bok := b.(string)',
+    '\tif aok && bok {',
+    '\t\tswitch op {',
+    '\t\tcase "<":',
+    '\t\t\treturn as < bs',
+    '\t\tcase ">":',
+    '\t\t\treturn as > bs',
+    '\t\tcase "<=":',
+    '\t\t\treturn as <= bs',
+    '\t\tcase ">=":',
+    '\t\t\treturn as >= bs',
+    '\t\t}',
+    '\t}',
+    '\treturn false',
+    '}',
+    '',
+    'func gMath(op string, a, b any) any {',
+    '\tif op == "+" {',
+    '\t\tif as, aok := a.(string); aok {',
+    '\t\t\tif bs, bok := b.(string); bok {',
+    '\t\t\t\treturn as + bs',
+    '\t\t\t}',
+    '\t\t}',
+    '\t}',
+    '\tan, aok := gNumber(a)',
+    '\tbn, bok := gNumber(b)',
+    '\tif !aok || !bok {',
+    '\t\treturn nil',
+    '\t}',
+    '\tswitch op {',
+    '\tcase "+":',
+    '\t\treturn an + bn',
+    '\tcase "-":',
+    '\t\treturn an - bn',
+    '\tcase "*":',
+    '\t\treturn an * bn',
+    '\tcase "/":',
+    '\t\tif bn == 0 {',
+    '\t\t\treturn nil',
+    '\t\t}',
+    '\t\treturn an / bn',
+    '\tcase "%":',
+    '\t\tif bn == 0 {',
+    '\t\t\treturn nil',
+    '\t\t}',
+    '\t\treturn float64(int64(an) % int64(bn))',
+    '\t}',
+    '\treturn nil',
+    '}',
+    '',
+    'func gNeg(v any) any {',
+    '\tn, ok := gNumber(v)',
+    '\tif !ok {',
+    '\t\treturn nil',
+    '\t}',
+    '\treturn -n',
+    '}',
+    '',
+    'func gIn(a, b any) bool {',
+    '\titems, ok := b.([]any)',
+    '\tif !ok {',
+    '\t\treturn false',
+    '\t}',
+    '\tfor _, item := range items {',
+    '\t\tif gEq(a, item) {',
+    '\t\t\treturn true',
+    '\t\t}',
+    '\t}',
+    '\treturn false',
+    '}',
+    '',
+    'func gField(v any, name string) any {',
+    '\tif m, ok := v.(map[string]any); ok {',
+    '\t\treturn m[name]',
+    '\t}',
+    '\treturn nil',
+    '}',
+    '',
+    'func gIndex(v any, i any) any {',
+    '\tif items, ok := v.([]any); ok {',
+    '\t\tif n, nok := gNumber(i); nok && n >= 0 && int(n) < len(items) {',
+    '\t\t\treturn items[int(n)]',
+    '\t\t}',
+    '\t}',
+    '\tif m, ok := v.(map[string]any); ok {',
+    '\t\treturn m[fmt.Sprint(i)]',
+    '\t}',
+    '\treturn nil',
+    '}',
+    '',
+    'var preGuards = map[string]func(map[string]any) bool{',
+  ];
+  for (const name of Object.keys(pre)) lines.push('\t' + goString(name) + ': func(in map[string]any) bool { return ' + pre[name].join(' && ') + ' },');
+  lines.push('}', '', 'var postGuards = map[string]func(map[string]any, any) bool{');
+  for (const name of Object.keys(post)) lines.push('\t' + goString(name) + ': func(in map[string]any, result any) bool { return ' + post[name].join(' && ') + ' },');
+  lines.push('}',
+    '',
+    'func preGuard(name string, in map[string]any) error {',
+    '\tfn, ok := preGuards[name]',
+    '\tif !ok {',
+    '\t\treturn nil',
+    '\t}',
+    '\tpassed := false',
+    '\tfunc() {',
+    '\t\tdefer func() {',
+    '\t\t\tif recover() != nil {',
+    '\t\t\t\tpassed = false',
+    '\t\t\t}',
+    '\t\t}()',
+    '\t\tpassed = fn(in)',
+    '\t}()',
+    '\tif !passed {',
+    '\t\treturn &OpError{Name: "PreconditionFailed", Status: 422, Message: "precondition failed: " + name}',
+    '\t}',
+    '\treturn nil',
+    '}',
+    '',
+    'func postGuard(name string, in map[string]any, result any) error {',
+    '\tfn, ok := postGuards[name]',
+    '\tif !ok {',
+    '\t\treturn nil',
+    '\t}',
+    '\tpassed := false',
+    '\tfunc() {',
+    '\t\tdefer func() {',
+    '\t\t\tif recover() != nil {',
+    '\t\t\t\tpassed = false',
+    '\t\t\t}',
+    '\t\t}()',
+    '\t\tpassed = fn(in, result)',
+    '\t}()',
+    '\tif !passed {',
+    '\t\treturn &OpError{Name: "Internal", Status: 500, Message: "postcondition failed: " + name}',
+    '\t}',
+    '\treturn nil',
+    '}',
+    '',
+  );
+  return lines;
+}
+
+export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): string {
   const ops = contractOps(mod, svc.contract).filter((op) => op.route !== null);
   const jobs = goJobs(svc);
   const schedules = goSchedules(svc);
@@ -369,7 +587,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('\t"bytes"');
   lines.push('\t"encoding/json"');
   lines.push('\t"errors"');
-  if (hasIdentity || svc.sagas.length > 0) lines.push('\t"fmt"');
+  if (hasIdentity || svc.sagas.length > 0 || guardsOn) lines.push('\t"fmt"');
   lines.push('\t"io"');
   lines.push('\t"log"');
   lines.push('\t"mime"');
@@ -923,6 +1141,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('\treturn nil');
     lines.push('}');
   }
+  lines.push(...goGuardSource(svc, svc.contract.filter((item): item is OpNode => item.kind === 'op'), guardsOn));
   for (const op of ops) {
     lines.push('');
     lines.push('func ' + handlerName(op.name) + '(w http.ResponseWriter, r *http.Request) {');
@@ -952,6 +1171,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
     // B392: the request snapshot rides on a per-request copy of the facade,
     // as message ids do for jobs, so a body reads io.Request() without a
     // shared mutable field between concurrent requests.
+    lines.push('\tif err := preGuard(' + goString(op.name) + ', in); err != nil {');
+    lines.push('\t\tfail(w, err)');
+    lines.push('\t\treturn');
+    lines.push('\t}');
     const isWildcard = op.route!.path.endsWith('/*');
     lines.push('\treqArc := arc.WithRequest(requestInfo(r, ' + (isWildcard ? 'true' : 'false') + '))');
     // B392: a transactional op runs on a facade pinning one connection with
@@ -976,6 +1199,10 @@ export function goMain(mod: ModuleNode, svc: ServiceNode): string {
       lines.push('\t\treturn');
       lines.push('\t}');
     }
+    lines.push('\tif err := postGuard(' + goString(op.name) + ', in, out); err != nil {');
+    lines.push('\t\tfail(w, err)');
+    lines.push('\t\treturn');
+    lines.push('\t}');
     const named = outcomesByOp.get(op.name);
     if (relayOps.has(op.name)) {
       lines.push('\tcode, ok := relayStatus(out)');

@@ -133,3 +133,178 @@ export function compileGuard(expr: Expr, ctx: GuardContext): GuardCompile {
       return fail('unsupported expression');
   }
 }
+
+// Python flavour of the same predicate. The Python kit's io methods are sync
+// and most storage names match the contract (del is spelled delete).
+const PYTHON_STORAGE_METHODS: Record<string, string> = {
+  get: 'get', set: 'set', del: 'delete', has: 'has', seen: 'seen', takeIf: 'takeIf',
+  scan: 'scan', counter: 'counter', claim: 'claim', release: 'release', insert: 'insert',
+  fetch: 'fetch', update: 'update', updateWhere: 'updateWhere', remove: 'remove',
+  find: 'find', count: 'count', aggregate: 'aggregate', incr: 'incr',
+};
+
+function pyLiteral(value: string | number | boolean | null): string {
+  if (value === null) return 'None';
+  if (value === true) return 'True';
+  if (value === false) return 'False';
+  if (typeof value === 'string') return JSON.stringify(value);
+  return String(value);
+}
+
+export function compileGuardPython(expr: Expr, ctx: GuardContext): GuardCompile {
+  switch (expr.kind) {
+    case 'literal':
+      return { ok: true, code: pyLiteral(expr.value) };
+    case 'ident': {
+      if (expr.name === 'result') {
+        return ctx.result ? { ok: true, code: 'result' } : fail('result is only available in a post condition');
+      }
+      if (ctx.params.has(expr.name)) return { ok: true, code: 'values.get(' + JSON.stringify(expr.name) + ')' };
+      const known = [...ctx.params].sort().join(', ') || 'none';
+      return fail('unknown name ' + expr.name + ' (parameters: ' + known + (ctx.result ? ', result' : '') + ')');
+    }
+    case 'member': {
+      const object = compileGuardPython(expr.object, ctx);
+      if (!object.ok) return object;
+      return { ok: true, code: '_gfield(' + object.code + ', ' + JSON.stringify(expr.property) + ')' };
+    }
+    case 'call': {
+      const callee = expr.callee;
+      if (callee.kind === 'member' && callee.property === '[]') {
+        const object = compileGuardPython(callee.object, ctx);
+        if (!object.ok) return object;
+        const index = expr.args[0];
+        if (!index) return fail('index access without an index');
+        const compiled = compileGuardPython(index.value, ctx);
+        if (!compiled.ok) return compiled;
+        return { ok: true, code: '(' + object.code + ')[' + compiled.code + ']' };
+      }
+      if (callee.kind === 'member' && callee.object.kind === 'ident' && ctx.storageAliases.has(callee.object.name)) {
+        const method = PYTHON_STORAGE_METHODS[callee.property];
+        if (!method) return fail('storage call ' + callee.object.name + '.' + callee.property + ' has no direct runtime guard binding');
+        const args: string[] = [];
+        for (const arg of expr.args) {
+          if (arg.name) return fail('named argument ' + arg.name + ' is not supported in a guard call');
+          const compiled = compileGuardPython(arg.value, ctx);
+          if (!compiled.ok) return compiled;
+          args.push(compiled.code);
+        }
+        return { ok: true, code: 'IO.' + method + '(' + args.join(', ') + ')' };
+      }
+      return fail('calls are not evaluated by runtime guards; only storage calls (' + [...ctx.storageAliases].sort().join(', ') + ') are');
+    }
+    case 'unary': {
+      if (expr.op !== '!' && expr.op !== '-') return fail('unary operator ' + expr.op + ' is not supported');
+      const operand = compileGuardPython(expr.operand, ctx);
+      if (!operand.ok) return operand;
+      return { ok: true, code: expr.op === '!' ? '(not ' + operand.code + ')' : '(-' + operand.code + ')' };
+    }
+    case 'binary': {
+      const left = compileGuardPython(expr.left, ctx);
+      if (!left.ok) return left;
+      const right = compileGuardPython(expr.right, ctx);
+      if (!right.ok) return right;
+      if (expr.op === '&&') return { ok: true, code: '(' + left.code + ' and ' + right.code + ')' };
+      if (expr.op === '||') return { ok: true, code: '(' + left.code + ' or ' + right.code + ')' };
+      if (expr.op === 'in') return { ok: true, code: '(' + left.code + ' in ' + right.code + ')' };
+      const op = expr.op === '==' ? '==' : expr.op === '!=' ? '!=' : expr.op;
+      if (!['==', '!=', '<', '>', '<=', '>=', '+', '-', '*', '/', '%'].includes(op)) {
+        return fail('operator ' + expr.op + ' is not supported');
+      }
+      return { ok: true, code: '(' + left.code + ' ' + op + ' ' + right.code + ')' };
+    }
+    case 'list': {
+      const items: string[] = [];
+      for (const item of expr.items) {
+        const compiled = compileGuardPython(item, ctx);
+        if (!compiled.ok) return compiled;
+        items.push(compiled.code);
+      }
+      return { ok: true, code: '[' + items.join(', ') + ']' };
+    }
+    case 'is':
+      return fail('`is` names an error and is not a boolean guard; use ==');
+    case 'record':
+      return fail('record literals are not evaluated in guards');
+    case 'duration':
+      return fail('duration literals are not evaluated in guards');
+    default:
+      return fail('unsupported expression');
+  }
+}
+
+// Go flavour: predicates over `any` boxes, evaluated by g* helpers emitted
+// with the service. Storage capability calls are not compiled yet (the Go
+// KV/SQL surfaces differ from the contract names), so the Go emitter skips a
+// predicate it cannot compile instead of guessing.
+export function compileGuardGo(expr: Expr, ctx: GuardContext): GuardCompile {
+  const bin = (left: string, right: string, op: string): string => {
+    if (op === '&&') return '(gTruth(' + left + ') && gTruth(' + right + '))';
+    if (op === '||') return '(gTruth(' + left + ') || gTruth(' + right + '))';
+    if (op === '==') return 'gEq(' + left + ', ' + right + ')';
+    if (op === '!=') return '(!gEq(' + left + ', ' + right + '))';
+    if (op === 'in') return 'gIn(' + left + ', ' + right + ')';
+    if (op === '<' || op === '>' || op === '<=' || op === '>=') return 'gCmp(' + JSON.stringify(op) + ', ' + left + ', ' + right + ')';
+    if (op === '+' || op === '-' || op === '*' || op === '/' || op === '%') return 'gMath(' + JSON.stringify(op) + ', ' + left + ', ' + right + ')';
+    return '';
+  };
+  switch (expr.kind) {
+    case 'literal':
+      return { ok: true, code: expr.value === null ? 'nil' : JSON.stringify(expr.value) };
+    case 'ident': {
+      if (expr.name === 'result') return ctx.result ? { ok: true, code: 'result' } : fail('result is only available in a post condition');
+      if (ctx.params.has(expr.name)) return { ok: true, code: 'in[' + JSON.stringify(expr.name) + ']' };
+      const known = [...ctx.params].sort().join(', ') || 'none';
+      return fail('unknown name ' + expr.name + ' (parameters: ' + known + (ctx.result ? ', result' : '') + ')');
+    }
+    case 'member': {
+      const object = compileGuardGo(expr.object, ctx);
+      if (!object.ok) return object;
+      return { ok: true, code: 'gField(' + object.code + ', ' + JSON.stringify(expr.property) + ')' };
+    }
+    case 'call': {
+      const callee = expr.callee;
+      if (callee.kind === 'member' && callee.property === '[]') {
+        const object = compileGuardGo(callee.object, ctx);
+        if (!object.ok) return object;
+        const index = expr.args[0];
+        if (!index) return fail('index access without an index');
+        const compiled = compileGuardGo(index.value, ctx);
+        if (!compiled.ok) return compiled;
+        return { ok: true, code: 'gIndex(' + object.code + ', ' + compiled.code + ')' };
+      }
+      return fail('calls are not evaluated by the Go runtime guard yet');
+    }
+    case 'unary': {
+      if (expr.op !== '!' && expr.op !== '-') return fail('unary operator ' + expr.op + ' is not supported');
+      const operand = compileGuardGo(expr.operand, ctx);
+      if (!operand.ok) return operand;
+      return { ok: true, code: expr.op === '!' ? '(!gTruth(' + operand.code + '))' : 'gNeg(' + operand.code + ')' };
+    }
+    case 'binary': {
+      const left = compileGuardGo(expr.left, ctx);
+      if (!left.ok) return left;
+      const right = compileGuardGo(expr.right, ctx);
+      if (!right.ok) return right;
+      const code = bin(left.code, right.code, expr.op);
+      return code ? { ok: true, code } : fail('operator ' + expr.op + ' is not supported');
+    }
+    case 'list': {
+      const items: string[] = [];
+      for (const item of expr.items) {
+        const compiled = compileGuardGo(item, ctx);
+        if (!compiled.ok) return compiled;
+        items.push(compiled.code);
+      }
+      return { ok: true, code: '[]any{' + items.join(', ') + '}' };
+    }
+    case 'is':
+      return fail('`is` names an error and is not a boolean guard; use ==');
+    case 'record':
+      return fail('record literals are not evaluated in guards');
+    case 'duration':
+      return fail('duration literals are not evaluated in guards');
+    default:
+      return fail('unsupported expression');
+  }
+}

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -77,6 +78,200 @@ type bodyLimit struct {
 var bodyLimits = map[string]bodyLimit{
 	"create": {Min: 1, Max: 255, Name: "author"},
 }
+func gTruth(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return x
+	case string:
+		return x != ""
+	case float64:
+		return x != 0
+	case int:
+		return x != 0
+	case int64:
+		return x != 0
+	}
+	return true
+}
+
+func gNumber(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	}
+	return 0, false
+}
+
+func gEq(a, b any) bool {
+	an, aok := gNumber(a)
+	bn, bok := gNumber(b)
+	if aok && bok {
+		return an == bn
+	}
+	ja, ea := json.Marshal(a)
+	jb, eb := json.Marshal(b)
+	return ea == nil && eb == nil && string(ja) == string(jb)
+}
+
+func gCmp(op string, a, b any) bool {
+	an, aok := gNumber(a)
+	bn, bok := gNumber(b)
+	if aok && bok {
+		switch op {
+		case "<":
+			return an < bn
+		case ">":
+			return an > bn
+		case "<=":
+			return an <= bn
+		case ">=":
+			return an >= bn
+		}
+	}
+	as, aok := a.(string)
+	bs, bok := b.(string)
+	if aok && bok {
+		switch op {
+		case "<":
+			return as < bs
+		case ">":
+			return as > bs
+		case "<=":
+			return as <= bs
+		case ">=":
+			return as >= bs
+		}
+	}
+	return false
+}
+
+func gMath(op string, a, b any) any {
+	if op == "+" {
+		if as, aok := a.(string); aok {
+			if bs, bok := b.(string); bok {
+				return as + bs
+			}
+		}
+	}
+	an, aok := gNumber(a)
+	bn, bok := gNumber(b)
+	if !aok || !bok {
+		return nil
+	}
+	switch op {
+	case "+":
+		return an + bn
+	case "-":
+		return an - bn
+	case "*":
+		return an * bn
+	case "/":
+		if bn == 0 {
+			return nil
+		}
+		return an / bn
+	case "%":
+		if bn == 0 {
+			return nil
+		}
+		return float64(int64(an) % int64(bn))
+	}
+	return nil
+}
+
+func gNeg(v any) any {
+	n, ok := gNumber(v)
+	if !ok {
+		return nil
+	}
+	return -n
+}
+
+func gIn(a, b any) bool {
+	items, ok := b.([]any)
+	if !ok {
+		return false
+	}
+	for _, item := range items {
+		if gEq(a, item) {
+			return true
+		}
+	}
+	return false
+}
+
+func gField(v any, name string) any {
+	if m, ok := v.(map[string]any); ok {
+		return m[name]
+	}
+	return nil
+}
+
+func gIndex(v any, i any) any {
+	if items, ok := v.([]any); ok {
+		if n, nok := gNumber(i); nok && n >= 0 && int(n) < len(items) {
+			return items[int(n)]
+		}
+	}
+	if m, ok := v.(map[string]any); ok {
+		return m[fmt.Sprint(i)]
+	}
+	return nil
+}
+
+var preGuards = map[string]func(map[string]any) bool{
+}
+
+var postGuards = map[string]func(map[string]any, any) bool{
+	"create": func(in map[string]any, result any) bool { return gTruth((!gEq(result, nil))) },
+}
+
+func preGuard(name string, in map[string]any) error {
+	fn, ok := preGuards[name]
+	if !ok {
+		return nil
+	}
+	passed := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				passed = false
+			}
+		}()
+		passed = fn(in)
+	}()
+	if !passed {
+		return &OpError{Name: "PreconditionFailed", Status: 422, Message: "precondition failed: " + name}
+	}
+	return nil
+}
+
+func postGuard(name string, in map[string]any, result any) error {
+	fn, ok := postGuards[name]
+	if !ok {
+		return nil
+	}
+	passed := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				passed = false
+			}
+		}()
+		passed = fn(in, result)
+	}()
+	if !passed {
+		return &OpError{Name: "Internal", Status: 500, Message: "postcondition failed: " + name}
+	}
+	return nil
+}
+
 
 func handleCreate(w http.ResponseWriter, r *http.Request) {
 	in, err := input(w, r, nil, []string{"author", "body"}, []string{"author", "body"}, []string{"author", "body"}, nil, bodyLimits["create"])
@@ -84,9 +279,17 @@ func handleCreate(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	if err := preGuard("create", in); err != nil {
+		fail(w, err)
+		return
+	}
 	reqArc := arc.WithRequest(requestInfo(r, false))
 	out, err := opCreate(reqArc, in, nil)
 	if err != nil {
+		fail(w, err)
+		return
+	}
+	if err := postGuard("create", in, out); err != nil {
 		fail(w, err)
 		return
 	}
@@ -99,9 +302,17 @@ func handleRead(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	if err := preGuard("read", in); err != nil {
+		fail(w, err)
+		return
+	}
 	reqArc := arc.WithRequest(requestInfo(r, false))
 	out, err := opRead(reqArc, in, nil)
 	if err != nil {
+		fail(w, err)
+		return
+	}
+	if err := postGuard("read", in, out); err != nil {
 		fail(w, err)
 		return
 	}
