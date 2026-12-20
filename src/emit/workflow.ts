@@ -15,7 +15,7 @@ function typeName(type: { kind: string; name?: string } | null): string | null {
   return type && type.kind === 'named' && typeof type.name === 'string' ? type.name : null;
 }
 
-function triggerInfo(trigger: TriggerNode | null): { kind: string; cron?: string; delayMs?: number; atMs?: number; job?: string } {
+function triggerInfo(trigger: TriggerNode | null): { kind: string; cron?: string; delayMs?: number; atMs?: number; job?: string; topic?: string } {
   if (!trigger) return { kind: 'none' };
   if (trigger.kind === 'cron') {
     const first = trigger.args[0];
@@ -45,6 +45,13 @@ function triggerInfo(trigger: TriggerNode | null): { kind: string; cron?: string
       if (Number.isFinite(atMs)) return { kind: 'at', atMs };
     }
     return { kind: 'at' };
+  }
+  if (trigger.kind === 'event') {
+    const only = trigger.args[0];
+    if (only && only.value.kind === 'literal' && typeof only.value.value === 'string') {
+      return { kind: 'event', topic: only.value.value };
+    }
+    return { kind: 'event' };
   }
   return { kind: trigger.kind };
 }

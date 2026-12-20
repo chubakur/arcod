@@ -3992,7 +3992,7 @@ export function checkSqlInterpolation(mod: ModuleNode, diags: Diagnostic[], impl
 // impl mode, so a spec checked without bodies keeps the warning.
 function workflowExecutable(mod: ModuleNode, wf: WorkflowNode, options: CheckOptions): boolean {
   const trigger = wf.trigger;
-  if (!trigger || !['cron', 'after', 'at', 'manual'].includes(trigger.kind)) return false;
+  if (!trigger || !['cron', 'after', 'at', 'manual', 'event'].includes(trigger.kind)) return false;
   let afterJob: string | null = null;
   if (trigger.kind === 'after') {
     const only = trigger.args.length === 1 ? trigger.args[0] : null;
@@ -4003,6 +4003,10 @@ function workflowExecutable(mod: ModuleNode, wf: WorkflowNode, options: CheckOpt
   if (trigger.kind === 'at') {
     const only = trigger.args.length === 1 ? trigger.args[0] : null;
     if (!only || only.value.kind !== 'literal' || typeof only.value.value !== 'string') return false;
+  }
+  if (trigger.kind === 'event') {
+    const only = trigger.args.length === 1 ? trigger.args[0] : null;
+    if (!only || only.value.kind !== 'literal' || typeof only.value.value !== 'string' || only.value.value.length === 0) return false;
   }
   let owner: ServiceNode | null = null;
   for (const step of wf.steps) {
@@ -4020,6 +4024,9 @@ function workflowExecutable(mod: ModuleNode, wf: WorkflowNode, options: CheckOpt
     const op = owner.contract.find((item) => item.kind === 'op' && item.name === opName);
     if (!op) return false;
     if (!options.impl || implBodyKeyFor(options.impl, owner.name, opName) === null) return false;
+  }
+  if (trigger.kind === 'event') {
+    if (!owner || !owner.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'))) return false;
   }
   return wf.steps.length > 0;
 }

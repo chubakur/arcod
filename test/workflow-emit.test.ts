@@ -262,3 +262,33 @@ test('manual trigger starts the workflow through POST /v1/workflows/<name>/run',
     child.kill('SIGKILL');
   }
 });
+
+test('an event-triggered workflow rides the queue consumer table', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const spec = [
+    'module wfevent @0.1.0 {}',
+    '',
+    'type Text = string',
+    '',
+    'service S : http {',
+    '  uses events: queue',
+    '  contract {',
+    '    public op work() -> Text { route: "POST /v1/work" }',
+    '  }',
+    '}',
+    '',
+    'workflow W {',
+    '  trigger event("orders")',
+    '  step a() -> Text { call: S.work }',
+    '}',
+    '',
+  ].join('\n');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-wf-event-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'work.mjs'), "export async function work(input, io) { return { result: 'ok' }; }\n");
+  const built = await buildExample(parse(spec, 'main.arc'), dir, { implDir });
+  const source = await readFile(join(built.dir, 'service', 'index.mjs'), 'utf8');
+  assert.match(source, /topic: "orders",/);
+  assert.match(source, /fn: \(\) => wfStart\("W"\),/);
+});

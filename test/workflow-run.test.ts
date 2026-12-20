@@ -165,3 +165,30 @@ test('A151 refuses a workflow targeting a Go/Python service instead of W022', as
   assert.match(refused[0]!.message, /python service Py/);
   assert.equal(all.filter((item) => item.code === 'W022').length, 0, 'no generic warning next to the refusal');
 });
+
+test('an event workflow is executable when its service uses queue', async () => {
+  const { check } = await import('../src/check.ts');
+  const { parse } = await import('../src/parser.ts');
+  const impl = { a: 'export async function a(input, io) { return { result: "x" }; }' };
+  const NL = String.fromCharCode(10);
+  const source = [
+    'module m @0.1.0 {}',
+    '',
+    'type Text = string',
+    '',
+    'service S : http {',
+    '  uses events: queue',
+    '  contract {',
+    '    public op a() -> Text { route: "POST /v1/a" }',
+    '  }',
+    '}',
+    '',
+    'workflow W {',
+    '  trigger event("orders")',
+    '  step a() -> Text { call: S.a }',
+    '}',
+    '',
+  ].join(NL);
+  const warnings = check(parse(source, 'main.arc'), { impl }).filter((item) => item.code === 'W022');
+  assert.equal(warnings.length, 0);
+});

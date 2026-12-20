@@ -1723,7 +1723,8 @@ branching after a step (`retry` and `onFail: continue`), a typed join and an
 
 Building in impl mode emits a Node runner for workflows whose steps all call
 implemented operations of one local service and whose trigger is `cron`,
-`manual`, `after <duration>`, `after <Job>` (started when that scheduled job
+`manual`, `event("topic")` (when the service uses queue and a message lands
+on that topic), `after <duration>`, `after <Job>` (started when that scheduled job
 finishes) or `at(<instant>)`. A manual workflow starts on
 `POST /v1/workflows/<name>/run`, which answers `202` with the new run id and
 drives the graph in the background. Each run is a record under
@@ -1731,8 +1732,8 @@ drives the graph in the background. Each run is a record under
 ports carry the producer's output, retries and `onFail` come from the graph,
 and a restart recovers a step left `running`. A terminal run appends one
 `workflow.<Name>.<status>` event through the outbox (with an outbox-capable
-store). Steps that cannot be driven yet — `event` triggers or missing
-bodies — keep the `W022` warning. The graph also
+store). Steps that cannot be driven yet — a non-queue `event` trigger or
+missing bodies — keep the `W022` warning. The graph also
 lands in `deploy.<env>.json` with the trigger as data: `kind`, `args`, and
 for the delayed forms `at` (the instant) or `afterSeconds` (the delay).
 

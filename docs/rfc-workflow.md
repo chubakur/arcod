@@ -85,4 +85,7 @@ Workflow компилируется в Temporal / Airflow / Step Functions (ма
 - W022 остаётся для event и неполных body-режимов; after <Job> запускает workflow по завершении scheduled job.
 - Срез 6 (2026-12-20): явный отказ A151 для workflow, шаги которого зовут
   Go/Python-сервис (вместо общего W022); саги Go/Python работают с B392.
-- Открыто: event-триггеры, таймер-планировщик для шаговых dueAt без sweep.
+- Срез 7 (2026-12-20): триггер event("topic") — workflow подписан на
+  существующую таблицу консьюмеров queue-возможности (handler `() => wfStart`),
+  W022 снят для event при `uses ...: queue`.
+- Открыто: таймер-планировщик для шаговых dueAt без sweep.

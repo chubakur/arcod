@@ -2870,7 +2870,7 @@ function sagaSource(svc: ServiceNode, impl: Record<string, string>): string {
 
 // Queue drivers and consumers are emitted only in impl mode: reference and
 // scaffold handlers are self-contained and never touch the io adapter.
-function queueSourceFor(svc: ServiceNode, impl?: Record<string, string>): string {
+function queueSourceFor(svc: ServiceNode, impl?: Record<string, string>, workflows: WorkflowNode[] = []): string {
   if (!hasQueue(svc) || !impl) return '';
   const consumers = svc.contract
     .filter((op) => op.kind === 'job')
@@ -2897,6 +2897,19 @@ function queueSourceFor(svc: ServiceNode, impl?: Record<string, string>): string
         declaresResult: op.returns !== null,
       }];
     });
+  for (const wf of workflows) {
+    const trigger = wf.trigger;
+    if (!trigger || trigger.kind !== 'event') continue;
+    const only = trigger.args[0];
+    if (!only || only.value.kind !== 'literal' || typeof only.value.value !== 'string') continue;
+    consumers.push({
+      topic: only.value.value,
+      handler: '() => wfStart(' + JSON.stringify(wf.name) + ')',
+      params: [],
+      retry: 0,
+      declaresResult: false,
+    });
+  }
   return sagaSource(svc, impl) + QUEUE_SOURCE + AMQP_SOURCE + KAFKA_SOURCE + '\n' + consumerSource(consumers);
 }
 
@@ -3105,7 +3118,7 @@ export function emitService(mod: ModuleNode, options: EmitOptions = {}): string 
       const implOps = options.impl
         ? svc.contract.filter((op) => op.kind === 'op' && implBodyKeyFor(options.impl!, svc.name, op.name) !== null).map((op) => op.name)
         : [];
-      return queueSourceFor(svc, options.impl)
+      return queueSourceFor(svc, options.impl, workflows)
         + (outboxActive(svc) && options.impl ? outboxSource(options.dialect) + '\n' : '')
         + schedulerSource([...jobs, ...cron])
         + workflowSource(svc, workflows, implOps);
