@@ -1,0 +1,97 @@
+// B395 slice 1: the pure workflow run state machine. The runner in Node
+// persists this state in kv/sql; these tests pin readiness, retries, onFail
+// and dependency skipping without any IO.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { WorkflowNode, WorkflowStepNode } from '../src/ast.ts';
+import {
+  beginWorkflowStep,
+  createWorkflowRun,
+  finishWorkflowStep,
+  readyWorkflowSteps,
+} from '../src/workflow.ts';
+
+const loc = { line: 1, col: 1, endLine: 1, endCol: 1, offset: 0, end: 0 };
+
+function step(name: string, needs: string[], extra: Partial<WorkflowStepNode> = {}): WorkflowStepNode {
+  return { name, params: [], returns: null, call: 'op' + name, needs, effects: [], onFail: null, retry: null, timeout: null, loc, ...extra };
+}
+
+function workflow(steps: WorkflowStepNode[]): WorkflowNode {
+  return {
+    kind: 'workflow', name: 'Order', trigger: null, overlap: null, catchup: null, retry: null, timeout: null, steps, loc,
+  };
+}
+
+const DAG = workflow([
+  step('reserve', []),
+  step('charge', ['reserve']),
+  step('notify', ['reserve']),
+  step('ship', ['charge', 'notify']),
+]);
+
+test('workflow run starts only entry steps and advances on needs', () => {
+  const run = createWorkflowRun(DAG, 'r1', 100);
+  assert.deepEqual(readyWorkflowSteps(DAG, run), ['reserve']);
+  assert.equal(beginWorkflowStep(run, 'reserve', 110), true);
+  assert.equal(beginWorkflowStep(run, 'reserve', 111), false, 'a running step cannot start twice');
+  assert.deepEqual(readyWorkflowSteps(DAG, run), []);
+  finishWorkflowStep(DAG, run, 'reserve', true, 120);
+  assert.deepEqual(readyWorkflowSteps(DAG, run).sort(), ['charge', 'notify']);
+});
+
+test('retry: N allows N extra attempts before onFail', () => {
+  const wf = workflow([step('charge', [], { retry: 2, onFail: 'stop' })]);
+  const run = createWorkflowRun(wf, 'r2', 100);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    assert.ok(readyWorkflowSteps(wf, run).includes('charge'), 'attempt ' + attempt + ' is ready');
+    assert.equal(beginWorkflowStep(run, 'charge', 100 + attempt), true);
+    finishWorkflowStep(wf, run, 'charge', false, 200 + attempt);
+    assert.equal(run.steps.charge.status, attempt < 3 ? 'pending' : 'failed');
+    assert.equal(run.steps.charge.attempts, attempt);
+  }
+  assert.equal(run.status, 'failed');
+});
+
+test('onFail: skip skips dependents but lets a sibling finish', () => {
+  const wf = workflow([
+    step('a', [], { onFail: 'skip' }),
+    step('b', ['a']),
+    step('c', [], { onFail: 'skip' }),
+  ]);
+  const run = createWorkflowRun(wf, 'r3', 100);
+  beginWorkflowStep(run, 'a', 100);
+  finishWorkflowStep(wf, run, 'a', false, 101);
+  assert.equal(run.steps.a.status, 'skipped');
+  assert.equal(run.steps.b.status, 'skipped');
+  assert.deepEqual(readyWorkflowSteps(wf, run), ['c']);
+  beginWorkflowStep(run, 'c', 102);
+  finishWorkflowStep(wf, run, 'c', true, 103);
+  assert.equal(run.status, 'succeeded');
+});
+
+test('onFail: continue runs an independent branch then ends failed', () => {
+  const wf = workflow([
+    step('a', [], { onFail: 'continue' }),
+    step('b', ['a']),
+    step('c', []),
+  ]);
+  const run = createWorkflowRun(wf, 'r4', 100);
+  assert.deepEqual(readyWorkflowSteps(wf, run).sort(), ['a', 'c']);
+  beginWorkflowStep(run, 'a', 100);
+  finishWorkflowStep(wf, run, 'a', false, 101);
+  assert.equal(run.steps.a.status, 'failed');
+  assert.equal(run.steps.b.status, 'skipped');
+  assert.equal(run.status, 'running');
+  beginWorkflowStep(run, 'c', 102);
+  finishWorkflowStep(wf, run, 'c', true, 103);
+  assert.equal(run.status, 'failed');
+});
+
+test('a step due in the future waits for its timer', () => {
+  const wf = workflow([step('cleanup', [])]);
+  const run = createWorkflowRun(wf, 'r5', 100);
+  run.steps.cleanup.dueAt = 500;
+  assert.deepEqual(readyWorkflowSteps(wf, run, 499), []);
+  assert.deepEqual(readyWorkflowSteps(wf, run, 500), ['cleanup']);
+});
