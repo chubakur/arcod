@@ -120,15 +120,13 @@ test('workflow-triage example branches after intake and publishes the verdict', 
     }
     assert.ok(up, 'service answers /healthz');
     let verdict = '';
-    for (let attempt = 0; attempt < 120 && !verdict.includes('"words":2'); attempt++) {
+    for (let attempt = 0; attempt < 120 && verdict !== 'short:2'; attempt++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       const res = await fetch(base + '/v1/latest');
       assert.equal(res.status, 200);
       verdict = String(await res.text());
     }
-    const parsed = JSON.parse(verdict);
-    assert.equal(parsed.label, 'short');
-    assert.equal(parsed.words, 2);
+    assert.equal(verdict, 'short:2');
   } finally {
     child.kill('SIGKILL');
   }

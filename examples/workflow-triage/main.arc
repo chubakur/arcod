@@ -81,10 +81,14 @@ service Tickets : http {
 
     example latest_verdict {
       when {
+        let ticket = intake("urgent invoice")
+        let summary = summarize(ticket)
+        let mark = label(ticket)
+        let verdict = decide(ticket, summary, mark)
         let value = latest()
       }
       then {
-        value == ""
+        value == "short:2"
       }
     }
 
