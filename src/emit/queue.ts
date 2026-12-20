@@ -480,6 +480,10 @@ async function runConsumer(spec) {
       console.error('[arcod] queue ' + spec.topic + ': unreadable message, moved to dead letter');
       try {
         await queueDriver.toDead(spec.topic, JSON.stringify({ payload: null, attempts: 0, lastError: 'unreadable message' }));
+        // A broker driver kept the delivery unacked (B393): release it now
+        // that the body sits in the dead letter queue, even if the JSON never
+        // parsed. Drivers without explicit ack already popped it.
+        if (typeof queueDriver.ack === 'function') await queueDriver.ack(spec.topic, raw);
       } catch (storeError) {
         console.error('[arcod] queue ' + spec.topic + ': could not record an unreadable message: ' + String((storeError && storeError.message) || storeError));
       }
@@ -504,12 +508,30 @@ async function runConsumer(spec) {
       if (spec.declaresResult && (out === null || out === undefined)) {
         throw new Error('consumer returned no result for its input');
       }
+      // B393: a broker driver keeps the delivery unacked while the handler
+      // runs; acknowledge only after success. A memory or redis driver popped
+      // it in receive and has no ack to call.
+      if (typeof queueDriver.ack === 'function') {
+        try {
+          await queueDriver.ack(spec.topic, raw);
+        } catch (ackError) {
+          // At-least-once: the broker redelivers an unacked message later.
+          console.error('[arcod] queue ' + spec.topic + ': ack failed: ' + String((ackError && ackError.message) || ackError));
+        }
+      }
     } catch (error) {
       // A cancelled job is finished, not failed: the message stays acked
       // (it was popped by receive), no retry and no dead letter follow, and
       // one line records the reason without the payload (B80.2).
       if (error && error.kind === 'cancelled') {
         console.warn('[arcod] queue ' + spec.topic + ': job cancelled, message acknowledged');
+        if (typeof queueDriver.ack === 'function') {
+          try {
+            await queueDriver.ack(spec.topic, raw);
+          } catch (ackError) {
+            console.error('[arcod] queue ' + spec.topic + ': ack failed: ' + String((ackError && ackError.message) || ackError));
+          }
+        }
         continue;
       }
       const attempts = Number(envelope.attempts || 0) + 1;

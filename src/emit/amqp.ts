@@ -315,6 +315,17 @@ function createAmqpClient(url) {
     return true;
   }
 
+  async function qos(prefetchCount) {
+    await connect();
+    const count = Math.max(0, Math.min(65535, Number(prefetchCount) || 0));
+    const args = Buffer.alloc(7);
+    args.writeUInt32BE(0, 0);
+    args.writeUInt16BE(count, 4);
+    args[6] = 0;
+    write(method(1, 60, 10, args));
+    return true;
+  }
+
   async function close() {
     if (state.socket && !state.socket.destroyed) {
       try {
@@ -343,6 +354,7 @@ function createAmqpClient(url) {
     get: (topic) => serial(() => get(String(topic))),
     ack: (tag, multiple) => serial(() => ack(tag, multiple)),
     nack: (tag, requeue, multiple) => serial(() => nack(tag, requeue, multiple)),
+    qos: (prefetchCount) => serial(() => qos(prefetchCount)),
     close,
   };
 }
@@ -358,6 +370,37 @@ function createAmqpQueueDriver(url) {
   const prefix = 'arcod.q.';
   const deadSuffix = '.dead';
   const cancelSets = new Map();
+  // Broker prefetch (B393): deliveries stay unacked until the handler succeeds
+  // (queueDriver.ack), is requeued or dead-lettered. RabbitMQ withholds more
+  // deliveries past the credit, so a crash returns the unacked message to the
+  // queue instead of losing it. The polling consumer runs one message at a
+  // time, so the cap is a ceiling, not a batch size.
+  const prefetch = Math.max(1, Number(process.env.ARCod_AMQP_PREFETCH || 0) || 8);
+  const pending = new Map();
+  let qosSent = false;
+  function pendingList(topic) {
+    const key = String(topic);
+    const list = pending.get(key) || [];
+    pending.set(key, list);
+    return list;
+  }
+  function pendingCount() {
+    let total = 0;
+    for (const list of pending.values()) total += list.length;
+    return total;
+  }
+  function settle(topic, text, exact) {
+    const list = pendingList(topic);
+    let index = exact ? list.findIndex((item) => item.body === text) : -1;
+    if (index < 0 && list.length > 0 && !exact) index = 0;
+    if (index < 0) return null;
+    return list.splice(index, 1)[0];
+  }
+  async function ready() {
+    if (qosSent) return;
+    qosSent = true;
+    await client.qos(prefetch);
+  }
   function deadQueue(topic) {
     return prefix + topic + deadSuffix;
   }
@@ -387,13 +430,28 @@ function createAmqpQueueDriver(url) {
       return true;
     },
     async receive(topic) {
+      if (pendingCount() >= prefetch) return null;
+      await ready();
       const got = await client.get(prefix + topic);
       if (!got) return null;
-      await client.ack(got.deliveryTag);
+      // Ack is deferred until the handler settles the message (ack/requeue/
+      // toDead): the broker keeps it and redelivers after a crash.
+      pendingList(topic).push({ tag: got.deliveryTag, body: got.body });
       return got.body;
     },
+    async ack(topic, text) {
+      const item = settle(topic, text, true);
+      if (!item) return false;
+      await client.ack(item.tag);
+      return true;
+    },
     async requeue(topic, text) {
-      return client.publish(prefix + topic, text);
+      // Publish the retry first, then ack the original: a crash between the
+      // two duplicates the attempt instead of dropping the message.
+      const published = await client.publish(prefix + topic, text);
+      const item = settle(topic, text, false);
+      if (item) await client.ack(item.tag);
+      return published;
     },
     async dead(topic) {
       const items = await drain(topic);
@@ -428,7 +486,10 @@ function createAmqpQueueDriver(url) {
       return true;
     },
     async toDead(topic, text) {
-      return client.publish(deadQueue(topic), text);
+      const published = await client.publish(deadQueue(topic), text);
+      const item = settle(topic, text, false);
+      if (item) await client.ack(item.tag);
+      return published;
     },
     close: () => client.close(),
   };

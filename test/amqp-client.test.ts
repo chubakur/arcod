@@ -228,6 +228,7 @@ type AmqpQueueDriver = {
   publish: (topic: string, text: string) => Promise<boolean>;
   later: (topic: string, text: string, delayMs: number) => Promise<boolean>;
   receive: (topic: string) => Promise<string | null>;
+  ack: (topic: string, text: string) => Promise<boolean>;
   requeue: (topic: string, text: string) => Promise<boolean>;
   dead: (topic: string) => Promise<string[]>;
   removeDead: (topic: string, text: string) => Promise<boolean>;
@@ -363,8 +364,45 @@ test('B393: a generated service with AMQP_URL publishes to RabbitMQ and its job 
     assert.deepEqual(ids, ['g1'], 'the job ran from the AMQP-delivered message');
     assert.ok(amqp.methods.includes('60.40'), 'the service published over basic.publish');
     assert.ok(amqp.methods.includes('60.70'), 'the consumer polled with basic.get');
+    assert.ok(amqp.methods.includes('60.10'), 'the consumer set basic.qos prefetch');
+    await waitFor('the job acked its delivery after the handler', () => amqp.acked.length === 1);
   } finally {
     await svc.stop();
+    await amqp.close();
+  }
+});
+
+test('B393: the AMQP driver withholds the ack until the handler settles and caps unacked deliveries', async () => {
+  const amqp = await fakeAmqp();
+  const { createAmqpQueueDriver } = loadFactory();
+  const previous = process.env.ARCod_AMQP_PREFETCH;
+  process.env.ARCod_AMQP_PREFETCH = '2';
+  const driver = createAmqpQueueDriver('amqp://arcod:arcod@127.0.0.1:' + amqp.port + '/');
+  try {
+    await driver.publish('jobs', 'first');
+    await driver.publish('jobs', 'second');
+    await driver.publish('jobs', 'third');
+    assert.equal(await driver.receive('jobs'), 'first');
+    assert.equal(await driver.receive('jobs'), 'second');
+    assert.equal(await driver.receive('jobs'), null, 'prefetch credit exhausted while two deliveries are unacked');
+    assert.equal(amqp.acked.length, 0, 'receive must not ack before the handler settles');
+    assert.equal(await driver.ack('jobs', 'first'), true);
+    await waitFor('the explicit ack to reach the broker', () => amqp.acked.length === 1);
+    assert.equal(await driver.receive('jobs'), 'third', 'an ack frees one prefetch credit');
+    await driver.ack('jobs', 'second');
+    await driver.ack('jobs', 'third');
+    await waitFor('all acks to reach the broker', () => amqp.acked.length === 3);
+    assert.equal(await driver.ack('jobs', 'missing'), false);
+    // requeue settles the original delivery: publish the retry, then ack.
+    await driver.publish('jobs', 'fourth');
+    assert.equal(await driver.receive('jobs'), 'fourth');
+    assert.equal(amqp.acked.length, 3, 'the fourth delivery is still unacked');
+    await driver.requeue('jobs', 'fourth-retry');
+    await waitFor('the requeued body and its ack to reach the broker', () => (amqp.messages.get('arcod.q.jobs') || []).includes('fourth-retry') && amqp.acked.length === 4);
+  } finally {
+    if (previous === undefined) delete process.env.ARCod_AMQP_PREFETCH;
+    else process.env.ARCod_AMQP_PREFETCH = previous;
+    await driver.close();
     await amqp.close();
   }
 });
