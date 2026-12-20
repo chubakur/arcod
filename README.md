@@ -3267,6 +3267,7 @@ Errors:
 - `A147` a `ui` with `assets` names an invalid path or mixes in generated-page clauses: the path must be relative inside the project without `..`/`.` or backslashes, the directory must carry `index.html`, and `layout`, `render`, `locale`, `locales`, `theme`, `start/join/state/advance`, `history/send`, `slide`, `screens` and `route != "/"` cannot be combined with `assets`;
 - `A148` a `ui` screen or component is invalid: unknown component or icon, unknown/missing or wrongly typed property, a non-field child in `Form`, duplicate or empty screen, `every` below 250 ms, a non-GET `data`, or screens combined with `layout`, `slides`, `render: ssr` or `locales`;
 - `A149` a generated migration contains destructive DDL (`DROP`, `TRUNCATE`, `RENAME`, or an `ALTER ... COLUMN` type change): applying it while old replicas serve breaks a rolling update. Rewrite the change as expand/contract — add the new shape, backfill, switch readers/writers, then remove the old one in a later release; the same lint runs in `arcod migrate --check`;
+- `A150` a `pre:`/`post:` predicate cannot be evaluated as a runtime guard (B394): the generated service evaluates literals, parameters, `result` in post, member access, arithmetic, comparisons, logic, `in` over lists and storage capability calls; calls to anything else, `is` (an error check), record literals, duration literals and unknown names are reported here, with a hint to write a plain predicate or enforce the rule inside the body;
 - `A141` two sql services of one module declare the same sql alias and their plans write the same table with different DDL: a sql alias is one database, each service applies its own plan, and `CREATE TABLE IF NOT EXISTS` makes the second plan a silent no-op, so its rules (unique keys, indexes) never reach the table. check names the table and both services (B279); keep the table in one plan, or give the service its own alias and binding;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
@@ -3872,10 +3873,14 @@ This is a vertical slice, not a finished language.
   parser (`set` used to be parsed and dropped, so a change looked declared):
   they are not supported in v0.1 — a model must say what it means, not leave
   placeholders.
-- `pre:` and `post:` are contract statements, not runtime guards: they reach
-  the generated prompt and the examples, and `check` validates their shape and
-  effects, but the generated service does not evaluate them. A body must enforce
-  them itself (as the reference handlers do for `post: result != null`).
+- `pre:` and `post:` compile into runtime guards on the generated Node service
+  (B394): `pre:` runs before the body on the boundary input, a violation answers
+  422 `PreconditionFailed`; `post:` runs on the result, a violation answers 500
+  `Internal` and never sends the result. The evaluable subset is literals,
+  parameters, `result` (post), member access, arithmetic, comparisons, logic,
+  `in` over lists and storage capability calls such as `store.has(id)`; `check`
+  rejects anything else with `A150`. `arcod build --guards off` leaves the
+  clauses declarative. Go and Python runtimes do not evaluate them yet.
 - a `job` without an `on:` consumer is still parsed but not executed
   (`W017`): there is no state model or selection condition yet. Queue-backed
   consumers do run, with retry and dead letters.
