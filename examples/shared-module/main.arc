@@ -1,4 +1,5 @@
-module sharedmodule @0.1.0 {}
+module sharedmodule @0.1.0 {
+}
 
 use capability arcod.std.ids @1
 
@@ -21,6 +22,7 @@ service Api : http {
   }
 
   examples {
+
     example hello_works {
       when {
         let out = hello()
