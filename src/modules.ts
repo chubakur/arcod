@@ -135,7 +135,13 @@ function scan(text: string, file: string): Scanned {
   if (!nameToken || nameToken.kind !== 'ident') {
     throw new ModuleLoadError('expected a module name after `module`', file, locAt(text, first.offset, first.end, KEYWORD));
   }
+  // B396: module names may be dotted (`module shared.orders @1.2.0`).
+  let name = nameToken.value;
   i++;
+  while (tokens[i]?.kind === 'punct' && tokens[i]?.value === '.' && tokens[i + 1]?.kind === 'ident') {
+    name += '.' + tokens[i + 1].value;
+    i += 2;
+  }
   let version: string | undefined;
   if (tokens[i]?.kind === 'version') {
     version = tokens[i].value;
@@ -189,7 +195,7 @@ function scan(text: string, file: string): Scanned {
   }
 
   return {
-    header: { name: nameToken.value, version, start: first.offset, end: close.end, line: first.line, col: first.col },
+    header: { name, version, start: first.offset, end: close.end, line: first.line, col: first.col },
     includes,
   };
 }

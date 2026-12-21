@@ -1,4 +1,5 @@
 import { Script } from 'node:vm';
+import { moduleProblemsFor, resolvedModulesFor, type UsedModules } from './used-modules.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import type { EnvironmentNode, Expr, Loc, ModuleNode, OpNode, Param, ServiceNode, TypeArg, TypeExpr, UiComponent, UiNode, WorkflowNode } from './ast.ts';
 import { templateFor } from './templates.ts';
@@ -189,6 +190,9 @@ export interface CheckOptions {
   // impl/<service>/<op>.<ext>. A106 needs the layout; names alone cannot say
   // whether a body is ambiguous in a mixed-language module (B134).
   implFlat?: string[];
+  // Vendored modules resolved from arcod.lock/arc_modules (B396 slice 4).
+  // Without this evidence check keeps A122 for `use module`.
+  usedModules?: UsedModules;
 }
 
 // An ssr page is rendered from a parameterless GET: that is the only shape a
@@ -240,16 +244,29 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
         ', or upgrade with a tool that knows ' + mod.version)];
   }
 
-  // A122 — `use module X` parses, but nothing loads a module: the clause only
-  // switched W023 off (a workflow `call` into an undeclared op went unflagged).
-  // A file naming a module that does not exist was reported clean. Reuse today
-  // has two supported routes and the diagnostic names both instead of
-  // pretending the clause does something.
+  // A122/A152-A155 — `use module` resolves only from arcod.lock and the
+  // vendored arc_modules/<name>/<version>/ tree (B396 slice 4). Callers with
+  // no resolver evidence (direct check()/LSP) keep A122: reuse has two
+  // supported routes. The CLI resolves first and reports a concrete problem
+  // or accepts the module.
+  const usedModules = options.usedModules;
   for (const use of mod.uses) {
     if (use.what !== 'module') continue;
-    diags.push(diag('A122', 'error', mod.file, use.loc, 'use.module',
-      'use module ' + use.name + ' loads nothing: no compiler or runtime loads modules',
-      'reuse a body through the registry (use capability + a plugin package, docs/plugin-registry.md) or through external service + endpoint(url) + io.remote'));
+    if (!usedModules) {
+      diags.push(diag('A122', 'error', mod.file, use.loc, 'use.module',
+        'use module ' + use.name + ' loads nothing: no compiler or runtime loads modules',
+        'reuse a body through the registry (use capability + a plugin package, docs/plugin-registry.md) or through external service + endpoint(url) + io.remote'));
+      continue;
+    }
+    const problems = moduleProblemsFor(usedModules, use);
+    for (const problem of problems) {
+      diags.push(diag(problem.code, 'error', mod.file, use.loc, 'use.module', problem.message, problem.hint));
+    }
+    if (problems.length === 0 && resolvedModulesFor(usedModules, use).length === 0) {
+      diags.push(diag('A152', 'error', mod.file, use.loc, 'use.module',
+        'use module ' + use.name + ' is not resolved from arcod.lock',
+        'vendor it with `arcod deps add <name>@<version> --from <dir>`; see docs/rfc-dependencies.md'));
+    }
   }
 
   // A066 — two declarations of one name are ambiguous: every emitter keys by
@@ -831,6 +848,19 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     ...mod.types.map((decl) => decl.name),
     ...mod.enums.map((decl) => decl.name),
   ]);
+  // B396 slice 4: a resolved `use module name` exposes its types and enums
+  // under `name.Type`; only the namespace is visible to the importing module,
+  // while the vendored declarations stay out of this module's store and DDL.
+  if (usedModules) {
+    for (const use of mod.uses) {
+      if (use.what !== 'module') continue;
+      for (const found of resolvedModulesFor(usedModules, use)) {
+        for (const decl of [...found.module.types, ...found.module.enums]) {
+          declaredTypeNames.add(found.name + '.' + decl.name);
+        }
+      }
+    }
+  }
   const typeRoots: TypeExpr[] = [];
   for (const decl of mod.types) {
     if (decl.type.kind !== 'record') typeRoots.push(decl.type);
@@ -4052,6 +4082,21 @@ function checkWorkflows(mod: ModuleNode, diags: Diagnostic[], options: CheckOpti
   const knownOps = new Set<string>();
   for (const svc of mod.services) {
     for (const op of svc.contract) knownOps.add(svc.name + '.' + op.name);
+  }
+  // B396 slice 4: a resolved module exposes its public ops as
+  // name.Service.op; a workflow may call one without W023.
+  if (options.usedModules) {
+    for (const use of mod.uses) {
+      if (use.what !== 'module') continue;
+      for (const found of resolvedModulesFor(options.usedModules, use)) {
+        for (const svc of found.module.services) {
+          if (svc.external) continue;
+          for (const op of svc.contract) {
+            if (op.kind === 'op' && op.isPublic) knownOps.add(found.name + '.' + svc.name + '.' + op.name);
+          }
+        }
+      }
+    }
   }
 
   for (const wf of mod.workflows) {

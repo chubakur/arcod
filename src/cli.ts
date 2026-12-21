@@ -7,6 +7,7 @@ import { composeArgv, composeTreeProblem, readComposeFiles, type ComposeFiles } 
 import { watchRun } from './run-health.ts';
 import { parse, ParseError } from './parser.ts';
 import { loadModule, mapLoc, ModuleLoadError, type LoadedModule } from './modules.ts';
+import { resolveUsedModules } from './used-modules.ts';
 import { check, type CheckOptions } from './check.ts';
 import { buildPlan, formatPlan, kebab } from './plan.ts';
 import { BuildError, buildExample, goBodiesFor, goBodyKeysFor, hasImplBodies, implBodiesFor, implDuplicatesFor, implFlatFor, implIgnoredDirs, implIgnoredFiles, implLibFor, implModulesFor, pythonBodiesFor, resolveDialect } from './build.ts';
@@ -463,6 +464,7 @@ async function checkOptions(dir: string, mod: ModuleNode, flags: Flags): Promise
     implFlat: await implFlatFor(dir, bodyServices),
     implLib: await implLibFor(dir),
     implModules: await implModulesFor(dir),
+    usedModules: resolveUsedModules(dir, mod.uses),
   };
 }
 

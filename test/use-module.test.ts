@@ -60,15 +60,15 @@ async function project(extra: string[]): Promise<string> {
   return dir;
 }
 
-test('use module is A122 and names both reuse routes', async () => {
+test('unlocked use module is A152 and points at arcod.lock and deps add', async () => {
   const dir = await project(['use module shared.orders @1']);
   const checked = await run(['check', dir]);
   const text = checked.out + checked.err;
   assert.equal(checked.code, 1, text);
-  assert.match(text, /A122/);
+  assert.match(text, /A152/);
   assert.match(text, /use module shared\.orders/);
-  assert.match(text, /use capability/);
-  assert.match(text, /external service/);
+  assert.match(text, /arcod\.lock/);
+  assert.match(text, /arcod deps add/);
 });
 
 test('the same workflow without use module warns W023 again', async () => {
@@ -76,7 +76,7 @@ test('the same workflow without use module warns W023 again', async () => {
   const checked = await run(['check', dir]);
   const text = checked.out + checked.err;
   assert.equal(checked.code, 0, text);
-  assert.doesNotMatch(text, /A122/);
+  assert.doesNotMatch(text, /A122|A152/);
   assert.match(text, /W023/);
   assert.match(text, /call Shared\.list is not declared in the module/);
 });

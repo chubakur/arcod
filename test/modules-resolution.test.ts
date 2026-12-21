@@ -4,9 +4,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { main } from '../src/cli.ts';
+import { parse } from '../src/parser.ts';
+import { resolveUsedModules } from '../src/used-modules.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  ARCOD_LOCK_FILE,
   ARCOD_MODULES_DIR,
   buildLockModule,
   lockedModule,
@@ -196,4 +200,165 @@ test('lockedModule wants the exact version and moduleDirectory keeps the vendor 
   assert.equal(lockedModule(lock, 'shared.orders', '1.2.1'), null);
   assert.equal(lockedModule(lock, 'shared.missing', '1'), null);
   assert.equal(moduleDirectory('/repo', 'shared.orders', '1.2.0'), join('/repo', ARCOD_MODULES_DIR, 'shared.orders', '1.2.0'));
+});
+
+
+interface CliResult {
+  out: string;
+  err: string;
+  code: number;
+}
+
+async function cli(argv: string[]): Promise<CliResult> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const realLog = console.log;
+  const realError = console.error;
+  const before = process.exitCode;
+  process.exitCode = 0;
+  console.log = (...args: unknown[]) => { out.push(args.map(String).join(' ')); };
+  console.error = (...args: unknown[]) => { err.push(args.map(String).join(' ')); };
+  try {
+    await main(argv);
+    return { out: out.join(String.fromCharCode(10)), err: err.join(String.fromCharCode(10)), code: Number(process.exitCode ?? 0) };
+  } finally {
+    console.log = realLog;
+    console.error = realError;
+    process.exitCode = before;
+  }
+}
+
+const ORDER_MODULE = [
+  'module shared.orders @1.2.0 {}',
+  '',
+  'type Order = { id: string, total: int }',
+  '',
+  'service Shop : http {',
+  '  contract {',
+  '    public op list() -> Order {',
+  '      route: "GET /v1/orders"',
+  '    }',
+  '  }',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+async function lockedProject(options: { spec?: string; moduleFiles?: Record<string, string>; moduleName?: string; moduleVersion?: string } = {}): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-usemod-resolve-'));
+  const name = options.moduleName ?? 'shared.orders';
+  const version = options.moduleVersion ?? '1.2.0';
+  const files = options.moduleFiles ?? { 'main.arc': ORDER_MODULE };
+  const vendor = join(root, 'vendor', 'orders');
+  const vendored = join(root, ARCOD_MODULES_DIR, name, version);
+  for (const [rel, text] of Object.entries(files)) {
+    for (const base of [vendor, vendored]) {
+      const path = join(base, rel);
+      await mkdir(join(path, '..'), { recursive: true });
+      await writeFile(path, text, 'utf8');
+    }
+  }
+  const entry = buildLockModule(name, version, 'path:vendor/orders', vendor);
+  const lock = { version: 1 as const, modules: { [name]: entry } };
+  await writeFile(join(root, ARCOD_LOCK_FILE), serializeArcodLock(lock), 'utf8');
+  const spec = options.spec ?? [
+    'module app @0.1.0 {}',
+    'use module ' + name + ' @' + version,
+    'service Api : http {',
+    '  contract {',
+    '    public op total(o: ' + name + '.Order) -> string {',
+    '      route: "GET /v1/total"',
+    '    }',
+    '  }',
+    '}',
+    'workflow Sync {',
+    '  trigger manual',
+    '  step pull() -> ' + name + '.Order {',
+    '    call: ' + name + '.Shop.list',
+    '  }',
+    '}',
+    '',
+  ].join(String.fromCharCode(10));
+  await mkdir(join(root, 'impl'), { recursive: true });
+  await writeFile(join(root, 'impl', 'total.mjs'), 'export async function total(input) { return "ok"; }' + String.fromCharCode(10), 'utf8');
+  await writeFile(join(root, 'main.arc'), spec, 'utf8');
+  return root;
+}
+
+test('a locked module resolves and check exposes namespaced types and public ops', async () => {
+  const root = await lockedProject();
+  const checked = await cli(['check', root]);
+  const text = checked.out + checked.err;
+  assert.equal(checked.code, 0, text);
+  assert.doesNotMatch(text, /A122|A152|A153|A154|A155|A088|W023/);
+
+  const uses = parse('module app @0.1.0 {}' + String.fromCharCode(10) + 'use module shared.orders @1.2.0' + String.fromCharCode(10)).uses;
+  const resolved = resolveUsedModules(root, uses);
+  assert.deepEqual(resolved.problems, []);
+  assert.deepEqual(resolved.modules.map((item) => item.name + '@' + item.version), ['shared.orders@1.2.0']);
+  assert.ok(resolved.modules[0].module.types.some((decl) => decl.name === 'Order'));
+});
+
+test('use module version mismatch and tampered vendored files are A152 and A153', async () => {
+  const root = await lockedProject();
+  const spec = [
+    'module app @0.1.0 {}',
+    'use module shared.orders @2.0.0',
+    '',
+  ].join(String.fromCharCode(10));
+  await writeFile(join(root, 'main.arc'), spec, 'utf8');
+  const mismatch = await cli(['check', root]);
+  const mismatchText = mismatch.out + mismatch.err;
+  assert.equal(mismatch.code, 1, mismatchText);
+  assert.match(mismatchText, /A152/);
+  assert.match(mismatchText, /arcod\.lock has @1\.2\.0/);
+
+  const pinned = spec.replace('@2.0.0', '@1.2.0');
+  await writeFile(join(root, 'main.arc'), pinned, 'utf8');
+  await writeFile(join(root, ARCOD_MODULES_DIR, 'shared.orders', '1.2.0', 'main.arc'), ORDER_MODULE + '// edited' + String.fromCharCode(10), 'utf8');
+  const tampered = await cli(['check', root]);
+  const tamperedText = tampered.out + tampered.err;
+  assert.equal(tampered.code, 1, tamperedText);
+  assert.match(tamperedText, /A153/);
+  assert.match(tamperedText, /sha256 mismatch for main\.arc/);
+});
+
+test('a module without main.arc or with a mismatched header is A155', async () => {
+  const noMain = await lockedProject({ moduleFiles: { 'types.arc': 'type Id = string' + String.fromCharCode(10) } });
+  const first = await cli(['check', noMain]);
+  const firstText = first.out + first.err;
+  assert.equal(first.code, 1, firstText);
+  assert.match(firstText, /A155/);
+  assert.match(firstText, /has no main\.arc/);
+
+  const wrongHeader = await lockedProject({ moduleFiles: { 'main.arc': ORDER_MODULE.replace('shared.orders', 'shared.other') } });
+  const second = await cli(['check', wrongHeader]);
+  const secondText = second.out + second.err;
+  assert.equal(second.code, 1, secondText);
+  assert.match(secondText, /A155/);
+  assert.match(secondText, /declares shared\.other @1\.2\.0/);
+});
+
+test('a dependency cycle in arcod.lock is A154 at the use module line', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-usemod-cycle-'));
+  const files = { 'main.arc': 'module a @1 {}' + String.fromCharCode(10) };
+  const dirA = await moduleDir(files);
+  const dirB = await moduleDir({ 'main.arc': 'module b @1 {}' + String.fromCharCode(10) });
+  const lock: ArcodLock = {
+    version: 1,
+    modules: {
+      a: { ...buildLockModule('a', '1', 'path:./a', dirA), requires: [{ name: 'b', version: '1' }] },
+      b: { ...buildLockModule('b', '1', 'path:./b', dirB), requires: [{ name: 'a', version: '1' }] },
+    },
+  };
+  await writeFile(join(root, ARCOD_LOCK_FILE), serializeArcodLock(lock), 'utf8');
+  for (const name of ['a', 'b']) {
+    const dest = join(root, ARCOD_MODULES_DIR, name, '1');
+    await mkdir(dest, { recursive: true });
+    await writeFile(join(dest, 'main.arc'), 'module ' + name + ' @1 {}' + String.fromCharCode(10), 'utf8');
+  }
+  const uses = parse('module app @0.1.0 {}' + String.fromCharCode(10) + 'use module a @1' + String.fromCharCode(10)).uses;
+  const resolved = resolveUsedModules(root, uses);
+  assert.equal(resolved.problems.length, 1);
+  assert.equal(resolved.problems[0].code, 'A154');
+  assert.match(resolved.problems[0].message, /dependency cycle: a -> b -> a/);
 });

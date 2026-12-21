@@ -122,3 +122,26 @@ vendored-модуль.
    `A122` заменён на ошибки отсутствия/несовпадения lockfile.
 5. Build: бандлинг модулей в Node/Python/Go, пример + e2e
    (`test/impl-dependencies.test.ts`, `test/modules-resolution.test.ts`).
+
+## Загрузка модулей в check (срез 4)
+
+`arcod check` (и остальные команды, которые идут через `checkOptions`) читает
+`arcod.lock` из каталога спеки и разрешает каждый `use module <name> @<version>`
+через `arc_modules/<name>/<version>/` без сети (`src/used-modules.ts`):
+
+- `A152` — модуля нет в `arcod.lock`, lock отсутствует/испорчен, или запрошена
+  не та версия, что закреплена; подсказка ведёт к `arcod deps add`.
+- `A153` — файлы на диске не совпадают с lock (missing/changed/extra файл,
+  sha256).
+- `A154` — граф `requires` в lock: отсутствующая зависимость, несовпадение
+  версии или цикл.
+- `A155` — `main.arc` не загружается/не парсится, заголовок модуля не совпадает
+  с lock (имя/версия), или записи нет `main.arc`.
+
+Записи `use module` в заголовке теперь могут быть точечными
+(`module shared.orders @1.2.0 {}` — парсер и сканер `include` читают QName).
+Разрешённый модуль отдаёт пространство имён `name`: типы и enum'ы видны как
+`name.Type` (без добавления их в DDL/store сервиса), публичные операции —
+как `name.Service.op` в workflow `call:`. Код `A122` остаётся только для
+вызовов `check()` без резолвера (LSP/прямые тесты): CLI всегда передаёт
+решение из lock.

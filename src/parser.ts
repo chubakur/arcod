@@ -65,7 +65,10 @@ class Parser {
   parseModule(): ModuleNode {
     const start = this.peek();
     this.expect('module');
-    const name = this.expectIdent('module name').value;
+    // B396: a vendored module name is dotted (`shared.orders`, as in
+    // arcod.lock and `use module shared.orders`), so the header reads a
+    // qualified name rather than one identifier.
+    const name = this.parseQName();
     let version = '0.0.0';
     let versionLoc: Loc | undefined;
     if (this.peek().kind === 'version') {
