@@ -204,3 +204,76 @@ test('the bundled module service answers its own route when run', async () => {
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+const TOOLS_ARC = [
+  'module shared.tools @1.0.0 {}',
+  '',
+  'service Tools : http {',
+  '  contract {',
+  '    public op echo() -> string {',
+  '      route: "GET /v1/echo"',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'service PyTools : http {',
+  '  language: python',
+  '  contract {',
+  '    public op echoPy() -> string {',
+  '      route: "GET /v1/echo-py"',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'service GoTools : http {',
+  '  language: go',
+  '  contract {',
+  '    public op echoGo() -> string {',
+  '      route: "GET /v1/echo-go"',
+  '    }',
+  '  }',
+  '}',
+  '',
+].join('\n');
+
+const TOOLS_FILES: Record<string, string> = {
+  'main.arc': TOOLS_ARC,
+  'impl/Tools/echo.mjs': 'export async function echo() { return { result: "node-tools" }; }\n',
+  'impl/PyTools/echoPy.py': 'def echoPy(input, io):\n    return "py-tools"\n',
+  'impl/GoTools/echoGo.go': 'func opEchoGo(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn "go-tools", nil\n}\n',
+};
+
+test('a module bundles Node, Python and Go services with their own bodies', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-tools-'));
+  await put(vendor, TOOLS_FILES);
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-tools-'));
+  await put(dir, {
+    'main.arc': MAIN_ARC('use module shared.tools @1.0.0'),
+    'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n',
+  });
+  try {
+    const added = await run(['deps', 'add', 'shared.tools@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const out = join(dir, '.arcod', 'build', 'modules', 'shared.tools', '1.0.0');
+    const node = await readFile(join(out, 'service', 'index.mjs'), 'utf8');
+    assert.match(node, /node-tools/);
+    const py = await readFile(join(out, 'service-py-tools', 'main.py'), 'utf8');
+    assert.match(py, /py-tools/);
+    assert.match(py, /\/v1\/echo-py/);
+    const go = await readFile(join(out, 'service-go-tools', 'ops.go'), 'utf8');
+    assert.match(go, /go-tools/);
+    const goMainText = await readFile(join(out, 'service-go-tools', 'main.go'), 'utf8');
+    assert.match(goMainText, /\/v1\/echo-go/);
+    const manifest = JSON.parse(await readFile(join(dir, '.arcod', 'build', 'modules.json'), 'utf8')) as {
+      modules: Array<{ service: string; language: string }>;
+    };
+    assert.deepEqual(manifest.modules.map((item) => item.service + ':' + item.language), [
+      'Tools:node', 'PyTools:python', 'GoTools:go',
+    ]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});

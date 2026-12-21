@@ -1138,8 +1138,18 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     dialect,
     guards: options.guards,
     registry: options.registry,
-    bodiesFor: options.implDir === null ? undefined : (root, names) => implBodiesFor(root, names),
-    libFor: options.implDir === null ? undefined : (root) => implLibFor(root),
+    nodeBodies: options.implDir === null ? undefined : (root, names) => implBodiesFor(root, names),
+    nodeLib: options.implDir === null ? undefined : (root) => implLibFor(root),
+    pythonBodies: options.implDir === null ? undefined : async (root, names, single) => {
+      const out = [];
+      for (const name of names) out.push(await readPythonBodies(join(root, 'impl'), [name], single));
+      return out;
+    },
+    goBodies: options.implDir === null ? undefined : async (root, names, single) => {
+      const out = [];
+      for (const name of names) out.push(await readGoBodies(join(root, 'impl'), [name], single));
+      return out;
+    },
   });
   for (const [rel, content] of bundled.files) files.push([join(dir, rel), content]);
 
