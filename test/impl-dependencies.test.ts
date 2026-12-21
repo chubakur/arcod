@@ -1,0 +1,206 @@
+// B396 slice 5a: a locked `use module` is bundled into the build tree.
+// The compiler never fetches anything: the vendored copy already matched
+// arcod.lock in check, and the build emits generated Node source for every
+// internal service of the module, splicing bodies from arc_modules/.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { main } from '../src/cli.ts';
+
+async function freePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const server = createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+const MODULE_ARC = [
+  'module shared.orders @1.0.0 {}',
+  '',
+  'type Item = { id: string, title: string }',
+  '',
+  'service Orders : http {',
+  '  contract {',
+  '    public op ping() -> string {',
+  '      route: "GET /v1/ping"',
+  '    }',
+  '  }',
+  '}',
+  '',
+].join('\n');
+
+const MODULE_BODY = 'export async function ping() {\n  return { result: "pong-from-module" };\n}\n';
+
+const MAIN_ARC = (useLine: string) => [
+  'module demo @0.1.0 {}',
+  '',
+  useLine,
+  '',
+  'service Api : http {',
+  '  contract {',
+  '    public op hello() -> string {',
+  '      route: "GET /v1/hello"',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'workflow Sync {',
+  '  trigger cron("0 3 * * *", tz: "UTC")',
+  '  step pull() -> string {',
+  '    call: shared.orders.Orders.ping',
+  '  }',
+  '}',
+  '',
+].join('\n');
+
+async function put(dir: string, files: Record<string, string>): Promise<void> {
+  for (const [rel, text] of Object.entries(files)) {
+    const path = join(dir, rel);
+    await mkdir(join(path, '..'), { recursive: true });
+    await writeFile(path, text, 'utf8');
+  }
+}
+
+async function run(argv: string[]): Promise<{ out: string; err: string; code: number }> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const realLog = console.log;
+  const realError = console.error;
+  const before = process.exitCode;
+  process.exitCode = 0;
+  console.log = (...args: unknown[]) => { out.push(args.map(String).join(' ')); };
+  console.error = (...args: unknown[]) => { err.push(args.map(String).join(' ')); };
+  try {
+    await main(argv);
+    return { out: out.join('\n'), err: err.join('\n'), code: Number(process.exitCode ?? 0) };
+  } finally {
+    console.log = realLog;
+    console.error = realError;
+    process.exitCode = before;
+  }
+}
+
+async function vendorModule(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-vendor-'));
+  await put(dir, { 'main.arc': MODULE_ARC, 'impl/ping.mjs': MODULE_BODY });
+  return dir;
+}
+
+async function project(vendor: string, useLine = 'use module shared.orders @1.0.0'): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-proj-'));
+  await put(dir, { 'main.arc': MAIN_ARC(useLine), 'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n' });
+  const added = await run(['deps', 'add', 'shared.orders@1.0.0', '--from', vendor, dir]);
+  assert.equal(added.code, 0, added.out + added.err);
+  return dir;
+}
+
+test('build bundles a locked module service and its impl body', async () => {
+  const vendor = await vendorModule();
+  const dir = await project(vendor);
+  try {
+    const checked = await run(['check', dir]);
+    assert.equal(checked.code, 0, checked.out + checked.err);
+    assert.doesNotMatch(checked.out + checked.err, /A122|A152/);
+
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const out = join(dir, '.arcod', 'build');
+    const index = await readFile(join(out, 'modules', 'shared.orders', '1.0.0', 'service', 'index.mjs'), 'utf8');
+    assert.match(index, /pong-from-module/);
+    assert.match(index, /\/v1\/ping/);
+    const own = await readFile(join(out, 'service', 'index.mjs'), 'utf8');
+    assert.match(own, /\/v1\/hello/);
+
+    const manifest = JSON.parse(await readFile(join(out, 'modules.json'), 'utf8')) as {
+      modules: Array<{ name: string; version: string; service: string; file: string; sha256: string }>;
+    };
+    assert.deepEqual(manifest.modules.map((item) => [item.name, item.version, item.service, item.file]), [
+      ['shared.orders', '1.0.0', 'Orders', 'modules/shared.orders/1.0.0/service/index.mjs'],
+    ]);
+    assert.match(manifest.modules[0]!.sha256, /^[0-9a-f]{64}$/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
+
+test('two projects share one vendored module and both builds bundle the same source', async () => {
+  const vendor = await vendorModule();
+  const first = await project(vendor);
+  const second = await project(vendor);
+  try {
+    for (const dir of [first, second]) {
+      const built = await run(['build', '--impl', dir]);
+      assert.equal(built.code, 0, built.out + built.err);
+    }
+    const a = await readFile(join(first, '.arcod', 'build', 'modules', 'shared.orders', '1.0.0', 'service', 'index.mjs'), 'utf8');
+    const b = await readFile(join(second, '.arcod', 'build', 'modules', 'shared.orders', '1.0.0', 'service', 'index.mjs'), 'utf8');
+    assert.equal(a, b, 'the same lock entry reproduces the same generated module');
+  } finally {
+    await rm(first, { recursive: true, force: true });
+    await rm(second, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
+
+test('undeclared use module is refused by check before a build', async () => {
+  const vendor = await vendorModule();
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-bad-'));
+  try {
+    await put(dir, {
+      'main.arc': MAIN_ARC('use module shared.orders @1.0.0'),
+      'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n',
+    });
+    const checked = await run(['check', dir]);
+    assert.equal(checked.code, 1, checked.out + checked.err);
+    assert.match(checked.out + checked.err, /A152/);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 1, built.out + built.err);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
+
+test('the bundled module service answers its own route when run', async () => {
+  const vendor = await vendorModule();
+  const dir = await project(vendor);
+  let child: ReturnType<typeof spawn> | null = null;
+  try {
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const entry = join(dir, '.arcod', 'build', 'modules', 'shared.orders', '1.0.0', 'service', 'index.mjs');
+    const port = await freePort();
+    child = spawn(process.execPath, [entry], {
+      env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory', SQL_DRIVER: 'memory' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const base = 'http://127.0.0.1:' + port;
+    let up = false;
+    for (let attempt = 0; attempt < 50 && !up; attempt += 1) {
+      try {
+        await fetch(base + '/v1/ping', { signal: AbortSignal.timeout(1000) });
+        up = true;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(up, 'the bundled module service answered on ' + port);
+    const answered = await fetch(base + '/v1/ping');
+    assert.equal(answered.status, 200);
+    assert.equal(await answered.text(), 'pong-from-module');
+  } finally {
+    child?.kill('SIGKILL');
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});

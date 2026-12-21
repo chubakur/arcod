@@ -19,6 +19,8 @@ import { arcodioMysqlSource } from './emit/arcodio-mysql.ts';
 import { arcodioOlapSource } from './emit/arcodio-olap.ts';
 import { arcodioMailSource } from './emit/arcodio-mail.ts';
 import { composeYaml, localEnvironment, localImage, nginxConf, serviceDockerfile, webDockerfile } from './emit/compose.ts';
+import { bundleUsedModules } from './bundle-modules.ts';
+import { resolveUsedModules } from './used-modules.ts';
 import { COMPOSE_BASE, copyRootComposeOverride, keepComposeOverride } from './compose-files.ts';
 import { buildPrompts, promptManifest, promptPath } from './prompts.ts';
 import { deployManifest, deployProvider, literalMap } from './deploy.ts';
@@ -1128,6 +1130,18 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
       [join(serviceDir, 'Dockerfile'), serviceDockerfile()],
     );
   }
+
+  // B396 slice 5a: every resolved `use module` is bundled into the build
+  // tree as generated source, its bodies read from the vendored copy.
+  const bundled = await bundleUsedModules(exampleDir, resolveUsedModules(exampleDir, mod.uses), {
+    reference,
+    dialect,
+    guards: options.guards,
+    registry: options.registry,
+    bodiesFor: options.implDir === null ? undefined : (root, names) => implBodiesFor(root, names),
+    libFor: options.implDir === null ? undefined : (root) => implLibFor(root),
+  });
+  for (const [rel, content] of bundled.files) files.push([join(dir, rel), content]);
 
   if (hasUi) {
     if (customAssets) {
