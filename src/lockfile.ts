@@ -56,7 +56,7 @@ export function validModuleVersion(version: string): boolean {
 function validFilePath(path: unknown): path is string {
   if (typeof path !== 'string' || path.length === 0) return false;
   if (path.includes('\0') || path.includes('\\')) return false;
-  if (path.startsWith('/')) return false;
+  if (path.startsWith('/') || /^[A-Za-z]:/.test(path)) return false;
   const parts = path.split('/');
   return parts.every((part) => part.length > 0 && part !== '.' && part !== '..');
 }

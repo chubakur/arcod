@@ -129,6 +129,7 @@ test('parse rejects a malformed lock with a sentence per problem', () => {
   assert.match(bad((lock) => { lock.modules['shared.orders'].files = []; }), /needs a non-empty files list/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files[0].sha256 = 'ABC'; }), /64-digit lowercase sha256/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files.push({ path: '../main.arc', sha256: sha256Hex('x') }); }), /unsafe or missing file path/);
+  assert.match(bad((lock) => { lock.modules['shared.orders'].files.push({ path: 'C:/main.arc', sha256: sha256Hex('x') }); }), /unsafe or missing file path/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files.push({ path: 'main.arc', sha256: sha256Hex('x') }); }), /lists main\.arc twice/);
 });
 
