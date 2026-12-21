@@ -10,6 +10,8 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli.ts';
+import { buildExample } from '../src/build.ts';
+import { parse } from '../src/parser.ts';
 
 async function freePort(): Promise<number> {
   return await new Promise((resolve, reject) => {
@@ -293,5 +295,18 @@ test('a vendored module body is held to the impl sandbox', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(vendor, { recursive: true, force: true });
+  }
+});
+
+test('a direct build refuses an unlocked use module instead of skipping it', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-direct-'));
+  try {
+    await put(dir, { 'main.arc': MAIN_ARC('use module shared.orders @1.0.0') });
+    await assert.rejects(
+      buildExample(parse(MAIN_ARC('use module shared.orders @1.0.0'), 'main.arc'), dir, {}),
+      /use module shared\.orders: .*not locked/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

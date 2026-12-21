@@ -1133,7 +1133,14 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
 
   // B396 slice 5a: every resolved `use module` is bundled into the build
   // tree as generated source, its bodies read from the vendored copy.
-  const bundled = await bundleUsedModules(exampleDir, resolveUsedModules(exampleDir, mod.uses), {
+  const usedModules = resolveUsedModules(exampleDir, mod.uses);
+  // A direct buildExample (without a preceding check) must refuse an unlocked
+  // or tampered module instead of quietly emitting a service without it.
+  if (usedModules.problems.length > 0) {
+    const first = usedModules.problems[0]!;
+    throw new BuildError('use module ' + first.name + ': ' + first.message + '; ' + first.hint);
+  }
+  const bundled = await bundleUsedModules(exampleDir, usedModules, {
     reference,
     dialect,
     guards: options.guards,
