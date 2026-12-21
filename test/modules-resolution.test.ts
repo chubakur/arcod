@@ -364,6 +364,31 @@ test('a dependency cycle in arcod.lock is A154 at the use module line', async ()
   assert.match(resolved.problems[0].message, /dependency cycle: a -> b -> a/);
 });
 
+test('a cycle among transitive requirements is A154 for the module that pulls it in', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-usemod-cycle2-'));
+  const dirTop = await moduleDir({ 'main.arc': 'module top @1 {}' + String.fromCharCode(10) });
+  const dirA = await moduleDir({ 'main.arc': 'module shared.a @1 {}' + String.fromCharCode(10) });
+  const dirB = await moduleDir({ 'main.arc': 'module shared.b @1 {}' + String.fromCharCode(10) });
+  const lock: ArcodLock = {
+    version: 1,
+    modules: {
+      top: { ...buildLockModule('top', '1', 'path:./top', dirTop), requires: [{ name: 'shared.a', version: '1' }] },
+      'shared.a': { ...buildLockModule('shared.a', '1', 'path:./a', dirA), requires: [{ name: 'shared.b', version: '1' }] },
+      'shared.b': { ...buildLockModule('shared.b', '1', 'path:./b', dirB), requires: [{ name: 'shared.a', version: '1' }] },
+    },
+  };
+  await writeFile(join(root, ARCOD_LOCK_FILE), serializeArcodLock(lock), 'utf8');
+  const dest = join(root, ARCOD_MODULES_DIR, 'top', '1');
+  await mkdir(dest, { recursive: true });
+  await writeFile(join(dest, 'main.arc'), 'module top @1 {}' + String.fromCharCode(10), 'utf8');
+  const uses = parse('module app @0.1.0 {}' + String.fromCharCode(10) + 'use module top @1' + String.fromCharCode(10)).uses;
+  const resolved = resolveUsedModules(root, uses);
+  assert.equal(resolved.problems.length, 1, JSON.stringify(resolved.problems));
+  assert.equal(resolved.problems[0].code, 'A154');
+  assert.match(resolved.problems[0].message, /dependency cycle: shared\.a -> shared\.b -> shared\.a/);
+  assert.deepEqual(validateLockGraph(lock, 'top'), ['dependency cycle: shared.a -> shared.b -> shared.a']);
+});
+
 test('the make pipeline check step resolves locked modules instead of A122', async () => {
   const root = await lockedProject();
   const mod = parse(await readFile(join(root, 'main.arc'), 'utf8'));

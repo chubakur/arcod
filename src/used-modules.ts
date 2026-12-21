@@ -82,10 +82,8 @@ export function resolveUsedModules(root: string, uses: UseNode[]): UsedModules {
   }
   const lock = parsedLock.lock;
 
-  const graphProblems = validateLockGraph(lock);
   for (const use of moduleUses) {
-    const relevant = graphProblems.filter((problem) => problem.includes(use.name));
-    for (const problem of relevant) {
+    for (const problem of validateLockGraph(lock, use.name)) {
       add(use, 'A154', 'use module ' + use.name + ': ' + problem, 'fix requires in arcod.lock, or re-vendor with `arcod deps add`');
     }
   }

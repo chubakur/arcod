@@ -199,17 +199,20 @@ export function lockedModule(lock: ArcodLock, name: string, version?: string): A
 
 // Requirements must name a locked module at the exact version, and the
 // graph must be acyclic: a lock that cannot be resolved never reaches check.
-export function validateLockGraph(lock: ArcodLock): string[] {
-  const problems: string[] = [];
+// With `from`, only problems reachable from that locked module are returned:
+// a cycle among transitive requirements belongs to every module that pulls
+// it in, not just to the names that happen to appear in the cycle text.
+export function validateLockGraph(lock: ArcodLock, from?: string): string[] {
+  const problems: Array<{ message: string; modules: string[] }> = [];
   const names = Object.keys(lock.modules).sort();
   for (const name of names) {
     const entry = lock.modules[name];
     for (const req of entry.requires ?? []) {
       const target = lock.modules[req.name];
       if (!target) {
-        problems.push(name + ' requires ' + req.name + ' @' + req.version + ', which is not in arcod.lock');
+        problems.push({ message: name + ' requires ' + req.name + ' @' + req.version + ', which is not in arcod.lock', modules: [name, req.name] });
       } else if (target.version !== req.version) {
-        problems.push(name + ' requires ' + req.name + ' @' + req.version + ', but it is locked at ' + target.version);
+        problems.push({ message: name + ' requires ' + req.name + ' @' + req.version + ', but it is locked at ' + target.version, modules: [name, req.name] });
       }
     }
   }
@@ -220,7 +223,8 @@ export function validateLockGraph(lock: ArcodLock): string[] {
     if (seen === 'done') return;
     if (seen === 'visiting') {
       const at = stack.indexOf(name);
-      problems.push('dependency cycle: ' + stack.slice(at).concat(name).join(' -> '));
+      const cycle = stack.slice(at).concat(name);
+      problems.push({ message: 'dependency cycle: ' + cycle.join(' -> '), modules: cycle });
       return;
     }
     state.set(name, 'visiting');
@@ -232,7 +236,17 @@ export function validateLockGraph(lock: ArcodLock): string[] {
     state.set(name, 'done');
   };
   for (const name of names) visit(name);
-  return problems;
+  if (from === undefined) return problems.map((problem) => problem.message);
+  const reachable = new Set<string>();
+  const walk = (name: string): void => {
+    if (reachable.has(name)) return;
+    const entry = lock.modules[name];
+    if (!entry) return;
+    reachable.add(name);
+    for (const req of entry.requires ?? []) walk(req.name);
+  };
+  walk(from);
+  return problems.filter((problem) => problem.modules.some((name) => reachable.has(name))).map((problem) => problem.message);
 }
 
 export function moduleDirectory(root: string, name: string, version: string): string {
