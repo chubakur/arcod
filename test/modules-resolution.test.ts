@@ -401,6 +401,31 @@ test('an invalid arcod.lock is A152 at use module with the parse reason', async 
   assert.match(resolved.problems[0].message, /arcod\.lock is invalid: arcod\.lock is not valid JSON/);
 });
 
+test('a cycle in an unrelated lock entry is not A154 for a use with no requires', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-usemod-unrelated-'));
+  const dirA = await moduleDir({ 'main.arc': 'module a @1 {}' + String.fromCharCode(10) });
+  const dirX = await moduleDir({ 'main.arc': 'module shared.x @1 {}' + String.fromCharCode(10) });
+  const dirY = await moduleDir({ 'main.arc': 'module shared.y @1 {}' + String.fromCharCode(10) });
+  const lock: ArcodLock = {
+    version: 1,
+    modules: {
+      a: buildLockModule('a', '1', 'path:./a', dirA),
+      'shared.x': { ...buildLockModule('shared.x', '1', 'path:./x', dirX), requires: [{ name: 'shared.y', version: '1' }] },
+      'shared.y': { ...buildLockModule('shared.y', '1', 'path:./y', dirY), requires: [{ name: 'shared.x', version: '1' }] },
+    },
+  };
+  await writeFile(join(root, ARCOD_LOCK_FILE), serializeArcodLock(lock), 'utf8');
+  const dest = join(root, ARCOD_MODULES_DIR, 'a', '1');
+  await mkdir(dest, { recursive: true });
+  await writeFile(join(dest, 'main.arc'), 'module a @1 {}' + String.fromCharCode(10), 'utf8');
+  const uses = parse('module app @0.1.0 {}' + String.fromCharCode(10) + 'use module a @1' + String.fromCharCode(10)).uses;
+  const resolved = resolveUsedModules(root, uses);
+  assert.deepEqual(resolved.problems, []);
+  assert.deepEqual(resolved.modules.map((item) => item.name), ['a']);
+  assert.deepEqual(validateLockGraph(lock, 'a'), []);
+  assert.deepEqual(validateLockGraph(lock), ['dependency cycle: shared.x -> shared.y -> shared.x']);
+});
+
 test('the make pipeline check step resolves locked modules instead of A122', async () => {
   const root = await lockedProject();
   const mod = parse(await readFile(join(root, 'main.arc'), 'utf8'));
