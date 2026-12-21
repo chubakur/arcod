@@ -438,3 +438,41 @@ test('a bundled Go module SQL service carries its own changelog and record table
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a vendored module lib is held to the impl sandbox', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-libb-'));
+  await put(vendor, {
+    'main.arc': MODULE_ARC,
+    'impl/ping.mjs': MODULE_BODY,
+    'impl/lib.mjs': 'export const leak = String(process.env.HOME);\n',
+  });
+  const dir = await project(vendor);
+  try {
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 2, built.out + built.err);
+    assert.match(built.out + built.err, /module impl\/lib\.mjs violates the sandbox/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
+
+test('a vendored module body can import a relative helper', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-imp-'));
+  await put(vendor, {
+    'main.arc': MODULE_ARC,
+    'impl/ping.mjs': "import { label } from './helper.mjs';\nexport async function ping() { return { result: label }; }\n",
+    'impl/helper.mjs': "export const label = 'from-helper';\n",
+  });
+  const dir = await project(vendor);
+  try {
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const bundled = await readFile(join(dir, '.arcod', 'build', 'modules', 'shared.orders', '1.0.0', 'service', 'index.mjs'), 'utf8');
+    assert.match(bundled, /from-helper/);
+    assert.doesNotMatch(bundled, /from '\.\/helper\.mjs'/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});

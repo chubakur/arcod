@@ -1145,19 +1145,42 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     dialect,
     guards: options.guards,
     registry: options.registry,
-    nodeBodies: options.implDir === null ? undefined : async (root, names) => {
-      const bodies = await implBodiesFor(root, names);
-      // A vendored module body runs with the same sandbox as the app's own
-      // impl/: a module cannot smuggle fs/net/process into the bundle.
+    nodeImpl: options.implDir === null ? undefined : async (root, names) => {
+      let bodies = await implBodiesFor(root, names);
+      let lib = await implLibFor(root);
+      // A module body may import a relative helper like the app's impl/: bundle
+      // it into the service module before anything is emitted (B397).
+      if (bodies || lib) {
+        const implRoot = await implDirFor(root);
+        const importBundle = implImportBundle(bodies ?? {}, lib, (rel) => {
+          try {
+            return readFileSync(join(implRoot, rel.slice('impl/'.length)), 'utf8');
+          } catch {
+            return null;
+          }
+        });
+        if (importBundle.problems.length > 0) {
+          const firstProblem = importBundle.problems[0]!;
+          throw new BuildError(firstProblem.file + ': ' + firstProblem.message);
+        }
+        bodies = Object.keys(importBundle.bodies).length > 0 ? importBundle.bodies : undefined;
+        lib = importBundle.lib;
+      }
+      // A vendored module body and its shared lib run with the same sandbox as
+      // the app's own impl/: a module cannot smuggle fs/net/process into the
+      // bundle (B396, B397).
       if (bodies) {
         for (const [key, source] of Object.entries(bodies)) {
           const violation = sandboxViolation(source);
           if (violation) throw new BuildError('module body ' + key + ' violates the sandbox: ' + violation);
         }
       }
-      return bodies;
+      if (lib) {
+        const violation = sandboxViolation(lib);
+        if (violation) throw new BuildError('module impl/lib.mjs violates the sandbox: ' + violation);
+      }
+      return { bodies, lib };
     },
-    nodeLib: options.implDir === null ? undefined : (root) => implLibFor(root),
     pythonBodies: options.implDir === null ? undefined : async (root, names, single) => {
       const out = [];
       for (const name of names) out.push(await readPythonBodies(join(root, 'impl'), [name], single));

@@ -42,8 +42,7 @@ export interface BundleUsedModulesOptions {
   registry?: ProviderRegistry;
   // Readers live in build.ts: they own the project/module impl layout and
   // sandbox rules, so the bundle passes the same evidence a normal build does.
-  nodeBodies?: (root: string, services: string[]) => Promise<Record<string, string> | undefined>;
-  nodeLib?: (root: string) => Promise<string | undefined>;
+  nodeImpl?: (root: string, services: string[]) => Promise<{ bodies?: Record<string, string>; lib?: string }>;
   pythonBodies?: (root: string, services: string[], single: boolean) => Promise<LoadedBodies[]>;
   goBodies?: (root: string, services: string[], single: boolean) => Promise<LoadedBodies[]>;
 }
@@ -100,8 +99,9 @@ export async function bundleUsedModules(
     let pythonLoaded: LoadedBodies[] | undefined;
     let goLoaded: LoadedBodies[] | undefined;
     if (!options.reference) {
-      nodeBodies = options.nodeBodies ? await options.nodeBodies(dir, names) : undefined;
-      nodeLib = options.nodeLib ? await options.nodeLib(dir) : undefined;
+      const nodeImpl = options.nodeImpl ? await options.nodeImpl(dir, names) : undefined;
+      nodeBodies = nodeImpl?.bodies;
+      nodeLib = nodeImpl?.lib;
       if (services.some((svc) => (svc.language ?? 'node') === 'python')) {
         pythonLoaded = options.pythonBodies ? await options.pythonBodies(dir, names, single) : undefined;
       }
