@@ -278,3 +278,20 @@ test('a module bundles Node, Python and Go services with their own bodies', asyn
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a vendored module body is held to the impl sandbox', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-bad-'));
+  await put(vendor, {
+    'main.arc': MODULE_ARC,
+    'impl/ping.mjs': 'export async function ping() { return { result: String(process.env.HOME) }; }\n',
+  });
+  const dir = await project(vendor);
+  try {
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 2, built.out + built.err);
+    assert.match(built.out + built.err, /module body ping violates the sandbox/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});

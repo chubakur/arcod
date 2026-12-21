@@ -1138,7 +1138,18 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     dialect,
     guards: options.guards,
     registry: options.registry,
-    nodeBodies: options.implDir === null ? undefined : (root, names) => implBodiesFor(root, names),
+    nodeBodies: options.implDir === null ? undefined : async (root, names) => {
+      const bodies = await implBodiesFor(root, names);
+      // A vendored module body runs with the same sandbox as the app's own
+      // impl/: a module cannot smuggle fs/net/process into the bundle.
+      if (bodies) {
+        for (const [key, source] of Object.entries(bodies)) {
+          const violation = sandboxViolation(source);
+          if (violation) throw new BuildError('module body ' + key + ' violates the sandbox: ' + violation);
+        }
+      }
+      return bodies;
+    },
     nodeLib: options.implDir === null ? undefined : (root) => implLibFor(root),
     pythonBodies: options.implDir === null ? undefined : async (root, names, single) => {
       const out = [];

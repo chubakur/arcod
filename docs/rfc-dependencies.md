@@ -159,5 +159,6 @@ Node-сервис пишет `index.mjs`, Python — `main.py` (+ `arcodio.py`/`
 берутся из `arc_modules/<name>/<version>/impl/` (плоско или по сервису), руками
 из проекта модуль не копируется. `modules.json` перечисляет сервисы с
 `name/version/service/language/file/sha256`, так что одинаковый `arcod.lock`
-воспроизводит одинаковый бандл в любом проекте. Пример —
+воспроизводит одинаковый бандл в любом проекте. Node-тела модуля проходят ту же sandbox-проверку, что и `impl/` приложения:
+модуль не может пронести fs/net/process в сборку. Пример —
 `examples/shared-module`; e2e — `test/impl-dependencies.test.ts`.
