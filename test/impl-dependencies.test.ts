@@ -184,6 +184,7 @@ test('the bundled module service answers its own route when run', async () => {
       env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory', SQL_DRIVER: 'memory' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    child.stderr?.on('data', () => {});
     const base = 'http://127.0.0.1:' + port;
     let up = false;
     for (let attempt = 0; attempt < 50 && !up; attempt += 1) {
