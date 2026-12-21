@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -37,6 +37,19 @@ import { loadRegistry, providerRows, resetRegistryCache } from './registry.ts';
 import { LANG_VERSION, declaredVersion, migrateSpec, VersionError } from './versions.ts';
 import { scaffold, isValidName } from './new.ts';
 import { serve as serveLsp } from './lsp-server.ts';
+import {
+  ARCOD_LOCK_FILE,
+  ARCOD_LOCK_VERSION,
+  buildLockModule,
+  moduleDirectory,
+  parseArcodLock,
+  serializeArcodLock,
+  validateLockGraph,
+  validModuleName,
+  validModuleVersion,
+  verifyLockedModule,
+  type ArcodLock,
+} from './lockfile.ts';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -78,6 +91,7 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
   fmt: ['--check', '--write', '--to', '--json'],
   diff: [],
   adopt: [],
+  deps: ['--json', '--from'],
   upgrade: ['--to', '--write'],
   new: ['--force'],
   lsp: [],
@@ -240,6 +254,9 @@ export async function main(argv: string[]): Promise<void> {
         return;
       case 'adopt':
         await runAdopt(rest);
+        return;
+      case 'deps':
+        await runDeps(rest, flags);
         return;
       case 'upgrade':
         await runUpgrade(flags);
@@ -849,6 +866,139 @@ async function runAdopt(args: string[]): Promise<void> {
     return;
   }
   process.stdout.write(adoptOpenapi(doc));
+}
+
+async function readDepsLock(root: string): Promise<ArcodLock | null> {
+  const path = join(root, ARCOD_LOCK_FILE);
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error('cannot read ' + path + ': ' + fsReason(err));
+  }
+  const parsed = parseArcodLock(text);
+  if (!parsed.lock) throw new Error(path + ': ' + parsed.errors.join('; '));
+  return parsed.lock;
+}
+
+async function copyTree(from: string, to: string): Promise<void> {
+  await mkdir(to, { recursive: true });
+  for (const entry of await readdir(from, { withFileTypes: true })) {
+    const source = join(from, entry.name);
+    const target = join(to, entry.name);
+    if (entry.isDirectory()) await copyTree(source, target);
+    else if (entry.isFile()) await copyFile(source, target);
+    else throw new Error('module file ' + source + ' is not a regular file');
+  }
+}
+
+async function runDeps(args: string[], flags: Flags): Promise<void> {
+  // parseFlags skipped deps positionals; strip the flags and --from's value
+  // here so words are only <add|list|verify> and the paths.
+  const words: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--from' || arg === '--json' || arg.startsWith('-')) continue;
+    if (i > 0 && args[i - 1] === '--from') continue;
+    words.push(arg);
+  }
+  const action = words[0];
+  if (action === 'list' || action === 'verify') {
+    const root = resolve(words[1] ?? '.');
+    const lock = await readDepsLock(root);
+    if (!lock) {
+      console.error('arcod deps: no ' + ARCOD_LOCK_FILE + ' in ' + root);
+      process.exitCode = 1;
+      return;
+    }
+    if (action === 'list') {
+      if (flags.json) {
+        console.log(JSON.stringify(lock, null, 2));
+        return;
+      }
+      const names = Object.keys(lock.modules).sort();
+      console.log('arcod.lock: ' + names.length + ' module(s)');
+      for (const name of names) {
+        const entry = lock.modules[name];
+        console.log(name + '@' + entry.version + ' ' + entry.source + ' files=' + entry.files.length);
+      }
+      return;
+    }
+    const problems = validateLockGraph(lock);
+    for (const name of Object.keys(lock.modules).sort()) {
+      const entry = lock.modules[name];
+      for (const problem of verifyLockedModule(entry, moduleDirectory(root, name, entry.version))) {
+        problems.push(name + '@' + entry.version + ': ' + problem);
+      }
+    }
+    if (problems.length > 0) {
+      for (const problem of problems) console.error('arcod deps: ' + problem);
+      process.exitCode = 1;
+      return;
+    }
+    console.log('ok: ' + Object.keys(lock.modules).length + ' module(s) verified');
+    return;
+  }
+  if (action === 'add') {
+    const spec = words[1];
+    const cut = spec ? spec.indexOf('@') : -1;
+    if (!spec || cut <= 0) {
+      console.error('usage: arcod deps add <name>@<version> --from <dir> [root]');
+      process.exitCode = 2;
+      return;
+    }
+    const name = spec.slice(0, cut);
+    const version = spec.slice(cut + 1);
+    if (!validModuleName(name)) {
+      console.error('arcod deps add: module name must be dotted lower-case, got ' + JSON.stringify(name));
+      process.exitCode = 2;
+      return;
+    }
+    if (!validModuleVersion(version)) {
+      console.error('arcod deps add: module version must be numeric, got ' + JSON.stringify(version));
+      process.exitCode = 2;
+      return;
+    }
+    if (!flags.from) {
+      console.error('arcod deps add: --from <dir> is required');
+      process.exitCode = 2;
+      return;
+    }
+    const from = resolve(flags.from);
+    const info = await stat(from).catch(() => null);
+    if (!info || !info.isDirectory()) {
+      console.error('arcod deps add: --from must be a directory: ' + flags.from);
+      process.exitCode = 1;
+      return;
+    }
+    const root = resolve(words[2] ?? '.');
+    const lock = (await readDepsLock(root)) ?? { version: ARCOD_LOCK_VERSION, modules: {} };
+    const existing = lock.modules[name];
+    if (existing && existing.version !== version) {
+      console.error('arcod deps add: module ' + name + ' is already locked at ' + existing.version + ' (one version per module name)');
+      process.exitCode = 1;
+      return;
+    }
+    const rel = relative(root, from).split('\\').join('/') || '.';
+    const entry = buildLockModule(name, version, 'path:' + rel, from);
+    const next: ArcodLock = { version: ARCOD_LOCK_VERSION, modules: { ...lock.modules, [name]: entry } };
+    const problems = validateLockGraph(next);
+    if (problems.length > 0) {
+      for (const problem of problems) console.error('arcod deps add: ' + problem);
+      process.exitCode = 1;
+      return;
+    }
+    const dest = moduleDirectory(root, name, version);
+    await rm(dest, { recursive: true, force: true });
+    await copyTree(from, dest);
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, ARCOD_LOCK_FILE), serializeArcodLock(next), 'utf8');
+    console.log('locked ' + name + '@' + version + ' (' + entry.files.length + ' files)');
+    return;
+  }
+  console.error(COMMAND_USAGE.deps.split('\n')[0]);
+  process.exitCode = 2;
 }
 
 async function runNew(args: string[], flags: Flags): Promise<void> {
@@ -1990,6 +2140,7 @@ interface Flags {
   out?: string;
   olapUrl?: string;
   guards?: string;
+  from?: string;
 }
 
 // A numeric flag that silently becomes NaN ends up in a manifest
@@ -2079,7 +2230,11 @@ function parseFlags(args: string[], command?: string): Flags {
     else if (arg === '--ingress-class') flags.ingressClass = valueFlag('--ingress-class', args, ++i);
     else if (arg === '--out') flags.out = valueFlag('--out', args, ++i);
     else if (arg === '--olap-url') flags.olapUrl = valueFlag('--olap-url', args, ++i);
+    else if (arg === '--from') flags.from = valueFlag('--from', args, ++i);
     else if (!arg.startsWith('-')) {
+      // `deps` reads its own subcommand positionals from the raw arguments
+      // (like diff reads two paths); --from and --json still go through flags.
+      if (command === 'deps') continue;
       // Two paths on one line used to mean the second one: `arcod build a b`
       // built b and silently dropped a. `diff` is the one command that reads
       // two paths, and it takes them from the raw arguments.
@@ -2233,6 +2388,16 @@ Exit 1 when a hunk is printed, 0 when the specs match, 2 when a path cannot be r
   adopt: `usage: arcod adopt <openapi.json>
 
 Turn an OpenAPI 3.x document into an arcod spec.`,
+  deps: `usage: arcod deps add <name>@<version> --from <dir> [root]
+       arcod deps list [root] [--json]
+       arcod deps verify [root]
+
+Vendored modules and arcod.lock (B396). \`add\` copies a module directory into
+arc_modules/<name>/<version>/, hashes every file and rewrites arcod.lock;
+\`--from\` names the source directory and the optional root defaults to '.'.
+\`list\` prints the locked modules (\`--json\` prints the lock object).
+\`verify\` checks that the files on disk match the lock and that requires
+resolve without a version conflict or a dependency cycle.`,
   upgrade: `usage: arcod upgrade [dir|spec.arc] [--to version] [--write]
 
 Migrate a spec across language versions; --write rewrites the file.`,
@@ -2319,6 +2484,9 @@ usage:
   arcod fmt  [dir|spec.arc|pattern] [--check] [--write] [--to version] [--json]
   arcod diff <a.arc|dir> <b.arc|dir>
   arcod adopt <openapi.json>
+  arcod deps  add <name>@<version> --from <dir> [root]
+              list [root] [--json]
+              verify [root]
   arcod upgrade [dir|spec.arc] [--to version] [--write]
   arcod new <name> [--force]
   arcod lsp

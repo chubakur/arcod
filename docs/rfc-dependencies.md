@@ -97,6 +97,20 @@ sha256 ровно 64 hex-цифры в нижнем регистре, дубли
 отсутствующую зависимость, несовпадение версии и цикл зависимостей
 (`dependency cycle: a -> b -> a`).
 
+## CLI `arcod deps` (срез 3)
+
+- `arcod deps add <name>@<version> --from <dir> [root]` — копирует каталог
+  модуля в `arc_modules/<name>/<version>/`, считает sha256 файлов, пишет
+  запись в `arcod.lock` (`source: path:<относительный путь>`) и отвергает
+  другой версии модуля с тем же именем, конфликт `requires` и цикл.
+- `arcod deps list [root] [--json]` — печатает `name@version source files=N`
+  или сам lock-объект.
+- `arcod deps verify [root]` — сверяет файлы на диске с lock
+  (`missing/changed/unexpected`) и граф `requires`, код 1 при проблемах.
+
+Сеть не используется: `--from` — локальный каталог, оператор сам кладёт туда
+vendored-модуль.
+
 ## План срезов
 
 1. Этот RFC + запись решения в DECISIONS.md.
