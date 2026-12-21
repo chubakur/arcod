@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "modules": {
+    "shared.orders": {
+      "version": "1.0.0",
+      "source": "path:examples/shared-module/arc_modules/shared.orders/1.0.0",
+      "files": [
+        {
+          "path": "impl/ping.mjs",
+          "sha256": "9bf17bd67747a303ce3f41a974ac6c490416b0066268f8eca0c191b020ff45ff"
+        },
+        {
+          "path": "main.arc",
+          "sha256": "2340744395db79d851b9d0e4d35ffd37cc21941cc44e0f153f4a4bcee3d64054"
+        }
+      ]
+    }
+  }
+}

@@ -1186,7 +1186,7 @@ Desktop отвечает на `host.docker.internal` в обоих семейс�
 `arc_modules/` (`arcod deps add`, `docs/rfc-dependencies.md`). Разрешённый
 модуль отдаёт типы как `name.Type` и публичные операции как `name.Service.op`
 для workflow; check сообщает `A152`-`A155`, если неверны lock, хэши, граф или
-исходник модуля (`A122` остаётся для вызовов check без резолвера).
+исходник модуля (`A122` остаётся для вызовов check без резолвера). Залоченный модуль попадает в сборку: каждый внутренний сервис модуля получает `modules/<name>/<version>/<serviceKey>/` со сгенерированным Node (`index.mjs`), Python (`main.py`) или Go (`main.go`, `ops.go`) кодом, тела берутся из `arc_modules/<name>/<version>/impl/`, а `modules.json` записывает сервис и sha256 его основного файла (B396 срез 5, `examples/shared-module`).
 
 Когда на той стороне не arcod-сервис, дверь — capability `endpoint`:
 `bind api -> endpoint(url: \"https://api.example.com\")` кладёт в сервис

@@ -8,6 +8,7 @@ import { parse } from '../src/parser.ts';
 import { loadExample } from './helpers/module.ts';
 import { check } from '../src/check.ts';
 import { loadRegistry } from '../src/registry.ts';
+import { resolveUsedModules } from '../src/used-modules.ts';
 import { buildExample, goBodiesFor, goBodyKeysFor, implBodiesFor, pythonBodiesFor } from '../src/build.ts';
 import { runExamples } from '../src/test.ts';
 import { main } from '../src/cli.ts';
@@ -64,6 +65,7 @@ test('every example parses and checks with no errors and only documented warning
       implPython: await pythonBodiesFor(dir, pythonServices),
       implGo: await goBodyKeysFor(dir, goServices),
       implGoBodies: await goBodiesFor(dir, goServices),
+      usedModules: resolveUsedModules(dir, mod.uses),
     });
     const allowed = DOCUMENTED_WARNINGS[example.name] ?? {};
     for (const item of diags) {
@@ -183,7 +185,7 @@ test('every environment of every example checks without errors', async () => {
     const mod = parse(example.source, example.name + '/main.arc');
     for (const env of mod.environments) {
       checked += 1;
-      const errors = check(mod, { environment: env.name }).filter((item) => item.severity === 'error');
+      const errors = check(mod, { environment: env.name, usedModules: resolveUsedModules(join(examplesDir, example.name), mod.uses) }).filter((item) => item.severity === 'error');
       if (errors.length > 0) {
         broken.push(example.name + ' ' + env.name + ': ' + errors.map((item) => item.code + ' ' + item.message).join('; '));
       }

@@ -363,6 +363,8 @@ function wildcardSource(part: string): string {
   return '^' + part.split('').map((ch) => (ch === '*' ? '[^/]*' : ch === '?' ? '[^/]' : escape(ch))).join('') + '$';
 }
 
+const VENDOR_DIRS = new Set(['arc_modules', '.arcod', 'node_modules']);
+
 async function expandSpecs(pattern: string): Promise<string[]> {
   const absolute = resolve(pattern);
   const parts = absolute.split('/').filter((part) => part.length > 0);
@@ -391,7 +393,9 @@ async function expandSpecs(pattern: string): Promise<string[]> {
       }
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const entry of entries) {
-        if (entry.isDirectory()) await walk(join(dir, entry.name), index);
+        // A vendored module keeps its own main.arc under arc_modules/; a
+        // project pattern must not check dependencies as if they were apps.
+        if (entry.isDirectory() && !VENDOR_DIRS.has(entry.name)) await walk(join(dir, entry.name), index);
       }
       return;
     }
@@ -412,6 +416,7 @@ async function expandSpecs(pattern: string): Promise<string[]> {
     const matcher = new RegExp(wildcardSource(part));
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
+      if (entry.isDirectory() && VENDOR_DIRS.has(entry.name)) continue;
       if (!matcher.test(entry.name)) continue;
       const next = join(dir, entry.name);
       if (last) {

@@ -1,6 +1,6 @@
 # RFC: внешние зависимости и модули (B396)
 
-Статус: RFC (срез 1), решение владельца не выбрано (см. DECISIONS.md).
+Статус: срезы 1–5 реализованы (B396); решение владельца по источникам модулей не выбрано (см. DECISIONS.md).
 
 ## Проблема
 
@@ -148,3 +148,16 @@ vendored-модуль.
 как `name.Service.op` в workflow `call:`. Код `A122` остаётся только для
 вызовов `check()` без резолвера (LSP/прямые тесты): CLI всегда передаёт
 решение из lock.
+
+## Бандлинг модулей в сборку (срез 5)
+
+`arcod build` резолвит каждый `use module` из `arcod.lock` (то же, что check)
+и эмитит внутренние сервисы модуля в дерево сборки:
+`modules/<name>/<version>/<serviceKey>/` (`service`, дальше `service-<kebab>`).
+Node-сервис пишет `index.mjs`, Python — `main.py` (+ `arcodio.py`/`arcodsql.py`
+по capabilities), Go — `main.go`, `ops.go`, `arcodio/` и `go.mod`. Тела операций
+берутся из `arc_modules/<name>/<version>/impl/` (плоско или по сервису), руками
+из проекта модуль не копируется. `modules.json` перечисляет сервисы с
+`name/version/service/language/file/sha256`, так что одинаковый `arcod.lock`
+воспроизводит одинаковый бандл в любом проекте. Пример —
+`examples/shared-module`; e2e — `test/impl-dependencies.test.ts`.
