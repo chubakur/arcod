@@ -21,11 +21,19 @@ export interface ArcodLockFile {
   sha256: string;
 }
 
+export interface ArcodLockRequirement {
+  name: string;
+  // Exact version this module was built against.
+  version: string;
+}
+
 export interface ArcodLockModule {
   version: string;
   // Where the operator got the module: path:./vendor/orders, git:https://...
   source: string;
   files: ArcodLockFile[];
+  // Other locked modules this one needs; checked by validateLockGraph.
+  requires?: ArcodLockRequirement[];
 }
 
 export interface ArcodLock {
@@ -92,7 +100,7 @@ export function parseArcodLock(text: string): { lock: ArcodLock | null; errors: 
       errors.push('module ' + name + ' must be an object');
       continue;
     }
-    const entry = value as { version?: unknown; source?: unknown; files?: unknown };
+    const entry = value as { version?: unknown; source?: unknown; files?: unknown; requires?: unknown };
     if (typeof entry.version !== 'string' || !VERSION_RE.test(entry.version)) {
       errors.push('module ' + name + ' needs a numeric version, got ' + JSON.stringify(entry.version));
       continue;
@@ -125,7 +133,36 @@ export function parseArcodLock(text: string): { lock: ArcodLock | null; errors: 
       files.push({ path: file.path, sha256: file.sha256 });
     }
     if (files.length !== entry.files.length) continue;
-    modules[name] = { version: entry.version, source: entry.source, files: files.sort(byPath) };
+    let requires: ArcodLockRequirement[] | undefined;
+    if (entry.requires !== undefined) {
+      if (!Array.isArray(entry.requires)) {
+        errors.push('module ' + name + ' requires must be a list');
+        continue;
+      }
+      requires = [];
+      const wanted = new Set<string>();
+      for (const item of entry.requires) {
+        const req = (item && typeof item === 'object' && !Array.isArray(item)) ? item as { name?: unknown; version?: unknown } : null;
+        if (!req || typeof req.name !== 'string' || !NAME_RE.test(req.name)) {
+          errors.push('module ' + name + ' has an invalid requirement name ' + JSON.stringify(req ? req.name : item));
+          continue;
+        }
+        if (typeof req.version !== 'string' || !VERSION_RE.test(req.version)) {
+          errors.push('module ' + name + ' requirement ' + req.name + ' needs a numeric version, got ' + JSON.stringify(req.version));
+          continue;
+        }
+        if (wanted.has(req.name)) {
+          errors.push('module ' + name + ' requires ' + req.name + ' twice');
+          continue;
+        }
+        wanted.add(req.name);
+        requires.push({ name: req.name, version: req.version });
+      }
+      if (requires.length !== entry.requires.length) continue;
+    }
+    const locked: ArcodLockModule = { version: entry.version, source: entry.source, files: files.sort(byPath) };
+    if (requires && requires.length > 0) locked.requires = requires.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    modules[name] = locked;
   }
   if (errors.length > 0) return { lock: null, errors };
   return { lock: { version: ARCOD_LOCK_VERSION, modules }, errors: [] };
@@ -137,11 +174,15 @@ export function serializeArcodLock(lock: ArcodLock): string {
   const modules: Record<string, ArcodLockModule> = {};
   for (const name of Object.keys(lock.modules).sort()) {
     const entry = lock.modules[name];
-    modules[name] = {
+    const out: ArcodLockModule = {
       version: entry.version,
       source: entry.source,
       files: entry.files.slice().sort(byPath).map((file) => ({ path: file.path, sha256: file.sha256 })),
     };
+    if (entry.requires && entry.requires.length > 0) {
+      out.requires = entry.requires.slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((req) => ({ name: req.name, version: req.version }));
+    }
+    modules[name] = out;
   }
   return JSON.stringify({ version: lock.version, modules }, null, 2) + '\n';
 }
@@ -154,6 +195,44 @@ export function lockedModule(lock: ArcodLock, name: string, version?: string): A
   if (!entry) return null;
   if (version !== undefined && entry.version !== version) return null;
   return entry;
+}
+
+// Requirements must name a locked module at the exact version, and the
+// graph must be acyclic: a lock that cannot be resolved never reaches check.
+export function validateLockGraph(lock: ArcodLock): string[] {
+  const problems: string[] = [];
+  const names = Object.keys(lock.modules).sort();
+  for (const name of names) {
+    const entry = lock.modules[name];
+    for (const req of entry.requires ?? []) {
+      const target = lock.modules[req.name];
+      if (!target) {
+        problems.push(name + ' requires ' + req.name + ' @' + req.version + ', which is not in arcod.lock');
+      } else if (target.version !== req.version) {
+        problems.push(name + ' requires ' + req.name + ' @' + req.version + ', but it is locked at ' + target.version);
+      }
+    }
+  }
+  const state = new Map<string, 'visiting' | 'done'>();
+  const stack: string[] = [];
+  const visit = (name: string): void => {
+    const seen = state.get(name);
+    if (seen === 'done') return;
+    if (seen === 'visiting') {
+      const at = stack.indexOf(name);
+      problems.push('dependency cycle: ' + stack.slice(at).concat(name).join(' -> '));
+      return;
+    }
+    state.set(name, 'visiting');
+    stack.push(name);
+    for (const req of lock.modules[name].requires ?? []) {
+      if (lock.modules[req.name]) visit(req.name);
+    }
+    stack.pop();
+    state.set(name, 'done');
+  };
+  for (const name of names) visit(name);
+  return problems;
 }
 
 export function moduleDirectory(root: string, name: string, version: string): string {

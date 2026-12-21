@@ -17,6 +17,7 @@ import {
   sha256Hex,
   validModuleName,
   validModuleVersion,
+  validateLockGraph,
   verifyLockedModule,
   type ArcodLock,
 } from '../src/lockfile.ts';
@@ -104,7 +105,7 @@ test('serialize sorts modules and files, and parse round-trips the same bytes', 
 test('parse rejects a malformed lock with a sentence per problem', () => {
   interface RawLock {
     version: number;
-    modules: Record<string, { version: string; source: string; files: Array<{ path: string; sha256: string }> }>;
+    modules: Record<string, { version: string; source: string; files: Array<{ path: string; sha256: string }>; requires?: Array<{ name: string; version: string }> | unknown }>;
   }
   const good: RawLock = {
     version: 1,
@@ -131,6 +132,58 @@ test('parse rejects a malformed lock with a sentence per problem', () => {
   assert.match(bad((lock) => { lock.modules['shared.orders'].files.push({ path: '../main.arc', sha256: sha256Hex('x') }); }), /unsafe or missing file path/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files.push({ path: 'C:/main.arc', sha256: sha256Hex('x') }); }), /unsafe or missing file path/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files.push({ path: 'main.arc', sha256: sha256Hex('x') }); }), /lists main\.arc twice/);
+  assert.match(bad((lock) => { lock.modules['shared.orders'].requires = 'other'; }), /requires must be a list/);
+  assert.match(bad((lock) => { lock.modules['shared.orders'].requires = [{ name: 'Bad Name', version: '1' }]; }), /invalid requirement name/);
+  assert.match(bad((lock) => { lock.modules['shared.orders'].requires = [{ name: 'other', version: 'latest' }]; }), /needs a numeric version/);
+  assert.match(bad((lock) => { lock.modules['shared.orders'].requires = [{ name: 'other', version: '1' }, { name: 'other', version: '1' }]; }), /requires other twice/);
+});
+
+test('validateLockGraph checks requirements against locked versions and rejects cycles', () => {
+  const files = [{ path: 'main.arc', sha256: sha256Hex('x') }];
+  const base: ArcodLock = {
+    version: 1,
+    modules: {
+      'app.core': { version: '1', source: 'path:./app', files, requires: [{ name: 'shared.orders', version: '1.2.0' }] },
+      'shared.orders': { version: '1.2.0', source: 'path:./orders', files },
+    },
+  };
+  assert.deepEqual(validateLockGraph(base), []);
+  const wrongVersion: ArcodLock = {
+    ...base,
+    modules: { ...base.modules, 'app.core': { ...base.modules['app.core'], requires: [{ name: 'shared.orders', version: '2' }] } },
+  };
+  assert.deepEqual(validateLockGraph(wrongVersion), ['app.core requires shared.orders @2, but it is locked at 1.2.0']);
+  const missing: ArcodLock = {
+    ...base,
+    modules: { ...base.modules, 'app.core': { ...base.modules['app.core'], requires: [{ name: 'shared.none', version: '1' }] } },
+  };
+  assert.deepEqual(validateLockGraph(missing), ['app.core requires shared.none @1, which is not in arcod.lock']);
+  const cyclic: ArcodLock = {
+    version: 1,
+    modules: {
+      a: { version: '1', source: 'path:./a', files, requires: [{ name: 'b', version: '1' }] },
+      b: { version: '1', source: 'path:./b', files, requires: [{ name: 'a', version: '1' }] },
+    },
+  };
+  assert.deepEqual(validateLockGraph(cyclic), ['dependency cycle: a -> b -> a']);
+});
+
+test('requires round-trips sorted by name', () => {
+  const lock: ArcodLock = {
+    version: 1,
+    modules: {
+      app: {
+        version: '1',
+        source: 'path:./app',
+        files: [{ path: 'main.arc', sha256: sha256Hex('a') }],
+        requires: [{ name: 'shared.z', version: '1' }, { name: 'shared.a', version: '2' }],
+      },
+    },
+  };
+  const parsed = parseArcodLock(serializeArcodLock(lock));
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.lock!.modules.app.requires, [{ name: 'shared.a', version: '2' }, { name: 'shared.z', version: '1' }]);
+  assert.equal(serializeArcodLock(parsed.lock!), serializeArcodLock(lock));
 });
 
 test('lockedModule wants the exact version and moduleDirectory keeps the vendor layout', () => {
