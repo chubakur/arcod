@@ -3,10 +3,11 @@
 // and never touch the network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { main } from '../src/cli.ts';
 import { parse } from '../src/parser.ts';
 import { resolveUsedModules } from '../src/used-modules.ts';
+import { runPipeline } from '../src/pipeline.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -361,4 +362,14 @@ test('a dependency cycle in arcod.lock is A154 at the use module line', async ()
   assert.equal(resolved.problems.length, 1);
   assert.equal(resolved.problems[0].code, 'A154');
   assert.match(resolved.problems[0].message, /dependency cycle: a -> b -> a/);
+});
+
+test('the make pipeline check step resolves locked modules instead of A122', async () => {
+  const root = await lockedProject();
+  const mod = parse(await readFile(join(root, 'main.arc'), 'utf8'));
+  const result = await runPipeline(mod, root, { skipImpl: true, noTest: true });
+  const check = result.steps.find((step) => step.name === 'check');
+  assert.ok(check, 'pipeline runs check');
+  assert.equal(check.ok, true, JSON.stringify(check));
+  assert.doesNotMatch(JSON.stringify(check), /A122|A152|A153|A154|A155/);
 });

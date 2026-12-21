@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { ModuleNode, ServiceNode } from './ast.ts';
 import { check } from './check.ts';
+import { resolveUsedModules } from './used-modules.ts';
 import { buildPrompts, promptManifest, promptPath, prunePromptFiles } from './prompts.ts';
 import { implBodyKeyFor, runImpl } from './impl.ts';
 import {
@@ -90,6 +91,7 @@ export async function runPipeline(
     implFlat: await implFlatFor(dir, bodyServices),
     implLib: await implLibFor(dir),
     implModules: await implModulesFor(dir),
+    usedModules: resolveUsedModules(dir, mod.uses),
   });
   const errors = diags.filter((item) => item.severity === 'error');
   const failedCheck = await step('check', async () => {
