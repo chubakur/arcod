@@ -343,3 +343,36 @@ test('a vendored Python module body cannot touch the filesystem', async () => {
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a vendored Go module body must keep the op signature', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-gob-'));
+  const spec = [
+    'module shared.gotools @1.0.0 {}',
+    '',
+    'service GoTools : http {',
+    '  language: go',
+    '  contract {',
+    '    public op read() -> string {',
+    '      route: "GET /v1/read"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  await put(vendor, {
+    'main.arc': spec,
+    'impl/read.go': 'func opRead(in map[string]any) (any, error) {\n\treturn "x", nil\n}\n',
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-gob-'));
+  await put(dir, { 'main.arc': MAIN_ARC('use module shared.gotools @1.0.0') });
+  try {
+    const added = await run(['deps', 'add', 'shared.gotools@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 2, built.out + built.err);
+    assert.match(built.out + built.err, /expected func opRead/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
