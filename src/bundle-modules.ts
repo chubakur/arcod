@@ -23,7 +23,9 @@ import { pythonSqlModule } from './emit/python-sql.ts';
 import { goBlobBound, goDockerfile, goIdentityBound, goMailBound, goMod, goOlapBound, goOps, goPatternCollisions, goQueueBound, goSqlBound, goStreamBound, goUnsupported, goVectorBound, goMain } from './emit/go.ts';
 import { kebab } from './plan.ts';
 import { moduleDirectory } from './lockfile.ts';
-import { entitiesFromBodies } from './migrate.ts';
+import { entitiesFromBodies, migrationPlans } from './migrate.ts';
+import { dialectNamed } from './dialects.ts';
+import { olapTablesFromTypes, olapUseOptions } from './emit/olap.ts';
 import type { ProviderRegistry } from './registry.ts';
 import type { UsedModules } from './used-modules.ts';
 
@@ -145,20 +147,35 @@ export async function bundleUsedModules(
         const collisions = goPatternCollisions(item.module, svc);
         if (collisions.length > 0) throw new BundleError('Go ServeMux would panic on ' + collisions.join('; '));
         const loaded = goLoaded?.[index] ?? { bodies: {}, helpers: [] };
+        const dialect = options.dialect ?? 'mysql';
+        const declared = item.module.types.filter((decl) => decl.type.kind === 'record').map((decl) => decl.name);
+        const goTables = Object.fromEntries(item.module.types.filter((decl) => decl.type.kind === 'record').map((decl) => [decl.name, decl.name.toLowerCase()]));
+        // The module's own DDL and record tables: a bundled Go SQL service
+        // applies its changelog on start and resolves record-typed verbs the
+        // same way the build does for the application (B397).
+        const goMigrations = goSqlBound(svc)
+          ? migrationPlans(item.module, svc, { dialect: dialectNamed(dialect), entities: entitiesFromBodies(loaded.bodies, declared) })
+              .flatMap((entry) => entry.plan.migrations)
+              .map((m) => ({ version: m.version, name: m.name, checksum: m.checksum, up: m.up }))
+          : [];
+        const olapUse = svc.uses.find((use) => use.capability.replace(/^arcod\.std\./, '') === 'olap');
+        const goOlapTables = goOlapBound(svc) && olapUse
+          ? olapTablesFromTypes(item.module.types, olapUseOptions(olapUse.params)).tables
+          : [];
         emit(base + 'main.go', item.name, item.version, svc, language, goMain(item.module, svc, options.guards !== 'off'));
         emit(base + 'ops.go', item.name, item.version, svc, language, goOps(item.module, svc, loaded.bodies, loaded.helpers ?? []));
         emit(base + 'arcodio/arcodio.go', item.name, item.version, svc, language, arcodioSource());
         if (goIdentityBound(svc)) emit(base + 'arcodio/identity.go', item.name, item.version, svc, language, arcodioIdentitySource());
         if (goQueueBound(svc)) emit(base + 'arcodio/queue.go', item.name, item.version, svc, language, arcodioQueueSource());
         if (goBlobBound(svc)) emit(base + 'arcodio/blob.go', item.name, item.version, svc, language, arcodioBlobSource());
-        if (goSqlBound(svc) && (options.dialect ?? 'mysql') === 'mysql' && !goVectorBound(svc)) {
-          emit(base + 'arcodio/mysql.go', item.name, item.version, svc, language, arcodioMysqlSource([], svc.name, {}, svc.migrations !== 'manual'));
+        if (goSqlBound(svc) && dialect === 'mysql' && !goVectorBound(svc)) {
+          emit(base + 'arcodio/mysql.go', item.name, item.version, svc, language, arcodioMysqlSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual'));
         } else if (goSqlBound(svc) || goVectorBound(svc)) {
-          emit(base + 'arcodio/pg.go', item.name, item.version, svc, language, arcodioPgSource([], svc.name, {}, svc.migrations !== 'manual'));
+          emit(base + 'arcodio/pg.go', item.name, item.version, svc, language, arcodioPgSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual'));
         }
         if (goVectorBound(svc)) emit(base + 'arcodio/vector.go', item.name, item.version, svc, language, arcodioVectorSource());
         if (goStreamBound(svc)) emit(base + 'arcodio/stream.go', item.name, item.version, svc, language, arcodioStreamSource(goIdentityBound(svc)));
-        if (goOlapBound(svc)) emit(base + 'arcodio/olap.go', item.name, item.version, svc, language, arcodioOlapSource([]));
+        if (goOlapBound(svc)) emit(base + 'arcodio/olap.go', item.name, item.version, svc, language, arcodioOlapSource(goOlapTables));
         if (goMailBound(svc)) emit(base + 'arcodio/mail.go', item.name, item.version, svc, language, arcodioMailSource());
         emit(base + 'go.mod', item.name, item.version, svc, language, goMod(svc));
         emit(base + 'Dockerfile', item.name, item.version, svc, language, goDockerfile());

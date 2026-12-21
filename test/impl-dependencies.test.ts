@@ -376,3 +376,65 @@ test('a vendored Go module body must keep the op signature', async () => {
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a bundled Go module SQL service carries its own changelog and record tables', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-gosql-'));
+  const spec = [
+    'module shared.data @1.0.0 {}',
+    '',
+    'use capability arcod.std.sql @1',
+    '',
+    'type Doc = { id: string, title: string }',
+    '',
+    'service Store : http {',
+    '  language: go',
+    '  uses store: sql',
+    '  contract {',
+    '    public op read(id: string) -> Doc {',
+    '      route: "GET /v1/doc/:id"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  bind store -> postgres()',
+    '}',
+    '',
+  ].join('\n');
+  await put(vendor, { 'main.arc': spec });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-gosql-'));
+  await put(dir, {
+    'main.arc': [
+      'module demo @0.1.0 {}',
+      'use module shared.data @1.0.0',
+      '',
+      'service Api : http {',
+      '  contract {',
+      '    public op hello() -> string {',
+      '      route: "GET /v1/hello"',
+      '    }',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+    'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n',
+  });
+  try {
+    const added = await run(['deps', 'add', 'shared.data@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const mysql = await readFile(join(dir, '.arcod', 'build', 'modules', 'shared.data', '1.0.0', 'service', 'arcodio', 'mysql.go'), 'utf8');
+    assert.match(mysql, /"Doc": "doc"/);
+    assert.match(mysql, /Name: "doc"/);
+    assert.match(mysql, /CREATE TABLE IF NOT EXISTS \x60doc\x60/);
+    const pgBuilt = await run(['build', '--impl', '--dialect', 'postgres', dir]);
+    assert.equal(pgBuilt.code, 0, pgBuilt.out + pgBuilt.err);
+    const pg = await readFile(join(dir, '.arcod', 'build', 'modules', 'shared.data', '1.0.0', 'service', 'arcodio', 'pg.go'), 'utf8');
+    assert.match(pg, /"Doc": "doc"/);
+    assert.match(pg, /Name: "doc"/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
