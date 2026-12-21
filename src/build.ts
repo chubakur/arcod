@@ -1186,12 +1186,14 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
     },
     pythonBodies: options.implDir === null ? undefined : async (root, names, single) => {
       const out = [];
-      for (const name of names) out.push(await readPythonBodies(join(root, 'impl'), [name], single));
+      const implRoot = await implDirFor(root);
+      for (const name of names) out.push(await readPythonBodies(implRoot, [name], single));
       return out;
     },
     goBodies: options.implDir === null ? undefined : async (root, names, single) => {
       const out = [];
-      for (const name of names) out.push(await readGoBodies(join(root, 'impl'), [name], single));
+      const implRoot = await implDirFor(root);
+      for (const name of names) out.push(await readGoBodies(implRoot, [name], single));
       return out;
     },
   });

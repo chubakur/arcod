@@ -552,3 +552,52 @@ test('a bundled Go module olap service carries its table list', async () => {
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a vendored module Python body is read from the .arcod/impl fallback', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-pyf-'));
+  const spec = [
+    'module shared.pyfallback @1.0.0 {}',
+    '',
+    'service PyFallback : http {',
+    '  language: python',
+    '  contract {',
+    '    public op read() -> string {',
+    '      route: "GET /v1/read"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  await put(vendor, {
+    'main.arc': spec,
+    '.arcod/impl/read.py': 'def read(input, io):\n    return "from-fallback"\n',
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-pyf-'));
+  await put(dir, {
+    'main.arc': [
+      'module demo @0.1.0 {}',
+      'use module shared.pyfallback @1.0.0',
+      '',
+      'service Api : http {',
+      '  contract {',
+      '    public op hello() -> string {',
+      '      route: "GET /v1/hello"',
+      '    }',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+    'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n',
+  });
+  try {
+    const added = await run(['deps', 'add', 'shared.pyfallback@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const main = await readFile(join(dir, '.arcod', 'build', 'modules', 'shared.pyfallback', '1.0.0', 'service', 'main.py'), 'utf8');
+    assert.match(main, /from-fallback/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
