@@ -1179,6 +1179,9 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         const violation = sandboxViolation(lib);
         if (violation) throw new BuildError('module impl/lib.mjs violates the sandbox: ' + violation);
       }
+      // Same contract gate as an app impl/: a module body must export the
+      // operation it implements and must not redeclare a runtime name (B397).
+      if (bodies || lib) checkImplDeclarations(bodies ?? {}, lib);
       return { bodies, lib };
     },
     pythonBodies: options.implDir === null ? undefined : async (root, names, single) => {
