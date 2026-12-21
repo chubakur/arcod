@@ -493,3 +493,62 @@ test('a vendored module body must export the operation it implements', async () 
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a bundled Go module olap service carries its table list', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-goo-'));
+  const spec = [
+    'module shared.events @1.0.0 {}',
+    '',
+    'type DeliveryEvent = { id: string, at: datetime, bytes: int }',
+    '',
+    'service Events : http {',
+    '  language: go',
+    '  uses events: olap(orderBy: "at")',
+    '  effects {',
+    '    allow events.append',
+    '  }',
+    '  contract {',
+    '    public op record(id: string) -> { ok: bool } {',
+    '      route: "POST /v1/record"',
+    '      effects: events.append',
+    '      errors: none',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  bind events -> clickhouse',
+    '}',
+    '',
+  ].join('\n');
+  await put(vendor, { 'main.arc': spec });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-goo-'));
+  await put(dir, {
+    'main.arc': [
+      'module demo @0.1.0 {}',
+      'use module shared.events @1.0.0',
+      '',
+      'service Api : http {',
+      '  contract {',
+      '    public op hello() -> string {',
+      '      route: "GET /v1/hello"',
+      '    }',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+    'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n',
+  });
+  try {
+    const added = await run(['deps', 'add', 'shared.events@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const olap = await readFile(join(dir, '.arcod', 'build', 'modules', 'shared.events', '1.0.0', 'service', 'arcodio', 'olap.go'), 'utf8');
+    assert.match(olap, /Name: "DeliveryEvent"/);
+    assert.match(olap, /Name: "at", Type: "DateTime64\(3\)"/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
