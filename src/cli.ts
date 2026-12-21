@@ -446,6 +446,13 @@ function specLabel(specPath: string): string {
 // without the impl/ scanners is a quieter check, and a gate that prints [] on a
 // spec `check` refuses is worse than no gate (arcod ast --check answered clean
 // while check named A096/A105 on the same module).
+// Lightweight commands (build, test, run, migrate, ...) still need the
+// lockfile module resolver: a spec with a valid `use module` must not hit
+// A122 just because the command skips impl scanners.
+function quickCheckOptions(dir: string, mod: ModuleNode): Parameters<typeof check>[1] {
+  return { registry: loadRegistry(dir), usedModules: resolveUsedModules(dir, mod.uses) };
+}
+
 async function checkOptions(dir: string, mod: ModuleNode, flags: Flags): Promise<Parameters<typeof check>[1]> {
   const bodyServices = mod.services.filter((svc) => !svc.external).map((svc) => svc.name);
   const pythonServices = mod.services.filter((svc) => !svc.external && svc.language === 'python').map((svc) => svc.name);
@@ -1129,7 +1136,7 @@ async function runDeploy(flags: Flags): Promise<void> {
 
 async function runK8s(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1164,7 +1171,7 @@ async function runK8s(flags: Flags): Promise<void> {
 
 async function runTerraform(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1204,7 +1211,7 @@ async function pruneMigrations(dir: string, owned: Set<string>): Promise<void> {
 
 async function runMigrate(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1419,7 +1426,7 @@ async function writeOut(path: string, text: string): Promise<boolean> {
 
 async function runOpenapi(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1439,7 +1446,7 @@ async function runOpenapi(flags: Flags): Promise<void> {
 
 async function runGraphql(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1460,7 +1467,7 @@ async function runGraphql(flags: Flags): Promise<void> {
 
 async function runGrpc(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((d) => d.severity === 'error');
+  const errors = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines).filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1533,7 +1540,7 @@ function runProviders(flags: Flags): void {
 
 async function runPrompts(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((item) => item.severity === 'error');
+  const errors = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines).filter((item) => item.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1609,7 +1616,7 @@ async function runMake(flags: Flags): Promise<void> {
 
 async function runImplCmd(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const errors = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines).filter((item) => item.severity === 'error');
+  const errors = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines).filter((item) => item.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
     return;
@@ -1692,7 +1699,7 @@ function referenceGap(error: unknown, firstLine: string): ReferenceGap | null {
 
 async function runBuild(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const diags = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines);
+  const diags = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines);
   const errors = diags.filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     refuseCheckErrors(flags, errors, loaded.specPath);
@@ -1750,7 +1757,7 @@ async function runBuild(flags: Flags): Promise<void> {
 
 async function runTest(flags: Flags): Promise<void> {
   const loaded = await load(flags.spec);
-  const diags = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines);
+  const diags = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines);
   const errors = diags.filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     // --json is a contract here too: a caller that parses stdout must not get
@@ -1941,7 +1948,7 @@ async function runRun(flags: Flags): Promise<void> {
   }
 
   const loaded = await load(flags.spec);
-  const diags = checkLines(loaded.mod, { registry: loadRegistry(loaded.dir) }, loaded.lines);
+  const diags = checkLines(loaded.mod, quickCheckOptions(loaded.dir, loaded.mod), loaded.lines);
   const errors = diags.filter((d) => d.severity === 'error');
   if (errors.length > 0) {
     // test answers a report of its own shape; every other reader answers the

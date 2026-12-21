@@ -373,3 +373,12 @@ test('the make pipeline check step resolves locked modules instead of A122', asy
   assert.equal(check.ok, true, JSON.stringify(check));
   assert.doesNotMatch(JSON.stringify(check), /A122|A152|A153|A154|A155/);
 });
+
+test('lightweight CLI commands use the module resolver (test on locked project)', async () => {
+  const root = await lockedProject();
+  const tested = await cli(['test', root]);
+  const text = tested.out + tested.err;
+  assert.equal(tested.code, 0, text);
+  assert.match(text, /no examples or rules declared/);
+  assert.doesNotMatch(text, /A122|A152/);
+});
