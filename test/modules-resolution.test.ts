@@ -133,6 +133,7 @@ test('parse rejects a malformed lock with a sentence per problem', () => {
   assert.match(bad((lock) => { lock.modules['shared.orders'].version = 'latest'; }), /needs a numeric version/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].source = ' '; }), /needs a non-empty source/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files = []; }), /needs a non-empty files list/);
+  assert.match(parseArcodLock(JSON.stringify({ version: 1, modules: { 'shared.orders': 'bad' } })).errors.join('; '), /module shared\.orders must be an object/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files[0].sha256 = 'ABC'; }), /64-digit lowercase sha256/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files.push({ path: '../main.arc', sha256: sha256Hex('x') }); }), /unsafe or missing file path/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].files.push({ path: 'C:/main.arc', sha256: sha256Hex('x') }); }), /unsafe or missing file path/);
@@ -387,6 +388,17 @@ test('a cycle among transitive requirements is A154 for the module that pulls it
   assert.equal(resolved.problems[0].code, 'A154');
   assert.match(resolved.problems[0].message, /dependency cycle: shared\.a -> shared\.b -> shared\.a/);
   assert.deepEqual(validateLockGraph(lock, 'top'), ['dependency cycle: shared.a -> shared.b -> shared.a']);
+});
+
+test('an invalid arcod.lock is A152 at use module with the parse reason', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-usemod-badlock-'));
+  await writeFile(join(root, ARCOD_LOCK_FILE), '{', 'utf8');
+  const uses = parse('module app @0.1.0 {}' + String.fromCharCode(10) + 'use module shared.orders @1' + String.fromCharCode(10)).uses;
+  const resolved = resolveUsedModules(root, uses);
+  assert.deepEqual(resolved.modules, []);
+  assert.equal(resolved.problems.length, 1, JSON.stringify(resolved.problems));
+  assert.equal(resolved.problems[0].code, 'A152');
+  assert.match(resolved.problems[0].message, /arcod\.lock is invalid: arcod\.lock is not valid JSON/);
 });
 
 test('the make pipeline check step resolves locked modules instead of A122', async () => {
