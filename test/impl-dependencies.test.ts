@@ -670,3 +670,54 @@ test('a bundled Python module SQL service carries its own tables and changelog',
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a vendored Go module body and helper are read from the .arcod/impl fallback', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-gofallback-'));
+  const spec = [
+    'module shared.gofallback @1.0.0 {}',
+    '',
+    'service GoTools : http {',
+    '  language: go',
+    '  contract {',
+    '    public op echoGo() -> string {',
+    '      route: "GET /v1/echo-go"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  await put(vendor, {
+    'main.arc': spec,
+    '.arcod/impl/echoGo.go': 'func opEchoGo(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {\n\treturn helperLabel(), nil\n}\n',
+    '.arcod/impl/helper.go': 'func helperLabel() string {\n\treturn "helper-from-fallback"\n}\n',
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-gofallback-'));
+  await put(dir, {
+    'main.arc': [
+      'module demo @0.1.0 {}',
+      'use module shared.gofallback @1.0.0',
+      '',
+      'service Api : http {',
+      '  contract {',
+      '    public op hello() -> string {',
+      '      route: "GET /v1/hello"',
+      '    }',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+    'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n',
+  });
+  try {
+    const added = await run(['deps', 'add', 'shared.gofallback@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const ops = await readFile(join(dir, '.arcod', 'build', 'modules', 'shared.gofallback', '1.0.0', 'service', 'ops.go'), 'utf8');
+    assert.match(ops, /helper-from-fallback/);
+    assert.match(ops, /return helperLabel\(\), nil/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
