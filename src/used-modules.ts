@@ -136,6 +136,20 @@ export function resolveUsedModules(root: string, uses: UseNode[]): UsedModules {
           'the module header must match its arcod.lock entry: rename the header or re-vendor the right module');
         continue;
       }
+      // A module may itself name other modules. Those must be locked too:
+      // the compiler never reaches the network on behalf of a dependency.
+      let nestedMissing = false;
+      for (const nested of body.uses) {
+        if (nested.what !== 'module') continue;
+        if (lockedModule(lock, nested.name, nested.version)) continue;
+        nestedMissing = true;
+        const other = lock.modules[nested.name];
+        add(use, 'A152',
+          'module ' + use.name + '@' + entry.version + ' uses module ' + nested.name + (nested.version ? ' @' + nested.version : '')
+            + (other ? ', but arcod.lock has @' + other.version : ', which is not recorded in arcod.lock'),
+          'lock the dependency too with `arcod deps add ' + nested.name + '@' + (nested.version ?? other?.version ?? '<version>') + ' --from <dir>`');
+      }
+      if (nestedMissing) continue;
       modules.push({ name: use.name, version: entry.version, module: body });
     } catch (error) {
       const where = error instanceof ParseError || error instanceof ModuleLoadError

@@ -382,3 +382,15 @@ test('lightweight CLI commands use the module resolver (test on locked project)'
   assert.match(text, /no examples or rules declared/);
   assert.doesNotMatch(text, /A122|A152/);
 });
+
+test('a module that uses an unlocked dependency is A152 at the importing use', async () => {
+  const moduleSpec = ['module shared.orders @1.2.0 {}', 'use module shared.tax @1', ''].join(String.fromCharCode(10));
+  const spec = ['module app @0.1.0 {}', 'use module shared.orders @1.2.0', ''].join(String.fromCharCode(10));
+  const root = await lockedProject({ moduleFiles: { 'main.arc': moduleSpec }, spec });
+  const checked = await cli(['check', root]);
+  const text = checked.out + checked.err;
+  assert.equal(checked.code, 1, text);
+  assert.match(text, /A152/);
+  assert.match(text, /uses module shared\.tax @1/);
+  assert.match(text, /not recorded in arcod\.lock/);
+});
