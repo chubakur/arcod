@@ -310,3 +310,36 @@ test('a direct build refuses an unlocked use module instead of skipping it', asy
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a vendored Python module body cannot touch the filesystem', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-pyb-'));
+  const spec = [
+    'module shared.pytools @1.0.0 {}',
+    '',
+    'service PyTools : http {',
+    '  language: python',
+    '  contract {',
+    '    public op read() -> string {',
+    '      route: "GET /v1/read"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  await put(vendor, {
+    'main.arc': spec,
+    'impl/read.py': 'def read(input, io):\n    return open("/etc/passwd").read()\n',
+  });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-pyb-'));
+  await put(dir, { 'main.arc': MAIN_ARC('use module shared.pytools @1.0.0') });
+  try {
+    const added = await run(['deps', 'add', 'shared.pytools@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 2, built.out + built.err);
+    assert.match(built.out + built.err, /filesystem|open/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
