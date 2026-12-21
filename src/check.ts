@@ -260,7 +260,18 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
     }
     const problems = moduleProblemsFor(usedModules, use);
     for (const problem of problems) {
-      diags.push(diag(problem.code, 'error', mod.file, use.loc, 'use.module', problem.message, problem.hint));
+      // Literal codes keep the public catalogue scan (docs-codes.test.ts)
+      // able to see A152-A155; the resolver returns data, check names them.
+      const subject = 'use.module';
+      if (problem.code === 'A152') {
+        diags.push(diag('A152', 'error', mod.file, use.loc, subject, problem.message, problem.hint));
+      } else if (problem.code === 'A153') {
+        diags.push(diag('A153', 'error', mod.file, use.loc, subject, problem.message, problem.hint));
+      } else if (problem.code === 'A154') {
+        diags.push(diag('A154', 'error', mod.file, use.loc, subject, problem.message, problem.hint));
+      } else {
+        diags.push(diag('A155', 'error', mod.file, use.loc, subject, problem.message, problem.hint));
+      }
     }
     if (problems.length === 0 && resolvedModulesFor(usedModules, use).length === 0) {
       diags.push(diag('A152', 'error', mod.file, use.loc, 'use.module',

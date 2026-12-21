@@ -2787,7 +2787,7 @@ value: {b: string, h: string|null}; h = password hash or null
 
 A call into an `external service` is spelled in the same io list: `remote("Ledger", "record", input) -> { status, body }`. The alias has no capability signature, so without that line a body would have to guess how the other service is reached.
 
-Reuse across specs has exactly two seams today: a capability and its providers come from a plugin package (`use capability`, `docs/plugin-registry.md`), and calling another service is `external service` + `endpoint(url)` + `io.remote`; `use module` is a check error (`A122`) until spec modules have an RFC of their own.
+Reuse across specs has three seams today: a capability and its providers come from a plugin package (`use capability`, `docs/plugin-registry.md`), calling another service is `external service` + `endpoint(url)` + `io.remote`, and a vendored spec module is `use module <name> @<version>` resolved from `arcod.lock` + `arc_modules/` (`arcod deps add`, `docs/rfc-dependencies.md`). A resolved module exposes its types as `name.Type` and its public ops as `name.Service.op` for workflow calls; check reports `A152`-`A155` when the lock, hashes, graph or module source are wrong (`A122` remains for check callers without a resolver).
 
 115 tokens for `create`, 197 for `read` in the password example; `--full` pays
 353 and 395 for the header, contract, io list and storage shape. No routes, no
@@ -3230,11 +3230,12 @@ Errors:
   names the call with its file and line instead of letting AttributeError reach
   the dead letter. The gate is the queue-only surface today; a service that also
   uses kv or sql is left to its own kit's check until the surfaces merge;
-- `A122` a module writes `use module <name>`: nothing loads a module today, so
-  the clause only switched W023 off and a spec importing a module that does not
-  exist checked clean. Reuse is the registry (`use capability` + a plugin
-  package, `docs/plugin-registry.md`) or `external service` + `endpoint(url)` +
-  `io.remote`; spec modules need an RFC before the clause can mean anything;
+- `A122` a module writes `use module <name>` and check runs without lock
+  resolution (direct `check()`, LSP): the CLI resolves from `arcod.lock` and
+  `arc_modules/` first and reports `A152`-`A155` instead; reuse is the registry
+  (`use capability` + a plugin package, `docs/plugin-registry.md`), `external
+  service` + `endpoint(url)` + `io.remote`, or a vendored module
+  (`docs/rfc-dependencies.md`);
 - `A123` a body calls `io.digest`/`io.hmac` with a literal algorithm other than
   `sha256`/`sha512`, or calls either in a service with no `hash` capability:
   check names the call and its line, because the runtime would answer Invalid
@@ -3287,6 +3288,10 @@ Errors:
 - `A149` a generated migration contains destructive DDL (`DROP`, `TRUNCATE`, `RENAME`, or an `ALTER ... COLUMN` type change): applying it while old replicas serve breaks a rolling update. Rewrite the change as expand/contract — add the new shape, backfill, switch readers/writers, then remove the old one in a later release; the same lint runs in `arcod migrate --check`;
 - `A150` a `pre:`/`post:` predicate cannot be evaluated as a runtime guard (B394): the generated service evaluates literals, parameters, `result` in post, member access, arithmetic, comparisons, logic, `in` over lists and storage capability calls; calls to anything else, `is` (an error check), record literals, duration literals and unknown names are reported here, with a hint to write a plain predicate or enforce the rule inside the body;
 - `A151` a workflow step calls a Go or Python service (B395): the built-in workflow runner is emitted only for Node, so the build refuses instead of warning `W022`;
+- `A152` `use module <name> @<version>` is not resolved from `arcod.lock`: the lock is missing or invalid, the name/version has no lock entry, or the requested version differs from the locked one. Vendor the module with `arcod deps add <name>@<version> --from <dir>` and commit `arcod.lock` + `arc_modules/` (B396 slice 4);
+- `A153` the vendored module tree does not match `arcod.lock`: a file is missing, changed (sha256 mismatch) or unexpected. Restore `arc_modules/<name>/<version>/` or re-vendor it; check never builds from a tampered module;
+- `A154` the `requires` graph in `arcod.lock` is unbuildable: a module requires a missing module, a different version than the locked one, or the requirements form a cycle. Fix the lock entries or re-vendor the modules;
+- `A155` a locked module cannot be loaded: `main.arc` is absent from the lock entry, the module source fails to load/parse, or its `module <name> @<version>` header disagrees with the lock entry;
 - `A141` two sql services of one module declare the same sql alias and their plans write the same table with different DDL: a sql alias is one database, each service applies its own plan, and `CREATE TABLE IF NOT EXISTS` makes the second plan a silent no-op, so its rules (unique keys, indexes) never reach the table. check names the table and both services (B279); keep the table in one plan, or give the service its own alias and binding;
 - `A059` a field default is not a literal of the field type;
 - `A060` a field default violates the constrained type (`email`, `url`, `enum`) or
