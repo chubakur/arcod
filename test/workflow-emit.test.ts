@@ -292,3 +292,89 @@ test('an event-triggered workflow rides the queue consumer table', async () => {
   assert.match(source, /topic: "orders",/);
   assert.match(source, /fn: \(\) => wfStart\("W"\),/);
 });
+
+test('a retried step waits for its backoff and the runner sleeps on a timer instead of polling', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const spec = [
+    'module wfbackoff @0.1.0 {}',
+    '',
+    'use capability arcod.std.kv @1',
+    '',
+    'type Text = string',
+    '',
+    'service S : http {',
+    '  uses store: kv',
+    '  contract {',
+    '    public op first() -> Text { route: "POST /v1/first" }',
+    '    public op second(x: Text) -> Text { route: "POST /v1/second" }',
+    '    public op state() -> string { route: "GET /v1/state" }',
+    '  }',
+    '}',
+    '',
+    'workflow W {',
+    '  trigger manual',
+    '  step a() -> Text {',
+    '    call: S.first',
+    '    retry: 1',
+    '  }',
+    '  step b(x: Text) -> Text {',
+    '    call: S.second',
+    '    needs: a',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-wf-backoff-'));
+  const implDir = join(dir, 'impl');
+  await mkdir(implDir, { recursive: true });
+  await writeFile(join(implDir, 'first.mjs'), [
+    "export async function first(input, io) {",
+    "  const n = await io.counter('tries');",
+    "  if (n === 1) { await io.set('t1', String(Date.now())); return { error: 'Transient' }; }",
+    "  await io.set('t2', String(Date.now()));",
+    "  return { result: 'ok' };",
+    "}",
+    "",
+  ].join('\n'));
+  await writeFile(join(implDir, 'second.mjs'), "export async function second(input, io) { await io.set('seen', String(input.x)); return { result: 'ok' }; }\n");
+  await writeFile(join(implDir, 'state.mjs'), "export async function state(input, io) { return { result: String((await io.get('t1')) || '') + '|' + String((await io.get('t2')) || '') }; }\n");
+  const built = await buildExample(parse(spec, 'main.arc'), dir, { implDir });
+  const entry = join(built.dir, 'service', 'index.mjs');
+  const source = await readFile(entry, 'utf8');
+  const runtime = source.slice(source.indexOf('// ---------- workflow runtime ----------'));
+  assert.equal(runtime.includes('setInterval'), false, 'the workflow runner must not poll');
+  assert.match(runtime, /wfReschedule/);
+  const port = await freePort();
+  const child = spawn(process.execPath, [entry], {
+    env: { ...process.env, PORT: String(port), KV_DRIVER: 'memory' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  drainStderr(child);
+  const base = 'http://127.0.0.1:' + port;
+  try {
+    let up = false;
+    for (let attempt = 0; attempt < 100 && !up; attempt++) {
+      try {
+        up = (await fetch(base + '/healthz', { signal: AbortSignal.timeout(500) })).ok;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    assert.ok(up, 'service answers /healthz');
+    const started = await fetch(base + '/v1/workflows/W/run', { method: 'POST' });
+    assert.equal(started.status, 202);
+    let state = '';
+    for (let attempt = 0; attempt < 100; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const res = await fetch(base + '/v1/state');
+      state = String(await res.text());
+      const parts = state.split('|');
+      if (parts.length === 2 && parts[0] && parts[1]) break;
+    }
+    const [t1, t2] = state.split('|').map(Number);
+    assert.ok(Number.isFinite(t1) && Number.isFinite(t2), 'both attempts recorded a time: ' + state);
+    assert.ok(t2 - t1 >= 180, 'the retry waited for the 250 ms backoff, got ' + (t2 - t1) + ' ms');
+  } finally {
+    child.kill('SIGKILL');
+  }
+});

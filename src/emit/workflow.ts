@@ -106,10 +106,22 @@ const WORKFLOW_OPS = {
 const WORKFLOW_RUN_PREFIX = 'workflow:run:';
 const WORKFLOW_OWNER = ` + JSON.stringify(svc.name) + String.raw`;
 const WORKFLOW_MANUAL_PREFIX = '/v1/workflows/';
+const WORKFLOW_RETRY_BASE_MS = 250;
+const WORKFLOW_RETRY_MAX_MS = 30000;
+const WORKFLOW_TIMER_MAX_MS = 2147483647;
 const workflowActive = new Set();
+const workflowWake = new Map();
 let workflowSweeping = false;
 let workflowTimer = null;
 let workflowStopped = false;
+
+// A failed attempt waits before the next one: the same 250 ms doubling the
+// queue uses, capped at 30 s. The delay goes into the step's persisted dueAt,
+// so a restart still knows when the retry is due.
+function wfRetryDelay(attempt) {
+  const exponent = Math.min(20, Math.max(0, Math.trunc(attempt) - 1));
+  return Math.min(WORKFLOW_RETRY_MAX_MS, WORKFLOW_RETRY_BASE_MS * 2 ** exponent);
+}
 
 function wfStep(wf, name) {
   return wf.steps.find((item) => item.name === name) || null;
@@ -211,7 +223,7 @@ function wfFinish(wf, run, name, ok, now, output) {
     if (output !== undefined) state.output = output;
   } else if (state.attempts < wfAllowed(step)) {
     state.status = 'pending';
-    state.dueAt = now;
+    state.dueAt = now + wfRetryDelay(state.attempts);
     delete state.output;
   } else if (step.onFail === 'skip') {
     state.status = 'skipped';
@@ -287,6 +299,7 @@ async function wfNotify(wf, run) {
 
 async function wfDrive(wf, run) {
   workflowActive.add(run.id);
+  workflowWake.delete(run.id);
   try {
     await wfSave(run);
     while (run.status === 'running') {
@@ -316,6 +329,8 @@ async function wfDrive(wf, run) {
     return run;
   } finally {
     workflowActive.delete(run.id);
+    wfTrack(run);
+    wfReschedule();
   }
 }
 
@@ -347,27 +362,76 @@ async function wfRecover(wf, run) {
   return changed;
 }
 
+// The runner does not poll: a running run waiting on a future step dueAt is
+// kept in workflowWake, and one timer is armed for the earliest of them. The
+// sweep runs on boot (to recover a crash) and whenever that timer fires.
+function wfTrack(run) {
+  if (!run || run.status !== 'running') {
+    if (run) workflowWake.delete(run.id);
+    return;
+  }
+  let next = null;
+  for (const state of Object.values(run.steps || {})) {
+    if (!state || state.status !== 'pending' || typeof state.dueAt !== 'number') continue;
+    if (next === null || state.dueAt < next) next = state.dueAt;
+  }
+  if (next === null) workflowWake.delete(run.id);
+  else workflowWake.set(run.id, next);
+}
+
+function wfReschedule() {
+  if (workflowTimer) {
+    clearTimeout(workflowTimer);
+    workflowTimer = null;
+  }
+  if (workflowStopped) return;
+  let next = null;
+  for (const at of workflowWake.values()) {
+    if (next === null || at < next) next = at;
+  }
+  if (next === null) return;
+  const delay = Math.min(WORKFLOW_TIMER_MAX_MS, Math.max(0, next - Date.now()));
+  workflowTimer = setTimeout(() => {
+    workflowTimer = null;
+    wfSweep();
+  }, delay);
+  if (workflowTimer && typeof workflowTimer.unref === 'function') workflowTimer.unref();
+}
+
 async function wfSweep() {
   if (workflowSweeping || workflowStopped) return;
   workflowSweeping = true;
   try {
     const rows = await store.scan(WORKFLOW_RUN_PREFIX);
+    const seen = new Set();
     for (const row of rows) {
       if (!row || !String(row.key).startsWith(WORKFLOW_RUN_PREFIX)) continue;
       const run = wfDecode(row.value);
-      if (!run || run.status !== 'running' || workflowActive.has(run.id)) continue;
+      if (!run || run.status !== 'running') continue;
+      seen.add(run.id);
+      if (workflowActive.has(run.id)) {
+        workflowWake.delete(run.id);
+        continue;
+      }
       const wf = WORKFLOWS.find((item) => item.name === run.workflow);
       if (!wf) continue;
       await wfRecover(wf, run);
       const now = Date.now();
       const due = Object.values(run.steps).some((state) => state.status === 'pending' && (state.dueAt === null || state.dueAt <= now));
-      if (!due) continue;
+      if (!due) {
+        wfTrack(run);
+        continue;
+      }
       await wfDrive(wf, run);
+    }
+    for (const id of [...workflowWake.keys()]) {
+      if (!seen.has(id)) workflowWake.delete(id);
     }
   } catch (error) {
     console.error('[arcod] workflow sweep failed: ' + (error && error.message ? error.message : String(error)));
   } finally {
     workflowSweeping = false;
+    wfReschedule();
   }
 }
 
@@ -432,13 +496,15 @@ function startWorkflows() {
     }
   }
   wfSweep();
-  workflowTimer = setInterval(wfSweep, 500);
-  if (workflowTimer && typeof workflowTimer.unref === 'function') workflowTimer.unref();
 }
 
 function stopWorkflows() {
   workflowStopped = true;
-  if (workflowTimer) clearInterval(workflowTimer);
+  if (workflowTimer) {
+    clearTimeout(workflowTimer);
+    workflowTimer = null;
+  }
+  workflowWake.clear();
 }
 `;
 }

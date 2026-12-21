@@ -1730,7 +1730,11 @@ finishes) or `at(<instant>)`. A manual workflow starts on
 drives the graph in the background. Each run is a record under
 `workflow:run:<id>` in the service store: ready steps follow `needs`, typed
 ports carry the producer's output, retries and `onFail` come from the graph,
-and a restart recovers a step left `running`. A terminal run appends one
+and a restart recovers a step left `running`. A failed attempt is not retried
+immediately: its next attempt is scheduled through the step's persisted
+`dueAt` with 250 ms doubling, capped at 30 s (the queue's backoff). The runner
+does not poll the store; it arms one timer for the earliest pending `dueAt`
+and sweeps once on boot to recover a crash. A terminal run appends one
 `workflow.<Name>.<status>` event through the outbox (with an outbox-capable
 store). Steps that cannot be driven yet — a non-queue `event` trigger or
 missing bodies — keep the `W022` warning. The graph also
@@ -1739,8 +1743,10 @@ for the delayed forms `at` (the instant) or `afterSeconds` (the delay).
 
 The `at`/`after` triggers are one-shot: the runner fires them once per
 workflow (a persisted `workflow:triggered:<name>` marker stops a restart from
-re-firing), and `after <duration>` counts from process start. A step can also
-wait on a timer through its `dueAt`, persisted with the run. An impossible
+re-firing), and `after <duration>` counts from process start. A step waits on
+a timer through its `dueAt`, persisted with the run: a retry backoff sets it,
+and the runner reads the earliest `dueAt` from the stored runs to wake the
+right step on time. An impossible
 instant, a missing zone or a non-positive delay is rejected at build time
 (`A034`). For a delay an operation really needs, `io.queuePublishLater(topic,
 message, seconds)` hands the wait to the broker instead.

@@ -9,6 +9,7 @@ import {
   createWorkflowRun,
   finishWorkflowStep,
   readyWorkflowSteps,
+  workflowRetryDelay,
 } from '../src/workflow.ts';
 
 const loc = { line: 1, col: 1, endLine: 1, endCol: 1, offset: 0, end: 0 };
@@ -43,14 +44,30 @@ test('workflow run starts only entry steps and advances on needs', () => {
 test('retry: N allows N extra attempts before onFail', () => {
   const wf = workflow([step('charge', [], { retry: 2, onFail: 'stop' })]);
   const run = createWorkflowRun(wf, 'r2', 100);
+  let now = 100;
   for (let attempt = 1; attempt <= 3; attempt++) {
-    assert.ok(readyWorkflowSteps(wf, run).includes('charge'), 'attempt ' + attempt + ' is ready');
-    assert.equal(beginWorkflowStep(run, 'charge', 100 + attempt), true);
-    finishWorkflowStep(wf, run, 'charge', false, 200 + attempt);
+    assert.ok(readyWorkflowSteps(wf, run, now).includes('charge'), 'attempt ' + attempt + ' is ready');
+    assert.equal(beginWorkflowStep(run, 'charge', now), true);
+    now += 10;
+    finishWorkflowStep(wf, run, 'charge', false, now);
     assert.equal(run.steps.charge.status, attempt < 3 ? 'pending' : 'failed');
     assert.equal(run.steps.charge.attempts, attempt);
+    if (attempt < 3) {
+      const dueAt = run.steps.charge.dueAt;
+      assert.equal(dueAt, now + workflowRetryDelay(attempt), 'a retry waits for its backoff');
+      assert.equal(readyWorkflowSteps(wf, run, dueAt! - 1).includes('charge'), false, 'not ready before dueAt');
+      now = dueAt!;
+    }
   }
   assert.equal(run.status, 'failed');
+});
+
+test('retry backoff doubles from 250 ms and caps at 30 s', () => {
+  assert.equal(workflowRetryDelay(1), 250);
+  assert.equal(workflowRetryDelay(2), 500);
+  assert.equal(workflowRetryDelay(3), 1000);
+  assert.equal(workflowRetryDelay(8), 30000);
+  assert.equal(workflowRetryDelay(50), 30000);
 });
 
 test('onFail: skip skips dependents but lets a sibling finish', () => {

@@ -18,6 +18,7 @@ import {
   workflowOutboxId,
   workflowOutboxTopic,
   workflowStepIdempotencyKey,
+  type WorkflowDriveDeps,
   type WorkflowStore,
 } from '../src/workflow-store.ts';
 
@@ -72,7 +73,7 @@ test('advance drives needs order, retries a failed step and publishes one outbox
   const calls: string[] = [];
   const run = createWorkflowRun(wf, 'r1', now);
   const outcomes = [] as Array<{ step: string; attempt: number; ok: boolean }>;
-  await advanceWorkflowRun(wf, run, {
+  const deps: WorkflowDriveDeps = {
     store,
     now: () => now,
     execute: async (item, ctx) => {
@@ -81,7 +82,15 @@ test('advance drives needs order, retries a failed step and publishes one outbox
       if (item.name === 'charge' && ctx.attempt === 1) return { ok: false, error: 'declined' };
       return { ok: true };
     },
-  }, outcomes);
+  };
+  await advanceWorkflowRun(wf, run, deps, outcomes);
+  // The failed attempt schedules the retry through dueAt (250 ms backoff),
+  // so the driver stops here and the scheduler sleeps until that instant.
+  assert.equal(run.status, 'running');
+  const wake = nextWorkflowWakeAt([run]);
+  assert.equal(wake, now + 250);
+  now = wake!;
+  await advanceWorkflowRun(wf, run, deps, outcomes);
   assert.deepEqual(calls, [
     'reserve#1:workflow:r1:reserve:1',
     'charge#1:workflow:r1:charge:1',

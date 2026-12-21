@@ -51,6 +51,17 @@ function allowedAttempts(step: WorkflowStepNode): number {
   return 1 + Math.max(0, step.retry ?? 0);
 }
 
+// A failed attempt does not hammer its dependency: the next one is scheduled
+// through the step's persisted dueAt with the same exponential delay the
+// queue uses (250 ms doubling, capped at 30 s).
+export const WORKFLOW_RETRY_BASE_MS = 250;
+export const WORKFLOW_RETRY_MAX_MS = 30000;
+
+export function workflowRetryDelay(attempt: number): number {
+  const exponent = Math.min(20, Math.max(0, Math.trunc(attempt) - 1));
+  return Math.min(WORKFLOW_RETRY_MAX_MS, WORKFLOW_RETRY_BASE_MS * 2 ** exponent);
+}
+
 // Steps that may start now: pending, due, and every need succeeded.
 export function readyWorkflowSteps(wf: WorkflowNode, run: WorkflowRun, now = run.updatedAt): string[] {
   if (run.status !== 'running') return [];
@@ -77,10 +88,11 @@ export function beginWorkflowStep(run: WorkflowRun, name: string, now: number): 
   return true;
 }
 
-// Apply a finished attempt. A failure retries while attempts remain (the next
-// attempt is due at once); after that onFail decides: skip marks the step
-// skipped, continue leaves it failed for its branch while independent steps
-// keep running, and stop (or no policy) fails the whole run.
+// Apply a finished attempt. A failure retries while attempts remain: the next
+// attempt waits for its backoff in dueAt, so a scheduler can sleep until then.
+// After the budget onFail decides: skip marks the step skipped, continue
+// leaves it failed for its branch while independent steps keep running, and
+// stop (or no policy) fails the whole run.
 export function finishWorkflowStep(
   wf: WorkflowNode,
   run: WorkflowRun,
@@ -97,7 +109,7 @@ export function finishWorkflowStep(
     if (output !== undefined) state.output = output;
   } else if (state.attempts < allowedAttempts(step)) {
     state.status = 'pending';
-    state.dueAt = now;
+    state.dueAt = now + workflowRetryDelay(state.attempts);
     delete state.output;
   } else if (step.onFail === 'skip') {
     delete state.output;
