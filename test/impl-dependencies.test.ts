@@ -601,3 +601,72 @@ test('a vendored module Python body is read from the .arcod/impl fallback', asyn
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a bundled Python module SQL service carries its own tables and changelog', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-pysql-'));
+  const spec = [
+    'module shared.pydata @1.0.0 {}',
+    '',
+    'use capability arcod.std.sql @1',
+    '',
+    'type Note = { id: string, title: string }',
+    '',
+    'service Store : http {',
+    '  language: python',
+    '  uses store: sql',
+    '  contract {',
+    '    public op read(id: string) -> Note {',
+    '      route: "GET /v1/note/:id"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  bind store -> postgres()',
+    '}',
+    '',
+  ].join('\n');
+  await put(vendor, { 'main.arc': spec });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-pysql-'));
+  await put(dir, {
+    'main.arc': [
+      'module demo @0.1.0 {}',
+      'use module shared.pydata @1.0.0',
+      '',
+      'service Api : http {',
+      '  contract {',
+      '    public op hello() -> string {',
+      '      route: "GET /v1/hello"',
+      '    }',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+    'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n',
+  });
+  try {
+    const added = await run(['deps', 'add', 'shared.pydata@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    const built = await run(['build', '--impl', dir]);
+    assert.equal(built.code, 0, built.out + built.err);
+    const base = join(dir, '.arcod', 'build', 'modules', 'shared.pydata', '1.0.0', 'service');
+    const sql = await readFile(join(base, 'arcodsql.py'), 'utf8');
+    assert.match(sql, /DIALECT = "mysql"/);
+    assert.match(sql, /"Note": \{/);
+    assert.match(sql, /"table": "note"/);
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS `note`/);
+    const dockerfile = await readFile(join(base, 'Dockerfile'), 'utf8');
+    assert.match(dockerfile, /COPY main\.py arcodsql\.py \.\//);
+    assert.match(dockerfile, /pymysql==1\.1\.1/);
+    const pgBuilt = await run(['build', '--impl', '--dialect', 'postgres', dir]);
+    assert.equal(pgBuilt.code, 0, pgBuilt.out + pgBuilt.err);
+    const pgSql = await readFile(join(base, 'arcodsql.py'), 'utf8');
+    assert.match(pgSql, /DIALECT = "postgres"/);
+    assert.ok(pgSql.includes('CREATE TABLE IF NOT EXISTS \\"note\\"'), 'the Postgres changelog carries the note table');
+    const pgDockerfile = await readFile(join(base, 'Dockerfile'), 'utf8');
+    assert.match(pgDockerfile, /psycopg\[binary\]==3\.2\.3/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
