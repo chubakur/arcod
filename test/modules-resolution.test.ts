@@ -426,6 +426,37 @@ test('a cycle in an unrelated lock entry is not A154 for a use with no requires'
   assert.deepEqual(validateLockGraph(lock), ['dependency cycle: shared.x -> shared.y -> shared.x']);
 });
 
+test('a vendored module whose main.arc does not parse is A155 with its location', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-usemod-badparse-'));
+  const broken = [
+    'module shared.bad @1 {}',
+    '',
+    'service Bad : http {',
+    '  contract {',
+    '    public op read( -> string {',
+    '      route: "GET /v1/read"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join(String.fromCharCode(10));
+  const vendor = await moduleDir({ 'main.arc': broken });
+  const lock: ArcodLock = {
+    version: 1,
+    modules: { 'shared.bad': buildLockModule('shared.bad', '1', 'path:./bad', vendor) },
+  };
+  await writeFile(join(root, ARCOD_LOCK_FILE), serializeArcodLock(lock), 'utf8');
+  const dest = join(root, ARCOD_MODULES_DIR, 'shared.bad', '1');
+  await mkdir(dest, { recursive: true });
+  await writeFile(join(dest, 'main.arc'), broken, 'utf8');
+  const uses = parse('module app @0.1.0 {}' + String.fromCharCode(10) + 'use module shared.bad @1' + String.fromCharCode(10)).uses;
+  const resolved = resolveUsedModules(root, uses);
+  assert.deepEqual(resolved.modules, []);
+  assert.equal(resolved.problems.length, 1, JSON.stringify(resolved.problems));
+  assert.equal(resolved.problems[0].code, 'A155');
+  assert.match(resolved.problems[0].message, /cannot be loaded:.*\(line 5, column \d+\)/);
+});
+
 test('the make pipeline check step resolves locked modules instead of A122', async () => {
   const root = await lockedProject();
   const mod = parse(await readFile(join(root, 'main.arc'), 'utf8'));
