@@ -31,8 +31,8 @@ Notes:
 - The Go and Python streams carry the in-process topic hub and `/ws`; the
   redis fan-out (`STREAM_REDIS_URL`) is still Node-only, so one Go/Python replica is
 the current answer. A Go stream with identity refuses a handshake without a
-  valid bearer token (`?token=` or `Authorization`); the `auth stream` canJoin
-  guard is not yet called by the Go handshake.
+  valid bearer token (`?token=` or `Authorization`), and the `auth stream`
+  canJoin guard is called before 101 (403 on false), like the Node kit.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.
 - Rows move to `yes` only with an e2e/runtime test for that language, never by

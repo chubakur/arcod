@@ -723,6 +723,21 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
     // B392: the websocket server borrows the root mux at /ws; a plain GET
     // there stays 404 inside WSHandler, like the Node router.
     lines.push('\tmux.HandleFunc("/ws", arcodio.WSHandler)');
+    // B210: an auth stream op is the body the handshake asks before 101;
+    // the kit reaches main's op through this callback.
+    const guard = svc.contract.find((op) => op.kind === 'op' && op.streamGuard);
+    if (guard && hasIdentity) {
+      const param = guard.params[0]?.name ?? 'topic';
+      lines.push('\tarcodio.WSCanJoin = func(topic string, r *http.Request) bool {');
+      lines.push('\t\tactor := arcodio.ActorFromRequest(r)');
+      lines.push('\t\tout, err := op' + pascal(guard.name) + '(arc.WithRequest(requestInfo(r, false)), map[string]any{' + goString(param) + ': topic}, actor)');
+      lines.push('\t\tif err != nil {');
+      lines.push('\t\t\treturn false');
+      lines.push('\t\t}');
+      lines.push('\t\tallowed, ok := out.(bool)');
+      lines.push('\t\treturn ok && allowed');
+      lines.push('\t}');
+    }
   }
   // B392: exact routes register first so a wildcard base pattern never
   // replaces a concrete route at the same path; duplicate patterns (an exact
@@ -2252,10 +2267,14 @@ function goOpEntries(mod: ModuleNode, svc: ServiceNode): GoOpEntry[] {
   // on the operation kind.
   return [
     ...contractOps(mod, svc.contract)
-      .filter((op) => op.route !== null || op.internal === true)
+      .filter((op) => op.route !== null || op.internal === true || op.streamGuard === true)
       .map((op) => ({
         name: op.name,
-        comment: op.internal ? 'implements internal op ' + op.name : 'implements ' + op.route!.method + ' ' + op.route!.path,
+        comment: op.internal
+          ? 'implements internal op ' + op.name
+          : op.streamGuard
+            ? 'guards the websocket topic before the handshake answers 101'
+            : 'implements ' + op.route!.method + ' ' + op.route!.path,
       })),
     ...goJobs(svc).filter((job) => job.saga === null).map((job) => ({ name: job.name, comment: 'implements job ' + job.name + ' off queue ' + job.topic })),
     ...goSchedules(svc).map((job) => ({ name: job.name, comment: 'implements scheduled job ' + job.name })),

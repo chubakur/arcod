@@ -115,6 +115,8 @@ export interface ContractOp {
   transactional?: boolean;
   // B392: an internal op has no route and is called in-process.
   internal?: boolean;
+  // B210: an auth stream op answers the websocket handshake, not a route.
+  streamGuard?: boolean;
   // Every parameter name in declaration order: a raw (non-JSON) body fills
   // the one name the URL did not carry (B310).
   params: string[];
@@ -135,6 +137,7 @@ export function contractOps(mod: ModuleNode, ops: OpNode[]): ContractOp[] {
       route: parseRoute(op),
       transactional: op.transactional === true,
       internal: op.internal === true,
+      streamGuard: op.streamGuard === true,
       params: op.params.map((param) => param.name),
       inputKinds: inputKinds(mod, op),
       required: requiredParams(op),
