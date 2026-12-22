@@ -1341,8 +1341,7 @@ def _next_cron_delay(expr):
     lines.push('        self.wfile.flush()');
     lines.push('        self.close_connection = True');
     lines.push('        client = WSClient(self.connection, topic)');
-    lines.push('        with WS_LOCK:');
-    lines.push('            WS_TOPICS.setdefault(topic, set()).add(client)');
+    lines.push('        ws_join(client)');
     lines.push('        client.send(0x1, json.dumps({"type": "ready", "topic": topic}, separators=(",", ":"), ensure_ascii=False))');
     lines.push('        _ws_loop(client, self.rfile)');
     lines.push('');

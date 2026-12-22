@@ -28,14 +28,13 @@ Notes:
   and `arcodio/mysql.go` for mysql (handshake v10, native and caching_sha2
   auth, text protocol, transactions and migrations). `check` still defers the
   dialect to the build because it sees no environment; the matrix test pins it.
-- The Go and Python streams carry the in-process topic hub and `/ws`; the
-  Go stream (like Node) also fans events out through redis when the bind is
+- The Go and Python streams carry the in-process topic hub and `/ws`; both
+  (like Node) also fan events out through redis when the bind is
   `bind stream -> redis(...)`: `STREAM_REDIS_URL` publishes every event, keeps
   one subscription per topic and reconnects/resubscribes after a broker loss.
-  The Python stream still keeps the hub in process, so one Python replica is
-  the current answer. A Go stream with identity refuses a handshake without a
-  valid bearer token (`?token=` or `Authorization`), and the `auth stream`
-  canJoin guard is called before 101 (403 on false), like the Node kit.
+  A Go stream with identity refuses a handshake without a valid bearer token
+  (`?token=` or `Authorization`), and the `auth stream` canJoin guard is called
+  before 101 (403 on false), like the Node kit.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.
 - Rows move to `yes` only with an e2e/runtime test for that language, never by
