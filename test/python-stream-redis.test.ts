@@ -34,7 +34,7 @@ const BODY = [
   '',
 ].join(String.fromCharCode(10));
 
-async function startFakeRedis(port: number): Promise<() => Promise<void>> {
+async function startFakeRedis(port: number): Promise<{ stop: () => Promise<void>; dropSubs: () => void }> {
   const subs = new Map<string, Set<Socket>>();
   const bulk = (value: string) => '$' + Buffer.byteLength(value) + '\r\n' + value + '\r\n';
   const array = (items: string[]) => '*' + items.length + '\r\n' + items.join('');
@@ -90,10 +90,17 @@ async function startFakeRedis(port: number): Promise<() => Promise<void>> {
       for (const [channel, set] of subs) { set.delete(socket); if (set.size === 0) subs.delete(channel); }
     });
   });
-  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
-  return async () => {
+  const dropSubs = () => {
     for (const set of subs.values()) for (const client of set) client.destroy();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    subs.clear();
+  };
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
+  return {
+    dropSubs,
+    stop: async () => {
+      dropSubs();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
   };
 }
 
@@ -161,7 +168,7 @@ async function startPython(main: string, port: number, env: Record<string, strin
 
 test('Python stream replicas share events through STREAM_REDIS_URL', { skip: hasPython ? false : 'no python3' }, async () => {
   const redisPort = await freePort();
-  const stopRedis = await startFakeRedis(redisPort);
+  const redis = await startFakeRedis(redisPort);
   const dir = await mkdtemp(join(tmpdir(), 'arcod-pystream-redis-'));
   const children: ChildProcess[] = [];
   const clients: Array<{ close: () => void }> = [];
@@ -207,7 +214,51 @@ test('Python stream replicas share events through STREAM_REDIS_URL', { skip: has
   } finally {
     for (const client of clients) client.close();
     for (const child of children) child.kill('SIGTERM');
-    await stopRedis();
+    await redis.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// The reader thread reconnects and SUBSCRIBEs again after the broker closes the
+// subscription socket: an event published after the outage still reaches the
+// websocket client, like the Node and Go readers.
+test('Python stream replica resubscribes after the broker drops it', { skip: hasPython ? false : 'no python3' }, async () => {
+  const redisPort = await freePort();
+  const redis = await startFakeRedis(redisPort);
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pystream-reconnect-'));
+  const children: ChildProcess[] = [];
+  const clients: Array<{ close: () => void }> = [];
+  try {
+    const implDir = join(dir, 'impl');
+    await mkdir(implDir, { recursive: true });
+    await writeFile(join(implDir, 'send.py'), BODY, 'utf8');
+    const built = await buildExample(parse(SPEC, 'main.arc'), dir, { implDir });
+    const port = await freePort();
+    const py = await startPython(join(built.dir, 'service', 'main.py'), port, { STREAM_REDIS_URL: 'redis://127.0.0.1:' + redisPort });
+    children.push(py.child);
+    const client = await wsOpen(port, '?topic=room:9');
+    clients.push(client);
+    assert.match(client.status, /101 Switching Protocols/);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    redis.dropSubs();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+
+    const answer = await fetch('http://127.0.0.1:' + port + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: '9' }),
+    });
+    assert.equal(answer.status, 201);
+    const deadline = Date.now() + 3000;
+    while (client.frames.filter((frame) => frame.includes('"changed"')).length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(client.frames.filter((frame) => frame.includes('"changed"')).length, 1, 'event arrives after resubscribe: ' + JSON.stringify(client.frames));
+  } finally {
+    for (const client of clients) client.close();
+    for (const child of children) child.kill('SIGTERM');
+    await redis.stop();
     await rm(dir, { recursive: true, force: true });
   }
 });
