@@ -190,3 +190,21 @@ test('B210: a Go stream guard answers 403 to an actor the body refuses', { skip:
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('B210: a Go impl build without the guard body names canJoin', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-goguard-miss-'));
+  try {
+    const implDir = join(dir, 'impl');
+    await mkdir(implDir, { recursive: true });
+    for (const name of ['me', 'send']) {
+      await writeFile(join(implDir, name + '.go'), BODIES[name]!, 'utf8');
+    }
+    await assert.rejects(
+      buildExample(parse(SPEC, 'main.arc'), dir, { implDir }),
+      /no Go body for canJoin/,
+      'impl mode requires the stream guard body, like every other Go op',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
