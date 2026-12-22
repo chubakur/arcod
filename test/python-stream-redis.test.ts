@@ -311,3 +311,46 @@ test('Python stream hub takes one subscription per topic and drops it with the l
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// A websocket that subscribes while the broker is still down keeps retrying;
+// once redis comes up, the topic is announced and events arrive.
+test('Python stream subscription survives a broker that starts later', { skip: hasPython ? false : 'no python3' }, async () => {
+  const redisPort = await freePort();
+  let redis: Awaited<ReturnType<typeof startFakeRedis>> | null = null;
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pystream-late-'));
+  const children: ChildProcess[] = [];
+  const clients: Array<{ close: () => void }> = [];
+  try {
+    const implDir = join(dir, 'impl');
+    await mkdir(implDir, { recursive: true });
+    await writeFile(join(implDir, 'send.py'), BODY, 'utf8');
+    const built = await buildExample(parse(SPEC, 'main.arc'), dir, { implDir });
+    const port = await freePort();
+    const py = await startPython(join(built.dir, 'service', 'main.py'), port, { STREAM_REDIS_URL: 'redis://127.0.0.1:' + redisPort });
+    children.push(py.child);
+    const client = await wsOpen(port, '?topic=room:7');
+    clients.push(client);
+    assert.match(client.status, /101 Switching Protocols/);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    redis = await startFakeRedis(redisPort);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    const answer = await fetch('http://127.0.0.1:' + port + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: '7' }),
+    });
+    assert.equal(answer.status, 201);
+    const deadline = Date.now() + 3000;
+    while (client.frames.filter((frame) => frame.includes('"changed"')).length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(client.frames.filter((frame) => frame.includes('"changed"')).length, 1, 'event arrives once the broker is up: ' + JSON.stringify(client.frames));
+  } finally {
+    for (const client of clients) client.close();
+    for (const child of children) child.kill('SIGTERM');
+    if (redis) await redis.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
