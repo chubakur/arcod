@@ -161,6 +161,8 @@ test('B210: a Go stream guard answers 403 to an actor the body refuses', { skip:
     });
     await waitForHealth(url);
 
+    const plain = await fetch(url + '/ws');
+    assert.equal(plain.status, 404, 'a plain GET /ws is an ordinary unknown route, not a 401');
     const now = Math.floor(Date.now() / 1000);
     const ann = token(keys.privateKey, {
       sub: 'u-ann', preferred_username: 'ann', exp: now + 600,
