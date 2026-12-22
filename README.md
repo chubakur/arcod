@@ -286,7 +286,9 @@ default that is not a polygon is `A060`, and an operation argument or a record
 a body inserts is `400 Invalid` with the field and the reason
 (`boundary is not a geometry: a ring needs at least 4 positions`). WKT
 `POINT`/`LINESTRING`/`POLYGON`/`MULTI*`/`GEOMETRYCOLLECTION` with an
-optional `SRID=` prefix and `Z`/`M` dimension, and GeoJSON objects with the
+optional `SRID=` prefix and `Z`/`M` dimension (keyword, SRID spacing and
+dimension letter are read case-insensitively, as the validator and the
+in-memory predicate agree), and GeoJSON objects with the
 same seven types, are accepted; a polygon ring must be closed, which is the one
 rule every spatial predicate would otherwise read differently. Spatial
 predicates are `where` filters on a `geometry` field and compare shapes:

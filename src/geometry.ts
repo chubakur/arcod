@@ -365,16 +365,15 @@ export function geometryShape(value: unknown): GeoShape | null {
     return geoJsonShape(object.type, object.coordinates);
   }
   let body = text;
-  if (body.startsWith('SRID=')) {
-    const end = body.indexOf(';');
-    if (end < 0) return null;
-    body = body.slice(end + 1).trim();
-  }
+  // The validator accepts SRID with spaces or in lower case; the shape must
+  // read the same prefix or a valid geometry would look like a collection.
+  const srid = /^SRID\s*=\s*\d+\s*;/i.exec(body);
+  if (srid) body = body.slice(srid[0].length).trim();
   const kind = (body.match(/^[A-Za-z]+/) ?? [''])[0].toUpperCase();
   body = body.slice(kind.length).trim();
   // Z/M sit between the kind and the group; the predicate compares x and y.
-  body = body.replace(/^(ZM|Z|M)\b\s*/, '');
-  if (body.startsWith('EMPTY')) body = '';
+  body = body.replace(/^(ZM|Z|M)(?=\s|\()\s*/i, '');
+  if (body.toUpperCase() === 'EMPTY') body = '';
   const points: number[][] = [];
   const lines: number[][][] = [];
   const rings: number[][][] = [];
@@ -673,12 +672,11 @@ function geometryShape(value) {
   }
   function positionOf(text) {
     const numbers = [];
-    const pieces = text.split(',').join(' ').split(' ');
+    const pieces = text.replace(/,/g, ' ').split(/\\s+/);
     for (let index = 0; index < pieces.length; index++) {
       if (pieces[index] === '') continue;
-      const num = Number(pieces[index]);
-      if (isNaN(num)) return null;
-      numbers.push(num);
+      if (!/^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$/.test(pieces[index])) return null;
+      numbers.push(Number(pieces[index]));
     }
     return numbers.length >= 2 ? [numbers[0], numbers[1]] : null;
   }
@@ -757,11 +755,8 @@ function geometryShape(value) {
     return fromGeoJson(parsed.type, parsed.coordinates);
   }
   let body = text;
-  if (body.slice(0, 5) === 'SRID=') {
-    const end = body.indexOf(';');
-    if (end < 0) return null;
-    body = body.slice(end + 1).trim();
-  }
+  const srid = /^SRID\\s*=\\s*\\d+\\s*;/i.exec(body);
+  if (srid) body = body.slice(srid[0].length).trim();
   let kind = '';
   for (let index = 0; index < body.length; index++) {
     const ch = body.charAt(index);
@@ -769,9 +764,9 @@ function geometryShape(value) {
   }
   body = body.slice(kind.length).trim();
   kind = kind.toUpperCase();
-  if (body.slice(0, 2) === 'ZM') body = body.slice(2).trim();
-  else if (body.charAt(0) === 'Z' || body.charAt(0) === 'M') body = body.slice(1).trim();
-  if (body.slice(0, 5) === 'EMPTY') body = '';
+  const dimension = /^(ZM|Z|M)(?=\\s|\\()/i.exec(body);
+  if (dimension) body = body.slice(dimension[0].length).trim();
+  if (body.toUpperCase() === 'EMPTY') body = '';
   const points = []; const lines = []; const rings = [];
   if (kind === 'POINT') { const inner = stripGroup(body); const point = positionOf(inner === null ? body : inner); if (point) points.push(point); }
   else if (kind === 'LINESTRING') { const one = ringOf(body); lines.push(one); for (let index = 0; index < one.length; index++) points.push(one[index]); }

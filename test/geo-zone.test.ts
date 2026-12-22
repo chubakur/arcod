@@ -19,6 +19,12 @@ const SQUARE = 'POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))';
 const samples: Array<{ text: string; ok: boolean }> = [
   { text: 'POINT (30 10)', ok: true },
   { text: 'SRID=4326;POINT (30 10)', ok: true },
+  { text: 'SRID = 4326; POINT (30 10)', ok: true },
+  { text: 'srid=4326;point z (30 10 5)', ok: true },
+  { text: 'POINT (30\t10)', ok: true },
+  { text: 'POINT m (30 10 2)', ok: true },
+  { text: 'polygon ((0 0, 1 0, 1 1, 0 0))', ok: true },
+  { text: 'POLYGON empty', ok: true },
   { text: 'POINT Z (30 10 5)', ok: true },
   { text: 'LINESTRING (0 0, 1 1)', ok: true },
   { text: 'POLYGON EMPTY', ok: true },
@@ -285,6 +291,11 @@ const relations: Array<[string, string, string, boolean]> = [
   ['MULTIPOLYGON (((0 0,1 0,1 1,0 1,0 0)),((5 5,6 5,6 6,5 6,5 5)))', 'contains', 'POINT (5.5 5.5)', true],
   [SQUARE, 'contains', 'POLYGON ((0.2 0.2, 0.8 0.2, 0.8 0.8, 0.2 0.8, 0.2 0.2))', true],
   [SQUARE, 'contains', 'POLYGON ((0.5 0.5, 2 0.5, 2 2, 0.5 2, 0.5 0.5))', false],
+  ['POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))', 'contains', 'SRID = 4326; POINT (0.5 0.5)', true],
+  ['POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))', 'contains', 'srid=4326;point z (0.5 0.5 7)', true],
+  ['POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))', 'contains', 'POINT (0.5\t0.5)', true],
+  [SQUARE, 'intersects', 'SRID=4326;LINESTRING (0.25 0.25, 0.75 0.75)', true],
+  [SQUARE, 'intersects', 'POLYGON empty', false],
 ];
 
 test('the shape predicate answers the same in the compiler and the service', () => {
