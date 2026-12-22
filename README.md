@@ -299,8 +299,9 @@ tests the even-odd rule (the boundary itself is not "inside", as in PostGIS),
 and kv/`arcod test` answer the same predicate in memory from the rule the
 compiler carries. On MySQL the clause becomes
 `ST_Contains(ST_GeomFromText(...))`, a GeoJSON operand goes through
-`ST_GeomFromGeoJSON`, and the `SRID=` prefix is stripped on both sides — the
-in-memory predicate ignores it too, so the same filter answers the same rows.
+`ST_GeomFromGeoJSON`, and the SRID label (whatever its case or spacing) is
+stripped on both sides — the in-memory predicate ignores it too, so the same
+filter answers the same rows.
 The Python kit builds the same clause in both of its dialects (`SUBSTRING_INDEX`
 on MySQL, `split_part` on Postgres), so a Python service answers the filter the
 same way its Node sibling does. Postgres has no spatial function without

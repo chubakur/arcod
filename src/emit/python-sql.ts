@@ -311,8 +311,8 @@ def _geometry_column(column):
     ST_Intersects; the SRID= prefix is a label the in-memory predicate
     ignores as well, so it is stripped, not compared."""
     if DIALECT == "postgres":
-        return "(CASE WHEN " + column + " LIKE 'SRID=%' THEN ST_GeomFromText(split_part(" + column + ", ';', 2)) WHEN left(" + column + ", 1) = '{' THEN ST_GeomFromGeoJSON(" + column + ") ELSE ST_GeomFromText(" + column + ") END)"
-    return "(CASE WHEN " + column + " LIKE 'SRID=%' THEN ST_GeomFromText(SUBSTRING_INDEX(" + column + ", ';', -1)) WHEN LEFT(" + column + ", 1) = '{' THEN ST_GeomFromGeoJSON(" + column + ") ELSE ST_GeomFromText(" + column + ") END)"
+        return "(CASE WHEN UPPER(LEFT(LTRIM(" + column + "), 4)) = 'SRID' AND strpos(" + column + ", ';') > 0 THEN ST_GeomFromText(split_part(" + column + ", ';', 2)) WHEN left(" + column + ", 1) = '{' THEN ST_GeomFromGeoJSON(" + column + ") ELSE ST_GeomFromText(" + column + ") END)"
+    return "(CASE WHEN UPPER(LEFT(LTRIM(" + column + "), 4)) = 'SRID' AND LOCATE(';', " + column + ") > 0 THEN ST_GeomFromText(SUBSTRING_INDEX(" + column + ", ';', -1)) WHEN LEFT(" + column + ", 1) = '{' THEN ST_GeomFromGeoJSON(" + column + ") ELSE ST_GeomFromText(" + column + ") END)"
 
 
 def _geometry_operand(value):
@@ -322,8 +322,10 @@ def _geometry_operand(value):
     if not isinstance(value, str):
         raise SqlInvalid("where a shape compares as text, got " + ("null" if value is None else type(value).__name__))
     text = value.strip()
-    if text.startswith("SRID="):
-        text = text[text.find(";") + 1:].strip()
+    if text[:4].upper() == "SRID":
+        semicolon = text.find(";")
+        if semicolon >= 0:
+            text = text[semicolon + 1:].strip()
     if text.startswith("{"):
         return "ST_GeomFromGeoJSON(" + PLACEHOLDER + ")", (text,)
     return "ST_GeomFromText(" + PLACEHOLDER + ")", (text,)

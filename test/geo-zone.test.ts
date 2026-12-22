@@ -382,9 +382,15 @@ test('the SQL drivers translate the predicate into ST_* and name PostGIS', () =>
   assert.match(mysql, /ST_Intersects\(/);
   assert.match(mysql, /ST_GeomFromText\(/);
   assert.match(mysql, /ST_GeomFromGeoJSON\(/);
+  assert.ok(mysql.includes("UPPER(LEFT(LTRIM("), 'mysql column lookup ignores SRID case and spacing');
+  assert.ok(mysql.includes("LOCATE(';'"), 'mysql strips the SRID label up to its semicolon');
+  assert.ok(mysql.includes("/^SRID\\s*=\\s*\\d+\\s*;/i"), 'mysql operand drops a case-insensitive SRID label');
   const pgSource = sqlSource.replace('bind store -> mysql', 'bind store -> postgres');
   const pg = emitService(parse(pgSource, 'main.arc'), { impl, dialect: 'postgres' });
   assert.match(pg, /ST_Contains\(/);
   assert.match(pg, /PostGIS/);
   assert.match(pg, /42883/);
+  assert.ok(pg.includes("UPPER(LEFT(LTRIM("), 'postgres column lookup ignores SRID case and spacing');
+  assert.ok(pg.includes("strpos("), 'postgres strips the SRID label up to its semicolon');
+  assert.ok(pg.includes("/^SRID\\s*=\\s*\\d+\\s*;/i"), 'postgres operand drops a case-insensitive SRID label');
 });

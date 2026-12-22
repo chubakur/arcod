@@ -167,12 +167,13 @@ function likeNeedle(value) {
 // same filter answers the same rows on kv and here.
 function geometryOperand(value) {
   const text = String(value).trim();
-  const body = text.slice(0, 5) === 'SRID=' ? text.slice(text.indexOf(';') + 1).trim() : text;
+  const srid = /^SRID\\s*=\\s*\\d+\\s*;/i.exec(text);
+  const body = srid ? text.slice(srid[0].length).trim() : text;
   return body.charAt(0) === '{' ? 'ST_GeomFromGeoJSON(' + literal(hexOf(body)) + ')' : 'ST_GeomFromText(' + literal(hexOf(body)) + ')';
 }
 
 function geometryColumn(colSql) {
-  return \"(CASE WHEN \" + colSql + \" LIKE 'SRID=%' THEN ST_GeomFromText(SUBSTRING_INDEX(\" + colSql + \", ';', -1)) WHEN LEFT(\" + colSql + \", 1) = '{' THEN ST_GeomFromGeoJSON(\" + colSql + \") ELSE ST_GeomFromText(\" + colSql + \") END)\";
+  return \"(CASE WHEN UPPER(LEFT(LTRIM(\" + colSql + \"), 4)) = 'SRID' AND LOCATE(';', \" + colSql + \") > 0 THEN ST_GeomFromText(SUBSTRING_INDEX(\" + colSql + \", ';', -1)) WHEN LEFT(\" + colSql + \", 1) = '{' THEN ST_GeomFromGeoJSON(\" + colSql + \") ELSE ST_GeomFromText(\" + colSql + \") END)\";
 }
 
 // JSON columns reject a binary-charset string (mysql 3144). A hex literal with

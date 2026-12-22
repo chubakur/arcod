@@ -1753,9 +1753,12 @@ def refused(call):
         return str(error)
 
 WKT = "SRID=4326;POLYGON((0 0,2 0,2 2,0 2,0 0))"
+LOWER_WKT = "srid = 4326; POLYGON((0 0,2 0,2 2,0 2,0 0))"
 GEOJSON = '{"type":"Point","coordinates":[1,1]}'
 client.find("Task", {"where": {"area": {"contains": WKT}}})
 out = {"wkt_sql": LOG[-1][0], "wkt_params": LOG[-1][1]}
+client.find("Task", {"where": {"area": {"contains": LOWER_WKT}}})
+out["lower_params"] = LOG[-1][1]
 client.find("Task", {"where": {"area": {"intersects": GEOJSON}}})
 out["geojson_sql"] = LOG[-1][0]
 out["geojson_params"] = LOG[-1][1]
@@ -1787,10 +1790,11 @@ test('python sql: contains and intersects compare shapes (B290)', async () => {
   // MySQL 8: the column's SRID label is stripped before ST_GeomFromText, and
   // the operand rides as a parameter, not spliced text.
   assert.ok(
-    out.wkt_sql.includes("ST_Contains((CASE WHEN " + BT + "area" + BT + " LIKE 'SRID=%' THEN ST_GeomFromText(SUBSTRING_INDEX(" + BT + "area" + BT + ", ';', -1))"),
+    out.wkt_sql.includes("ST_Contains((CASE WHEN UPPER(LEFT(LTRIM(" + BT + "area" + BT + "), 4)) = 'SRID' AND LOCATE(';', " + BT + "area" + BT + ") > 0 THEN ST_GeomFromText(SUBSTRING_INDEX(" + BT + "area" + BT + ", ';', -1))"),
     out.wkt_sql,
   );
   assert.deepEqual(out.wkt_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))'], 'the SRID label is dropped and the shape binds once');
+  assert.deepEqual(out.lower_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))'], 'a lowercase, spaced SRID label is dropped too');
   assert.ok(!out.wkt_sql.includes('LIKE %s'), 'the shape is not searched as a substring');
 
   assert.ok(out.geojson_sql.includes('ST_Intersects('), out.geojson_sql);
@@ -1820,9 +1824,10 @@ test('python sql: a shape on postgres goes through split_part (B290)', async () 
   const out = JSON.parse(result.stdout.trim().split(String.fromCharCode(10)).pop()!);
 
   assert.ok(
-    out.wkt_sql.includes('ST_Contains((CASE WHEN ' + DQ + 'area' + DQ + " LIKE 'SRID=%' THEN ST_GeomFromText(split_part(" + DQ + 'area' + DQ + ", ';', 2))"),
+    out.wkt_sql.includes('ST_Contains((CASE WHEN UPPER(LEFT(LTRIM(' + DQ + 'area' + DQ + '), 4)) = \'SRID\' AND strpos(' + DQ + 'area' + DQ + ", ';\') > 0 THEN ST_GeomFromText(split_part(" + DQ + 'area' + DQ + ", ';', 2))"),
     out.wkt_sql,
   );
   assert.deepEqual(out.wkt_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))']);
+  assert.deepEqual(out.lower_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))'], 'a lowercase, spaced SRID label is dropped too');
   assert.ok(out.geojson_sql.includes('ST_Intersects(') && out.geojson_sql.includes('ST_GeomFromGeoJSON(%s)'), out.geojson_sql);
 });
