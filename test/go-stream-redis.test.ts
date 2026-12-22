@@ -331,3 +331,51 @@ test('Go stream hub takes one subscription per topic and drops it with the last 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// A websocket that subscribes while the broker is still down keeps retrying;
+// once redis comes up, the topic is announced and events arrive.
+test('Go stream subscription survives a broker that starts later', { skip: hasGo ? false : 'no go toolchain' }, async () => {
+  const redisPort = await freePort();
+  let redis: Awaited<ReturnType<typeof startFakeRedis>> | null = null;
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-gostream-late-'));
+  const children: Array<ReturnType<typeof spawn>> = [];
+  const clients: Array<{ close: () => void }> = [];
+  try {
+    const implDir = join(dir, 'impl');
+    await mkdir(implDir, { recursive: true });
+    await writeFile(join(implDir, 'ops.go'), OPS, 'utf8');
+    const built = await buildExample(parse(SPEC, 'main.arc'), dir, { implDir });
+    const binary = join(dir, 'gstreamredis');
+    const compile = spawnSync('go', ['build', '-o', binary, '.'], {
+      cwd: join(built.dir, 'service'), encoding: 'utf8', env: { ...process.env, GOFLAGS: '-mod=mod' },
+    });
+    assert.equal(compile.status, 0, compile.stderr + compile.stdout);
+    const port = await freePort();
+    const svc = await startGo(binary, port, { STREAM_REDIS_URL: 'redis://127.0.0.1:' + redisPort });
+    children.push(svc.child);
+    const client = await wsOpen(port, '?topic=room:7');
+    clients.push(client);
+    assert.match(client.status, /101 Switching Protocols/);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    redis = await startFakeRedis(redisPort);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
+    const answer = await fetch('http://127.0.0.1:' + port + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: '7' }),
+    });
+    assert.equal(answer.status, 201);
+    const deadline = Date.now() + 3000;
+    while (client.frames.filter((frame) => frame.includes('"changed"')).length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(client.frames.filter((frame) => frame.includes('"changed"')).length, 1, 'event arrives once the broker is up: ' + JSON.stringify(client.frames));
+  } finally {
+    for (const client of clients) client.close();
+    for (const child of children) child.kill('SIGTERM');
+    if (redis) await redis.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
