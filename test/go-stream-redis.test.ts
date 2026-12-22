@@ -41,8 +41,9 @@ const OPS = [
   '',
 ].join(String.fromCharCode(10));
 
-async function startFakeRedis(port: number): Promise<{ stop: () => Promise<void>; dropSubs: () => void }> {
+async function startFakeRedis(port: number): Promise<{ stop: () => Promise<void>; dropSubs: () => void; events: string[]; subscribers: (channel: string) => number }> {
   const subs = new Map<string, Set<Socket>>();
+  const events: string[] = [];
   const bulk = (value: string) => '$' + Buffer.byteLength(value) + '\r\n' + value + '\r\n';
   const array = (items: string[]) => '*' + items.length + '\r\n' + items.join('');
   const server = createServer((socket) => {
@@ -72,6 +73,7 @@ async function startFakeRedis(port: number): Promise<{ stop: () => Promise<void>
         const cmd = args[0].toUpperCase();
         if (cmd === 'SUBSCRIBE') {
           const channel = args[1];
+          events.push('SUBSCRIBE ' + channel);
           const set = subs.get(channel) || new Set();
           set.add(socket);
           subs.set(channel, set);
@@ -104,6 +106,8 @@ async function startFakeRedis(port: number): Promise<{ stop: () => Promise<void>
   await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
   return {
     dropSubs,
+    events,
+    subscribers: (channel: string) => (subs.get(channel)?.size ?? 0),
     stop: async () => {
       dropSubs();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -270,6 +274,56 @@ test('Go stream replica resubscribes after the broker drops it', { skip: hasGo ?
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     assert.equal(client.frames.filter((frame) => frame.includes('"changed"')).length, 1, 'event arrives after resubscribe: ' + JSON.stringify(client.frames));
+  } finally {
+    for (const client of clients) client.close();
+    for (const child of children) child.kill('SIGTERM');
+    await redis.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Two sockets on one topic share a single broker subscription; closing one
+// keeps it, closing the last closes the broker socket so no reader outlives
+// the hub.
+test('Go stream hub takes one subscription per topic and drops it with the last client', { skip: hasGo ? false : 'no go toolchain' }, async () => {
+  const redisPort = await freePort();
+  const redis = await startFakeRedis(redisPort);
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-gostream-leave-'));
+  const children: Array<ReturnType<typeof spawn>> = [];
+  const clients: Array<{ close: () => void }> = [];
+  try {
+    const implDir = join(dir, 'impl');
+    await mkdir(implDir, { recursive: true });
+    await writeFile(join(implDir, 'ops.go'), OPS, 'utf8');
+    const built = await buildExample(parse(SPEC, 'main.arc'), dir, { implDir });
+    const binary = join(dir, 'gstreamredis');
+    const compile = spawnSync('go', ['build', '-o', binary, '.'], {
+      cwd: join(built.dir, 'service'), encoding: 'utf8', env: { ...process.env, GOFLAGS: '-mod=mod' },
+    });
+    assert.equal(compile.status, 0, compile.stderr + compile.stdout);
+    const port = await freePort();
+    const svc = await startGo(binary, port, { STREAM_REDIS_URL: 'redis://127.0.0.1:' + redisPort });
+    children.push(svc.child);
+    const first = await wsOpen(port, '?topic=room:5');
+    clients.push(first);
+    const second = await wsOpen(port, '?topic=room:5');
+    clients.push(second);
+    assert.match(second.status, /101 Switching Protocols/);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const channel = 'arcod:stream:room:5';
+    assert.equal(redis.events.filter((event) => event === 'SUBSCRIBE ' + channel).length, 1, 'one subscription for two sockets: ' + JSON.stringify(redis.events));
+    assert.equal(redis.subscribers(channel), 1, 'the broker holds one subscriber socket for the topic');
+
+    first.close();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(redis.subscribers(channel), 1, 'closing one socket keeps the subscription');
+
+    second.close();
+    const deadline = Date.now() + 2500;
+    while (redis.subscribers(channel) !== 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(redis.subscribers(channel), 0, 'closing the last socket closes the broker subscription: ' + JSON.stringify(redis.events));
   } finally {
     for (const client of clients) client.close();
     for (const child of children) child.kill('SIGTERM');
