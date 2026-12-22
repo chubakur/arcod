@@ -1796,6 +1796,7 @@ test('python sql: contains and intersects compare shapes (B290)', async () => {
   assert.deepEqual(out.wkt_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))'], 'the SRID label is dropped and the shape binds once');
   assert.deepEqual(out.lower_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))'], 'a lowercase, spaced SRID label is dropped too');
   assert.ok(!out.wkt_sql.includes('LIKE %s'), 'the shape is not searched as a substring');
+  assert.ok(out.wkt_sql.includes("WHEN LEFT(LTRIM(" + BT + "area" + BT + "), 1) = '{'"), 'GeoJSON is found after leading whitespace');
 
   assert.ok(out.geojson_sql.includes('ST_Intersects('), out.geojson_sql);
   assert.ok(out.geojson_sql.includes('ST_GeomFromGeoJSON(%s)'), out.geojson_sql);
@@ -1830,4 +1831,5 @@ test('python sql: a shape on postgres goes through split_part (B290)', async () 
   assert.deepEqual(out.wkt_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))']);
   assert.deepEqual(out.lower_params, ['POLYGON((0 0,2 0,2 2,0 2,0 0))'], 'a lowercase, spaced SRID label is dropped too');
   assert.ok(out.geojson_sql.includes('ST_Intersects(') && out.geojson_sql.includes('ST_GeomFromGeoJSON(%s)'), out.geojson_sql);
+  assert.ok(out.wkt_sql.includes("WHEN LEFT(LTRIM(" + DQ + "area" + DQ + "), 1) = '{'"), 'GeoJSON is found after leading whitespace');
 });

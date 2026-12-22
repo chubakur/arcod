@@ -173,7 +173,7 @@ function geometryOperand(value) {
 }
 
 function geometryColumn(colSql) {
-  return \"(CASE WHEN UPPER(LEFT(LTRIM(\" + colSql + \"), 4)) = 'SRID' AND LOCATE(';', \" + colSql + \") > 0 THEN ST_GeomFromText(SUBSTRING_INDEX(\" + colSql + \", ';', -1)) WHEN LEFT(\" + colSql + \", 1) = '{' THEN ST_GeomFromGeoJSON(\" + colSql + \") ELSE ST_GeomFromText(\" + colSql + \") END)\";
+  return \"(CASE WHEN UPPER(LEFT(LTRIM(\" + colSql + \"), 4)) = 'SRID' AND LOCATE(';', \" + colSql + \") > 0 THEN ST_GeomFromText(SUBSTRING_INDEX(\" + colSql + \", ';', -1)) WHEN LEFT(LTRIM(\" + colSql + \"), 1) = '{' THEN ST_GeomFromGeoJSON(\" + colSql + \") ELSE ST_GeomFromText(\" + colSql + \") END)\";
 }
 
 // JSON columns reject a binary-charset string (mysql 3144). A hex literal with

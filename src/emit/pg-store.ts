@@ -760,7 +760,7 @@ function geometryOperand(value) {
 }
 
 function geometryColumn(colSql) {
-  return \"(CASE WHEN UPPER(LEFT(LTRIM(\" + colSql + \"), 4)) = 'SRID' AND strpos(\" + colSql + \", ';') > 0 THEN ST_GeomFromText(split_part(\" + colSql + \", ';', 2)) WHEN left(\" + colSql + \", 1) = '{' THEN ST_GeomFromGeoJSON(\" + colSql + \") ELSE ST_GeomFromText(\" + colSql + \") END)\";
+  return \"(CASE WHEN UPPER(LEFT(LTRIM(\" + colSql + \"), 4)) = 'SRID' AND strpos(\" + colSql + \", ';') > 0 THEN ST_GeomFromText(split_part(\" + colSql + \", ';', 2)) WHEN LEFT(LTRIM(\" + colSql + \"), 1) = '{' THEN ST_GeomFromGeoJSON(\" + colSql + \") ELSE ST_GeomFromText(\" + colSql + \") END)\";
 }
 
 // Identifiers are model names, but they can still be reserved words or mixed
