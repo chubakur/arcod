@@ -2428,7 +2428,9 @@ and `check` names it (A114) instead of letting every write land in whichever
 alias happened to be listed first. The rule is parsed, formatted and validated;
 the generated service opens one client and one pool per alias and its store is
 a proxy that sends each entity call to the base the record is bound to (an
-unbound table throws instead of writing to base one). each base gets its own migration plan (B100.2c-2d) and `/healthz` names every
+unbound table throws instead of writing to base one). This multi-store shape is
+carried by the Node kit; Go (A134) and Python (A115) refuse a second sql alias
+instead of sending its tables to the first database. Each base gets its own migration plan (B100.2c-2d) and `/healthz` names every
 base, answering 503 when any is down; a plan applied to both bases would create
 the schema in the wrong database, so the plan is split by the same `store` rules
 that route the writes.

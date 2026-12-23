@@ -14,8 +14,18 @@ import { goModulePath } from './arcodio.ts';
 // skeleton that returns 404 for a declared op is worse than a build error.
 export function goUnsupported(mod: ModuleNode, svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysql'): string[] {
   const names: string[] = [];
+  // The Go kit carries one sql client (mysql.go/pg.go read MYSQL_URL or
+  // DATABASE_URL): a second sql alias would have its tables and migrations
+  // generated but every write would land in the first base. The Python kit
+  // refuses the same shape (A115); check names it here as A134.
+  const sqlUses = svc.uses.filter((use) => use.capability === 'sql' || use.capability.endsWith('.sql'));
+  const sqlAlias = sqlUses[0]?.alias;
   for (const use of svc.uses) {
     const capability = use.capability.replace(/^arcod\.std\./, '');
+    if (capability === 'sql') {
+      if (use.alias !== sqlAlias) names.push('uses ' + use.alias + ': sql');
+      continue;
+    }
     // kv is carried by the arcodio facade, sql by the hand-written clients:
     // pg.go for postgres (B144) and mysql.go for mysql (B392).
     if (use.alias === 'store') {

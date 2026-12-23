@@ -55,6 +55,12 @@ Notes:
   three kits, so a single redis bound to both is shared instead of the Node
   consumer silently running in-process. `test/redis-auth.test.ts` runs the three kits
   against a broker that refuses commands until AUTH.
+- Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
+  each) is carried by the Node kit. The Go kit has one sql client
+  (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is
+  refused with A134 (`uses <alias>: sql`), and the Python kit refuses it
+  the same way with A115; neither silently sends the second base's tables to
+  the first database.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.
 - Rows move to `yes` only with an e2e/runtime test for that language, never by

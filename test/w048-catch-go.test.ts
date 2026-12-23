@@ -201,6 +201,38 @@ test('A134: an llm-bound go service is named at check time', () => {
   assert.deepEqual(diags.map((item) => item.message), ['service Api is language: go, but the Go kit does not carry llm yet']);
 });
 
+test('A134: a second sql alias is refused, the Go kit carries one sql client', () => {
+  const source = [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'type Doc = { id: string, body: string }',
+    'type Other = { id: string, note: string }',
+    '',
+    'service Api : http {',
+    '  language: go',
+    '  uses main: sql',
+    '  uses archive: sql',
+    '  rules {',
+    '    store Doc -> main',
+    '    store Other -> archive',
+    '  }',
+    '  contract {',
+    '    public op read(id: string) -> Doc {',
+    '      route: "GET /v1/docs/:id"',
+    '      effects: main.find',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {',
+    '  bind main -> mysql',
+    '  bind archive -> mysql',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(source, 'twosql.arc'), {}).filter((item) => item.code === 'A134');
+  assert.deepEqual(diags.map((item) => item.message), ['service Api is language: go, but the Go kit does not carry uses archive: sql yet']);
+});
+
 test('A134: a sql store is left to the build, which knows the dialect', () => {
   const source = [
     'module m @0.1.0 {}',
