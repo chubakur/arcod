@@ -304,6 +304,28 @@ test('Python stream hub takes one subscription per topic and drops it with the l
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     assert.equal(redis.subscribers(channel), 0, 'closing the last socket closes the broker subscription: ' + JSON.stringify(redis.events));
+
+    // The map forgot the topic with its last socket: a later client has to
+    // subscribe again and receive events, not sit on a dead subscription.
+    const third = await wsOpen(port, '?topic=room:5');
+    clients.push(third);
+    const reopen = Date.now() + 2500;
+    while (redis.subscribers(channel) !== 1 && Date.now() < reopen) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(redis.subscribers(channel), 1, 'a new client subscribes the topic again: ' + JSON.stringify(redis.events));
+    assert.equal(redis.events.filter((event) => event === 'SUBSCRIBE ' + channel).length, 2, 'the topic was announced twice: ' + JSON.stringify(redis.events));
+    const later = await fetch('http://127.0.0.1:' + port + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: '5' }),
+    });
+    assert.equal(later.status, 201);
+    const delivered = Date.now() + 3000;
+    while (third.frames.filter((frame) => frame.includes('"changed"')).length === 0 && Date.now() < delivered) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(third.frames.filter((frame) => frame.includes('"changed"')).length, 1, 'a client after the drop gets the event: ' + JSON.stringify(third.frames));
   } finally {
     for (const client of clients) client.close();
     for (const child of children) child.kill('SIGTERM');
