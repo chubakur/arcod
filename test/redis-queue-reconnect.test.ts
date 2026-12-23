@@ -135,3 +135,40 @@ test('a broker that never accepts fails the connect instead of blocking the cons
   sockets[1].handlers.data?.(Buffer.from('$-1\r\n'));
   assert.equal(await next, null);
 });
+
+test('a password in the queue URL is sent as AUTH before the first command', async () => {
+  const { driver, sockets } = loadQueue({ env: { QUEUE_REDIS_URL: 'redis://:s3cr%40t@kv:6380/0?timeout=1' } });
+  const publish = driver.publish('deliveries', 'one');
+  await tick();
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].writes.length, 2, 'AUTH then RPUSH');
+  assert.match(sockets[0].writes[0], /^\*2\r\n\$4\r\nAUTH\r\n\$6\r\ns3cr@t\r\n$/);
+  assert.match(sockets[0].writes[1], /RPUSH/);
+  sockets[0].handlers.data?.(Buffer.from('+OK\r\n'));
+  sockets[0].handlers.data?.(Buffer.from(':1\r\n'));
+  assert.equal(await publish, true);
+});
+
+test('an ACL user and password are both sent to the queue broker', async () => {
+  const { driver, sockets } = loadQueue({ env: { QUEUE_REDIS_URL: 'redis://app:secret@kv:6379' } });
+  const receive = driver.receive('deliveries');
+  await tick();
+  assert.equal(sockets[0].writes.length, 2, 'AUTH then the promote command');
+  assert.match(sockets[0].writes[0], /AUTH/);
+  assert.match(sockets[0].writes[0], /app/);
+  assert.match(sockets[0].writes[0], /secret/);
+  sockets[0].handlers.data?.(Buffer.from('+OK\r\n'));
+  sockets[0].handlers.data?.(Buffer.from('*0\r\n'));
+  await tick();
+  assert.match(sockets[0].writes[2] ?? '', /LPOP/);
+  sockets[0].handlers.data?.(Buffer.from('$-1\r\n'));
+  assert.equal(await receive, null);
+});
+
+test('a rejected AUTH reply does not shift the command replies', async () => {
+  const { driver, sockets } = loadQueue({ env: { QUEUE_REDIS_URL: 'redis://:wrong@kv:6379' } });
+  const publish = driver.publish('deliveries', 'one');
+  await tick();
+  sockets[0].handlers.data?.(Buffer.from('-WRONGPASS invalid username-password pair\r\n:1\r\n'));
+  assert.equal(await publish, true, 'the integer reply still belongs to RPUSH');
+});

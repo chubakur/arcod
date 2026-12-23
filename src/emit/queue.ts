@@ -119,9 +119,25 @@ const memoryQueueDriver = {
 // store). Lists, not streams: LPOP/RPUSH cover at-least-once with retry and
 // a dead letter without server-side consumer groups.
 function createRedisQueueDriver(url) {
-  const match = /^redis:\/\/([^:/]+)(?::([0-9]+))?$/.exec(url);
-  const host = match ? match[1] : 'redis';
-  const port = match && match[2] ? Number(match[2]) : 6379;
+  // The URL may carry credentials (redis://:secret@host), a database path or
+  // a query, like the stream broker; keep the authority and AUTH with the rest.
+  const match = /^redis:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([^:/?#]+)(?::([0-9]+))?(?:[/?#].*)?$/.exec(url);
+  const host = match && match[3] ? match[3] : 'redis';
+  const port = match && match[4] ? Number(match[4]) : 6379;
+  let user = '';
+  let password = '';
+  try {
+    user = match && match[1] ? decodeURIComponent(match[1]) : '';
+    password = match && match[2] !== undefined ? decodeURIComponent(match[2]) : '';
+  } catch {
+    user = '';
+    password = '';
+  }
+  if (!password && user) {
+    password = user;
+    user = '';
+  }
+  const authArgs = password ? (user ? ['AUTH', user, password] : ['AUTH', password]) : null;
   const state = { socket: null, buffer: Buffer.alloc(0), pending: [], connecting: null };
   // A broker that accepts the connection but never answers is the same outage
   // as a restarted one, only quieter: without a deadline the consumer waits
@@ -210,6 +226,14 @@ function createRedisQueueDriver(url) {
       const socket = net.createConnection({ host, port }, () => {
         stopTimer();
         state.connecting = null;
+        if (authArgs) {
+          // Replies are positional: park a no-op caller for the AUTH answer so
+          // the first real command still gets its own reply.
+          state.pending.push({ resolve() {}, reject() {}, timer: null });
+          const parts = ['*' + authArgs.length + '\r\n'];
+          for (const arg of authArgs) parts.push('$' + Buffer.byteLength(arg) + '\r\n' + arg + '\r\n');
+          socket.write(parts.join(''));
+        }
         resolve();
       });
       // A dropped SYN would otherwise hang the consumer for the OS timeout.
