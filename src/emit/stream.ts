@@ -207,11 +207,26 @@ async function wsUpgrade(req, socket, head) {
 // ---------- redis pub/sub (push protocol, own minimal RESP) ----------
 
 function createStreamPubSub(url) {
-  // A standard redis URL may carry a database path or a query; like the Go
-  // and Python readers, keep the authority and ignore the rest.
-  const match = /^redis:\/\/([^:/?#]+)(?::([0-9]+))?(?:[/?#].*)?$/.exec(url);
-  const host = match ? match[1] : 'redis';
-  const port = match && match[2] ? Number(match[2]) : 6379;
+  // A standard redis URL may carry credentials, a database path or a query;
+  // like the Go and Python readers, keep the authority and ignore the rest.
+  const match = /^redis:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([^:/?#]+)(?::([0-9]+))?(?:[/?#].*)?$/.exec(url);
+  const host = match && match[3] ? match[3] : 'redis';
+  const port = match && match[4] ? Number(match[4]) : 6379;
+  let user = '';
+  let password = '';
+  try {
+    user = match && match[1] ? decodeURIComponent(match[1]) : '';
+    password = match && match[2] !== undefined ? decodeURIComponent(match[2]) : '';
+  } catch {
+    user = '';
+    password = '';
+  }
+  // A password without a user is the default user's: redis://:secret@host.
+  if (!password && user) {
+    password = user;
+    user = '';
+  }
+  const authArgs = password ? (user ? ['AUTH', user, password] : ['AUTH', password]) : null;
   const subscriptions = new Map();
   const state = {
     socket: null,
@@ -271,6 +286,14 @@ function createStreamPubSub(url) {
   function onData(chunk) {
     state.buffer = Buffer.concat([state.buffer, chunk]);
     for (;;) {
+      // AUTH and failure replies are single lines ("+OK", "-ERR ..."); the
+      // push parser only knows arrays and would stall on them forever.
+      if (state.buffer.length > 0 && (state.buffer[0] === 0x2b || state.buffer[0] === 0x2d || state.buffer[0] === 0x3a)) {
+        const lineEnd = state.buffer.indexOf('\r\n');
+        if (lineEnd === -1) break;
+        state.buffer = state.buffer.subarray(lineEnd + 2);
+        continue;
+      }
       const parsed = parsePush(state.buffer);
       if (!parsed) break;
       state.buffer = state.buffer.subarray(parsed.next);
@@ -322,6 +345,7 @@ function createStreamPubSub(url) {
     state.connecting = new Promise((resolve, reject) => {
       const socket = net.createConnection({ host, port }, () => {
         state.connecting = null;
+        if (authArgs) socket.write(encode(...authArgs));
         resubscribe();
         resolve();
       });
@@ -376,6 +400,7 @@ function createStreamPubSub(url) {
     pub.connecting = new Promise((resolve, reject) => {
       const socket = net.createConnection({ host, port }, () => {
         pub.connecting = null;
+        if (authArgs) socket.write(encode(...authArgs));
         resolve();
       });
       socket.on('error', () => { pub.connecting = null; });

@@ -64,7 +64,7 @@ function loadPubSub() {
   const factory = new Function('net', 'Buffer', 'setTimeout', 'wsDeliver', 'STREAM_CHANNEL',
     chunk + '\nreturn { createStreamPubSub };');
   const create = (factory(net, Buffer, setTimeout, wsDeliver, STREAM_CHANNEL) as {
-    createStreamPubSub(url: string): { subscribe(channel: string): Promise<void>; unsubscribe(channel: string): Promise<void> };
+    createStreamPubSub(url: string): { subscribe(channel: string): Promise<void>; unsubscribe(channel: string): Promise<void>; publish(channel: string, text: string): void };
   }).createStreamPubSub;
   return { create, sockets, options, timers, delivered };
 }
@@ -199,4 +199,67 @@ test('a topic dropped with its last listener is subscribed again on the same soc
   assert.equal(sockets[0].writes.length, 3, 'SUBSCRIBE, UNSUBSCRIBE and SUBSCRIBE');
   assert.match(sockets[0].writes.at(-1)!, /SUBSCRIBE/);
   assert.match(sockets[0].writes.at(-1)!, /arcod:stream:room/);
+});
+
+test('a password in the redis URL is sent as AUTH before SUBSCRIBE', async () => {
+  const { create, sockets, options } = loadPubSub();
+  const bus = create('redis://:s3cr%40t@bus:6380/0');
+  const subscribed = bus.subscribe(STREAM_CHANNEL + 'room');
+  await tick();
+  assert.deepEqual(options[0], { host: 'bus', port: 6380 });
+  sockets[0].connect();
+  await subscribed;
+  assert.equal(sockets[0].writes.length, 2, 'AUTH then SUBSCRIBE');
+  assert.match(sockets[0].writes[0], /^\*2\r\n\$4\r\nAUTH\r\n\$6\r\ns3cr@t\r\n$/);
+  assert.match(sockets[0].writes[1], /SUBSCRIBE/);
+});
+
+test('an ACL user and password are both sent to the broker', async () => {
+  const { create, sockets, options } = loadPubSub();
+  const bus = create('redis://app:secret@bus:6379');
+  const subscribed = bus.subscribe(STREAM_CHANNEL + 'room');
+  await tick();
+  assert.deepEqual(options[0], { host: 'bus', port: 6379 });
+  sockets[0].connect();
+  await subscribed;
+  assert.match(sockets[0].writes[0], /AUTH/);
+  assert.match(sockets[0].writes[0], /app/);
+  assert.match(sockets[0].writes[0], /secret/);
+});
+
+test('the publisher connection authenticates before its first PUBLISH', async () => {
+  const { create, sockets } = loadPubSub();
+  const bus = create('redis://:secret@bus:6379');
+  bus.publish(STREAM_CHANNEL + 'room', 'hi');
+  await tick();
+  const publisher = sockets.at(-1)!;
+  publisher.connect();
+  await tick();
+  assert.equal(publisher.writes.length, 2, 'AUTH then PUBLISH');
+  assert.match(publisher.writes[0], /AUTH/);
+  assert.match(publisher.writes[1], /PUBLISH/);
+});
+
+test('an AUTH reply does not stall the pushes after it', async () => {
+  const { create, sockets, delivered } = loadPubSub();
+  const bus = create('redis://:secret@bus:6379');
+  const subscribed = bus.subscribe(STREAM_CHANNEL + 'room');
+  await tick();
+  sockets[0].connect();
+  await subscribed;
+  const push = '*3\r\n$7\r\nmessage\r\n$17\r\narcod:stream:room\r\n$2\r\nhi\r\n';
+  sockets[0].handlers.data?.(Buffer.from('+OK\r\n' + push));
+  assert.deepEqual(delivered, [{ topic: 'room', payload: 'hi' }]);
+});
+
+test('a negative reply line such as WRONGPASS is skipped', async () => {
+  const { create, sockets, delivered } = loadPubSub();
+  const bus = create('redis://:wrong@bus:6379');
+  const subscribed = bus.subscribe(STREAM_CHANNEL + 'room');
+  await tick();
+  sockets[0].connect();
+  await subscribed;
+  const push = '*3\r\n$7\r\nmessage\r\n$17\r\narcod:stream:room\r\n$2\r\nhi\r\n';
+  sockets[0].handlers.data?.(Buffer.from('-WRONGPASS invalid username-password pair\r\n' + push));
+  assert.deepEqual(delivered, [{ topic: 'room', payload: 'hi' }]);
 });
