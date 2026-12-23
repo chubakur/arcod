@@ -169,9 +169,9 @@ export async function bundleUsedModules(
         if (goQueueBound(svc)) emit(base + 'arcodio/queue.go', item.name, item.version, svc, language, arcodioQueueSource());
         if (goBlobBound(svc)) emit(base + 'arcodio/blob.go', item.name, item.version, svc, language, arcodioBlobSource());
         if (goSqlBound(svc) && dialect === 'mysql' && !goVectorBound(svc)) {
-          emit(base + 'arcodio/mysql.go', item.name, item.version, svc, language, arcodioMysqlSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual'));
+          emit(base + 'arcodio/mysql.go', item.name, item.version, svc, language, arcodioMysqlSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual', svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias ?? ''));
         } else if (goSqlBound(svc) || goVectorBound(svc)) {
-          emit(base + 'arcodio/pg.go', item.name, item.version, svc, language, arcodioPgSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual'));
+          emit(base + 'arcodio/pg.go', item.name, item.version, svc, language, arcodioPgSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual', svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias ?? ''));
         }
         if (goVectorBound(svc)) emit(base + 'arcodio/vector.go', item.name, item.version, svc, language, arcodioVectorSource());
         if (goStreamBound(svc)) emit(base + 'arcodio/stream.go', item.name, item.version, svc, language, arcodioStreamSource(goIdentityBound(svc)));

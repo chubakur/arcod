@@ -22,7 +22,12 @@ export interface PgMigration {
   up: string;
 }
 
-export function arcodioPgSource(migrations: PgMigration[] = [], service = '', tables: Record<string, string> = {}, migrateOnBoot = true): string {
+export function arcodioPgSource(migrations: PgMigration[] = [], service = '', tables: Record<string, string> = {}, migrateOnBoot = true, sqlAlias = ''): string {
+  // B100.2a: compose and the k8s chart name every sql base after the alias
+  // that opens it (DATABASE_URL_<ALIAS>). Read it after PG_URL and before the
+  // plain DATABASE_URL, so a single-store service addresses its own base.
+  const aliasEnv = sqlAlias ? 'DATABASE_URL_' + sqlAlias.toUpperCase().replace(/[^A-Z0-9]/g, '_') : '';
+  const aliasProbe = aliasEnv ? '\tif raw == "" {\n\t\traw = os.Getenv("' + aliasEnv + '")\n\t}\n' : '';
   const tableRows = Object.keys(tables)
     .sort()
     .map((type) => '\t' + JSON.stringify(type) + ': ' + JSON.stringify(tables[type]) + ',')
@@ -145,10 +150,11 @@ func NewPG(raw string) (*PG, error) {
 }
 
 // PGConnect builds the client from the environment the compose provider
-// writes: PG_URL first, the plain DATABASE_URL as the fallback.
+// writes: PG_URL first, the alias URL (DATABASE_URL_<ALIAS>), the plain
+// DATABASE_URL as the fallback.
 func PGConnect() (*PG, error) {
 	raw := os.Getenv("PG_URL")
-	if raw == "" {
+${aliasProbe}	if raw == "" {
 		raw = os.Getenv("DATABASE_URL")
 	}
 	if raw == "" {

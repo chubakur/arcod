@@ -11,7 +11,12 @@ export interface MysqlMigration {
   up: string;
 }
 
-export function arcodioMysqlSource(migrations: MysqlMigration[] = [], service = '', tables: Record<string, string> = {}, migrateOnBoot = true): string {
+export function arcodioMysqlSource(migrations: MysqlMigration[] = [], service = '', tables: Record<string, string> = {}, migrateOnBoot = true, sqlAlias = ''): string {
+  // B100.2a: compose and the k8s chart name every sql base after the alias
+  // that opens it (DATABASE_URL_<ALIAS>). Read it after MYSQL_URL and before
+  // the plain DATABASE_URL, so a single-store service addresses its own base.
+  const aliasEnv = sqlAlias ? 'DATABASE_URL_' + sqlAlias.toUpperCase().replace(/[^A-Z0-9]/g, '_') : '';
+  const aliasProbe = aliasEnv ? '\tif raw == "" {\n\t\traw = os.Getenv("' + aliasEnv + '")\n\t}\n' : '';
   const tableRows = Object.keys(tables)
     .sort()
     .map((type) => '\t' + JSON.stringify(type) + ': ' + JSON.stringify(tables[type]) + ',')
@@ -139,10 +144,11 @@ func NewMySQL(raw string) (*MySQL, error) {
 }
 
 // MySQLConnect builds the client from the environment the compose provider
-// writes: MYSQL_URL first, the plain DATABASE_URL as the fallback.
+// writes: the alias URL (DATABASE_URL_<ALIAS>) after MYSQL_URL, the plain
+// DATABASE_URL as the fallback.
 func MySQLConnect() (*MySQL, error) {
 	raw := os.Getenv("MYSQL_URL")
-	if raw == "" {
+${aliasProbe}	if raw == "" {
 		raw = os.Getenv("DATABASE_URL")
 	}
 	if raw == "" {

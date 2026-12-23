@@ -1073,6 +1073,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
                 .filter((decl) => decl.type.kind === 'record')
                 .map((decl) => [decl.name, decl.name.toLowerCase()])),
               svc.migrations !== 'manual',
+              svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias ?? '',
             )] as [string, string]]
           : (goSqlBound(svc) || goVectorBound(svc)
           ? [[join(serviceDir, 'arcodio', 'pg.go'), arcodioPgSource(
@@ -1085,6 +1086,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
                 .map((decl) => [decl.name, decl.name.toLowerCase()])),
               // B390: migrations: manual — the operator applies DDL via a Job.
               svc.migrations !== 'manual',
+              svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias ?? '',
             )] as [string, string]]
           : [])),
         // The vector adapter is emitted only for a service bound to vector
