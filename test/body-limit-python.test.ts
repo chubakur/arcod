@@ -54,6 +54,10 @@ environment dev {}
 `;
 
 const hasPython = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
+// Raw sockets answer on 'end'; this timer is only the fallback for a hung
+// service. 3 s was tight under the loaded VM (the full suite once failed
+// here while the file passed four times in parallel).
+const SOCKET_DEADLINE_MS = 10000;
 
 function body(name: string): string {
   return 'def ' + name + '(input, io):\n' + '    return "ok"\n';
@@ -276,7 +280,7 @@ test(
         });
         socket.on('end', () => resolve(answer));
         socket.on('error', reject);
-        socket.setTimeout(3000, () => {
+        socket.setTimeout(SOCKET_DEADLINE_MS, () => {
           socket.destroy();
           resolve(answer);
         });
@@ -298,7 +302,7 @@ test(
         });
         socket.on('end', () => resolve(answer));
         socket.on('error', reject);
-        socket.setTimeout(3000, () => {
+        socket.setTimeout(SOCKET_DEADLINE_MS, () => {
           socket.destroy();
           resolve(answer);
         });
@@ -320,7 +324,7 @@ test(
         });
         socket.on('end', () => resolve(answer));
         socket.on('error', reject);
-        socket.setTimeout(3000, () => {
+        socket.setTimeout(SOCKET_DEADLINE_MS, () => {
           socket.destroy();
           resolve(answer);
         });
@@ -349,7 +353,7 @@ test(
           if (answer) resolve(answer);
           else reject(error);
         });
-        socket.setTimeout(3000, () => {
+        socket.setTimeout(SOCKET_DEADLINE_MS, () => {
           socket.destroy();
           resolve(answer);
         });
@@ -373,7 +377,7 @@ test(
           });
           socket.on('end', () => resolve(answer));
           socket.on('error', reject);
-          socket.setTimeout(3000, () => {
+          socket.setTimeout(SOCKET_DEADLINE_MS, () => {
             socket.destroy();
             resolve(answer);
           });
@@ -401,7 +405,7 @@ test(
           if (answer) resolve(answer);
           else reject(error);
         });
-        socket.setTimeout(3000, () => {
+        socket.setTimeout(SOCKET_DEADLINE_MS, () => {
           socket.destroy();
           resolve(answer);
         });
@@ -428,7 +432,7 @@ test(
             if (answer) resolve(answer);
             else reject(error);
           });
-          socket.setTimeout(3000, () => {
+          socket.setTimeout(SOCKET_DEADLINE_MS, () => {
             socket.destroy();
             resolve(answer);
           });
@@ -532,7 +536,7 @@ test(
             if (answer) resolve(answer);
             else reject(error);
           });
-          socket.setTimeout(3000, () => {
+          socket.setTimeout(SOCKET_DEADLINE_MS, () => {
             socket.destroy();
             resolve(answer);
           });
