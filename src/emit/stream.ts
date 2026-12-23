@@ -208,10 +208,12 @@ async function wsUpgrade(req, socket, head) {
 
 function createStreamPubSub(url) {
   // A standard redis URL may carry credentials, a database path or a query;
-  // like the Go and Python readers, keep the authority and ignore the rest.
-  const match = /^redis:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([^:/?#]+)(?::([0-9]+))?(?:[/?#].*)?$/.exec(url);
+  // like the Go and Python readers, keep the authority and the database
+  // number, and ignore the rest.
+  const match = /^redis:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([^:/?#]+)(?::([0-9]+))?(?:\/([0-9]+))?(?:[?#].*)?$/.exec(url);
   const host = match && match[3] ? match[3] : 'redis';
   const port = match && match[4] ? Number(match[4]) : 6379;
+  const db = match && match[5] ? Number(match[5]) : 0;
   let user = '';
   let password = '';
   try {
@@ -227,6 +229,10 @@ function createStreamPubSub(url) {
     user = '';
   }
   const authArgs = password ? (user ? ['AUTH', user, password] : ['AUTH', password]) : null;
+  // A database path (redis://host/2) is selected on every fresh socket,
+  // after AUTH, exactly like the kv/queue clients: otherwise the stream
+  // keyspace silently lands in db 0 while kv uses db 2.
+  const selectArgs = db ? ['SELECT', String(db)] : null;
   const subscriptions = new Map();
   const state = {
     socket: null,
@@ -346,6 +352,7 @@ function createStreamPubSub(url) {
       const socket = net.createConnection({ host, port }, () => {
         state.connecting = null;
         if (authArgs) socket.write(encode(...authArgs));
+        if (selectArgs) socket.write(encode(...selectArgs));
         resubscribe();
         resolve();
       });
@@ -401,6 +408,7 @@ function createStreamPubSub(url) {
       const socket = net.createConnection({ host, port }, () => {
         pub.connecting = null;
         if (authArgs) socket.write(encode(...authArgs));
+        if (selectArgs) socket.write(encode(...selectArgs));
         resolve();
       });
       socket.on('error', () => { pub.connecting = null; });

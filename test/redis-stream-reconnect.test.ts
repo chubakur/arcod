@@ -252,6 +252,29 @@ test('an AUTH reply does not stall the pushes after it', async () => {
   assert.deepEqual(delivered, [{ topic: 'room', payload: 'hi' }]);
 });
 
+test('a database path is selected on every stream socket after AUTH', async () => {
+  const { create, sockets } = loadPubSub();
+  const bus = create('redis://:secret@bus:6379/3');
+  const subscribed = bus.subscribe(STREAM_CHANNEL + 'room');
+  await tick();
+  sockets[0].connect();
+  await subscribed;
+  assert.equal(sockets[0].writes.length, 3, 'AUTH, SELECT then SUBSCRIBE');
+  assert.match(sockets[0].writes[0], /AUTH/);
+  assert.match(sockets[0].writes[1], /SELECT\r\n\$1\r\n3\r\n/);
+  assert.match(sockets[0].writes[2], /SUBSCRIBE/);
+
+  const publisher = bus.publish(STREAM_CHANNEL + 'room', 'hi');
+  const pubSocket = sockets[1];
+  pubSocket.connect();
+  await tick();
+  assert.equal(pubSocket.writes.length, 3, 'AUTH, SELECT then PUBLISH');
+  assert.match(pubSocket.writes[0], /AUTH/);
+  assert.match(pubSocket.writes[1], /SELECT\r\n\$1\r\n3\r\n/);
+  assert.match(pubSocket.writes[2], /PUBLISH/);
+  void publisher;
+});
+
 test('a negative reply line such as WRONGPASS is skipped', async () => {
   const { create, sockets, delivered } = loadPubSub();
   const bus = create('redis://:wrong@bus:6379');

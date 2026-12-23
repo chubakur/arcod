@@ -80,6 +80,11 @@ async function startFakeRedis(port: number, opts: { password?: string } = {}): P
           socket.write('-NOAUTH Authentication required.\r\n');
           continue;
         }
+        if (cmd === 'SELECT') {
+          events.push('SELECT ' + args[1]);
+          socket.write('+OK\r\n');
+          continue;
+        }
         if (cmd === 'SUBSCRIBE') {
           const channel = args[1];
           events.push('SUBSCRIBE ' + channel);
@@ -411,7 +416,7 @@ test('Python stream authenticates to a broker that requires a password', { skip:
     assert.equal(py.status, 0, py.stderr || py.stdout);
     const portA = await freePort();
     const portB = await freePort();
-    const url = 'redis://:s3cr%40t@127.0.0.1:' + redisPort + '/0?timeout=1';
+    const url = 'redis://:s3cr%40t@127.0.0.1:' + redisPort + '/3?timeout=1';
     const env = { STREAM_REDIS_URL: url };
     const a = await startPython(join(built.dir, 'service', 'main.py'), portA, env);
     children.push(a.child);
@@ -437,6 +442,7 @@ test('Python stream authenticates to a broker that requires a password', { skip:
       assert.equal(client.frames.filter((frame) => frame.includes('"changed"')).length, 1, 'replica ' + name + ' got the event once after AUTH: ' + JSON.stringify(client.frames));
     }
     assert.ok(redis.events.filter((event) => event === 'AUTH s3cr@t').length >= 2, 'both sockets authenticated: ' + JSON.stringify(redis.events));
+    assert.ok(redis.events.filter((event) => event === 'SELECT 3').length >= 3, 'every socket selected the path database: ' + JSON.stringify(redis.events));
   } finally {
     for (const client of clients) client.close();
     for (const child of children) child.kill('SIGTERM');

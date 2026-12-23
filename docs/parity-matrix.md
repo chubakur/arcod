@@ -46,7 +46,11 @@ Notes:
   the fallback without a URL. A database in the URL path (`redis://host/2`)
   is selected per fresh socket after AUTH (Node kv/queue, Python kv/queue, Go
   kv/queue), never silently dropped to db 0; `test/redis-db.test.ts` keeps
-  the broker keyspaces apart. The queue address falls back to the kv one
+  the broker keyspaces apart. The stream pub/sub clients take the same path
+  database: the subscribe and publish sockets send SELECT after AUTH in Node,
+  Python and Go, so events land in the database the rest of the service uses
+  (`test/redis-stream-reconnect.test.ts`, `test/python-stream-redis.test.ts`,
+  `test/go-stream-redis.test.ts`). The queue address falls back to the kv one
   (`QUEUE_REDIS_URL` → `KV_URL`/`REDIS_URL` → `KV_HOST`:`KV_PORT`) in all
   three kits, so a single redis bound to both is shared instead of the Node
   consumer silently running in-process. `test/redis-auth.test.ts` runs the three kits
