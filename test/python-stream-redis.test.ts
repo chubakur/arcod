@@ -34,12 +34,13 @@ const BODY = [
   '',
 ].join(String.fromCharCode(10));
 
-async function startFakeRedis(port: number): Promise<{ stop: () => Promise<void>; dropSubs: () => void; events: string[]; subscribers: (channel: string) => number }> {
+async function startFakeRedis(port: number, opts: { password?: string } = {}): Promise<{ stop: () => Promise<void>; dropSubs: () => void; events: string[]; subscribers: (channel: string) => number }> {
   const subs = new Map<string, Set<Socket>>();
   const events: string[] = [];
   const bulk = (value: string) => '$' + Buffer.byteLength(value) + '\r\n' + value + '\r\n';
   const array = (items: string[]) => '*' + items.length + '\r\n' + items.join('');
   const server = createServer((socket) => {
+    let authed = !opts.password;
     let buffer = Buffer.alloc(0);
     socket.on('data', (chunk) => {
       buffer = Buffer.concat([buffer, chunk as Buffer]);
@@ -64,6 +65,21 @@ async function startFakeRedis(port: number): Promise<{ stop: () => Promise<void>
         if (!complete) break;
         buffer = buffer.subarray(offset);
         const cmd = args[0].toUpperCase();
+        if (cmd === 'AUTH') {
+          const pass = args[args.length - 1];
+          if (pass === opts.password) {
+            authed = true;
+            events.push('AUTH ' + args.slice(1).join(' '));
+            socket.write('+OK\r\n');
+          } else {
+            socket.write('-WRONGPASS invalid username-password pair\r\n');
+          }
+          continue;
+        }
+        if (!authed) {
+          socket.write('-NOAUTH Authentication required.\r\n');
+          continue;
+        }
         if (cmd === 'SUBSCRIBE') {
           const channel = args[1];
           events.push('SUBSCRIBE ' + channel);
@@ -373,6 +389,58 @@ test('Python stream subscription survives a broker that starts later', { skip: h
     for (const client of clients) client.close();
     for (const child of children) child.kill('SIGTERM');
     if (redis) await redis.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// A managed redis usually requires AUTH; the URL carries the password (and
+// optionally an ACL user), and the generated client sends it on both the
+// subscription and the publish socket before any stream command.
+test('Python stream authenticates to a broker that requires a password', { skip: hasPython ? false : 'no python3' }, async () => {
+  const redisPort = await freePort();
+  const redis = await startFakeRedis(redisPort, { password: 's3cr@t' });
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-pystream-auth-'));
+  const children: ChildProcess[] = [];
+  const clients: Array<{ close: () => void }> = [];
+  try {
+    const implDir = join(dir, 'impl');
+    await mkdir(implDir, { recursive: true });
+    await writeFile(join(implDir, 'send.py'), BODY, 'utf8');
+    const built = await buildExample(parse(SPEC, 'main.arc'), dir, { implDir });
+    const py = spawnSync('python3', ['-m', 'py_compile', join(built.dir, 'service', 'main.py')], { encoding: 'utf8' });
+    assert.equal(py.status, 0, py.stderr || py.stdout);
+    const portA = await freePort();
+    const portB = await freePort();
+    const url = 'redis://:s3cr%40t@127.0.0.1:' + redisPort + '/0?timeout=1';
+    const env = { STREAM_REDIS_URL: url };
+    const a = await startPython(join(built.dir, 'service', 'main.py'), portA, env);
+    children.push(a.child);
+    const b = await startPython(join(built.dir, 'service', 'main.py'), portB, env);
+    children.push(b.child);
+    const onA = await wsOpen(portA, '?topic=room:4');
+    clients.push(onA);
+    const onB = await wsOpen(portB, '?topic=room:4');
+    clients.push(onB);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    const answer = await fetch('http://127.0.0.1:' + portA + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: '4' }),
+    });
+    assert.equal(answer.status, 201);
+    for (const [name, client] of [['A', onA], ['B', onB]] as const) {
+      const deadline = Date.now() + 3000;
+      while (client.frames.filter((frame) => frame.includes('"changed"')).length === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(client.frames.filter((frame) => frame.includes('"changed"')).length, 1, 'replica ' + name + ' got the event once after AUTH: ' + JSON.stringify(client.frames));
+    }
+    assert.ok(redis.events.filter((event) => event === 'AUTH s3cr@t').length >= 2, 'both sockets authenticated: ' + JSON.stringify(redis.events));
+  } finally {
+    for (const client of clients) client.close();
+    for (const child of children) child.kill('SIGTERM');
+    await redis.stop();
     await rm(dir, { recursive: true, force: true });
   }
 });
