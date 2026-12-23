@@ -98,6 +98,11 @@ export function pythonSqlTables(mod: ModuleNode, svc: ServiceNode) {
 
 export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 'mysql' | 'postgres', entities: string[] | null = null): string {
   const dialect = dialectName;
+  // B100.2a: compose and the k8s chart name every sql base after the alias
+  // that opens it (DATABASE_URL_<ALIAS>), and the generated service reads its
+  // own alias first. The service name is not the alias: `service Board` with
+  // `uses store: sql` reads DATABASE_URL_STORE, like the Node kit does.
+  const sqlAlias = svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias ?? svc.name;
   // B217: the changelog is written from the service's own bodies, so the
   // embedded MIGRATIONS must be the same plan: a DTO stays a DTO here too,
   // or a second service on the same database dies on a checksum mismatch.
@@ -1033,7 +1038,7 @@ def _decode_cursor(cursor):
   lines.push('def connect(force_migrate=False):');
   lines.push('    """The one client of this process: the alias URL first, the plain');
   lines.push('    DATABASE_URL as the fallback the dev environment binds."""');
-  lines.push('    url = os.environ.get(' + pythonLiteral('DATABASE_URL_' + svc.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')) + ') or os.environ.get("DATABASE_URL")');
+  lines.push('    url = os.environ.get(' + pythonLiteral('DATABASE_URL_' + sqlAlias.toUpperCase().replace(/[^A-Z0-9]/g, '_')) + ') or os.environ.get("DATABASE_URL")');
   lines.push('    if not url:');
   lines.push('        raise SqlError("DATABASE_URL is not set: a sql service names its base")');
   lines.push('    client = Sql(url, SERVICE)');

@@ -498,7 +498,8 @@ test('python sql: the dialect layer is its own module and the service builds', a
   assert.ok(module.includes('MIGRATIONS = ['));
   assert.ok(module.includes('CREATE TABLE IF NOT EXISTS ' + BT + 'task' + BT));
   assert.ok(module.includes('import pymysql'));
-  assert.ok(module.includes('DATABASE_URL_BOARD'));
+  assert.ok(module.includes('DATABASE_URL_STORE'), 'reads the sql alias env, not the service name');
+  assert.ok(!module.includes('DATABASE_URL_BOARD'));
   assert.ok(module.includes('"required": True'));
   assert.ok(module.includes('"required": False'));
 
