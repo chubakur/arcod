@@ -30,37 +30,32 @@ var (
 	queueClient *KV
 )
 
-// queueAddress names the broker. compose writes QUEUE_REDIS_URL for a
-// redis bound as queue; the kv address is the fallback, because one
-// redis may carry both stores.
-func queueAddress() string {
+// queueBroker builds the broker client. compose writes QUEUE_REDIS_URL for
+// a redis bound as queue; the kv address is the fallback, because one
+// redis may carry both stores. All three carry URL credentials through
+// NewKVURL, so a protected broker gets AUTH on each fresh socket.
+func queueBroker() *KV {
 	if url := os.Getenv("QUEUE_REDIS_URL"); url != "" {
-		return trimQueueScheme(url)
+		return NewKVURL(url)
 	}
 	if address := os.Getenv("KV_URL"); address != "" {
-		return address
+		return NewKVURL(address)
 	}
 	host, port := os.Getenv("KV_HOST"), os.Getenv("KV_PORT")
 	if host != "" && port != "" {
-		return host + ":" + port
+		return NewKV(host + ":" + port)
 	}
 	if url := os.Getenv("REDIS_URL"); url != "" {
-		return trimQueueScheme(url)
+		return NewKVURL(url)
 	}
-	return ""
-}
-
-func trimQueueScheme(url string) string {
-	return strings.TrimPrefix(strings.TrimPrefix(url, "redis://"), "tcp://")
+	return nil
 }
 
 // queueConnection opens the broker on first use, so a service boots even
 // while the store is starting.
 func queueConnection() *KV {
 	queueOnce.Do(func() {
-		if address := queueAddress(); address != "" {
-			queueClient = NewKV(address)
-		}
+		queueClient = queueBroker()
 	})
 	return queueClient
 }

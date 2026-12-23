@@ -1973,6 +1973,10 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('import json');
   lines.push('import os');
   lines.push('import socket');
+  if (hasKv || hasQueue) {
+    // A broker URL may carry percent-encoded credentials (redis://user:pass@).
+    lines.push('from urllib.parse import unquote');
+  }
   if (hasKv) {
     // B187: a guarded update holds a lease while it re-reads, and the token
     // must be unique to the holder.
@@ -2130,23 +2134,36 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('class Redis:');
   lines.push('    """One command per connection: no shared socket, so threads cannot race."""');
   lines.push('');
-  lines.push('    def __init__(self, host, port):');
+  lines.push('    def __init__(self, host, port, username="", password=""):');
   lines.push('        self.host = host');
   lines.push('        self.port = port');
+  lines.push('        self.username = username');
+  lines.push('        self.password = password');
+  lines.push('');
+  lines.push('    @staticmethod');
+  lines.push('    def _pack(args):');
+  lines.push('        payload = bytearray()');
+  lines.push('        payload.extend(("*%d\\r\\n" % len(args)).encode("utf-8"))');
+  lines.push('        for arg in args:');
+  lines.push('            raw = str(arg).encode("utf-8")');
+  lines.push('            payload.extend(("$%d\\r\\n" % len(raw)).encode("utf-8"))');
+  lines.push('            payload.extend(raw)');
+  lines.push('            payload.extend(b"\\r\\n")');
+  lines.push('        return bytes(payload)');
   lines.push('');
   lines.push('    def call(self, *args):');
   lines.push('        sock = socket.create_connection((self.host, self.port), TIMEOUT_S)');
   lines.push('        try:');
   lines.push('            sock.settimeout(TIMEOUT_S)');
-  lines.push('            payload = bytearray()');
-  lines.push('            payload.extend(("*%d\\r\\n" % len(args)).encode("utf-8"))');
-  lines.push('            for arg in args:');
-  lines.push('                raw = str(arg).encode("utf-8")');
-  lines.push('                payload.extend(("$%d\\r\\n" % len(raw)).encode("utf-8"))');
-  lines.push('                payload.extend(raw)');
-  lines.push('                payload.extend(b"\\r\\n")');
-  lines.push('            sock.sendall(bytes(payload))');
-  lines.push('            return _read_reply(sock.makefile("rb"))');
+  lines.push('            stream = sock.makefile("rb")');
+  lines.push('            # A broker behind a password or ACL user needs AUTH first, and');
+  lines.push('            # the connection is per command, so AUTH rides with every call.');
+  lines.push('            if self.password:');
+  lines.push('                auth = ("AUTH", self.username, self.password) if self.username else ("AUTH", self.password)');
+  lines.push('                sock.sendall(self._pack(auth))');
+  lines.push('                _read_reply(stream)');
+  lines.push('            sock.sendall(self._pack(args))');
+  lines.push('            return _read_reply(stream)');
   lines.push('        finally:');
   lines.push('            sock.close()');
   lines.push('');
@@ -3162,13 +3179,27 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('');
     lines.push('');
   }
+  // KV_URL/QUEUE_REDIS_URL may carry credentials: redis://:secret@host or
+  // redis://user:secret@host (percent-encoded). The userinfo is not part of
+  // the host, and the Redis client sends AUTH before the command.
   lines.push('def _address(url):');
   lines.push('    rest = url.split("://", 1)[-1].split("/", 1)[0]');
+  lines.push('    at = rest.rfind("@")');
+  lines.push('    cred = ""');
+  lines.push('    if at >= 0:');
+  lines.push('        cred, rest = rest[:at], rest[at + 1:]');
   lines.push('    if ":" in rest:');
   lines.push('        host, port = rest.rsplit(":", 1)');
   lines.push('    else:');
   lines.push('        host, port = rest, "6379"');
-  lines.push('    return host, int(port)');
+  lines.push('    user, password = "", ""');
+  lines.push('    if cred:');
+  lines.push('        if ":" in cred:');
+  lines.push('            user, password = cred.split(":", 1)');
+  lines.push('        else:');
+  lines.push('            user, password = "", cred');
+  lines.push('        user, password = unquote(user), unquote(password)');
+  lines.push('    return host, int(port), user, password');
   lines.push('');
   lines.push('');
   lines.push('def connect():');

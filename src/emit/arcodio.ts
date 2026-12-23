@@ -195,7 +195,7 @@ func Connect(routes ...map[string]RemoteRoute) *IO {
 		return facade
 	}
 	if address := os.Getenv("KV_URL"); address != "" {
-		facade.KV = NewKV(address)
+		facade.KV = NewKVURL(address)
 		return facade
 	}
 	host, port := os.Getenv("KV_HOST"), os.Getenv("KV_PORT")
@@ -204,7 +204,7 @@ func Connect(routes ...map[string]RemoteRoute) *IO {
 		return facade
 	}
 	if url := os.Getenv("REDIS_URL"); url != "" {
-		facade.KV = NewKV(strings.TrimPrefix(strings.TrimPrefix(url, "redis://"), "tcp://"))
+		facade.KV = NewKVURL(url)
 		return facade
 	}
 	return facade
@@ -212,16 +212,49 @@ func Connect(routes ...map[string]RemoteRoute) *IO {
 
 // KV is the kv store of the service.
 type KV struct {
-	mu   sync.Mutex
-	addr string
-	conn net.Conn
-	r    *bufio.Reader
-	w    *bufio.Writer
-	mem  *memStore
+	mu       sync.Mutex
+	addr     string
+	user     string
+	password string
+	conn     net.Conn
+	r        *bufio.Reader
+	w        *bufio.Writer
+	mem      *memStore
 }
 
 // NewKV points a client at "host:port"; the socket opens lazily.
 func NewKV(addr string) *KV { return &KV{addr: addr} }
+
+// NewKVURL builds a client from a redis:// URL that may carry credentials
+// (redis://:secret@host or redis://user:secret@host, percent-encoded). The
+// userinfo is not part of the host, and AUTH rides on every fresh socket:
+// dial is the one place a connection is made, so a reconnect re-authenticates.
+func NewKVURL(raw string) *KV {
+	rest := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(raw), "redis://"), "tcp://")
+	user, password := "", ""
+	if at := strings.LastIndex(rest, "@"); at >= 0 {
+		cred := rest[:at]
+		rest = rest[at+1:]
+		if colon := strings.Index(cred, ":"); colon >= 0 {
+			user, password = cred[:colon], cred[colon+1:]
+		} else {
+			password = cred
+		}
+		if decoded, err := url.PathUnescape(user); err == nil {
+			user = decoded
+		}
+		if decoded, err := url.PathUnescape(password); err == nil {
+			password = decoded
+		}
+	}
+	if slash := strings.Index(rest, "/"); slash >= 0 {
+		rest = rest[:slash]
+	}
+	if rest != "" && !strings.Contains(rest, ":") {
+		rest += ":6379"
+	}
+	return &KV{addr: rest, user: user, password: password}
+}
 
 func (kv *KV) dial() error {
 	if kv.conn != nil {
@@ -234,6 +267,35 @@ func (kv *KV) dial() error {
 	kv.conn = conn
 	kv.r = bufio.NewReader(conn)
 	kv.w = bufio.NewWriter(conn)
+	if kv.password != "" {
+		if err := kv.writeAUTH(); err != nil {
+			kv.reset()
+			return err
+		}
+	}
+	return nil
+}
+
+// writeAUTH sends AUTH on the freshly opened socket and reads its reply.
+func (kv *KV) writeAUTH() error {
+	args := []string{"AUTH", kv.password}
+	if kv.user != "" {
+		args = []string{"AUTH", kv.user, kv.password}
+	}
+	if _, err := kv.w.WriteString("*" + strconv.Itoa(len(args)) + "\\r\\n"); err != nil {
+		return err
+	}
+	for _, arg := range args {
+		if _, err := kv.w.WriteString("$" + strconv.Itoa(len(arg)) + "\\r\\n" + arg + "\\r\\n"); err != nil {
+			return err
+		}
+	}
+	if err := kv.w.Flush(); err != nil {
+		return err
+	}
+	if _, err := readReply(kv.r); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -987,37 +1049,32 @@ export function arcodioQueueSource(): string {
     '\tqueueClient *KV',
     ')',
     '',
-    '// queueAddress names the broker. compose writes QUEUE_REDIS_URL for a',
-    '// redis bound as queue; the kv address is the fallback, because one',
-    '// redis may carry both stores.',
-    'func queueAddress() string {',
+    '// queueBroker builds the broker client. compose writes QUEUE_REDIS_URL for',
+    '// a redis bound as queue; the kv address is the fallback, because one',
+    '// redis may carry both stores. All three carry URL credentials through',
+    '// NewKVURL, so a protected broker gets AUTH on each fresh socket.',
+    'func queueBroker() *KV {',
     '\tif url := os.Getenv("QUEUE_REDIS_URL"); url != "" {',
-    '\t\treturn trimQueueScheme(url)',
+    '\t\treturn NewKVURL(url)',
     '\t}',
     '\tif address := os.Getenv("KV_URL"); address != "" {',
-    '\t\treturn address',
+    '\t\treturn NewKVURL(address)',
     '\t}',
     '\thost, port := os.Getenv("KV_HOST"), os.Getenv("KV_PORT")',
     '\tif host != "" && port != "" {',
-    '\t\treturn host + ":" + port',
+    '\t\treturn NewKV(host + ":" + port)',
     '\t}',
     '\tif url := os.Getenv("REDIS_URL"); url != "" {',
-    '\t\treturn trimQueueScheme(url)',
+    '\t\treturn NewKVURL(url)',
     '\t}',
-    '\treturn ""',
-    '}',
-    '',
-    'func trimQueueScheme(url string) string {',
-    '\treturn strings.TrimPrefix(strings.TrimPrefix(url, "redis://"), "tcp://")',
+    '\treturn nil',
     '}',
     '',
     '// queueConnection opens the broker on first use, so a service boots even',
     '// while the store is starting.',
     'func queueConnection() *KV {',
     '\tqueueOnce.Do(func() {',
-    '\t\tif address := queueAddress(); address != "" {',
-    '\t\t\tqueueClient = NewKV(address)',
-    '\t\t}',
+    '\t\tqueueClient = queueBroker()',
     '\t})',
     '\treturn queueClient',
     '}',
