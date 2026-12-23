@@ -564,9 +564,11 @@ const STORE_TIMEOUT_MS = Number(process.env.ARCod_STORE_TIMEOUT_MS || 5000);
 class RedisStore {
   // The deadline is a constructor default so the emitted service passes two
   // arguments while a test can ask for a short one.
-  constructor(host, port, timeoutMs) {
+  constructor(host, port, timeoutMs, username, password) {
     this.host = host;
     this.port = port;
+    this.username = username || '';
+    this.password = password || '';
     this.timeoutMs = Number(timeoutMs) || STORE_TIMEOUT_MS;
     this.socket = null;
     this.buffer = Buffer.alloc(0);
@@ -589,7 +591,8 @@ class RedisStore {
       const socket = net.createConnection({ host: this.host, port: this.port }, () => {
         stopTimer();
         this.connecting = null;
-        resolve();
+        if (this.password) resolve(this.authenticate());
+        else resolve();
       });
       // A blackholed broker drops the SYN: without a deadline the attempt and
       // every caller waiting on it hang until the OS gives up, minutes later.
@@ -623,6 +626,19 @@ class RedisStore {
       this.socket = socket;
     });
     return this.connecting;
+  }
+
+  // A broker behind a password or ACL user needs AUTH before the first
+  // command on every fresh socket; connect() resolves only after it answers.
+  async authenticate() {
+    const args = this.username ? ['AUTH', this.username, this.password] : ['AUTH', this.password];
+    try {
+      return await this.command(...args);
+    } catch (error) {
+      // A rejected password leaves an unusable socket; the next call dials fresh.
+      if (this.socket) this.socket.destroy();
+      throw error;
+    }
   }
 
   // A broker restart must not leave a request waiting forever: every call in
@@ -788,6 +804,46 @@ class RedisStore {
     if ((await this.command('EXISTS', goneKey)) === 1) return { state: 'gone' };
     return { state: 'missing' };
   }
+}
+
+// KV_URL or REDIS_URL may carry credentials (redis://:secret@host,
+// redis://user:secret@host, percent-encoded), as the Go and Python kits
+// accept; without a URL the host/port pair stays the fallback.
+function kvStoreFromEnv() {
+  const raw = String(process.env.KV_URL || process.env.REDIS_URL || '').trim();
+  if (raw) {
+    const schemeAt = raw.indexOf('://');
+    const rest = (schemeAt >= 0 ? raw.slice(schemeAt + 3) : raw).split('/')[0];
+    const at = rest.lastIndexOf('@');
+    let credential = '';
+    let authority = rest;
+    if (at >= 0) {
+      credential = rest.slice(0, at);
+      authority = rest.slice(at + 1);
+    }
+    let username = '';
+    let password = '';
+    if (credential) {
+      const colon = credential.indexOf(':');
+      if (colon >= 0) {
+        username = credential.slice(0, colon);
+        password = credential.slice(colon + 1);
+      } else {
+        password = credential;
+      }
+      try {
+        username = decodeURIComponent(username);
+        password = decodeURIComponent(password);
+      } catch {
+        // A malformed escape stays literal, as the Go kit keeps it.
+      }
+    }
+    const portColon = authority.lastIndexOf(':');
+    const host = portColon >= 0 ? authority.slice(0, portColon) : authority;
+    const port = portColon >= 0 ? Number(authority.slice(portColon + 1)) || 6379 : 6379;
+    if (host) return new RedisStore(host, port, undefined, username, password);
+  }
+  return new RedisStore(process.env.KV_HOST || 'kv', Number(process.env.KV_PORT || 6379));
 }
 
 // __REDIS_END__
@@ -2658,7 +2714,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
             ...sqlCore('entityStore'),
             "const kvStore = spannedStore(process.env.KV_DRIVER === 'memory'",
             '  ? new MemoryStore()',
-            "  : new RedisStore(process.env.KV_HOST || 'kv', Number(process.env.KV_PORT || 6379)), 'kv');",
+            "  : kvStoreFromEnv(), 'kv');",
             // Entity work stays on the sql store; the message/TTL pair
             // ('msg:', 'gone:') goes to the kv alias. The body and the
             // generated handlers call one store, so the split is a proxy.
@@ -2687,7 +2743,7 @@ function serviceTemplate(svc: ServiceNode, dialect: 'mysql' | 'postgres' = 'mysq
     .replace('__STORE_SELECT__', () => [
       "const store = spannedStore(process.env.KV_DRIVER === 'memory'",
       '  ? new MemoryStore()',
-      "  : new RedisStore(process.env.KV_HOST || 'kv', Number(process.env.KV_PORT || 6379)), 'kv');",
+      "  : kvStoreFromEnv(), 'kv');",
     ].join('\n'));
 }
 

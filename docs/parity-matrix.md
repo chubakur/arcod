@@ -38,13 +38,13 @@ Notes:
   A Go stream with identity refuses a handshake without a valid bearer token
   (`?token=` or `Authorization`), and the `auth stream` canJoin guard is called
   before 101 (403 on false), like the Node kit.
-- The Python and Go kv/queue clients read percent-encoded credentials from
+- All three kv/queue clients read percent-encoded credentials from
   `KV_URL`, `QUEUE_REDIS_URL` and `REDIS_URL` (`redis://:secret@host` or
   `redis://user:secret@host`) and send AUTH on every fresh socket (Go: in
-  `NewKVURL`/dial; Python: before each command, the connection is per call).
-  `test/redis-auth.test.ts` runs both kits against a broker that refuses
-  commands until AUTH; the Node kv/queue paths use `KV_HOST`/`KV_PORT` plus
-  `QUEUE_REDIS_URL` in the queue driver.
+  `NewKVURL`/dial; Python: before each command, the connection is per call;
+  Node: `kvStoreFromEnv`/RedisStore.authenticate). `KV_HOST`/`KV_PORT` stays
+  the fallback without a URL. `test/redis-auth.test.ts` runs the three kits
+  against a broker that refuses commands until AUTH.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.
 - Rows move to `yes` only with an e2e/runtime test for that language, never by

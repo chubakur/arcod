@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
+import { emitService } from '../src/emit/service.ts';
 import { respReader } from './resp.ts';
 
 const hasPython = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
@@ -33,8 +34,11 @@ function bulk(value: string | null): string {
 function authRedis(options: { password: string }): Promise<FakeRedis> {
   const values = new Map<string, string>();
   const commands: string[][] = [];
+  const sockets = new Set<net.Socket>();
   return new Promise((resolve) => {
     const server = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
       const reader = respReader();
       let authed = false;
       socket.on('data', (chunk) => {
@@ -72,7 +76,10 @@ function authRedis(options: { password: string }): Promise<FakeRedis> {
       resolve({
         port,
         commands,
-        stop: () => new Promise((done) => { server.close(() => done()); }),
+        stop: () => new Promise((done) => {
+          for (const socket of sockets) socket.destroy();
+          server.close(() => done());
+        }),
       });
     });
   });
@@ -289,6 +296,37 @@ test('Go kv and queue authenticate to a broker URL with credentials', { skip: ha
     child?.kill('SIGKILL');
     await redis.stop();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Node kv reads KV_URL credentials and sends AUTH before the command', async () => {
+  const redis = await authRedis({ password: 's@cret' });
+  const saved = process.env.KV_URL;
+  try {
+    process.env.KV_URL = 'redis://app:s%40cret@127.0.0.1:' + redis.port;
+    const source = emitService(parse(pythonSpec('node'), 'main.arc'));
+    const start = source.indexOf('function parseReply(');
+    const end = source.indexOf('// __REDIS_END__');
+    assert.ok(start > 0 && end > start, 'the kv kit is part of a node service');
+    const chunk = source.slice(start, end);
+    const factory = new Function('net', 'Buffer', 'setTimeout', 'clearTimeout',
+      chunk + '\nreturn { kvStoreFromEnv, RedisStore };');
+    const { kvStoreFromEnv, RedisStore } = factory(net, Buffer, setTimeout, clearTimeout) as {
+      kvStoreFromEnv: () => { get(key: string): Promise<string | null> };
+      RedisStore: new (host: string, port: number, timeoutMs?: number, username?: string, password?: string) => { get(key: string): Promise<string | null> };
+    };
+    const store = kvStoreFromEnv();
+    assert.equal(await store.get('missing'), null);
+    assert.ok(redis.commands.some((args) => args[0] === 'AUTH' && args.length === 3 && args[1] === 'app' && args[2] === 's@cret'), 'AUTH carries the ACL user and decoded password: ' + JSON.stringify(redis.commands));
+    assert.ok(redis.commands.some((args) => args[0] === 'GET' && args[1] === 'missing'), 'the command follows the accepted AUTH');
+
+    // A wrong password rejects instead of leaving the caller to hang.
+    const wrong = new RedisStore('127.0.0.1', redis.port, undefined, 'app', 'nope');
+    await assert.rejects(wrong.get('missing'), /WRONGPASS/);
+  } finally {
+    if (saved === undefined) delete process.env.KV_URL;
+    else process.env.KV_URL = saved;
+    await redis.stop();
   }
 });
 
