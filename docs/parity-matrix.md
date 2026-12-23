@@ -32,6 +32,9 @@ Notes:
   (like Node) also fan events out through redis when the bind is
   `bind stream -> redis(...)`: `STREAM_REDIS_URL` publishes every event, keeps
   one subscription per topic and reconnects/resubscribes after a broker loss.
+  All three kits read percent-encoded credentials from the URL
+  (`redis://:secret@host` or `redis://user:secret@host`) and send AUTH on
+  both the subscription and the publish connection before any stream command.
   A Go stream with identity refuses a handshake without a valid bearer token
   (`?token=` or `Authorization`), and the `auth stream` canJoin guard is called
   before 101 (403 on false), like the Node kit.
