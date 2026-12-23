@@ -61,6 +61,10 @@ Notes:
   refused with A134 (`uses <alias>: sql`), and the Python kit refuses it
   the same way with A115; neither silently sends the second base's tables to
   the first database.
+- One kv store per service in all three kits: a second kv alias is refused
+  by check with A156 (a body has one kv door and the kit opens one kv client,
+  so the second alias would silently share the first store). One kv alias
+  beside a sql store is the B117 split and stays valid.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.
 - Rows move to `yes` only with an e2e/runtime test for that language, never by

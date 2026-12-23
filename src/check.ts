@@ -1185,6 +1185,22 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       if (!endpointOfExternal) seen.add(use.alias);
     }
 
+    // A156 — one kv store per service. A body reaches kv through a single
+    // door (io.get/set/del/counter) and every kit opens one kv client from
+    // KV_URL/REDIS_URL or KV_HOST/KV_PORT, so a second kv alias would silently
+    // share the first store while its own bind and env vars are ignored. One
+    // kv alias beside a sql store is carried (B117): it is served by redis or
+    // the arcod_kv table, still a single kv store.
+    const kvUses = svc.uses.filter((use) => use.capability === 'kv' || use.capability.endsWith('.kv'));
+    if (kvUses.length > 1) {
+      const first = kvUses[0]!.alias;
+      for (const use of kvUses.slice(1)) {
+        diags.push(diag('A156', 'error', mod.file, use.loc, `services.${svc.name}.uses.${use.alias}`,
+          `service ${svc.name} declares ${kvUses.length} kv stores (${kvUses.map((item) => item.alias).join(', ')}): the runtime opens one kv store per service, so ${use.alias} would share ${first}`,
+          'keep one kv alias, or split the service in two when the aliases need separate data'));
+      }
+    }
+
     // B100.2d — A110 (a two-store service is refused) is gone: the generated
     // service opens one client per alias, writes one migration plan per base
     // and names each store in /healthz. What remains is A114: a record without
