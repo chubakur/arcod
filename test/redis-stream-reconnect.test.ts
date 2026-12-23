@@ -25,8 +25,10 @@ function loadPubSub() {
   const chunk = STREAM_SOURCE.slice(start, end);
 
   const sockets: Array<FakeSocket & { connect: () => void }> = [];
+  const options: unknown[] = [];
   const net = {
-    createConnection(_options: unknown, connected: () => void) {
+    createConnection(option: unknown, connected: () => void) {
+      options.push(option);
       const socket: FakeSocket & { connect: () => void } = {
         destroyed: false,
         handlers: {},
@@ -64,7 +66,7 @@ function loadPubSub() {
   const create = (factory(net, Buffer, setTimeout, wsDeliver, STREAM_CHANNEL) as {
     createStreamPubSub(url: string): { subscribe(channel: string): Promise<void>; unsubscribe(channel: string): Promise<void> };
   }).createStreamPubSub;
-  return { create, sockets, timers, delivered };
+  return { create, sockets, options, timers, delivered };
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
@@ -168,6 +170,16 @@ test('a pending reconnect stops when the last listener leaves', async () => {
   timers[0]();
   await tick();
   assert.equal(sockets.length, 1, 'no socket is opened for nobody');
+});
+
+test('a redis URL with a database path still names the host and port', async () => {
+  const { create, sockets, options } = loadPubSub();
+  const bus = create('redis://bus:6380/0?timeout=1');
+  const subscribed = bus.subscribe(STREAM_CHANNEL + 'room');
+  await tick();
+  sockets[0].connect();
+  await subscribed;
+  assert.deepEqual(options[0], { host: 'bus', port: 6380 });
 });
 
 test('a topic dropped with its last listener is subscribed again on the same socket', async () => {

@@ -207,7 +207,9 @@ async function wsUpgrade(req, socket, head) {
 // ---------- redis pub/sub (push protocol, own minimal RESP) ----------
 
 function createStreamPubSub(url) {
-  const match = /^redis:\/\/([^:/]+)(?::([0-9]+))?$/.exec(url);
+  // A standard redis URL may carry a database path or a query; like the Go
+  // and Python readers, keep the authority and ignore the rest.
+  const match = /^redis:\/\/([^:/?#]+)(?::([0-9]+))?(?:[/?#].*)?$/.exec(url);
   const host = match ? match[1] : 'redis';
   const port = match && match[2] ? Number(match[2]) : 6379;
   const subscriptions = new Map();
