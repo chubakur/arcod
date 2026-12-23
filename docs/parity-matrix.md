@@ -46,7 +46,10 @@ Notes:
   the fallback without a URL. A database in the URL path (`redis://host/2`)
   is selected per fresh socket after AUTH (Node kv/queue, Python kv/queue, Go
   kv/queue), never silently dropped to db 0; `test/redis-db.test.ts` keeps
-  the broker keyspaces apart. `test/redis-auth.test.ts` runs the three kits
+  the broker keyspaces apart. The queue address falls back to the kv one
+  (`QUEUE_REDIS_URL` → `KV_URL`/`REDIS_URL` → `KV_HOST`:`KV_PORT`) in all
+  three kits, so a single redis bound to both is shared instead of the Node
+  consumer silently running in-process. `test/redis-auth.test.ts` runs the three kits
   against a broker that refuses commands until AUTH.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.

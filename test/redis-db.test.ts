@@ -392,3 +392,54 @@ test('Node queue sends SELECT for a database path before its first command', asy
   sockets[0].handlers.data?.(Buffer.from('+OK\r\n+OK\r\n'));
   assert.equal(await publish, true);
 });
+
+test('Node queue falls back to the kv address and selects its database', async () => {
+  interface FakeSocket {
+    destroyed: boolean;
+    handlers: Record<string, (chunk?: Buffer) => void>;
+    writes: string[];
+    on(event: string, handler: (chunk?: Buffer) => void): void;
+    write(text: string): void;
+    destroy(): void;
+  }
+  const sockets: FakeSocket[] = [];
+  const net = {
+    createConnection(_options: unknown, connected: () => void) {
+      const socket: FakeSocket = {
+        destroyed: false,
+        handlers: {},
+        writes: [],
+        on(event, handler) {
+          socket.handlers[event] = handler;
+        },
+        write(text) {
+          socket.writes.push(text);
+        },
+        destroy() {
+          if (socket.destroyed) return;
+          socket.destroyed = true;
+          socket.handlers.close?.();
+        },
+      };
+      sockets.push(socket);
+      setTimeout(() => {
+        if (!socket.destroyed) connected();
+      }, 0);
+      return socket;
+    },
+  };
+  const process = { env: { KV_URL: 'redis://kv:6379/2' } };
+  const factory = new Function('process', 'net', 'Buffer', 'setTimeout', 'clearTimeout',
+    QUEUE_SOURCE + '\nreturn { queueDriver };');
+  const driver = (factory(process, net, Buffer, setTimeout, clearTimeout) as {
+    queueDriver: { publish(topic: string, text: string): Promise<boolean> };
+  }).queueDriver;
+  const publish = driver.publish('deliveries', 'one');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(sockets.length, 1, 'one connection to the kv broker');
+  assert.match(sockets[0].writes[0], /SELECT\r\n\$1\r\n2\r\n/, 'SELECT 2 goes out first: ' + JSON.stringify(sockets[0].writes));
+  assert.match(sockets[0].writes[1], /RPUSH\r\n\$18\r\narcod:q:deliveries\r\n/, 'then the RPUSH: ' + JSON.stringify(sockets[0].writes));
+  sockets[0].handlers.data?.(Buffer.from('+OK\r\n+OK\r\n'));
+  assert.equal(await publish, true);
+});
+

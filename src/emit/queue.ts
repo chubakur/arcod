@@ -1,12 +1,25 @@
 // Queue runtime, emitted when a service `uses queue`. Two drivers, chosen by
-// the environment the same way as kv/sql: without QUEUE_REDIS_URL everything
-// is in-process (tests, local demo); with a redis binding the broker owns the
-// messages and every replica may consume. Delivery is at-least-once: a
+// the environment the same way as kv/sql: with QUEUE_REDIS_URL or, when the
+// service has one redis for both, the kv address, the broker owns the
+// messages and every replica may consume; with neither everything is
+// in-process (tests, local demo). Delivery is at-least-once: a
 // failing body is retried up to the job's retry count, then moved to the
 // dead letter queue where it can be read, not lost.
 export const QUEUE_SOURCE = String.raw`// ---------- queue ----------
 
-const QUEUE_REDIS_URL = String(process.env.QUEUE_REDIS_URL || '');
+// One redis may carry both the kv store and the queue: the explicit
+// QUEUE_REDIS_URL wins, otherwise the kv address is the fallback, the same
+// precedence the Go and Python kits use.
+function queueRedisURL() {
+  const explicit = String(process.env.QUEUE_REDIS_URL || '').trim();
+  if (explicit) return explicit;
+  const url = String(process.env.KV_URL || process.env.REDIS_URL || '').trim();
+  if (url) return url;
+  const host = String(process.env.KV_HOST || '').trim();
+  if (host) return 'redis://' + host + ':' + (String(process.env.KV_PORT || '').trim() || '6379');
+  return '';
+}
+const QUEUE_REDIS_URL = queueRedisURL();
 const QUEUE_PREFIX = 'arcod:q:';
 const QUEUE_POLL_MS = 100;
 
