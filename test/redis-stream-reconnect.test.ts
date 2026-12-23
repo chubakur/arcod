@@ -169,3 +169,22 @@ test('a pending reconnect stops when the last listener leaves', async () => {
   await tick();
   assert.equal(sockets.length, 1, 'no socket is opened for nobody');
 });
+
+test('a topic dropped with its last listener is subscribed again on the same socket', async () => {
+  const { create, sockets } = loadPubSub();
+  const bus = create('redis://bus:6379');
+  const first = bus.subscribe(STREAM_CHANNEL + 'room');
+  await tick();
+  sockets[0].connect();
+  await first;
+  await bus.unsubscribe(STREAM_CHANNEL + 'room');
+  assert.match(sockets[0].writes.at(-1)!, /UNSUBSCRIBE/);
+
+  const again = bus.subscribe(STREAM_CHANNEL + 'room');
+  await tick();
+  await again;
+  assert.equal(sockets.length, 1, 'the live socket is reused');
+  assert.equal(sockets[0].writes.length, 3, 'SUBSCRIBE, UNSUBSCRIBE and SUBSCRIBE');
+  assert.match(sockets[0].writes.at(-1)!, /SUBSCRIBE/);
+  assert.match(sockets[0].writes.at(-1)!, /arcod:stream:room/);
+});
