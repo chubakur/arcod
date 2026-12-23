@@ -2134,11 +2134,12 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('class Redis:');
   lines.push('    """One command per connection: no shared socket, so threads cannot race."""');
   lines.push('');
-  lines.push('    def __init__(self, host, port, username="", password=""):');
+  lines.push('    def __init__(self, host, port, username="", password="", db=0):');
   lines.push('        self.host = host');
   lines.push('        self.port = port');
   lines.push('        self.username = username');
   lines.push('        self.password = password');
+  lines.push('        self.db = int(db or 0)');
   lines.push('');
   lines.push('    @staticmethod');
   lines.push('    def _pack(args):');
@@ -2161,6 +2162,11 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('            if self.password:');
   lines.push('                auth = ("AUTH", self.username, self.password) if self.username else ("AUTH", self.password)');
   lines.push('                sock.sendall(self._pack(auth))');
+  lines.push('                _read_reply(stream)');
+  lines.push('            # A database in the URL path (redis://host/2) is selected on');
+  lines.push('            # this fresh socket before the command.');
+  lines.push('            if self.db:');
+  lines.push('                sock.sendall(self._pack(("SELECT", self.db)))');
   lines.push('                _read_reply(stream)');
   lines.push('            sock.sendall(self._pack(args))');
   lines.push('            return _read_reply(stream)');
@@ -3183,7 +3189,8 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   // redis://user:secret@host (percent-encoded). The userinfo is not part of
   // the host, and the Redis client sends AUTH before the command.
   lines.push('def _address(url):');
-  lines.push('    rest = url.split("://", 1)[-1].split("/", 1)[0]');
+  lines.push('    tail = url.split("://", 1)[-1]');
+  lines.push('    rest, _, path = tail.partition("/")');
   lines.push('    at = rest.rfind("@")');
   lines.push('    cred = ""');
   lines.push('    if at >= 0:');
@@ -3199,7 +3206,11 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
   lines.push('        else:');
   lines.push('            user, password = "", cred');
   lines.push('        user, password = unquote(user), unquote(password)');
-  lines.push('    return host, int(port), user, password');
+  lines.push('    db = 0');
+  lines.push('    first = path.split("?", 1)[0].split("#", 1)[0]');
+  lines.push('    if first.isdigit():');
+  lines.push('        db = int(first)');
+  lines.push('    return host, int(port), user, password, db');
   lines.push('');
   lines.push('');
   lines.push('def connect():');

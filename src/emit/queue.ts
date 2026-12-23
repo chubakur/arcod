@@ -121,9 +121,12 @@ const memoryQueueDriver = {
 function createRedisQueueDriver(url) {
   // The URL may carry credentials (redis://:secret@host), a database path or
   // a query, like the stream broker; keep the authority and AUTH with the rest.
-  const match = /^redis:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([^:/?#]+)(?::([0-9]+))?(?:[/?#].*)?$/.exec(url);
+  const match = /^redis:\/\/(?:([^:@/?#]*)(?::([^@/?#]*))?@)?([^:/?#]+)(?::([0-9]+))?(?:\/([0-9]*))?(?:[?#].*)?$/.exec(url);
   const host = match && match[3] ? match[3] : 'redis';
   const port = match && match[4] ? Number(match[4]) : 6379;
+  // The path names a database (redis://host/2); SELECT rides on every fresh
+  // socket beside AUTH, so the first real command lands in that db.
+  const db = match && match[5] ? Number(match[5]) : 0;
   let user = '';
   let password = '';
   try {
@@ -138,6 +141,7 @@ function createRedisQueueDriver(url) {
     user = '';
   }
   const authArgs = password ? (user ? ['AUTH', user, password] : ['AUTH', password]) : null;
+  const selectArgs = db > 0 ? ['SELECT', String(db)] : null;
   const state = { socket: null, buffer: Buffer.alloc(0), pending: [], connecting: null };
   // A broker that accepts the connection but never answers is the same outage
   // as a restarted one, only quieter: without a deadline the consumer waits
@@ -232,6 +236,12 @@ function createRedisQueueDriver(url) {
           state.pending.push({ resolve() {}, reject() {}, timer: null });
           const parts = ['*' + authArgs.length + '\r\n'];
           for (const arg of authArgs) parts.push('$' + Buffer.byteLength(arg) + '\r\n' + arg + '\r\n');
+          socket.write(parts.join(''));
+        }
+        if (selectArgs) {
+          state.pending.push({ resolve() {}, reject() {}, timer: null });
+          const parts = ['*' + selectArgs.length + '\r\n'];
+          for (const arg of selectArgs) parts.push('$' + Buffer.byteLength(arg) + '\r\n' + arg + '\r\n');
           socket.write(parts.join(''));
         }
         resolve();

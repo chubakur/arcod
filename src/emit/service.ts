@@ -564,11 +564,13 @@ const STORE_TIMEOUT_MS = Number(process.env.ARCod_STORE_TIMEOUT_MS || 5000);
 class RedisStore {
   // The deadline is a constructor default so the emitted service passes two
   // arguments while a test can ask for a short one.
-  constructor(host, port, timeoutMs, username, password) {
+  constructor(host, port, timeoutMs, username, password, db) {
     this.host = host;
     this.port = port;
     this.username = username || '';
     this.password = password || '';
+    // A URL may name a database (redis://host/2); SELECT picks it per socket.
+    this.db = Number(db) || 0;
     this.timeoutMs = Number(timeoutMs) || STORE_TIMEOUT_MS;
     this.socket = null;
     this.buffer = Buffer.alloc(0);
@@ -591,8 +593,11 @@ class RedisStore {
       const socket = net.createConnection({ host: this.host, port: this.port }, () => {
         stopTimer();
         this.connecting = null;
-        if (this.password) resolve(this.authenticate());
-        else resolve();
+        // SELECT after AUTH so the very first command already lands in the
+        // database the URL named, not the server's default one.
+        let ready = this.password ? this.authenticate() : Promise.resolve();
+        if (this.db > 0) ready = ready.then(() => this.command('SELECT', String(this.db)));
+        resolve(ready);
       });
       // A blackholed broker drops the SYN: without a deadline the attempt and
       // every caller waiting on it hang until the OS gives up, minutes later.
@@ -813,7 +818,10 @@ function kvStoreFromEnv() {
   const raw = String(process.env.KV_URL || process.env.REDIS_URL || '').trim();
   if (raw) {
     const schemeAt = raw.indexOf('://');
-    const rest = (schemeAt >= 0 ? raw.slice(schemeAt + 3) : raw).split('/')[0];
+    const afterScheme = schemeAt >= 0 ? raw.slice(schemeAt + 3) : raw;
+    const slash = afterScheme.indexOf('/');
+    const rest = slash >= 0 ? afterScheme.slice(0, slash) : afterScheme;
+    const path = slash >= 0 ? afterScheme.slice(slash + 1).split(/[?#]/)[0] : '';
     const at = rest.lastIndexOf('@');
     let credential = '';
     let authority = rest;
@@ -841,7 +849,8 @@ function kvStoreFromEnv() {
     const portColon = authority.lastIndexOf(':');
     const host = portColon >= 0 ? authority.slice(0, portColon) : authority;
     const port = portColon >= 0 ? Number(authority.slice(portColon + 1)) || 6379 : 6379;
-    if (host) return new RedisStore(host, port, undefined, username, password);
+    const db = /^[0-9]+$/.test(path) ? Number(path) : 0;
+    if (host) return new RedisStore(host, port, undefined, username, password, db);
   }
   return new RedisStore(process.env.KV_HOST || 'kv', Number(process.env.KV_PORT || 6379));
 }

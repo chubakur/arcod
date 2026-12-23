@@ -43,7 +43,10 @@ Notes:
   `redis://user:secret@host`) and send AUTH on every fresh socket (Go: in
   `NewKVURL`/dial; Python: before each command, the connection is per call;
   Node: `kvStoreFromEnv`/RedisStore.authenticate). `KV_HOST`/`KV_PORT` stays
-  the fallback without a URL. `test/redis-auth.test.ts` runs the three kits
+  the fallback without a URL. A database in the URL path (`redis://host/2`)
+  is selected per fresh socket after AUTH (Node kv/queue, Python kv/queue, Go
+  kv/queue), never silently dropped to db 0; `test/redis-db.test.ts` keeps
+  the broker keyspaces apart. `test/redis-auth.test.ts` runs the three kits
   against a broker that refuses commands until AUTH.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.

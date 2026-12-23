@@ -216,6 +216,7 @@ type KV struct {
 	addr     string
 	user     string
 	password string
+	db       int
 	conn     net.Conn
 	r        *bufio.Reader
 	w        *bufio.Writer
@@ -232,6 +233,7 @@ func NewKV(addr string) *KV { return &KV{addr: addr} }
 func NewKVURL(raw string) *KV {
 	rest := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(raw), "redis://"), "tcp://")
 	user, password := "", ""
+	db := 0
 	if at := strings.LastIndex(rest, "@"); at >= 0 {
 		cred := rest[:at]
 		rest = rest[at+1:]
@@ -248,12 +250,21 @@ func NewKVURL(raw string) *KV {
 		}
 	}
 	if slash := strings.Index(rest, "/"); slash >= 0 {
+		// A URL path names the database (redis://host/2); absent or not a
+		// number it stays the server default, as the Node and Python kits do.
+		path := rest[slash+1:]
+		if cut := strings.IndexAny(path, "?#"); cut >= 0 {
+			path = path[:cut]
+		}
+		if n, err := strconv.Atoi(path); err == nil && n > 0 {
+			db = n
+		}
 		rest = rest[:slash]
 	}
 	if rest != "" && !strings.Contains(rest, ":") {
 		rest += ":6379"
 	}
-	return &KV{addr: rest, user: user, password: password}
+	return &KV{addr: rest, user: user, password: password, db: db}
 }
 
 func (kv *KV) dial() error {
@@ -273,7 +284,32 @@ func (kv *KV) dial() error {
 			return err
 		}
 	}
+	if kv.db > 0 {
+		if err := kv.writeSELECT(); err != nil {
+			kv.reset()
+			return err
+		}
+	}
 	return nil
+}
+
+// writeSELECT picks the database the URL path named (redis://host/2) on the
+// fresh socket, after AUTH, so the first command lands in that db.
+func (kv *KV) writeSELECT() error {
+	args := []string{"SELECT", strconv.Itoa(kv.db)}
+	if _, err := kv.w.WriteString("*" + strconv.Itoa(len(args)) + "\\r\\n"); err != nil {
+		return err
+	}
+	for _, arg := range args {
+		if _, err := kv.w.WriteString("$" + strconv.Itoa(len(arg)) + "\\r\\n" + arg + "\\r\\n"); err != nil {
+			return err
+		}
+	}
+	if err := kv.w.Flush(); err != nil {
+		return err
+	}
+	_, err := readReply(kv.r)
+	return err
 }
 
 // writeAUTH sends AUTH on the freshly opened socket and reads its reply.
