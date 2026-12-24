@@ -650,6 +650,10 @@ node. A `KV_DRIVER=memory` bind (the env `arcod test` gives a
 service) runs the same facade against an in-process store, so a kv example
 runs without redis; a `PX`/`EX` deadline is kept beside the value and aged
 on read, as the go memory driver does, so a short-lived row expires there too.
+The same memory store answers the queue list and sorted-set commands, so with
+`KV_DRIVER=memory` a Python queue falls back to it and `publish`,
+`publishLater` and job consumers run in-process, without a broker, as the
+Node memory queue driver does.
 The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
 two languages share one redis. An entity row is a record too: `io.insert`
