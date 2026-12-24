@@ -39,6 +39,20 @@ const ROWS: Row[] = [
     codes: {},
   },
   {
+    name: 'queue', doc: 'queue publish / job consumer',
+    body: ['service Jobs : http {', '__LANG__  uses jobs: queue', '  effects { allow jobs.publish }',
+      '  contract {', '    op send(x: string) -> string { route: "POST /v1/send" effects: jobs.publish }',
+      '  }', '}', 'environment dev { bind jobs -> redis() }'],
+    codes: {},
+  },
+  {
+    name: 'queue-rabbitmq', doc: 'queue driver rabbitmq / kafka',
+    body: ['service Jobs : http {', '__LANG__  uses jobs: queue', '  effects { allow jobs.publish }',
+      '  contract {', '    op send(x: string) -> string { route: "POST /v1/send" effects: jobs.publish }',
+      '  }', '}', 'environment dev { bind jobs -> rabbitmq }'],
+    codes: { go: 'A160', python: 'A160' },
+  },
+  {
     name: 'blob', doc: 'blob store',
     body: ['service Files : http {', '__LANG__  uses files: blob',
       '  contract {', '    op put(k: string) -> string { route: "PUT /v1/f/:k" }', '  }', '}',

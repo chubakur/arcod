@@ -10,6 +10,7 @@ contract. `test/parity-matrix.test.ts` probes every row through `check`.
 | HTTP contract (routes, params, errors, statuses) | yes | yes | yes |
 | kv store | yes | yes | yes |
 | queue publish / job consumer | yes | yes | yes |
+| queue driver rabbitmq / kafka | yes | no (A160) | no (A160) |
 | blob store | yes | yes | yes |
 | sql store, Postgres | yes | yes | yes |
 | sql store, MySQL | yes | yes | yes |
