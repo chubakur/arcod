@@ -129,3 +129,23 @@ test('A159: single blob and vector aliases stay valid', () => {
   const diags = check(parse(source, 'stores.arc'), {}).filter((item) => item.code === 'A159');
   assert.deepEqual(diags, []);
 });
+
+test('A159: a second llm alias is refused', () => {
+  const source = [
+    'module shop @0.1.0 {}',
+    'use capability arcod.std.llm @1',
+    'service Api : http {',
+    '  uses cheap: llm',
+    '  uses smart: llm',
+    '  contract { public op ask(id: string) -> string { route: "POST /v1/ask" } }',
+    '}',
+    'environment dev {',
+    '  bind cheap -> ollama(model: "small")',
+    '  bind smart -> openai(model: "large")',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(source, 'llm.arc'), {}).filter((item) => item.code === 'A159');
+  assert.equal(diags.length, 1, JSON.stringify(diags));
+  assert.equal(diags[0]?.path, 'services.Api.uses.smart');
+  assert.match(diags[0]?.message ?? '', /the runtime opens one llm client per service \(LLM_BASE_URL\/LLM_MODEL\), so smart would share cheap/);
+});

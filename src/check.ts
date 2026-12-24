@@ -1231,7 +1231,8 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
 
     // A159 — one alias for the capabilities whose runtime reads a single env
     // block: blob (S3_ENDPOINT/S3_BUCKET), vector (VECTOR_URL), olap
-    // (CLICKHOUSE_URL/OLAP_URL), mail (SMTP_HOST) and identity (KEYCLOAK_URL).
+    // (CLICKHOUSE_URL/OLAP_URL), mail (SMTP_HOST), identity (KEYCLOAK_URL) and
+    // llm (LLM_BASE_URL/LLM_MODEL).
     // Compose suffixed the clashing keys with the alias, but no kit reads them,
     // so a second alias would silently share the first client and backend.
     const singleClientEnv: Record<string, string> = {
@@ -1240,6 +1241,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       olap: 'CLICKHOUSE_URL/OLAP_URL',
       mail: 'SMTP_HOST',
       identity: 'KEYCLOAK_URL',
+      llm: 'LLM_BASE_URL/LLM_MODEL',
     };
     for (const [cap, envName] of Object.entries(singleClientEnv)) {
       const uses = svc.uses.filter((use) => use.capability === cap || use.capability.endsWith('.' + cap));
