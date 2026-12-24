@@ -626,7 +626,7 @@ test('the generated kit keeps the guard, the unique claim and the step (B187/B18
 });
 
 
-test('KV_DRIVER=memory runs a python kv body without redis (B194)', async () => {
+test('KV_DRIVER=memory runs a python kv body without redis even when KV_URL is set (B194)', async () => {
   const dir = await project(ENTITY_BODY, ENTITY_SPEC, 'put');
   const built = await run(['build', '--impl', dir]);
   assert.equal(built.code, 0, built.out + built.err);
@@ -662,7 +662,8 @@ test('KV_DRIVER=memory runs a python kv body without redis (B194)', async () => 
     '',
   ].join(String.fromCharCode(10));
   await writeFile(join(dir, 'probe-memory.py'), script, 'utf8');
-  const probe = spawnSync('python3', ['probe-memory.py'], { cwd: dir, encoding: 'utf8', env: { ...process.env, KV_DRIVER: 'memory', KV_URL: '', KV_HOST: '', KV_PORT: '' } });
+  // KV_DRIVER=memory must win over addresses left in the shell, as Node and Go already do.
+  const probe = spawnSync('python3', ['probe-memory.py'], { cwd: dir, encoding: 'utf8', env: { ...process.env, KV_DRIVER: 'memory', KV_URL: 'redis://127.0.0.1:1', KV_HOST: '127.0.0.1', KV_PORT: '1' } });
   if (probe.error !== undefined) return;
   assert.equal(probe.status, 0, probe.stderr + probe.stdout);
   assert.equal(probe.stdout.trim(), 'ok');

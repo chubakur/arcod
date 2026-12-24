@@ -55,7 +55,9 @@ Notes:
   (`QUEUE_REDIS_URL` → `KV_URL`/`REDIS_URL` → `KV_HOST`:`KV_PORT`) in all
   three kits, so a single redis bound to both is shared instead of the Node
   consumer silently running in-process. `test/redis-auth.test.ts` runs the three kits
-  against a broker that refuses commands until AUTH.
+  against a broker that refuses commands until AUTH. `KV_DRIVER=memory`
+  wins over a `KV_URL`/`REDIS_URL` left in the environment in all three kits
+  (`test/python-kv-body.test.ts`).
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is
