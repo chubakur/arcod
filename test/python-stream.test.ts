@@ -153,6 +153,21 @@ test('B392: Python stream serves /ws, ready frame and io.publish', async () => {
     assert.deepEqual(a2.frames.slice(1).map((frame) => JSON.parse(frame)), [{ type: 'changed', n: 1 }], 'both listeners on the topic get the event');
     assert.deepEqual(b.frames.slice(1), [], 'another topic stays quiet');
 
+    // A closed listener leaves the hub: the next publish counts only the one
+    // still attached and reaches just that one.
+    a2.close();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const again = await fetch(base + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: 'a' }),
+    });
+    assert.equal(again.status, 201);
+    assert.equal(await again.text(), '1', 'a closed listener no longer counts');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(a.frames.length, 3, 'the remaining listener got the second event');
+    assert.equal(a2.frames.length, 2, 'the closed listener got nothing more');
+
     const missing = await handshake(port, '');
     assert.match(missing, /^HTTP\/1\.1 400 Bad Request/, 'a missing topic is refused before 101');
     const plain = await fetch(base + '/ws');
