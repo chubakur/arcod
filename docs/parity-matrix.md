@@ -65,6 +65,11 @@ Notes:
   by check with A156 (a body has one kv door and the kit opens one kv client,
   so the second alias would silently share the first store). One kv alias
   beside a sql store is the B117 split and stays valid.
+- One queue store and one stream broker per service: a second queue alias
+  is refused with A157 and a second stream alias with A158. Every kit builds
+  one queue driver (AMQP_URL/KAFKA_BROKERS/QUEUE_REDIS_URL) and one pub/sub
+  client (STREAM_REDIS_URL), and topics/channels carry no alias, so the second
+  alias would share the first broker silently.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.
 - Rows move to `yes` only with an e2e/runtime test for that language, never by

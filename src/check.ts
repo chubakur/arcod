@@ -1201,6 +1201,34 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       }
     }
 
+    // A157 — one queue store per service. Every kit opens a single queue
+    // driver (AMQP_URL, KAFKA_BROKERS or QUEUE_REDIS_URL/QUEUE_URL) and puts
+    // topics on the wire by bare name, so a second queue alias would share
+    // the first driver while its own bind and provider env are ignored.
+    const queueUses = svc.uses.filter((use) => use.capability === 'queue' || use.capability.endsWith('.queue'));
+    if (queueUses.length > 1) {
+      const first = queueUses[0]!.alias;
+      for (const use of queueUses.slice(1)) {
+        diags.push(diag('A157', 'error', mod.file, use.loc, `services.${svc.name}.uses.${use.alias}`,
+          `service ${svc.name} declares ${queueUses.length} queue stores (${queueUses.map((item) => item.alias).join(', ')}): the runtime opens one queue client per service, so ${use.alias} would share ${first}`,
+          'keep one queue alias, or split the service in two when the aliases need separate brokers'));
+      }
+    }
+
+    // A158 — one stream broker per service. The pub/sub client is built from
+    // STREAM_REDIS_URL alone and channels carry no alias, so a second stream
+    // alias would join the first broker (or its in-process hub) and share the
+    // channel namespace.
+    const streamUses = svc.uses.filter((use) => use.capability === 'stream' || use.capability.endsWith('.stream'));
+    if (streamUses.length > 1) {
+      const first = streamUses[0]!.alias;
+      for (const use of streamUses.slice(1)) {
+        diags.push(diag('A158', 'error', mod.file, use.loc, `services.${svc.name}.uses.${use.alias}`,
+          `service ${svc.name} declares ${streamUses.length} stream stores (${streamUses.map((item) => item.alias).join(', ')}): the runtime opens one stream broker per service, so ${use.alias} would share ${first}`,
+          'keep one stream alias, or split the service in two when the aliases need separate brokers'));
+      }
+    }
+
     // B100.2d — A110 (a two-store service is refused) is gone: the generated
     // service opens one client per alias, writes one migration plan per base
     // and names each store in /healthz. What remains is A114: a record without
