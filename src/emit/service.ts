@@ -4199,19 +4199,21 @@ function implHandlers(
     // flag and aborts its controller; the message is acked, not retried.
     // B115: drop is the capability name for queueDeadDrop; one implementation,
     // two spellings, so a body that follows the signature is not a TypeError.
-    const dropAlias = '    async drop(topic, payload) { const wanted = JSON.stringify(payload === undefined ? null : payload); const items = await queueDeadDriver(String(topic)); for (const item of items) { let envelope; try { envelope = JSON.parse(item); } catch { envelope = undefined; } const carried = envelope && typeof envelope === "object" && envelope !== null && Object.prototype.hasOwnProperty.call(envelope, "payload") ? envelope.payload : envelope; if (JSON.stringify(carried) === wanted) return queueDeadDropDriver(String(topic), item); } return false; },';
+    const readDead = '    async queueDead(topic) { const items = await queueDeadDriver(String(topic)); return items.map(queueDeadEntry); },';
+    const dropByPayload = '    async queueDeadDrop(topic, payload) { const wanted = queueCanonical(payload === undefined ? null : payload); const items = await queueDeadDriver(String(topic)); for (const item of items) { if (queueCanonical(queueDeadEntry(item).payload) === wanted) return queueDeadDropDriver(String(topic), item); } return false; },';
+    const dropAlias = dropByPayload.replace('async queueDeadDrop(', 'async drop(');
     parts.push(
       '    async cancelJob(topic, id) { return queueDriver.cancel(String(topic), String(id)); },',
       outboxPublish,
       outboxPublishLater,
-      '    async queueDead(topic) { const items = await queueDeadDriver(String(topic)); return items.map((item) => { try { return JSON.parse(item); } catch { return item; } }); },',
-      '    async queueDeadDrop(topic, payload) { const wanted = JSON.stringify(payload === undefined ? null : payload); const items = await queueDeadDriver(String(topic)); for (const item of items) { let envelope; try { envelope = JSON.parse(item); } catch { envelope = undefined; } const carried = envelope && typeof envelope === "object" && envelope !== null && Object.prototype.hasOwnProperty.call(envelope, "payload") ? envelope.payload : envelope; if (JSON.stringify(carried) === wanted) return queueDeadDropDriver(String(topic), item); } return false; },',
+      readDead,
+      dropByPayload,
       // B115: the capability calls these dead(topic) and drop(topic, payload),
       // while the runtime owned the queue* spelling. A body that followed the
       // signature answered TypeError from a method that did not exist. Both
       // names are emitted, the same implementation behind each, so the old
       // spelling keeps working and the signature is no longer a lie.
-      '    async dead(topic) { const items = await queueDeadDriver(String(topic)); return items.map((item) => { try { return JSON.parse(item); } catch { return item; } }); },',
+      readDead.replace('async queueDead(', 'async dead('),
       dropAlias,
     );
   }

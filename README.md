@@ -2056,7 +2056,11 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   (the Python kit carries both aliases too);
   `io.drop(topic, payload)` (`io.queueDeadDrop` likewise) takes the first
   entry carrying that payload out of the list (`false` when there is
-  none), so a replayed message does not sit there forever; the cancel effect is
+  none), so a replayed message does not sit there forever; every kit hands an
+  entry as the contract's `{ payload, attempts, lastError }`: a line that is
+  not an envelope (the runtime wrote the text as given) reads as that payload
+  with `attempts` 0 and an empty `lastError`, and `drop` compares payloads as
+  JSON regardless of key order; the cancel effect is
   named `cancel` (`effects: events.cancel`), while `cancelJob` is the method the
   body calls, and `io.messageId` / `io.signal` exist only inside a job — an
   operation sees `null` for each; a running job can be cancelled from an

@@ -73,6 +73,11 @@ Notes:
   lastError, a missing payload answers false). Python bodies may call the
   capability names dead/drop or Node's queueDead/queueDeadDrop; both aliases are
   on the facade and A121 accepts them (`test/check-python-queue.test.ts`).
+  All three kits read a dead letter line as `{ payload, attempts, lastError }`:
+  a plain line that is not an envelope is its payload with no retry history,
+  and the drop matches the payload as JSON without depending on key order
+  (`test/queue-dead-entry.test.ts` runs the Node facade against a broker
+  holding such a line; Go and Python pin the same reading).
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is

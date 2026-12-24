@@ -49,6 +49,34 @@ async function queueDeadDropDriver(topic, text) {
   return queueDriver.removeDead(topic, text);
 }
 
+// A dead letter line as the contract declares it: the payload, the attempt
+// count and the last error. A line that is not an envelope (toDead writes the
+// text as given) is a payload with no retry history, the reading the Go and
+// Python kits make; Node used to hand back whatever JSON.parse left, so a
+// plain line was a bare string and drop could not match it at all.
+function queueDeadEntry(item) {
+  let record;
+  try { record = JSON.parse(item); } catch { record = undefined; }
+  if (record && typeof record === "object" && !Array.isArray(record) && Object.prototype.hasOwnProperty.call(record, "payload")) {
+    return {
+      payload: record.payload,
+      attempts: typeof record.attempts === "number" ? record.attempts : 0,
+      lastError: typeof record.lastError === "string" ? record.lastError : "",
+    };
+  }
+  return { payload: item, attempts: 0, lastError: "" };
+}
+
+// Both kits compare a dead letter payload as JSON, not as text: Go marshals
+// both sides (map keys sorted) and Python compares dicts, so key order must
+// not decide whether a drop finds its entry.
+function queueCanonical(value) {
+  if (value === undefined) return "null";
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(queueCanonical).join(",") + "]";
+  return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + queueCanonical(value[key])).join(",") + "}";
+}
+
 // Memory driver: one process owns both ends. The dead letter is a plain list
 // per topic, which is also what the redis driver provides.
 const MEM_QUEUES = new Map();
