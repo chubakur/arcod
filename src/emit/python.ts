@@ -3215,8 +3215,16 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('    except ValueError:');
     lines.push('        record = None');
     lines.push('    if isinstance(record, dict) and "payload" in record:');
-    lines.push('        return {"payload": record["payload"], "attempts": record.get("attempts", 0),');
-    lines.push('                "lastError": record.get("lastError") or ""}');
+    lines.push('        # B115 parity: an envelope with a non-integer attempts or a non-string');
+    lines.push('        # lastError is read as no history, the way Go and Node read it; the');
+    lines.push('        # contract declares int and string, so a bad field must not leak out.');
+    lines.push('        attempts = record.get("attempts", 0)');
+    lines.push('        last_error = record.get("lastError", "")');
+    lines.push('        if isinstance(attempts, bool) or not isinstance(attempts, int):');
+    lines.push('            attempts = 0');
+    lines.push('        if not isinstance(last_error, str):');
+    lines.push('            last_error = ""');
+    lines.push('        return {"payload": record["payload"], "attempts": attempts, "lastError": last_error}');
     lines.push('    return {"payload": item, "attempts": 0, "lastError": ""}');
     lines.push('');
     lines.push('');

@@ -75,7 +75,9 @@ Notes:
   on the facade and A121 accepts them (`test/check-python-queue.test.ts`).
   All three kits read a dead letter line as `{ payload, attempts, lastError }`:
   a plain line that is not an envelope is its payload with no retry history,
-  and the drop matches the payload as JSON without depending on key order
+  an envelope's attempts and lastError fall back to 0 and "" when they are
+  not the declared types, and the drop matches the payload as JSON without
+  depending on key order
   (`test/queue-dead-entry.test.ts` runs the Node facade against a broker
   holding such a line; Go and Python pin the same reading).
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule

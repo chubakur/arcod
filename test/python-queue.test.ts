@@ -36,7 +36,7 @@ const SPEC = [
   '      route: "GET /v1/dead/:topic"',
   '    }',
   '',
-  '    public op has(topic: string, payload: string) -> { found: boolean } {',
+  '    public op has(topic: string, payload: string) -> { found: boolean, attempts: int, lastError: string } {',
   '      route: "POST /v1/has"',
   '    }',
   '',
@@ -71,7 +71,10 @@ const BODIES: Record<string, string> = {
   has: [
     'def has(input, io):',
     '    entries = io.dead(input["topic"])',
-    '    return {"found": any(entry["payload"] == input["payload"] for entry in entries)}',
+    '    for entry in entries:',
+    '        if entry["payload"] == input["payload"]:',
+    '            return {"found": True, "attempts": entry["attempts"], "lastError": entry["lastError"]}',
+    '    return {"found": False, "attempts": 0, "lastError": ""}',
     '',
   ].join('\n'),
   clear: [
@@ -243,10 +246,12 @@ test('language: python dead() and drop() read the dead letter the runtime writes
   const built = await buildExample(parse(SPEC, 'main.arc'), dir);
   const redis = await fakeRedis();
   const port = await freePort();
-  // Two dead letters: the runtime envelope and a legacy plain string.
+  // Three dead letters: the runtime envelope, a legacy plain string and an
+  // envelope whose attempts and lastError are not the declared types.
   redis.lists.set('arcod:q:orders:dead', [
     '{"payload":"alpha","attempts":3,"lastError":"boom"}',
     'plain',
+    '{"payload":"beta","attempts":"3","lastError":7}',
   ]);
   const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
     env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
@@ -263,13 +268,20 @@ test('language: python dead() and drop() read the dead letter the runtime writes
       }
     });
     const count = await fetch(base + '/v1/dead/orders');
-    assert.deepEqual(await count.json(), { count: 2 });
+    assert.deepEqual(await count.json(), { count: 3 });
     const has = await fetch(base + '/v1/has', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ topic: 'orders', payload: 'alpha' }),
     });
-    assert.deepEqual(await has.json(), { found: true }, 'the envelope payload is what dead() reports');
+    assert.deepEqual(await has.json(), { found: true, attempts: 3, lastError: 'boom' }, 'the envelope is what dead() reports');
+    const typed = await fetch(base + '/v1/has', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'orders', payload: 'beta' }),
+    });
+    assert.deepEqual(await typed.json(), { found: true, attempts: 0, lastError: '' },
+      'a non-integer attempts and a non-string lastError read as no history');
     const clear = await fetch(base + '/v1/clear', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -278,6 +290,7 @@ test('language: python dead() and drop() read the dead letter the runtime writes
     assert.deepEqual(await clear.json(), { removed: true });
     assert.deepEqual(redis.lists.get('arcod:q:orders:dead'), [
       '{"payload":"alpha","attempts":3,"lastError":"boom"}',
+      '{"payload":"beta","attempts":"3","lastError":7}',
     ]);
     const gone = await fetch(base + '/v1/clear', {
       method: 'POST',
