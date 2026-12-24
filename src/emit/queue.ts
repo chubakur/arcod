@@ -9,10 +9,13 @@ export const QUEUE_SOURCE = String.raw`// ---------- queue ----------
 
 // One redis may carry both the kv store and the queue: the explicit
 // QUEUE_REDIS_URL wins, otherwise the kv address is the fallback, the same
-// precedence the Go and Python kits use.
+// precedence the Go and Python kits use. KV_DRIVER=memory keeps the queue in
+// process too: the kv address may be a redis left in the shell, and the
+// memory driver answers the same calls (arcod test starts services that way).
 function queueRedisURL() {
   const explicit = String(process.env.QUEUE_REDIS_URL || '').trim();
   if (explicit) return explicit;
+  if (String(process.env.KV_DRIVER || '').trim() === 'memory') return '';
   const url = String(process.env.KV_URL || process.env.REDIS_URL || '').trim();
   if (url) return url;
   const host = String(process.env.KV_HOST || '').trim();

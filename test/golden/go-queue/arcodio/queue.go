@@ -38,6 +38,11 @@ func queueBroker() *KV {
 	if url := os.Getenv("QUEUE_REDIS_URL"); url != "" {
 		return NewKVURL(url)
 	}
+	// KV_DRIVER=memory: the queue falls back to the in-process store, as
+	// the Python memory store does under arcod test.
+	if os.Getenv("KV_DRIVER") == "memory" {
+		return NewMemoryKV()
+	}
 	if address := os.Getenv("KV_URL"); address != "" {
 		return NewKVURL(address)
 	}

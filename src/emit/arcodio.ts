@@ -57,10 +57,12 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -405,12 +407,20 @@ type memEntry struct {
 }
 
 type memStore struct {
-	mu   sync.Mutex
-	data map[string]memEntry
+	mu    sync.Mutex
+	data  map[string]memEntry
+	lists map[string][]string
+	zsets map[string]map[string]float64
 }
 
 // NewMemoryKV returns a store that lives as long as the process.
-func NewMemoryKV() *KV { return &KV{mem: &memStore{data: map[string]memEntry{}}} }
+func NewMemoryKV() *KV {
+	return &KV{mem: &memStore{
+		data:  map[string]memEntry{},
+		lists: map[string][]string{},
+		zsets: map[string]map[string]float64{},
+	}}
+}
 
 // read hands back the value of a live key; an expired entry is dropped, as
 // redis would have dropped it.
@@ -483,11 +493,23 @@ func (m *memStore) call(args ...string) (any, error) {
 		m.write(args[1], args[2], ttl)
 		return "OK", nil
 	case "DEL":
-		if _, ok := m.read(args[1]); !ok {
-			return int64(0), nil
+		removed := false
+		if _, ok := m.read(args[1]); ok {
+			delete(m.data, args[1])
+			removed = true
 		}
-		delete(m.data, args[1])
-		return int64(1), nil
+		if _, ok := m.lists[args[1]]; ok {
+			delete(m.lists, args[1])
+			removed = true
+		}
+		if _, ok := m.zsets[args[1]]; ok {
+			delete(m.zsets, args[1])
+			removed = true
+		}
+		if removed {
+			return int64(1), nil
+		}
+		return int64(0), nil
 	case "EXISTS":
 		if _, ok := m.read(args[1]); ok {
 			return int64(1), nil
@@ -529,6 +551,217 @@ func (m *memStore) call(args ...string) (any, error) {
 		}
 		m.data[args[1]] = memEntry{value: value, expires: time.Now().Add(time.Duration(millis) * time.Millisecond)}
 		return int64(1), nil
+	case "RPUSH":
+		if len(args) < 3 {
+			return nil, errors.New("arcodio: RPUSH without a value")
+		}
+		m.lists[args[1]] = append(m.lists[args[1]], args[2:]...)
+		return int64(len(m.lists[args[1]])), nil
+	case "LPUSH":
+		if len(args) < 3 {
+			return nil, errors.New("arcodio: LPUSH without a value")
+		}
+		for _, item := range args[2:] {
+			m.lists[args[1]] = append([]string{item}, m.lists[args[1]]...)
+		}
+		return int64(len(m.lists[args[1]])), nil
+	case "LPOP":
+		list := m.lists[args[1]]
+		if len(list) == 0 {
+			return nil, nil
+		}
+		value := list[0]
+		if len(list) == 1 {
+			delete(m.lists, args[1])
+		} else {
+			m.lists[args[1]] = list[1:]
+		}
+		return value, nil
+	case "LLEN":
+		return int64(len(m.lists[args[1]])), nil
+	case "LRANGE":
+		if len(args) < 4 {
+			return nil, errors.New("arcodio: LRANGE needs start and stop")
+		}
+		start, err := strconv.Atoi(args[2])
+		if err != nil {
+			return nil, errors.New("arcodio: LRANGE expects integer bounds")
+		}
+		stop, err := strconv.Atoi(args[3])
+		if err != nil {
+			return nil, errors.New("arcodio: LRANGE expects integer bounds")
+		}
+		list := m.lists[args[1]]
+		if start < 0 {
+			start = len(list) + start
+			if start < 0 {
+				start = 0
+			}
+		}
+		if stop < 0 {
+			stop = len(list) + stop
+		}
+		if start > stop || start >= len(list) {
+			return []any{}, nil
+		}
+		if stop >= len(list) {
+			stop = len(list) - 1
+		}
+		out := make([]any, 0, stop-start+1)
+		for _, item := range list[start : stop+1] {
+			out = append(out, item)
+		}
+		return out, nil
+	case "LREM":
+		if len(args) < 4 {
+			return nil, errors.New("arcodio: LREM needs count and value")
+		}
+		count, err := strconv.Atoi(args[2])
+		if err != nil {
+			return nil, errors.New("arcodio: LREM expects an integer count")
+		}
+		list := m.lists[args[1]]
+		removed := 0
+		kept := make([]string, 0, len(list))
+		if count >= 0 {
+			limit := count
+			if count == 0 {
+				limit = len(list)
+			}
+			for _, item := range list {
+				if item == args[3] && removed < limit {
+					removed++
+					continue
+				}
+				kept = append(kept, item)
+			}
+		} else {
+			limit := -count
+			for i := len(list) - 1; i >= 0; i-- {
+				if list[i] == args[3] && removed < limit {
+					removed++
+					continue
+				}
+				kept = append(kept, list[i])
+			}
+			for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
+				kept[i], kept[j] = kept[j], kept[i]
+			}
+		}
+		if len(kept) == 0 {
+			delete(m.lists, args[1])
+		} else {
+			m.lists[args[1]] = kept
+		}
+		return int64(removed), nil
+	case "ZADD":
+		if len(args) < 4 {
+			return nil, errors.New("arcodio: ZADD needs score and member")
+		}
+		zset := m.zsets[args[1]]
+		if zset == nil {
+			zset = map[string]float64{}
+			m.zsets[args[1]] = zset
+		}
+		added := int64(0)
+		for at := 2; at+1 < len(args); at += 2 {
+			score, err := strconv.ParseFloat(args[at], 64)
+			if err != nil {
+				return nil, errors.New("arcodio: ZADD expects a numeric score")
+			}
+			if _, ok := zset[args[at+1]]; !ok {
+				added++
+			}
+			zset[args[at+1]] = score
+		}
+		return added, nil
+	case "ZREM":
+		zset := m.zsets[args[1]]
+		removed := int64(0)
+		for _, member := range args[2:] {
+			if _, ok := zset[member]; ok {
+				delete(zset, member)
+				removed++
+			}
+		}
+		if len(zset) == 0 {
+			delete(m.zsets, args[1])
+		}
+		return removed, nil
+	case "ZRANGEBYSCORE":
+		if len(args) < 4 {
+			return nil, errors.New("arcodio: ZRANGEBYSCORE needs min and max")
+		}
+		bound := func(text string) (float64, bool) {
+			exclusive := strings.HasPrefix(text, "(")
+			if exclusive {
+				text = text[1:]
+			}
+			switch text {
+			case "-inf":
+				return math.Inf(-1), exclusive
+			case "+inf", "inf":
+				return math.Inf(1), exclusive
+			}
+			value, err := strconv.ParseFloat(text, 64)
+			if err != nil {
+				return 0, exclusive
+			}
+			return value, exclusive
+		}
+		low, lowExclusive := bound(args[2])
+		high, highExclusive := bound(args[3])
+		type scored struct {
+			member string
+			score  float64
+		}
+		items := make([]scored, 0, len(m.zsets[args[1]]))
+		for member, score := range m.zsets[args[1]] {
+			if lowExclusive && score <= low {
+				continue
+			}
+			if !lowExclusive && score < low {
+				continue
+			}
+			if highExclusive && score >= high {
+				continue
+			}
+			if !highExclusive && score > high {
+				continue
+			}
+			items = append(items, scored{member: member, score: score})
+		}
+		sort.Slice(items, func(i, j int) bool {
+			if items[i].score != items[j].score {
+				return items[i].score < items[j].score
+			}
+			return items[i].member < items[j].member
+		})
+		picked := make([]any, 0, len(items))
+		for _, item := range items {
+			picked = append(picked, item.member)
+		}
+		if len(args) > 4 && strings.ToUpper(args[4]) == "LIMIT" {
+			offset, count := 0, len(picked)
+			if len(args) > 5 {
+				if parsed, err := strconv.Atoi(args[5]); err == nil {
+					offset = parsed
+				}
+			}
+			if len(args) > 6 {
+				if parsed, err := strconv.Atoi(args[6]); err == nil {
+					count = parsed
+				}
+			}
+			if offset > len(picked) {
+				offset = len(picked)
+			}
+			if count < 0 || offset+count > len(picked) {
+				count = len(picked) - offset
+			}
+			picked = picked[offset : offset+count]
+		}
+		return picked, nil
 	case "EVAL":
 		if len(args) < 6 || args[1] != luaRead {
 			return nil, errors.New("arcodio: the memory driver carries only the one-step read script")
@@ -1092,6 +1325,11 @@ export function arcodioQueueSource(): string {
     'func queueBroker() *KV {',
     '\tif url := os.Getenv("QUEUE_REDIS_URL"); url != "" {',
     '\t\treturn NewKVURL(url)',
+    '\t}',
+    '\t// KV_DRIVER=memory: the queue falls back to the in-process store, as',
+    '\t// the Python memory store does under arcod test.',
+    '\tif os.Getenv("KV_DRIVER") == "memory" {',
+    '\t\treturn NewMemoryKV()',
     '\t}',
     '\tif address := os.Getenv("KV_URL"); address != "" {',
     '\t\treturn NewKVURL(address)',

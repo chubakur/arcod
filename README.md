@@ -653,7 +653,7 @@ on read, as the go memory driver does, so a short-lived row expires there too.
 The same memory store answers the queue list and sorted-set commands, so with
 `KV_DRIVER=memory` a Python queue falls back to it and `publish`,
 `publishLater` and job consumers run in-process, without a broker, as the
-Node memory queue driver does.
+Node and Go memory stores do.
 The key stays `msg:<key>` and the stored record stays
 `{ b, h }`, byte for byte what the Node and Go runtimes write, so services in
 two languages share one redis. An entity row is a record too: `io.insert`
@@ -2080,7 +2080,8 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   result to promise: its `return;` after the effects is success, and the work
   is not repeated by a retry; a `{ error: ... }` or an exception still fails.
 - delivery is at-least-once; a consumer body should be idempotent;
-- without a redis binding the queue is in-process (memory driver); with
+- without a redis binding the queue is in-process (memory driver), and
+  `KV_DRIVER=memory` keeps it there even when a redis URL is in the env; with
   `bind events -> redis(...)` messages live in the broker and any replica may
   consume them. Three broker drivers live in the emitted Node runtime:
   Redis lists, RabbitMQ AMQP 0-9-1 and Kafka. A service with `AMQP_URL`

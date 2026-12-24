@@ -57,11 +57,13 @@ Notes:
   consumer silently running in-process. `test/redis-auth.test.ts` runs the three kits
   against a broker that refuses commands until AUTH. `KV_DRIVER=memory`
   wins over a `KV_URL`/`REDIS_URL` left in the environment in all three kits
-  (`test/python-kv-body.test.ts`). With `KV_DRIVER=memory` the Python memory
-  store also answers the queue list and sorted-set commands, so a queue
-  falls back to it and publish/delayed publish/job consumers run in-process
-  without a broker, as Node's memory queue driver does
-  (`test/python-memory-queue.test.ts`).
+  (`test/python-kv-body.test.ts`). With `KV_DRIVER=memory` all three kits keep
+  the queue in process: Node selects its memory queue driver even when
+  `KV_URL`/`REDIS_URL` is set, and the Go and Python memory stores answer the
+  queue list and sorted-set commands (RPUSH/LPUSH/LPOP/LLEN/LRANGE/LREM and
+  ZADD/ZRANGEBYSCORE/ZREM), so publish, delayed publish and job consumers run
+  without a broker (`test/node-memory-queue.test.ts`,
+  `test/go-memory-queue.test.ts`, `test/python-memory-queue.test.ts`).
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is
