@@ -1229,6 +1229,29 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
       }
     }
 
+    // A159 — one alias for the capabilities whose runtime reads a single env
+    // block: blob (S3_ENDPOINT/S3_BUCKET), vector (VECTOR_URL), olap
+    // (CLICKHOUSE_URL/OLAP_URL), mail (SMTP_HOST) and identity (KEYCLOAK_URL).
+    // Compose suffixed the clashing keys with the alias, but no kit reads them,
+    // so a second alias would silently share the first client and backend.
+    const singleClientEnv: Record<string, string> = {
+      blob: 'S3_ENDPOINT/S3_BUCKET',
+      vector: 'VECTOR_URL',
+      olap: 'CLICKHOUSE_URL/OLAP_URL',
+      mail: 'SMTP_HOST',
+      identity: 'KEYCLOAK_URL',
+    };
+    for (const [cap, envName] of Object.entries(singleClientEnv)) {
+      const uses = svc.uses.filter((use) => use.capability === cap || use.capability.endsWith('.' + cap));
+      if (uses.length < 2) continue;
+      const first = uses[0]!.alias;
+      for (const use of uses.slice(1)) {
+        diags.push(diag('A159', 'error', mod.file, use.loc, `services.${svc.name}.uses.${use.alias}`,
+          `service ${svc.name} declares ${uses.length} ${cap} stores (${uses.map((item) => item.alias).join(', ')}): the runtime opens one ${cap} client per service (${envName}), so ${use.alias} would share ${first}`,
+          `keep one ${cap} alias, or split the service in two when the aliases need separate backends`));
+      }
+    }
+
     // B100.2d — A110 (a two-store service is refused) is gone: the generated
     // service opens one client per alias, writes one migration plan per base
     // and names each store in /healthz. What remains is A114: a record without

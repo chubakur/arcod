@@ -70,6 +70,9 @@ Notes:
   one queue driver (AMQP_URL/KAFKA_BROKERS/QUEUE_REDIS_URL) and one pub/sub
   client (STREAM_REDIS_URL), and topics/channels carry no alias, so the second
   alias would share the first broker silently.
+- One alias for the single-env capabilities: blob, vector, olap, mail and
+  identity read one env block per service, so a second alias is refused with
+  A159 rather than silently sharing the first client.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.
 - Rows move to `yes` only with an e2e/runtime test for that language, never by

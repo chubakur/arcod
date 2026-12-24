@@ -83,3 +83,49 @@ test('one queue alias and one stream alias beside each other stay valid', () => 
   const diags = check(parse(source, 'both.arc'), {}).filter((item) => item.code === 'A157' || item.code === 'A158');
   assert.deepEqual(diags, []);
 });
+
+test('A159: a second blob or vector alias is refused and names both', () => {
+  const blobSource = [
+    'module shop @0.1.0 {}',
+    'use capability arcod.std.blob @1',
+    'use capability arcod.std.vector @1',
+    'service Api : http {',
+    '  uses files: blob',
+    '  uses archive: blob',
+    '  uses vectors: vector',
+    '  uses related: vector',
+    '  contract { public op hit(id: string) -> string { route: "POST /v1/hit" } }',
+    '}',
+    'environment dev {',
+    '  bind files -> s3()',
+    '  bind archive -> s3()',
+    '  bind vectors -> pgvector()',
+    '  bind related -> pgvector()',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(blobSource, 'stores.arc'), {}).filter((item) => item.code === 'A159');
+  assert.equal(diags.length, 2, JSON.stringify(diags));
+  assert.equal(diags[0]?.path, 'services.Api.uses.archive');
+  assert.match(diags[0]?.message ?? '', /declares 2 blob stores \(files, archive\): the runtime opens one blob client per service \(S3_ENDPOINT\/S3_BUCKET\), so archive would share files/);
+  assert.equal(diags[1]?.path, 'services.Api.uses.related');
+  assert.match(diags[1]?.message ?? '', /declares 2 vector stores \(vectors, related\): the runtime opens one vector client per service \(VECTOR_URL\), so related would share vectors/);
+});
+
+test('A159: single blob and vector aliases stay valid', () => {
+  const source = [
+    'module shop @0.1.0 {}',
+    'use capability arcod.std.blob @1',
+    'use capability arcod.std.vector @1',
+    'service Api : http {',
+    '  uses files: blob',
+    '  uses vectors: vector',
+    '  contract { public op hit(id: string) -> string { route: "POST /v1/hit" } }',
+    '}',
+    'environment dev {',
+    '  bind files -> s3()',
+    '  bind vectors -> pgvector()',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = check(parse(source, 'stores.arc'), {}).filter((item) => item.code === 'A159');
+  assert.deepEqual(diags, []);
+});
