@@ -376,6 +376,9 @@ test('a python body calls io.queuePublish, the spelling the capability declares'
   const facade = await readFile(join(built.dir, 'service', 'arcodio.py'), 'utf8');
   assert.match(facade, /^    queuePublish = publish$/m, 'the capability spelling resolves to the implementation');
   assert.match(facade, /^    queuePublishLater = publishLater$/m);
+  // Node's dead-letter names beside dead/drop: both exist on the facade.
+  assert.match(facade, /^    queueDead = dead$/m);
+  assert.match(facade, /^    queueDeadDrop = drop$/m);
 
   const redis = await fakeRedis();
   const port = await freePort();
