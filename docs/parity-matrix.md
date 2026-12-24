@@ -67,12 +67,19 @@ Notes:
   beside a sql store is the B117 split and stays valid.
 - One queue store and one stream broker per service: a second queue alias
   is refused with A157 and a second stream alias with A158. Every kit builds
-  one queue driver (AMQP_URL/KAFKA_BROKERS/QUEUE_REDIS_URL) and one pub/sub
-  client (STREAM_REDIS_URL), and topics/channels carry no alias, so the second
-  alias would share the first broker silently.
+  one queue client: Node selects AMQP_URL/KAFKA_BROKERS/QUEUE_REDIS_URL, while
+  Go and Python read QUEUE_REDIS_URL/KV_URL/REDIS_URL (the Redis list protocol)
+  and a Go/Python queue alias bound to rabbitmq or kafka is refused with A160.
+  All three build one pub/sub client (STREAM_REDIS_URL), and topics/channels
+  carry no alias, so a second alias would share the first broker silently.
 - One alias for the single-env capabilities: blob, vector, olap, mail,
   identity and llm read one env block per service, so a second alias is refused with
   A159 rather than silently sharing the first client.
+- The RabbitMQ and Kafka queue drivers live only in the Node kit. A Go or
+  Python service whose queue alias is bound to `rabbitmq` or `kafka` is refused
+  with A160 (`test/queue-broker-language.test.ts`): its Redis-only client would
+  start and lose every message. Queue publish/job consumer still works in all
+  three kits over Redis.
 - A Python/Go service that declares a refused feature still gets its other
   diagnostics; the table names the diagnostic that marks the missing runtime.
 - Rows move to `yes` only with an e2e/runtime test for that language, never by

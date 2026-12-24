@@ -2491,6 +2491,7 @@ export function check(mod: ModuleNode, options: CheckOptions = {}): Diagnostic[]
   checkServiceLanguage(mod, diags);
   checkPythonUnsupported(mod, diags);
   checkGoUnsupported(mod, diags);
+  checkQueueBrokerRuntime(mod, diags, registry);
   checkPythonKvBodies(mod, diags, options.implPython);
   checkPythonMixedIoBodies(mod, diags, options.implPython);
   checkPythonQueueBodies(mod, diags, options.implPython);
@@ -2700,6 +2701,37 @@ export function checkServiceLanguage(mod: ModuleNode, diags: Diagnostic[]): void
           'unknown language \"' + svc.language + '\" in service ' + svc.name,
           'supported languages: ' + LANGUAGES.join(', ')),
       );
+    }
+  }
+}
+
+// A160 — the RabbitMQ and Kafka queue drivers live only in the Node kit.
+// The Go and Python queue clients speak the Redis list protocol
+// (QUEUE_REDIS_URL/KV_URL/REDIS_URL), so a Go or Python service whose queue
+// alias is bound to rabbitmq or kafka starts, passes check and then loses every
+// message: Go answers ErrNoQueue and Python opens no queue connection. Name
+// the bind before a build writes a service that cannot talk to its broker.
+export function checkQueueBrokerRuntime(mod: ModuleNode, diags: Diagnostic[], registry: ProviderRegistry): void {
+  for (const environment of mod.environments) {
+    const binds = new Map(environment.binds.map((bind) => [bind.alias, bind]));
+    for (const svc of mod.services) {
+      if (svc.external) continue;
+      const language = svc.language ?? 'node';
+      if (language !== 'go' && language !== 'python') continue;
+      for (const use of svc.uses) {
+        const capability = use.capability.includes('.') ? use.capability.split('.').pop()! : use.capability;
+        if (capability !== 'queue') continue;
+        const bind = binds.get(use.alias);
+        if (!bind) continue;
+        const spec = registry.get(bind.provider);
+        if (!spec || !providerImplements(spec, 'queue')) continue;
+        // Redis is the one queue driver the Go and Python kits carry.
+        if (spec.name === 'redis') continue;
+        diags.push(diag('A160', 'error', mod.file, use.loc, 'services.' + svc.name + '.uses.' + use.alias,
+          'service ' + svc.name + ' is language: ' + language + ', but the ' + language + ' queue client speaks Redis; ' +
+            bind.provider + ' in ' + environment.name + ' cannot deliver its jobs or publishes',
+          'bind ' + use.alias + ' -> redis(), or keep the service in node; see docs/parity-matrix.md'));
+      }
     }
   }
 }
