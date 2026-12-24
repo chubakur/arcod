@@ -276,21 +276,28 @@ test('an allowed member receives the events a topic carries', async () => {
   ].join(String.fromCharCode(10));
   const svc = await startService(guarded, { impl: { ...bodies, canJoin } });
   let live: { frames: string[]; close: () => void; status: string } | null = null;
+  let second: { frames: string[]; close: () => void; status: string } | null = null;
   try {
     live = await wsListen(svc.base, '?topic=room:1', ['x-actor: ann']);
     assert.match(live.status, /^HTTP\/1\.1 101 Switching Protocols/, live.status);
+    // A second member on the same topic: the in-memory hub fans out to every
+    // attached client, not only to the first one in the set.
+    second = await wsListen(svc.base, '?topic=room:1', ['x-actor: ann']);
+    assert.match(second.status, /^HTTP\/1\.1 101 Switching Protocols/, second.status);
     const ping = await fetch(svc.base + '/v1/ping', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ topic: 'room:1' }),
     });
     assert.ok(ping.status === 200 || ping.status === 201, 'the publish route answered ' + ping.status + ': ' + (await ping.text()));
-    for (let attempt = 0; attempt < 40 && !live.frames.some((frame) => frame.includes('"hello":1')); attempt += 1) {
+    for (let attempt = 0; attempt < 40 && (!live.frames.some((frame) => frame.includes('"hello":1')) || !second.frames.some((frame) => frame.includes('"hello":1'))); attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     assert.ok(live.frames.some((frame) => frame.includes('"hello":1')), 'the member got the event: ' + live.frames.join(' | '));
+    assert.ok(second.frames.some((frame) => frame.includes('"hello":1')), 'the second member on the topic got the event: ' + second.frames.join(' | '));
   } finally {
     live?.close();
+    second?.close();
     await svc.stop();
   }
 });

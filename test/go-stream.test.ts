@@ -144,19 +144,25 @@ test('B392: Go stream serves /ws, ready frame and io.Publish', { skip: hasGo ? f
     const a = await wsOpen(port, '?topic=room:a');
     clients.push(a);
     assert.match(a.status, /101 Switching Protocols/, 'the handshake upgrades');
+    // A second listener on the same topic: the memory hub must fan out to
+    // every attached client, not only to the first one in the set.
+    const a2 = await wsOpen(port, '?topic=room:a');
+    clients.push(a2);
     const b = await wsOpen(port, '?topic=room:b');
     clients.push(b);
     await new Promise((resolve) => setTimeout(resolve, 150));
     assert.deepEqual(a.frames.map((frame) => JSON.parse(frame)), [{ type: 'ready', topic: 'room:a' }]);
+    assert.deepEqual(a2.frames.map((frame) => JSON.parse(frame)), [{ type: 'ready', topic: 'room:a' }]);
     const answer = await fetch(base + '/v1/send', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ x: 'a' }),
     });
     assert.equal(answer.status, 201);
-    assert.equal((await answer.text()).trim(), '1', 'publish answers the number of attached clients');
+    assert.equal((await answer.text()).trim(), '2', 'publish answers the number of attached clients');
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.deepEqual(a.frames.slice(1).map((frame) => JSON.parse(frame)), [{ type: 'changed', n: 1 }]);
+    assert.deepEqual(a2.frames.slice(1).map((frame) => JSON.parse(frame)), [{ type: 'changed', n: 1 }], 'both listeners on the topic get the event');
     assert.deepEqual(b.frames.slice(1), [], 'another topic stays quiet');
     const missing = await handshake(port, '');
     assert.match(missing, /^HTTP\/1\.1 400 Bad Request/, 'a missing topic is refused before 101');
