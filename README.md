@@ -888,7 +888,18 @@ ok, err := io.QueueLater(topic, message, 30*time.Second)  // the same, after a d
 message, ok, err := io.QueueReceive(topic)     // one message, false when the topic is empty
 err := io.QueueRequeue(topic, message)         // back to the head after a failed attempt
 err := io.QueueDead(topic, message)            // the dead-letter list, attempt count kept
+entries, err := io.QueueDeadLetters(topic)     // read it: payload, attempts, lastError per entry
+removed, err := io.QueueDrop(topic, message)   // take the first entry carrying that payload
 ```
+
+The dead letter is readable as well as writable: `QueueDead` appends a line,
+`QueueDeadLetters` answers the lines as the contract declares them — each a
+`QueueDeadLetter` with `Payload`, `Attempts` and `LastError`, and a plain line
+that is not an envelope is a payload with no retry history, as `io.dead` reads
+one in Node and Python — and `QueueDrop(topic, payload)` removes the first
+entry whose payload matches and reports `false` when none does, the same
+`io.drop` semantics. The payload compares as JSON, so a map, a slice or a
+scalar matches the line the publisher or the consumer wrote.
 
 A Go publisher and a Node consumer share one broker — the address comes
 from `QUEUE_REDIS_URL` and falls back to the kv one. The consumer side is a

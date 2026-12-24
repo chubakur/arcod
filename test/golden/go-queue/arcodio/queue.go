@@ -193,3 +193,109 @@ func (io *IO) QueueDead(topic, text string) error {
 	_, err := client.call("RPUSH", queuePrefix+topic+":dead", text)
 	return err
 }
+
+// QueueDeadLetter is one line of a topic's dead letter as the contract
+// declares it: the payload, the attempt count and the last error. A plain
+// line that is not an envelope is a payload with no retry history, the
+// reading the Node and Python kits make.
+type QueueDeadLetter struct {
+	Payload   any    `json:"payload"`
+	Attempts  int    `json:"attempts"`
+	LastError string `json:"lastError"`
+}
+
+func queueDeadEntry(line string) QueueDeadLetter {
+	var record map[string]any
+	if err := json.Unmarshal([]byte(line), &record); err == nil && record != nil {
+		if payload, ok := record["payload"]; ok {
+			entry := QueueDeadLetter{Payload: payload}
+			if attempts, ok := record["attempts"].(float64); ok {
+				entry.Attempts = int(attempts)
+			}
+			if lastError, ok := record["lastError"].(string); ok {
+				entry.LastError = lastError
+			}
+			return entry
+		}
+	}
+	return QueueDeadLetter{Payload: line}
+}
+
+// queueDeadLines reads a whole dead letter list: LLEN then LRANGE, two
+// commands the memory store answers under KV_DRIVER=memory as well.
+func queueDeadLines(client *KV, topic string) ([]string, error) {
+	key := queuePrefix + topic + ":dead"
+	reply, err := client.call("LLEN", key)
+	if err != nil {
+		return nil, err
+	}
+	count, ok := reply.(int64)
+	if !ok || count <= 0 {
+		return nil, nil
+	}
+	reply, err = client.call("LRANGE", key, "0", strconv.FormatInt(count-1, 10))
+	if err != nil {
+		return nil, err
+	}
+	items, ok := reply.([]any)
+	if !ok {
+		return nil, nil
+	}
+	lines := make([]string, 0, len(items))
+	for _, item := range items {
+		if line, ok := item.(string); ok {
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
+}
+
+// QueueDeadLetters reads the topic's dead letter list — the Node io.dead
+// answer, spelled for a Go body. Entries keep the wire order.
+func (io *IO) QueueDeadLetters(topic string) ([]QueueDeadLetter, error) {
+	client := queueConnection()
+	if client == nil {
+		return nil, ErrNoQueue
+	}
+	lines, err := queueDeadLines(client, topic)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]QueueDeadLetter, 0, len(lines))
+	for _, line := range lines {
+		entries = append(entries, queueDeadEntry(line))
+	}
+	return entries, nil
+}
+
+// QueueDrop takes the first dead letter carrying payload out of the list,
+// as io.drop does in Node and Python: false when no line carries it. The
+// payload compares as JSON, so a map, a slice or a scalar matches the
+// line the publisher wrote.
+func (io *IO) QueueDrop(topic string, payload any) (bool, error) {
+	client := queueConnection()
+	if client == nil {
+		return false, ErrNoQueue
+	}
+	lines, err := queueDeadLines(client, topic)
+	if err != nil {
+		return false, err
+	}
+	wanted, err := json.Marshal(payload)
+	if err != nil {
+		return false, err
+	}
+	for _, line := range lines {
+		carried, err := json.Marshal(queueDeadEntry(line).Payload)
+		if err != nil || string(carried) != string(wanted) {
+			continue
+		}
+		removed, err := client.call("LREM", queuePrefix+topic+":dead", "1", line)
+		if err != nil {
+			return false, err
+		}
+		count, _ := removed.(int64)
+		return count > 0, nil
+	}
+	return false, nil
+}

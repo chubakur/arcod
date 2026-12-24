@@ -750,8 +750,15 @@ SMTP-релея в процессе, который хранит транскр�
 несёт `QueueLater(topic, message, delay)` — то же с задержкой (`bool, error`),
 `QueueReceive(topic)` — одно сообщение (`string, bool, error`),
 `QueueRequeue(topic, message)` — возврат в голову после неудачной попытки и
-`QueueDead(topic, message)` — список мёртвых писем; последние два возвращают
-только `error`. Поэтому Go-издатель и Node-консьюмер делят один брокер; адрес
+`QueueDead(topic, message)` — запись в список мёртвых писем; последние два
+возвращают только `error`. Список этот и читается: `QueueDeadLetters(topic)`
+отдаёт строки так, как их объявляет контракт — `QueueDeadLetter` с полями
+`Payload`, `Attempts` и `LastError`, а строка не-конверт считается payload без
+истории повторов, как её читает `io.dead` в Node и Python; `QueueDrop(topic, payload)`
+снимает первую запись с этим payload и отвечает `false`, если такой нет, — та же
+семантика, что у `io.drop`. Payload сравнивается как JSON, поэтому map, срез и
+скаляр совпадают со строкой, которую записал издатель или консьюмер.
+Поэтому Go-издатель и Node-консьюмер делят один брокер; адрес
 берётся из `QUEUE_REDIS_URL`, иначе из kv. Потребитель —
 это job-операция: job с `on: events.<topic>` и телом получает горутину
 `consume<Name>`, запущенную до http-сервера. Она читает `arcod:q:<topic>`

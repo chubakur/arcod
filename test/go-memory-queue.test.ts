@@ -2,6 +2,8 @@
 // answers the list and sorted-set commands publish, receive and delay drive.
 // Without it queueBroker returned nil under arcod test and every publish
 // answered ErrNoQueue, while the Node and Python kits ran the queue in process.
+// The dead letter is covered here too: QueueDeadLetters reads a failing job's
+// entry and QueueDrop removes it, the Go spelling of io.dead/io.drop.
 // Skipped while no Go toolchain is on PATH.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -39,8 +41,25 @@ const SPEC = [
   '      route: "GET /v1/hits"',
   '    }',
   '',
+  '    public op poison(task: string) -> { ok: boolean } {',
+  '      route: "POST /v1/poison"',
+  '    }',
+  '',
+  '    public op dead() -> { count: int, tasks: list<string>, attempts: int, lastError: string } {',
+  '      route: "GET /v1/dead"',
+  '    }',
+  '',
+  '    public op drop(task: string) -> { removed: boolean } {',
+  '      route: "POST /v1/drop"',
+  '    }',
+  '',
   '    job work(id: string) {',
   '      on: events.orders',
+  '      retry: 0',
+  '    }',
+  '',
+  '    job fail(task: string) {',
+  '      on: events.bad',
   '      retry: 0',
   '    }',
   '  }',
@@ -55,6 +74,50 @@ const SPEC = [
 ].join('\n');
 
 const BODIES: Record<string, string> = {
+  poison: `func opPoison(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	task, _ := in["task"].(string)
+	ok, err := io.QueuePublish("bad", map[string]any{"task": task})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": ok}, nil
+}
+`,
+  dead: `func opDead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	entries, err := io.QueueDeadLetters("bad")
+	if err != nil {
+		return nil, err
+	}
+	tasks := []string{}
+	attempts := 0
+	lastError := ""
+	for _, entry := range entries {
+		if payload, ok := entry.Payload.(map[string]any); ok {
+			if task, ok := payload["task"].(string); ok {
+				tasks = append(tasks, task)
+			}
+		}
+		attempts += entry.Attempts
+		if entry.LastError != "" {
+			lastError = entry.LastError
+		}
+	}
+	return map[string]any{"count": len(entries), "tasks": tasks, "attempts": attempts, "lastError": lastError}, nil
+}
+`,
+  drop: `func opDrop(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	task, _ := in["task"].(string)
+	removed, err := io.QueueDrop("bad", map[string]any{"task": task})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"removed": removed}, nil
+}
+`,
+  fail: `func opFail(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	return nil, errors.New("poison pill")
+}
+`,
   send: `func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	id, _ := in["id"].(string)
 	ok, err := io.QueuePublish("orders", map[string]any{"id": id})
@@ -170,6 +233,41 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
     assert.equal(later.status, 201);
     assert.deepEqual(await later.json(), { ok: true });
     await waitFor('the delayed job consumer to count a2', async () => (await hits()) === 2);
+
+    // A failing job (retry 0) lands in the topic's dead letter. QueueDeadLetters
+    // reads it as the contract declares it — payload, attempts, lastError — and
+    // QueueDrop removes the entry carrying the payload, as io.dead/io.drop do
+    // in Node and Python.
+    const deadNow = async (): Promise<{ count: number; tasks: string[]; attempts: number; lastError: string }> => {
+      const response = await fetch(url + '/v1/dead');
+      assert.equal(response.status, 200);
+      return (await response.json()) as { count: number; tasks: string[]; attempts: number; lastError: string };
+    };
+    assert.deepEqual(await deadNow(), { count: 0, tasks: [], attempts: 0, lastError: '' });
+    const poisoned = await fetch(url + '/v1/poison', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ task: 'p1' }),
+    });
+    assert.equal(poisoned.status, 201);
+    assert.deepEqual(await poisoned.json(), { ok: true });
+    await waitFor('the failing job to reach the dead letter', async () => (await deadNow()).count === 1);
+    assert.deepEqual(await deadNow(), { count: 1, tasks: ['p1'], attempts: 1, lastError: 'poison pill' });
+    const dropped = await fetch(url + '/v1/drop', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ task: 'other' }),
+    });
+    assert.equal(dropped.status, 201);
+    assert.deepEqual(await dropped.json(), { removed: false });
+    const removed = await fetch(url + '/v1/drop', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ task: 'p1' }),
+    });
+    assert.equal(removed.status, 201);
+    assert.deepEqual(await removed.json(), { removed: true });
+    await waitFor('the dead letter to be empty', async () => (await deadNow()).count === 0);
   } finally {
     service?.kill('SIGKILL');
     await rm(dir, { recursive: true, force: true });

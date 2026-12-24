@@ -70,7 +70,7 @@ test('every README call of a Go kit method assigns the values the emitter return
     assert.ok(returns !== undefined, 'README calls io.' + call.name + ', which src/emit/arcodio.ts does not declare: ' + call.call);
     assert.equal(call.targets.length, returns, 'io.' + call.name + ' returns ' + returns + ' value(s) but README assigns ' + call.targets.length + ': ' + call.call);
   }
-  for (const name of ['QueuePublish', 'QueueLater', 'QueueReceive', 'QueueRequeue', 'QueueDead']) {
+  for (const name of ['QueuePublish', 'QueueLater', 'QueueReceive', 'QueueRequeue', 'QueueDead', 'QueueDeadLetters', 'QueueDrop']) {
     assert.ok(calls.some((call) => call.name === name), 'README never shows the Go call io.' + name + ' with its results');
   }
 });

@@ -124,6 +124,9 @@ test('a job body is spliced into ops.go under a job comment', async () => {
     assert.match(queue, /func \(io \*IO\) QueueReceive\(topic string\) \(string, bool, error\) \{/);
     assert.match(queue, /func \(io \*IO\) QueueRequeue\(topic, text string\) error \{/);
     assert.match(queue, /func \(io \*IO\) QueueDead\(topic, text string\) error \{/);
+    // The reader and the remover, the Go spelling of Node io.dead/io.drop.
+    assert.match(queue, /func \(io \*IO\) QueueDeadLetters\(topic string\) \(\[\]QueueDeadLetter, error\) \{/);
+    assert.match(queue, /func \(io \*IO\) QueueDrop\(topic string, payload any\) \(bool, error\) \{/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
