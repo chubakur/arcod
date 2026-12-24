@@ -1977,6 +1977,12 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     // A broker URL may carry percent-encoded credentials (redis://user:pass@).
     lines.push('from urllib.parse import unquote');
   }
+  if (!hasQueue) {
+    // MemoryStore is emitted for every facade and its commands take a lock,
+    // because the HTTP handler threads share the in-process store; a queue
+    // service already imports threading for the consumer thread-local.
+    lines.push('import threading');
+  }
   if (hasKv) {
     // B187: a guarded update holds a lease while it re-reads, and the token
     // must be unique to the holder.
@@ -2189,6 +2195,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     '        self.data = {}',
     '        self.lists = {}',
     '        self.zsets = {}',
+    '        self.lock = threading.Lock()',
     '',
     '    def _now_ms(self):',
     '        return time.monotonic() * 1000.0',
@@ -2207,6 +2214,13 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     '        return value',
     '',
     '    def call(self, *args):',
+    '        # One command at a time, as one redis connection is: the memory',
+    '        # store is shared by the HTTP handler threads and the consumer,',
+    '        # so INCRBY and claim stay atomic under arcod test too.',
+    '        with self.lock:',
+    '            return self._call(args)',
+    '',
+    '    def _call(self, args):',
     '        cmd = str(args[0]).upper()',
     '        if cmd == "GET":',
     '            return self._live(str(args[1]))',

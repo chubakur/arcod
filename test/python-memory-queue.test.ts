@@ -146,6 +146,19 @@ test('python queue runs in-process under KV_DRIVER=memory, without redis', async
     assert.equal(later.status, 201);
     assert.deepEqual(await later.json(), { ok: true });
     await waitFor('the delayed job consumer to count a2', async () => (await hits()) === 2);
+    // HTTP handlers and the consumer share one memory store: ten concurrent
+    // publishes must all land and the consumer must count every one.
+    const burst = await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        fetch(base + '/v1/send', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: 'b' + index }),
+        }),
+      ),
+    );
+    for (const response of burst) assert.equal(response.status, 201);
+    await waitFor('the consumer to count all ten concurrent publishes', async () => (await hits()) === 12);
   } finally {
     child.kill('SIGKILL');
   }

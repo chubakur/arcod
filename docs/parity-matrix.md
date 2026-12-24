@@ -64,6 +64,9 @@ Notes:
   ZADD/ZRANGEBYSCORE/ZREM), so publish, delayed publish and job consumers run
   without a broker (`test/node-memory-queue.test.ts`,
   `test/go-memory-queue.test.ts`, `test/python-memory-queue.test.ts`).
+  The Python memory store serializes its commands under one lock, so HTTP
+  handler threads and the job consumer share it without losing an INCRBY or a
+  claim, as one redis connection does.
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is
