@@ -70,7 +70,9 @@ Notes:
   A Go body reads and removes dead letters through `io.QueueDeadLetters` and
   `io.QueueDrop`, the Go spelling of `io.dead`/`io.drop`; `test/go-memory-queue.test.ts`
   drives both on the memory store (a failing job reports payload, attempts and
-  lastError, a missing payload answers false).
+  lastError, a missing payload answers false). Python bodies may call the
+  capability names dead/drop or Node's queueDead/queueDeadDrop; both aliases are
+  on the facade and A121 accepts them (`test/check-python-queue.test.ts`).
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is

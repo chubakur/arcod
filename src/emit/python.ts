@@ -121,7 +121,7 @@ export const PYTHON_KV_MISSING_METHODS = new Set<string>([
 // dead and drop. A body that calls a name the facade does not define raises
 // AttributeError only when that line runs — check names it first.
 export const PYTHON_QUEUE_IO_METHODS: readonly string[] = Object.freeze([
-  'publish', 'publishLater', 'queuePublish', 'queuePublishLater', 'dead', 'drop',
+  'publish', 'publishLater', 'queuePublish', 'queuePublishLater', 'dead', 'drop', 'queueDead', 'queueDeadDrop',
 ]);
 
 export function pythonQueueIoSurface(): string {
@@ -3198,6 +3198,12 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('            if _dead_entry(item)["payload"] == payload:');
     lines.push('                return self._queue_call("LREM", key, "1", item) > 0');
     lines.push('        return False');
+    // B115 parity: Node carries queueDead/queueDeadDrop beside dead/drop, the
+    // spelling the runtime grew first. A body written against either name
+    // ported between the two kits answered AttributeError on the other.
+    lines.push('');
+    lines.push('    queueDead = dead');
+    lines.push('    queueDeadDrop = drop');
   }
   lines.push('');
   if (hasQueue) {

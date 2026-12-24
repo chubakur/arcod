@@ -90,3 +90,20 @@ test('the capability spelling io.queuePublish stays clean, and build writes the 
   assert.equal(checked.code, 0, text);
   assert.doesNotMatch(text, /A121/);
 });
+
+// Node carries queueDead/queueDeadDrop beside dead/drop (B115). The Python
+// facade now defines both aliases, so a body ported between the kits stays
+// clean in check instead of dying with AttributeError on that line.
+test('the Node dead-letter spellings io.queueDead and io.queueDeadDrop stay clean', async () => {
+  const dir = await project([
+    'def send(input, io):',
+    '    entries = io.queueDead(input["topic"])',
+    '    removed = io.queueDeadDrop(input["topic"], {"text": input["body"]})',
+    '    return {"ok": len(entries) >= 0 or removed}',
+    '',
+  ].join(String.fromCharCode(10)));
+  const checked = await run(['check', dir]);
+  const text = checked.out + checked.err;
+  assert.equal(checked.code, 0, text);
+  assert.doesNotMatch(text, /A121/);
+});

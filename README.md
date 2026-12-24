@@ -2052,7 +2052,8 @@ Semantics, enforced by the generated runtime rather than written in bodies:
   `retry` times (default 3) with an exponential pause before each requeue
   (250ms, then doubling, capped at 30s), then moved to the dead letter queue, readable
   with `io.dead(topic)` — the name the `queue` capability declares — and
-  `io.queueDead` is the same method under the spelling the runtime grew first;
+  `io.queueDead` is the same method under the spelling the runtime grew first
+  (the Python kit carries both aliases too);
   `io.drop(topic, payload)` (`io.queueDeadDrop` likewise) takes the first
   entry carrying that payload out of the list (`false` when there is
   none), so a replayed message does not sit there forever; the cancel effect is
@@ -3245,9 +3246,10 @@ Errors:
   of letting the first request answer 500. The family is complete (B193), so the
   list is empty today; the code stays the seam the next contract word lands in;
 - `A121` a `language: python` queue body calls an io name the Python facade
-  does not define — `io.publsh` or a Node spelling the kit lacks
-  (`queueDead`, `cancelJob`, `signal`): the queue facade carries
-  `publish/publishLater/queuePublish/queuePublishLater/dead/drop`, and check
+  does not define — `io.publsh` or a spelling the kit lacks
+  (`cancelJob`, `signal`): the queue facade carries
+  `publish/publishLater/queuePublish/queuePublishLater/dead/drop/queueDead/queueDeadDrop`
+  (the last two are Node's names for dead/drop), and check
   names the call with its file and line instead of letting AttributeError reach
   the dead letter. The gate is the queue-only surface today; a service that also
   uses kv or sql is left to its own kit's check until the surfaces merge;

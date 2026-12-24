@@ -65,7 +65,7 @@ const BODIES: Record<string, string> = {
   ].join('\n'),
   failures: [
     'def failures(input, io):',
-    '    return {"count": len(io.dead(input["topic"]))}',
+    '    return {"count": len(io.queueDead(input["topic"]))}',
     '',
   ].join('\n'),
   has: [
@@ -76,7 +76,7 @@ const BODIES: Record<string, string> = {
   ].join('\n'),
   clear: [
     'def clear(input, io):',
-    '    return {"removed": io.drop(input["topic"], input["payload"])}',
+    '    return {"removed": io.queueDeadDrop(input["topic"], input["payload"])}',
     '',
   ].join('\n'),
 };
