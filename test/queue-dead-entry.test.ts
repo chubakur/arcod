@@ -27,6 +27,9 @@ test('a dead letter line reads as the contract entry, envelope or not', () => {
     { payload: { id: 'a' }, attempts: 2, lastError: 'boom' });
   assert.deepEqual(queueDeadEntry('{"payload":1}'), { payload: 1, attempts: 0, lastError: '' },
     'an envelope without history keeps the defaults');
+  assert.deepEqual(queueDeadEntry('{"payload":1,"attempts":"3","lastError":5}'),
+    { payload: 1, attempts: 0, lastError: '' },
+    'a non-number attempts and a non-string lastError read as no history');
   assert.deepEqual(queueDeadEntry('plain'), { payload: 'plain', attempts: 0, lastError: '' },
     'a plain line is its own payload');
   assert.deepEqual(queueDeadEntry('5'), { payload: '5', attempts: 0, lastError: '' },
