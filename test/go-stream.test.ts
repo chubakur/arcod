@@ -179,6 +179,14 @@ test('B392: Go stream serves /ws, ready frame and io.Publish', { skip: hasGo ? f
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(a.frames.length, 3, 'the remaining listener got the second event');
     assert.equal(a2.frames.length, 2, 'the closed listener got nothing more');
+
+    const nobody = await fetch(base + '/v1/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: 'nobody' }),
+    });
+    assert.equal(nobody.status, 201);
+    assert.equal((await nobody.text()).trim(), '0', 'a topic with no listeners answers 0');
     const missing = await handshake(port, '');
     assert.match(missing, /^HTTP\/1\.1 400 Bad Request/, 'a missing topic is refused before 101');
     const plain = await fetch(base + '/ws');
