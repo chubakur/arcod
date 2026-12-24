@@ -53,6 +53,10 @@ const SPEC = [
   '      route: "POST /v1/drop"',
   '    }',
   '',
+  '    public op raw() -> { count: int, payload: string, attempts: int, lastError: string, removed: boolean, left: int } {',
+  '      route: "GET /v1/raw"',
+  '    }',
+  '',
   '    job work(id: string) {',
   '      on: events.orders',
   '      retry: 0',
@@ -116,6 +120,32 @@ const BODIES: Record<string, string> = {
 `,
   fail: `func opFail(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	return nil, errors.New("poison pill")
+}
+`,
+  // A dead letter line that is not an envelope (QueueDead writes the text as
+  // given): QueueDeadLetters reads it as a payload with no retry history, like
+  // the Node and Python kits do, and QueueDrop matches it by that payload.
+  raw: `func opRaw(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	if err := io.QueueDead("raw", "plain line"); err != nil {
+		return nil, err
+	}
+	entries, err := io.QueueDeadLetters("raw")
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != 1 {
+		return map[string]any{"count": len(entries)}, nil
+	}
+	payload, _ := entries[0].Payload.(string)
+	removed, err := io.QueueDrop("raw", payload)
+	if err != nil {
+		return nil, err
+	}
+	left, err := io.QueueDeadLetters("raw")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"count": len(entries), "payload": payload, "attempts": entries[0].Attempts, "lastError": entries[0].LastError, "removed": removed, "left": len(left)}, nil
 }
 `,
   send: `func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
@@ -268,6 +298,13 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
     assert.equal(removed.status, 201);
     assert.deepEqual(await removed.json(), { removed: true });
     await waitFor('the dead letter to be empty', async () => (await deadNow()).count === 0);
+
+    // A plain line (QueueDead writes the text as given, no envelope) reads as a
+    // payload with no retry history and drops by that payload, as in Node and
+    // Python.
+    const raw = await fetch(url + '/v1/raw');
+    assert.equal(raw.status, 200);
+    assert.deepEqual(await raw.json(), { count: 1, payload: 'plain line', attempts: 0, lastError: '', removed: true, left: 0 });
   } finally {
     service?.kill('SIGKILL');
     await rm(dir, { recursive: true, force: true });
