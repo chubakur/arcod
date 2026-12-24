@@ -35,8 +35,25 @@ const SPEC = [
   '      route: "GET /v1/hits"',
   '    }',
   '',
+  '    public op fail(id: string) -> { ok: boolean } {',
+  '      route: "POST /v1/fail"',
+  '    }',
+  '',
+  '    public op deadCount() -> { count: int } {',
+  '      route: "GET /v1/dead"',
+  '    }',
+  '',
+  '    public op dropDead() -> { removed: boolean } {',
+  '      route: "POST /v1/drop"',
+  '    }',
+  '',
   '    job work(id: string) -> { ok: boolean } {',
   '      on: events.orders',
+  '      retry: 0',
+  '    }',
+  '',
+  '    job bad(id: string) {',
+  '      on: events.bad',
   '      retry: 0',
   '    }',
   '  }',
@@ -70,6 +87,26 @@ const BODIES: Record<string, string> = {
     'def work(input, io):',
     '    io.counter("hits", 1)',
     '    return {"ok": True}',
+    '',
+  ].join('\n'),
+  fail: [
+    'def fail(input, io):',
+    '    return {"ok": io.publish("bad", {"id": input["id"]})}',
+    '',
+  ].join('\n'),
+  deadCount: [
+    'def deadCount(input, io):',
+    '    return {"count": len(io.dead("bad"))}',
+    '',
+  ].join('\n'),
+  dropDead: [
+    'def dropDead(input, io):',
+    '    return {"removed": io.drop("bad", {"id": "x"})}',
+    '',
+  ].join('\n'),
+  bad: [
+    'def bad(input, io):',
+    '    raise ValueError("boom")',
     '',
   ].join('\n'),
 };
@@ -159,6 +196,24 @@ test('python queue runs in-process under KV_DRIVER=memory, without redis', async
     );
     for (const response of burst) assert.equal(response.status, 201);
     await waitFor('the consumer to count all ten concurrent publishes', async () => (await hits()) === 12);
+    // dead()/drop() drive LLEN/LRANGE/LREM on the memory store: a failing job
+    // lands in the dead letter and drop removes that exact entry.
+    const failed = await fetch(base + '/v1/fail', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'x' }),
+    });
+    assert.equal(failed.status, 201);
+    const dead = async (): Promise<number> => {
+      const response = await fetch(base + '/v1/dead');
+      assert.equal(response.status, 200);
+      return ((await response.json()) as { count: number }).count;
+    };
+    await waitFor('the failing job to reach the dead letter', async () => (await dead()) === 1);
+    const dropped = await fetch(base + '/v1/drop', { method: 'POST' });
+    assert.equal(dropped.status, 201);
+    assert.deepEqual(await dropped.json(), { removed: true });
+    await waitFor('drop to clear the dead letter', async () => (await dead()) === 0);
   } finally {
     child.kill('SIGKILL');
   }
