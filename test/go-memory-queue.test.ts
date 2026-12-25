@@ -61,6 +61,10 @@ const SPEC = [
   '      route: "GET /v1/malformed"',
   '    }',
   '',
+  '    public op frac() -> { attempts: int, lastError: string } {',
+  '      route: "GET /v1/frac"',
+  '    }',
+  '',
   '    public op flagdrop() -> { drops: list<boolean> } {',
   '      route: "GET /v1/flagdrop"',
   '    }',
@@ -197,6 +201,22 @@ const BODIES: Record<string, string> = {
 		return nil, err
 	}
 	return map[string]any{"count": len(entries), "b": payload["b"], "a": payload["a"], "attempts": entries[0].Attempts, "lastError": entries[0].LastError, "removed": removed, "left": len(left)}, nil
+}
+`,
+  // A fractional attempts in the envelope truncates toward zero like Go
+  // int(attempts), as Node (Number.parseInt) and Python (int) do.
+  frac: `func opFrac(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	if err := io.QueueDead("frac", \`{"payload":"f","attempts":2.9,"lastError":"boom"}\`); err != nil {
+		return nil, err
+	}
+	entries, err := io.QueueDeadLetters("frac")
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != 1 {
+		return map[string]any{"attempts": -1, "lastError": ""}, nil
+	}
+	return map[string]any{"attempts": entries[0].Attempts, "lastError": entries[0].LastError}, nil
 }
 `,
   // JSON values, not Go conversion: true, 1.0, a flag true, a flag 1, a list
@@ -470,6 +490,12 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
     const malformed = await fetch(url + '/v1/malformed');
     assert.equal(malformed.status, 200);
     assert.deepEqual(await malformed.json(), { count: 1, b: 1, a: 2, attempts: 0, lastError: '', removed: true, left: 0 });
+
+    // A fractional attempts truncates like Go int(attempts); Node and Python pin
+    // the same 2.9 -> 2.
+    const frac = await fetch(url + '/v1/frac');
+    assert.equal(frac.status, 200);
+    assert.deepEqual(await frac.json(), { attempts: 2, lastError: 'boom' });
 
     // true and 1 are different payloads: a wrong-type drop answers false and
     // leaves the line for the right call; 1.0 matches the number 1, as in
