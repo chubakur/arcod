@@ -87,6 +87,14 @@ Notes:
   straight into the store and the Go one with an envelope whose attempts is
   "3" and lastError is 7; both memory stores also pin the true/1/1.0 drop
   pairs).
+  All three consumers read the job envelope tolerantly, with the dead-letter
+  reader's rules: JSON `null` is a message with a null payload and no retry
+  history (Node used to throw on `envelope.id` and stop the loop); a
+  non-number or boolean `attempts` counts as 0 and a fractional number
+  truncates toward zero, so `"abc"` requeues once instead of looping forever
+  or dead-lettering the whole envelope as unreadable, and 2.9 counts as 2
+  (`test/queue.test.ts`, `test/python-job.test.ts`,
+  `test/go-memory-queue.test.ts`).
   A service whose store is sql publishes through the outbox row and still
   reaches the dead letter of a failing job with io.dead/io.drop: the broker
   holds it, not the sql store (test/sql-queue-dead.test.ts, sql memory driver).
