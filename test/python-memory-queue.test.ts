@@ -337,6 +337,9 @@ test('python memory dead() reads a planted plain line and drops by the parsed pa
     'print(json.dumps(io.drop("nulls", None)))',
     'print(json.dumps(io.drop("nulls", None)))',
     'print(json.dumps(io.dead("nulls")))',
+    '# JSON 2.9 truncates to 2 as Go int(attempts) does.',
+    'io.queue.call("RPUSH", "arcod:q:frac:dead", json.dumps({"payload": "f", "attempts": 2.9, "lastError": "boom"}))',
+    'print(json.dumps(io.dead("frac")))',
   ].join('\n');
   const env: NodeJS.ProcessEnv = { ...process.env, SERVICE_DIR: join(built.dir, 'service'), KV_DRIVER: 'memory' };
   delete env.KV_URL;
@@ -367,4 +370,6 @@ test('python memory dead() reads a planted plain line and drops by the parsed pa
   assert.equal(lines[9], true, 'drop(None) matches the null payload');
   assert.equal(lines[10], false, 'the null payload is gone after the drop');
   assert.deepEqual(lines[11], []);
+  assert.deepEqual(lines[12], [{ payload: 'f', attempts: 2, lastError: 'boom' }],
+    'a fractional attempts truncates like Go');
 });

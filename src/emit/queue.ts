@@ -60,7 +60,9 @@ function queueDeadEntry(item) {
   if (record && typeof record === "object" && !Array.isArray(record) && Object.prototype.hasOwnProperty.call(record, "payload")) {
     return {
       payload: record.payload,
-      attempts: typeof record.attempts === "number" ? record.attempts : 0,
+      // The contract says int: JSON 2.9 truncates to 2 as Go's int(attempts)
+      // does, so an envelope cannot leak a fractional attempt count.
+      attempts: typeof record.attempts === "number" && Number.isFinite(record.attempts) ? Math.trunc(record.attempts) : 0,
       lastError: typeof record.lastError === "string" ? record.lastError : "",
     };
   }

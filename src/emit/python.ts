@@ -3230,8 +3230,12 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('        # contract declares int and string, so a bad field must not leak out.');
     lines.push('        attempts = record.get("attempts", 0)');
     lines.push('        last_error = record.get("lastError", "")');
-    lines.push('        if isinstance(attempts, bool) or not isinstance(attempts, int):');
+    lines.push('        if isinstance(attempts, bool) or not isinstance(attempts, (int, float)):');
     lines.push('            attempts = 0');
+    // JSON 2.9 truncates to 2 as Go's int(attempts) does; NaN/Infinity from a
+    // non-standard parser read as no history.
+    lines.push('        elif isinstance(attempts, float):');
+    lines.push('            attempts = int(attempts) if attempts == attempts and abs(attempts) != float("inf") else 0');
     lines.push('        if not isinstance(last_error, str):');
     lines.push('            last_error = ""');
     lines.push('        return {"payload": record["payload"], "attempts": attempts, "lastError": last_error}');
