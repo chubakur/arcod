@@ -89,6 +89,9 @@ interface FakeRedis {
   lists: Map<string, string[]>;
   zsets: Map<string, Array<{ score: number; member: string }>>;
   commands: string[][];
+  // Keys whose LRANGE answers a simple string instead of an array, the reply
+  // a broken/other broker could send.
+  plainRange: Set<string>;
   close: () => Promise<void>;
 }
 
@@ -96,6 +99,7 @@ function fakeRedis(): Promise<FakeRedis> {
   const lists = new Map<string, string[]>();
   const zsets = new Map<string, Array<{ score: number; member: string }>>();
   const commands: string[][] = [];
+  const plainRange = new Set<string>();
   const server = net.createServer((socket) => {
     const reader = respReader();
     socket.on('data', (chunk) => {
@@ -122,6 +126,7 @@ function fakeRedis(): Promise<FakeRedis> {
       }
       if (verb === 'LLEN' && key !== undefined) return ':' + (lists.get(key)?.length ?? 0) + '\r\n';
       if (verb === 'LRANGE' && key !== undefined) {
+        if (plainRange.has(key)) return '+not-an-array\r\n';
         const list = lists.get(key) ?? [];
         const stop = Number(args[3]);
         const chunk = list.slice(Number(args[2]), stop < 0 ? list.length : stop + 1);
@@ -147,7 +152,7 @@ function fakeRedis(): Promise<FakeRedis> {
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       const port = typeof address === 'object' && address !== null ? address.port : 0;
-      resolve({ port, lists, zsets, commands, close: () => new Promise<void>((done) => server.close(() => done())) });
+      resolve({ port, lists, zsets, commands, plainRange, close: () => new Promise<void>((done) => server.close(() => done())) });
     });
   });
 }
@@ -418,6 +423,52 @@ test('a python body calls io.queuePublish, the spelling the capability declares'
     assert.ok(published.ok, 'queuePublish answered ' + published.status);
     assert.deepEqual(await published.json(), { ok: true });
     assert.deepEqual(redis.lists.get('arcod:q:alias'), ['{"payload":{"text":"hi"},"attempts":0}']);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await redis.close();
+  }
+});
+
+test('language: python dead() and drop() treat a non-array LRANGE as an empty dead letter', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-deadrange-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
+  for (const [name, body] of Object.entries(BODIES)) {
+    await writeFile(join(dir, 'impl', name + '.py'), body, 'utf8');
+  }
+  const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+  const redis = await fakeRedis();
+  const port = await freePort();
+  redis.lists.set('arcod:q:odd:dead', ['{"payload":"alpha","attempts":1,"lastError":"boom"}']);
+  redis.plainRange.add('arcod:q:odd:dead');
+  const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
+    env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  drainStderr(child);
+  try {
+    const base = 'http://127.0.0.1:' + port;
+    await waitFor('the service to listen', async () => {
+      try {
+        return (await fetch(base + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
+      } catch {
+        return false;
+      }
+    });
+    const count = await fetch(base + '/v1/dead/odd');
+    assert.equal(count.status, 200);
+    assert.deepEqual(await count.json(), { count: 0 },
+      'a non-array LRANGE is an empty dead letter, not one entry per character');
+    const clear = await fetch(base + '/v1/clear', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'odd', payload: 'alpha' }),
+    });
+    assert.ok(clear.ok, 'clear answered ' + clear.status);
+    assert.deepEqual(await clear.json(), { removed: false });
+    assert.equal(redis.commands.some((args) => args[0] === 'LREM' && args[1] === 'arcod:q:odd:dead'), false,
+      'drop must not LREM from a non-array reply');
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));

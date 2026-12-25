@@ -3186,6 +3186,11 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('        if not count:');
     lines.push('            return []');
     lines.push('        values = self._queue_call("LRANGE", key, "0", str(count - 1)) or []');
+    // A broker reply that is not an array is an empty dead letter, as the Go
+    // kit and the Node redis driver read it; iterating a string would invent
+    // one entry per character.
+    lines.push('        if not isinstance(values, list):');
+    lines.push('            return []');
     lines.push('        return [_dead_entry(item) for item in values]');
     lines.push('');
     lines.push('    def drop(self, topic, payload):');
@@ -3194,6 +3199,8 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('        if not count:');
     lines.push('            return False');
     lines.push('        values = self._queue_call("LRANGE", key, "0", str(count - 1)) or []');
+    lines.push('        if not isinstance(values, list):');
+    lines.push('            return False');
     lines.push('        for item in values:');
     lines.push('            if _dead_key(_dead_entry(item)["payload"]) == _dead_key(payload):');
     lines.push('                return self._queue_call("LREM", key, "1", item) > 0');
