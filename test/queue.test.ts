@@ -324,6 +324,37 @@ test('an unreadable message logs one error line without the raw payload', async 
   assert.doesNotMatch(log[0][1], /secret-value-123/);
 });
 
+test('a JSON null envelope runs the job with a null payload instead of stopping the consumer', async () => {
+  let delivered = false;
+  const dead: string[] = [];
+  const inputs: unknown[] = [];
+  const queueDriver = {
+    async receive() {
+      if (delivered) return null;
+      delivered = true;
+      return 'null';
+    },
+    async requeue() {},
+    async toDead(_topic: string, raw: string) { dead.push(raw); },
+  };
+  const src = consumerSource([{ topic: 'jobs', handler: 'process', params: ['reportId'], retry: 1 }]);
+  const factory = new Function('queueDriver', 'makeIo', 'setTimeout', 'QUEUE_POLL_MS', 'process', 'console',
+    src + '\nreturn { runConsumer, stop() { consumersStopped = true; } };');
+  const fn = async (input: unknown) => { inputs.push(input); return null; };
+  const loaded = factory(queueDriver, () => ({}), setTimeout, 1, fn, { warn() {}, error() {} }) as {
+    runConsumer: (spec: unknown) => Promise<void>;
+    stop: () => void;
+  };
+  const run = loaded.runConsumer({ topic: 'jobs', fn, params: ['reportId'], retry: 1 });
+  for (let tries = 0; tries < 100 && inputs.length === 0; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  loaded.stop();
+  await run;
+  assert.deepEqual(inputs, [{ reportId: null }]);
+  assert.deepEqual(dead, []);
+});
+
 test(
   'a failing attempt is requeued and the next one exhausts the budget',
   async () => {

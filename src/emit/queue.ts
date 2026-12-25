@@ -573,6 +573,11 @@ async function runConsumer(spec) {
       }
       continue;
     }
+    // JSON null is valid JSON but not an envelope: Python reads it as a
+    // missing payload with no retry history and Go's zero struct does the
+    // same. Without this the id and payload reads below threw and stopped
+    // the consumer loop instead of running the job.
+    if (envelope === null) envelope = { payload: null };
     // B80.2: the job owns a controller. The broker flag is polled while the
     // body runs, so a cancel request reaches a body that is already inside an
     // external call; io.signal is what the body hands to io.remote.
