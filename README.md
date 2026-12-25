@@ -662,7 +662,7 @@ writes `msg:<entity>:<id>`, so a row a Node service inserted is what Go's
 kept entity rows at the bare `item:<id>` and no other runtime saw them). With `uses bus: queue` (any alias) the same
 facade also carries `publish(topic, message)`, `publishLater(topic, message,
 delaySeconds)`, `dead(topic)` and `drop(topic, payload)` on the broker:
-`RPUSH` on `arcod:q:<topic>` with the envelope `{ payload, attempts }`,
+`RPUSH` on `arcod:q:<topic>` with the envelope `{ payload, attempts, id }`,
 `arcod:q:<topic>:later` scored by the due millisecond, and
 `arcod:q:<topic>:dead` for the dead letter — the Node runtime wire, so either
 language drains the other's topics. A `job` with `on: <alias>.<topic>` runs as
@@ -877,7 +877,9 @@ one counts a field inside a record.
 A service that binds a queue also gets
 `arcodio/queue.go`, and every call has to take its results:
 `ok, err := io.QueuePublish(topic, message)` appends to `arcod:q:<topic>` in
-the Node runtime's envelope (`{"payload":…,"attempts":0}`). `ok` is the Node
+the Node runtime's envelope (`{"payload":…,"attempts":0,"id":"<uuid>"}`): each
+publish stamps a fresh uuid as Node's `randomUUID()` does, so a consumer in
+any kit reads the same string as `io.MessageID`/`io.messageId`. `ok` is the Node
 receipt — true once the broker accepted the message — and `err` is the broker
 failure (no queue bound answers `arcodio.ErrNoQueue`), so a body that ignores
 both loses a rejected publish.

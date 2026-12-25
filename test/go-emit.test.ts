@@ -198,7 +198,7 @@ environment dev {
     const queue = await readFile(join(dir, '.arcod', 'build', 'service', 'arcodio', 'queue.go'), 'utf8');
     assert.match(queue, /const queuePrefix = "arcod:q:"/);
     assert.match(queue, /"RPUSH", queuePrefix\+topic/);
-    assert.match(queue, /map\[string\]any\{"payload": message, "attempts": 0\}/);
+    assert.match(queue, /map\[string\]any\{"payload": message, "attempts": 0, "id": queueMessageID\(\)\}/);
     assert.match(queue, /QUEUE_REDIS_URL/);
     assert.match(queue, /func \(io \*IO\) QueuePublish\(topic string, message any\) \(bool, error\)/);
     // The body reaches it through the facade it already receives.

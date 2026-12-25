@@ -246,13 +246,18 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
     redis.lists.set('arcod:q:orders', [JSON.stringify({ payload: { id: 'a1' }, attempts: 0 })]);
     await waitFor('the job to run the message', () => (redis.lists.get('arcod:q:done')?.length ?? 0) === 1);
     const delivered = JSON.parse(redis.lists.get('arcod:q:done')![0]!);
-    assert.deepEqual(delivered, { payload: { id: 'a1' }, attempts: 0 });
+    // The body republished through io.publish, which stamps a fresh uuid id
+    // like Node; the payload and attempt count stay the wire ones.
+    assert.deepEqual({ payload: delivered.payload, attempts: delivered.attempts }, { payload: { id: 'a1' }, attempts: 0 });
+    assert.match(String(delivered.id), /^[0-9a-f-]{36}$/, 'publisher stamped a uuid id');
 
     // A delayed message parked by publishLater is promoted and consumed, with
     // the nonce stripped at the newline (the Node member format).
     redis.zsets.set('arcod:q:orders:later', [{ score: Date.now() - 1000, member: 'nonce-1\n' + JSON.stringify({ payload: { id: 'a2' }, attempts: 0 }) }]);
     await waitFor('the delayed message to be promoted', () => (redis.lists.get('arcod:q:done')?.length ?? 0) === 2);
-    assert.deepEqual(JSON.parse(redis.lists.get('arcod:q:done')![1]!), { payload: { id: 'a2' }, attempts: 0 });
+    const delayed = JSON.parse(redis.lists.get('arcod:q:done')![1]!);
+    assert.deepEqual({ payload: delayed.payload, attempts: delayed.attempts }, { payload: { id: 'a2' }, attempts: 0 });
+    assert.match(String(delayed.id), /^[0-9a-f-]{36}$/, 'publishLater stamped a uuid id');
 
     // Declared parameter kinds still coerce: a publisher that sends "5" for
     // an int reaches the body as 5, as on the http path.

@@ -87,6 +87,12 @@ Notes:
   straight into the store and the Go one with an envelope whose attempts is
   "3" and lastError is 7; both memory stores also pin the true/1/1.0 drop
   pairs).
+  Every publisher stamps a fresh uuid on the envelope (`id`), Node with
+  `randomUUID()`, Go through `queueMessageID()` and Python with `uuid4()`, on
+  both immediate and delayed publishes: a consumer in any kit therefore sees a
+  non-empty `io.messageId`/`io.message_id` whatever kit published the message
+  (`test/go-memory-queue.test.ts` pins the Go envelope, `test/python-queue.test.ts`
+  the Python one).
   All three consumers read the job envelope tolerantly, with the dead-letter
   reader's rules: JSON `null` is a message with a null payload and no retry
   history (Node used to throw on `envelope.id` and stop the loop); a

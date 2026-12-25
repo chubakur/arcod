@@ -41,6 +41,10 @@ const SPEC = [
   '      route: "GET /v1/hits"',
   '    }',
   '',
+  '    public op pubraw(message: string) -> { text: string } {',
+  '      route: "POST /v1/pubraw"',
+  '    }',
+  '',
   '    public op poison(task: string) -> { ok: boolean } {',
   '      route: "POST /v1/poison"',
   '    }',
@@ -315,6 +319,21 @@ const BODIES: Record<string, string> = {
 	return map[string]any{"ok": ok}, nil
 }
 `,
+  pubraw: `func opPubraw(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	message, _ := in["message"].(string)
+	if _, err := io.QueuePublish("echo", message); err != nil {
+		return nil, err
+	}
+	text, ok, err := io.QueueReceive("echo")
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return map[string]any{"text": ""}, nil
+	}
+	return map[string]any{"text": text}, nil
+}
+`,
   hits: `func opHits(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	count, err := io.KV.Incr("hits", 0)
 	if err != nil {
@@ -436,6 +455,18 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
       return ((await response.json()) as { count: number }).count;
     };
     assert.equal(await hits(), 0);
+    // The publisher stamps a fresh uuid id, like Node, so a consumer in any
+    // kit sees it as io.MessageID and cancelJob can find the message.
+    const pubraw = await fetch(url + '/v1/pubraw', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'stamped' }),
+    });
+    assert.equal(pubraw.status, 201);
+    const stamped = JSON.parse(((await pubraw.json()) as { text: string }).text);
+    assert.equal(stamped.payload, 'stamped');
+    assert.equal(stamped.attempts, 0);
+    assert.match(String(stamped.id), /^[0-9a-f-]{36}$/, 'publisher stamped a uuid id');
     const sent = await fetch(url + '/v1/send', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },

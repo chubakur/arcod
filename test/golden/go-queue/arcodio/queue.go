@@ -8,8 +8,10 @@
 package arcodio
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -65,6 +67,19 @@ func queueConnection() *KV {
 	return queueClient
 }
 
+// queueMessageID stamps a fresh v4 uuid on the envelope, the same string
+// Node randomUUID() writes: a Go or Python job sees it as io.MessageID(),
+// and cancelJob can find the message regardless of the publisher kit.
+func queueMessageID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
 // QueuePublish appends a message to a topic. The envelope is the Node
 // runtime one, so one broker serves both languages; Go sorts map keys,
 // and JSON makes the order irrelevant. The bool is the Node receipt:
@@ -74,7 +89,7 @@ func (io *IO) QueuePublish(topic string, message any) (bool, error) {
 	if client == nil {
 		return false, ErrNoQueue
 	}
-	text, err := json.Marshal(map[string]any{"payload": message, "attempts": 0})
+	text, err := json.Marshal(map[string]any{"payload": message, "attempts": 0, "id": queueMessageID()})
 	if err != nil {
 		return false, err
 	}
@@ -100,7 +115,7 @@ func (io *IO) QueueLater(topic string, message any, delay time.Duration) (bool, 
 	if delay < 0 {
 		return false, errors.New("arcodio: QueueLater needs a non-negative delay")
 	}
-	text, err := json.Marshal(map[string]any{"payload": message, "attempts": 0})
+	text, err := json.Marshal(map[string]any{"payload": message, "attempts": 0, "id": queueMessageID()})
 	if err != nil {
 		return false, err
 	}

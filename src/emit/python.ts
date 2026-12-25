@@ -2008,6 +2008,9 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('import itertools');
     lines.push('import threading');
     lines.push('import time');
+    // The publisher stamps a fresh id like Node, so a consumer in any kit
+    // sees the message as io.message_id.
+    lines.push('import uuid');
   }
   if (hasRemote) {
     lines.push('import errno');
@@ -3144,14 +3147,14 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('    def publish(self, topic, message):');
     lines.push('        # The Node runtime envelope, so a Python publisher feeds a Node or');
     lines.push('        # Go consumer on the same broker.');
-    lines.push('        text = json.dumps({"payload": message, "attempts": 0}, separators=(",", ":"), ensure_ascii=False)');
+    lines.push('        text = json.dumps({"payload": message, "attempts": 0, "id": str(uuid.uuid4())}, separators=(",", ":"), ensure_ascii=False)');
     lines.push('        self._queue_call("RPUSH", QUEUE_PREFIX + topic, text)');
     lines.push('        return True');
     lines.push('');
     lines.push('    def publishLater(self, topic, message, delaySeconds):');
     lines.push('        if delaySeconds < 0:');
     lines.push('            raise ValueError("arcodio: publishLater needs a non-negative delay")');
-    lines.push('        text = json.dumps({"payload": message, "attempts": 0}, separators=(",", ":"), ensure_ascii=False)');
+    lines.push('        text = json.dumps({"payload": message, "attempts": 0, "id": str(uuid.uuid4())}, separators=(",", ":"), ensure_ascii=False)');
     lines.push('        now = time.time()');
     lines.push('        due = int(now * 1000) + int(delaySeconds * 1000)');
     lines.push('        nonce = "%d-%d" % (int(now * 1000000), next(_LATER_SEQ))');

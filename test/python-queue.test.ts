@@ -220,7 +220,12 @@ test('language: python + uses queue publishes on the Node runtime wire', async (
     });
     assert.deepEqual(await publish.json(), { ok: true });
     // The Node runtime envelope and key: a Node consumer drains this message.
-    assert.deepEqual(redis.lists.get('arcod:q:orders'), ['{"payload":{"text":"hi"},"attempts":0}']);
+    // The publisher stamps a fresh id like Node, so a consumer in any kit
+    // sees the message as io.message_id and cancelJob can find it.
+    const sent = JSON.parse(redis.lists.get('arcod:q:orders')![0]!);
+    assert.deepEqual(sent.payload, { text: 'hi' });
+    assert.equal(sent.attempts, 0);
+    assert.match(String(sent.id), /^[0-9a-f-]{36}$/, 'publisher stamped a uuid id');
     const push = redis.commands.find((args) => args[0] === 'RPUSH');
     assert.deepEqual(push?.slice(0, 2), ['RPUSH', 'arcod:q:orders']);
 
@@ -239,7 +244,7 @@ test('language: python + uses queue publishes on the Node runtime wire', async (
     // the sorted set; the consumer strips everything up to the first newline,
     // the Node member format (a space here was a wire bug: the Node promote
     // would have pushed the nonce into the payload).
-    assert.match(parked[0]!.member, /^[0-9a-z-]+\n\{"payload":"later","attempts":0\}$/);
+    assert.match(parked[0]!.member, /^[0-9a-z-]+\n\{"payload":"later","attempts":0,"id":"[0-9a-f-]{36}"\}$/);
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -355,7 +360,10 @@ test('a Python service may carry both kv and queue: one facade, one broker', asy
       body: JSON.stringify({ topic: 'both', body: 'x' }),
     });
     assert.deepEqual(await publish.json(), { ok: true });
-    assert.deepEqual(redis.lists.get('arcod:q:both'), ['{"payload":{"text":"x"},"attempts":0}']);
+    const both = JSON.parse(redis.lists.get('arcod:q:both')![0]!);
+    assert.deepEqual(both.payload, { text: 'x' });
+    assert.equal(both.attempts, 0);
+    assert.match(String(both.id), /^[0-9a-f-]{36}$/);
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -428,7 +436,10 @@ test('a python body calls io.queuePublish, the spelling the capability declares'
     });
     assert.ok(published.ok, 'queuePublish answered ' + published.status);
     assert.deepEqual(await published.json(), { ok: true });
-    assert.deepEqual(redis.lists.get('arcod:q:alias'), ['{"payload":{"text":"hi"},"attempts":0}']);
+    const alias = JSON.parse(redis.lists.get('arcod:q:alias')![0]!);
+    assert.deepEqual(alias.payload, { text: 'hi' });
+    assert.equal(alias.attempts, 0);
+    assert.match(String(alias.id), /^[0-9a-f-]{36}$/);
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
