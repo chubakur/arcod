@@ -32,8 +32,25 @@ const SPEC = [
   '      route: "GET /v1/hits"',
   '    }',
   '',
+  '    public op nullsend() -> { ok: boolean } {',
+  '      route: "POST /v1/nulls"',
+  '    }',
+  '',
+  '    public op nulldead() -> { count: int, payloadNull: boolean, attempts: int, lastError: string } {',
+  '      route: "GET /v1/nulldead"',
+  '    }',
+  '',
+  '    public op nulldrop() -> { stringDrop: boolean, nullDrop: boolean, left: int } {',
+  '      route: "GET /v1/nulldrop"',
+  '    }',
+  '',
   '    job work(id: string) {',
   '      on: events.orders',
+  '      retry: 0',
+  '    }',
+  '',
+  '    job nullwork(x: string) {',
+  '      on: events.nulls',
   '      retry: 0',
   '    }',
   '  }',
@@ -63,6 +80,27 @@ const BODIES: Record<string, string> = {
   work: `export async function work(input, io) {
   await io.counter("hits", 1);
   return { ok: true };
+}
+`,
+  nullsend: `export async function nullsend(input, io) {
+  return { ok: await io.queuePublish("nulls", null) };
+}
+`,
+  nulldead: `export async function nulldead(input, io) {
+  const entries = await io.dead("nulls");
+  const first = entries[0];
+  return { count: entries.length, payloadNull: entries.length === 1 && first.payload === null, attempts: first ? first.attempts : 0, lastError: first ? first.lastError : "" };
+}
+`,
+  nulldrop: `export async function nulldrop(input, io) {
+  const stringDrop = await io.drop("nulls", "null");
+  const nullDrop = await io.drop("nulls", null);
+  const left = await io.dead("nulls");
+  return { stringDrop, nullDrop, left: left.length };
+}
+`,
+  nullwork: `export async function nullwork(input, io) {
+  throw new Error("null boom");
 }
 `,
 };
@@ -131,6 +169,29 @@ test('node queue runs in-process under KV_DRIVER=memory, even with KV_URL set', 
     assert.equal(later.status, 201);
     assert.deepEqual(await later.json(), { ok: true });
     await waitFor('the delayed job consumer to count a2', async () => (await hits()) === 2);
+
+    // A null payload survives the failing job into the dead letter with its
+    // history; drop(null) removes it while the string "null" is another
+    // payload. The Go and Python memory tests pin the same case.
+    const nullDead = async (): Promise<{ count: number; payloadNull: boolean; attempts: number; lastError: string }> => {
+      const response = await fetch(base + '/v1/nulldead');
+      assert.equal(response.status, 200);
+      return (await response.json()) as { count: number; payloadNull: boolean; attempts: number; lastError: string };
+    };
+    assert.deepEqual(await nullDead(), { count: 0, payloadNull: false, attempts: 0, lastError: '' });
+    const nullSent = await fetch(base + '/v1/nulls', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(nullSent.status, 201);
+    assert.deepEqual(await nullSent.json(), { ok: true });
+    await waitFor('the null job to reach the dead letter', async () => (await nullDead()).count === 1);
+    assert.deepEqual(await nullDead(), { count: 1, payloadNull: true, attempts: 1, lastError: 'null boom' });
+    const nullDrop = await fetch(base + '/v1/nulldrop');
+    assert.equal(nullDrop.status, 200);
+    assert.deepEqual(await nullDrop.json(), { stringDrop: false, nullDrop: true, left: 0 });
+    assert.deepEqual(await nullDead(), { count: 0, payloadNull: false, attempts: 0, lastError: '' });
   } finally {
     child.kill('SIGKILL');
   }
