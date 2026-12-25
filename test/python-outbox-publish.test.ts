@@ -20,10 +20,11 @@ const SPEC = [
   '  language: python',
   '  uses store: sql',
   '  uses events: queue',
+  '  effects { allow store.insert, events.publish }',
   '  contract {',
   '    public op send(message: string) -> { ok: boolean } {',
   '      route: "POST /v1/send"',
-  '      effects: events.publish',
+  '      effects: store.insert, events.publish',
   '    }',
   '  }',
   '}',
@@ -35,6 +36,7 @@ const SPEC = [
 
 const IMPL = [
   'def send(input, io):',
+  '    io.insert("Order", {"id": "o1", "state": "new"})',
   '    io.publish("orders", {"text": input.get("message")})',
   '    io.publishLater("orders", {"text": input.get("message")}, 30)',
   '    return {"ok": True}',
@@ -93,6 +95,8 @@ test('python sql+queue publish writes an outbox row and starts the relay', async
   assert.match(mainPy, /class OutboxIo:/);
   assert.match(mainPy, /IO = OutboxIo\(Io\(SQL, CLIENT\), SQL\)/);
   assert.match(mainPy, /threading\.Thread\(target=outbox_loop, daemon=True\)\.start\(\)/);
+  // effects write+publish is wrapped in one transaction like Node outboxOps.
+  assert.match(mainPy, /TRANSACTIONAL = frozenset\(\("send",\)\)/);
   assert.match(mainPy, /SQL\.outbox_pending\(20\)/);
   assert.match(arcodioPy, /def publishEnvelope\(self, topic, text\):/);
   for (const name of ['main.py', 'arcodio.py', 'arcodsql.py']) {
@@ -108,7 +112,9 @@ test('python sql+queue publish writes an outbox row and starts the relay', async
   });
   assert.equal(run.status, 0, 'python runner: ' + run.stdout + run.stderr);
   const answer = JSON.parse(run.stdout.trim().split(String.fromCharCode(10)).pop()!);
-  assert.deepEqual(answer.res, { ok: true });
+  const upper = answer.log.map(([sql]: [string]) => sql.trim().toUpperCase());
+  assert.ok(upper.includes('START TRANSACTION'), 'send opens a transaction: ' + JSON.stringify(upper));
+  assert.ok(upper.includes('COMMIT'), 'send commits');
   const inserts = answer.log.filter(([sql]: [string]) => sql.startsWith('INSERT INTO arcod_outbox'));
   assert.equal(inserts.length, 2, 'publish and publishLater each write a row: ' + JSON.stringify(answer.log));
   const first = JSON.parse(inserts[0][1][2]);

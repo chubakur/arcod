@@ -6,7 +6,7 @@
 // declared error is raised as ArcError(name).
 import type { ModuleNode, OpNode, ServiceNode } from '../ast.ts';
 import { contractOps, inputKinds, successStatus, type ContractOp } from './contract.ts';
-import { storageKind } from '../capabilities.ts';
+import { storageKind, storageUse } from '../capabilities.ts';
 import { endpointEnv, hostLocalUrl } from '../providers.ts';
 import { bodyLimits, bytesParamOf, routeOf, storageTtlMs } from './service.ts';
 import { baseType, fieldDefault } from '../migrate.ts';
@@ -531,6 +531,26 @@ function pythonGuardTables(svc: ServiceNode, guardsOn: boolean): string[] {
   return lines;
 }
 
+// B361: an op declared with both a sql write and a queue publish effect is
+// wrapped in one transaction, like Node's outboxOps: the row and the outbox
+// event commit or roll back together.
+function pythonOutboxOps(svc: ServiceNode): string[] {
+  if (storageKind(svc) !== 'sql' || !queueBound(svc)) return [];
+  const store = storageUse(svc)?.alias;
+  const queue = svc.uses.find((use) => use.capability === 'queue' || use.capability.endsWith('.queue'))?.alias;
+  if (!store || !queue) return [];
+  const writes = new Set([store + '.insert', store + '.update', store + '.updateWhere', store + '.incr', store + '.remove', store + '.set', store + '.del', store + '.takeIf']);
+  const out: string[] = [];
+  for (const op of svc.contract) {
+    if (op.kind !== 'op') continue;
+    const effects = op.clauses.find((clause) => clause.kind === 'effects');
+    if (!effects || effects.kind !== 'effects') continue;
+    const names = effects.names;
+    if (names.some((name) => writes.has(name)) && names.some((name) => name === queue + '.publish')) out.push(op.name);
+  }
+  return out;
+}
+
 export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<string, string> = {}, imports: string[] = [], guardsOn = true): string {
   const ops = opEntries(mod, svc);
   // B392: an internal op has no route and no http door, but its body is
@@ -553,7 +573,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   const hasOlap = svc.uses.some((use) => use.capability === 'olap' || use.capability.endsWith('.olap'));
   const hasVector = svc.uses.some((use) => use.capability === 'vector' || use.capability.endsWith('.vector'));
   const hasStream = svc.uses.some((use) => use.capability === 'stream' || use.capability.endsWith('.stream'));
-  const txOps = svc.contract.filter((op) => op.kind === 'op' && op.transactional).map((op) => op.name);
+  const txOps = [...new Set([...svc.contract.filter((op) => op.kind === 'op' && op.transactional).map((op) => op.name), ...pythonOutboxOps(svc)])];
   // A transaction needs the Sql client: in the facade shape it is SQL, in the
   // plain sql-only shape IO itself (wrapper Io classes delegate through
   // __getattr__ to the base client).
