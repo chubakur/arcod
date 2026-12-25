@@ -19,7 +19,7 @@ import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
 import { goMain } from '../src/emit/go.ts';
-import { pythonArcodio } from '../src/emit/python.ts';
+import { pythonArcodio, pythonMain } from '../src/emit/python.ts';
 import { arcodioSource } from '../src/emit/arcodio.ts';
 
 const hasGo = spawnSync('go', ['version'], { stdio: 'ignore' }).status === 0;
@@ -402,6 +402,7 @@ test('the generated sources carry the id the way each language spells it', () =>
   assert.match(go, /ID\s+any .json:"id"./, 'the envelope carries the id');
   assert.match(go, /arc\.WithMessageID\(envelopeID\(envelope\.ID\)\)/, 'the body gets the id');
   assert.match(go, /strconv\.FormatFloat\(typed, 'f', -1, 64\)/, 'a numeric id keeps its digits');
+  assert.match(go, /"attempts": attempts, "id": envelope\.ID/, 'the requeue keeps the id');
   const kit = arcodioSource();
   assert.match(kit, /func \(io \*IO\) MessageID\(\) string \{/, 'the kit answers io.MessageID()');
   assert.match(kit, /func \(io \*IO\) WithMessageID\(id string\) \*IO \{/, 'the consumer hands the id over a copy');
@@ -411,4 +412,6 @@ test('the generated sources carry the id the way each language spells it', () =>
   assert.match(py, /def message_id\(self\):/, 'the body reads io.message_id');
   assert.match(py, /return getattr\(_MESSAGE, "id", None\)/, 'outside a job the id is None');
   assert.match(py, /if isinstance\(value, float\) and value\.is_integer\(\):/, 'a numeric id keeps its digits');
+  const pyMain = pythonMain(mod, mod.services.find((item) => item.name === 'PyWorker')!);
+  assert.match(pyMain, /"attempts": attempts, "id": message_id/, 'the requeue keeps the id');
 });

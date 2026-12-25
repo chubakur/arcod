@@ -880,7 +880,9 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
     lines.push('\t\tdelay := retryDelay(attempts)');
     lines.push('\t\tlog.Printf("queue %s: attempt %d/%d failed: %s, requeued in %s", topic, attempts, retry+1, lastError, delay)');
     lines.push('\t\ttime.Sleep(delay)');
-    lines.push('\t\tentry, _ := json.Marshal(map[string]any{"payload": envelope.Payload, "attempts": attempts})');
+    // The id survives a retry, as the Node requeue keeps envelope.id, so a
+    // body's messageId is the same string on attempt 2.
+    lines.push('\t\tentry, _ := json.Marshal(map[string]any{"payload": envelope.Payload, "attempts": attempts, "id": envelope.ID})');
     lines.push('\t\tif err := arc.QueueRequeue(topic, string(entry)); err != nil {');
     lines.push('\t\t\tlog.Printf("queue %s: could not record a failed attempt: %v", topic, err)');
     lines.push('\t\t}');

@@ -94,7 +94,9 @@ Notes:
   truncates toward zero, so `"abc"` requeues once instead of looping forever
   or dead-lettering the whole envelope as unreadable, and 2.9 counts as 2
   (`test/queue.test.ts`, `test/python-job.test.ts`,
-  `test/go-memory-queue.test.ts`).
+  `test/go-memory-queue.test.ts`). The envelope `id` also survives a requeue
+  in all three kits, so a job reads the same `io.messageId`/`io.message_id`
+  on attempt 2 (`test/queue-message-id.test.ts`, `test/python-job.test.ts`).
   A service whose store is sql publishes through the outbox row and still
   reaches the dead letter of a failing job with io.dead/io.drop: the broker
   holds it, not the sql store (test/sql-queue-dead.test.ts, sql memory driver).

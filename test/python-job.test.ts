@@ -261,12 +261,13 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
     assert.deepEqual(JSON.parse(redis.lists.get('arcod:q:counted')![0]!).payload, { n: 6 });
 
     // A body that fails: attempt 1 requeued with the Node backoff, then dead.
-    redis.lists.set('arcod:q:failures', [JSON.stringify({ payload: { id: 'x' }, attempts: 0 })]);
+    redis.lists.set('arcod:q:failures', [JSON.stringify({ payload: { id: 'x' }, attempts: 0, id: 'm1' })]);
     await waitFor('the failed message to reach the dead letter', () => deadEntries(redis, 'failures').length === 1);
     const dead = deadEntries(redis, 'failures')[0]!;
     assert.deepEqual(dead, { payload: { id: 'x' }, attempts: 2, lastError: 'Unavailable' });
     const requeued = redis.commands.find((args) => args[0] === 'LPUSH' && args[1] === 'arcod:q:failures');
     assert.match(String(requeued?.[2]), /"attempts":1/, 'the retry keeps the payload and counts the attempt');
+    assert.match(String(requeued?.[2]), /"id":"m1"/, 'the retry keeps the message id, as Node does');
 
     // The same dead letter is readable through the facade an op uses, so a
     // consumer and an operation in one service see one list.

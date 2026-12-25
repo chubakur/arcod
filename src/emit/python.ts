@@ -440,7 +440,10 @@ function pythonConsumer(job: PythonJob): string {
   // B298: the id of this message, as the Node consumer hands it to the body.
   // Set before the body runs; the thread-local keeps it off the http handler
   // threads, which must see None.
-  lines.push('        arcodio.set_message_id(envelope.get("id") if isinstance(envelope, dict) else None)');
+  // The id is kept across a retry, as the Node consumer keeps envelope.id
+  // in its requeued envelope: a body's messageId must not vanish on attempt 2.
+  lines.push('        message_id = envelope.get("id") if isinstance(envelope, dict) else None');
+  lines.push('        arcodio.set_message_id(message_id)');
   lines.push('        try:');
   // B300: the body loses a key it does not declare and the message is acked;
   // one line names the keys before the body runs, as the Node consumer does.
@@ -471,7 +474,7 @@ function pythonConsumer(job: PythonJob): string {
   lines.push('                    delay = retry_delay(attempts)');
   lines.push('                    sys.stderr.write("arcod: queue " + topic + ": attempt " + str(attempts) + "/" + str(retry + 1) + " failed: " + last_error + ", requeued in " + str(int(delay * 1000)) + "ms\\n")');
   lines.push('                    time.sleep(delay)');
-  lines.push('                    IO.requeue(topic, json.dumps({"payload": payload, "attempts": attempts}, separators=(",", ":"), ensure_ascii=False))');
+  lines.push('                    IO.requeue(topic, json.dumps({"payload": payload, "attempts": attempts, "id": message_id}, separators=(",", ":"), ensure_ascii=False))');
   lines.push('            except Exception as store_error:');
   lines.push('                sys.stderr.write("arcod: queue " + topic + ": could not record a failed attempt: " + str(store_error) + "\\n")');
   return lines.join('\n');
