@@ -53,6 +53,7 @@ test('payloads compare as JSON, independent of key order', () => {
   assert.notEqual(queueCanonical([true]), queueCanonical([1]), 'a list of true is not a list of 1');
   assert.equal(queueCanonical(1.0), queueCanonical(1), '1.0 is the number 1, as in Python and Go');
   assert.notEqual(queueCanonical(true), queueCanonical('true'), 'true is not the string "true"');
+  assert.equal(queueCanonical(null), 'null', 'a null payload compares as null, like an absent one');
 });
 
 const SPEC = [
