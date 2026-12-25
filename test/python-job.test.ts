@@ -289,6 +289,12 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
     redis.lists.set('arcod:q:failures', [JSON.stringify({ payload: { id: 'frac' }, attempts: 2.9 })]);
     await waitFor('a fractional attempts to dead-letter', () => deadEntries(redis, 'failures').length === 4);
     assert.deepEqual(deadEntries(redis, 'failures')[3], { payload: { id: 'frac' }, attempts: 3, lastError: 'Unavailable' });
+
+    // A JSON array or scalar is not the envelope: dead-lettered as unreadable
+    // on arrival, the same as Go.
+    redis.lists.set('arcod:q:failures', ['[]']);
+    await waitFor('a JSON array to dead-letter as unreadable', () => deadEntries(redis, 'failures').length === 5);
+    assert.deepEqual(deadEntries(redis, 'failures')[4], { payload: null, attempts: 0, lastError: 'unreadable message' });
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));

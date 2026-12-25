@@ -324,6 +324,37 @@ test('an unreadable message logs one error line without the raw payload', async 
   assert.doesNotMatch(log[0][1], /secret-value-123/);
 });
 
+test('a JSON scalar or array envelope is dead-lettered as unreadable, like Go', async () => {
+  const queue = ['[]', '5', 'true'];
+  const dead: string[] = [];
+  const inputs: unknown[] = [];
+  const queueDriver = {
+    async receive() {
+      return queue.length > 0 ? queue.shift()! : null;
+    },
+    async requeue() {},
+    async toDead(_topic: string, raw: string) { dead.push(raw); },
+  };
+  const src = consumerSource([{ topic: 'jobs', handler: 'process', params: ['reportId'], retry: 1 }]);
+  const factory = new Function('queueDriver', 'makeIo', 'setTimeout', 'QUEUE_POLL_MS', 'process', 'console',
+    src + '\nreturn { runConsumer, stop() { consumersStopped = true; } };');
+  const fn = async (input: unknown) => { inputs.push(input); return null; };
+  const loaded = factory(queueDriver, () => ({}), setTimeout, 1, fn, { warn() {}, error() {} }) as {
+    runConsumer: (spec: unknown) => Promise<void>;
+    stop: () => void;
+  };
+  const run = loaded.runConsumer({ topic: 'jobs', fn, params: ['reportId'], retry: 1 });
+  await waitFor(() => dead.length === 3, 3000);
+  loaded.stop();
+  await run;
+  assert.deepEqual(inputs, [], 'none of the non-envelope values reaches the job');
+  assert.deepEqual(dead.map((line) => JSON.parse(line)), [
+    { payload: null, attempts: 0, lastError: 'unreadable message' },
+    { payload: null, attempts: 0, lastError: 'unreadable message' },
+    { payload: null, attempts: 0, lastError: 'unreadable message' },
+  ]);
+});
+
 test('a JSON null envelope runs the job with a null payload instead of stopping the consumer', async () => {
   let delivered = false;
   const dead: string[] = [];

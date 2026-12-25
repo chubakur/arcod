@@ -421,6 +421,12 @@ function pythonConsumer(job: PythonJob): string {
   lines.push('            continue');
   lines.push('        try:');
   lines.push('            envelope = json.loads(raw)');
+  // A JSON array or scalar is valid JSON but not the envelope Go decodes
+  // into its struct; dead-letter it as unreadable like Go does instead of
+  // running the job with a payload nobody sent. JSON null stays a null
+  // payload, the reading Go and Node share.
+  lines.push('            if envelope is not None and not isinstance(envelope, dict):');
+  lines.push('                raise ValueError("not an envelope")');
   lines.push('        except ValueError:');
   lines.push('            # The topic and a fixed phrase only: the raw message is user data.');
   lines.push('            sys.stderr.write("arcod: queue " + topic + ": unreadable message, moved to dead letter\\n")');

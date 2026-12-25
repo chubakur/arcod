@@ -559,6 +559,12 @@ async function runConsumer(spec) {
     let envelope;
     try {
       envelope = JSON.parse(raw);
+      // A JSON array or scalar is valid JSON but not the envelope Go decodes
+      // into its struct, so treat it as unreadable like Go does instead of
+      // running the job with a payload nobody sent.
+      if (envelope !== null && (typeof envelope !== 'object' || Array.isArray(envelope))) {
+        throw new Error('not an envelope');
+      }
     } catch {
       // The topic name and a fixed phrase only: the raw message is user data.
       console.error('[arcod] queue ' + spec.topic + ': unreadable message, moved to dead letter');
