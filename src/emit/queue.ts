@@ -68,8 +68,9 @@ function queueDeadEntry(item) {
 }
 
 // Both kits compare a dead letter payload as JSON, not as text: Go marshals
-// both sides (map keys sorted) and Python compares dicts, so key order must
-// not decide whether a drop finds its entry.
+// both sides (map keys sorted) and Python serializes a sorted-key JSON key
+// with 1.0 folded to 1 and true kept apart from 1, so key order and Python's
+// True == 1 equality never decide whether a drop finds its entry.
 function queueCanonical(value) {
   if (value === undefined) return "null";
   if (value === null || typeof value !== "object") return JSON.stringify(value);

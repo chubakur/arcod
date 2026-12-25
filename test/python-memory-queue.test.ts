@@ -315,6 +315,20 @@ test('python memory dead() reads a planted plain line and drops by the parsed pa
     'print(json.dumps(io.drop("letters", {"a": 2, "b": 1})))',
     'print(json.dumps(io.dead("letters")))',
     'print(json.dumps(io.drop("letters", "plain")))',
+    'io.queue.call("RPUSH", "arcod:q:bools:dead", json.dumps({"payload": True, "attempts": 1, "lastError": "flag"}))',
+    'io.queue.call("RPUSH", "arcod:q:nums:dead", json.dumps({"payload": 1.0}))',
+    'io.queue.call("RPUSH", "arcod:q:flags:dead", json.dumps({"payload": {"flag": True}}))',
+    'io.queue.call("RPUSH", "arcod:q:counts:dead", json.dumps({"payload": {"flag": 1}}))',
+    'io.queue.call("RPUSH", "arcod:q:flaglists:dead", json.dumps({"payload": [True]}))',
+    'io.queue.call("RPUSH", "arcod:q:numlists:dead", json.dumps({"payload": [1.0]}))',
+    'print(json.dumps([',
+    '    io.drop("bools", 1), io.drop("bools", True),',
+    '    io.drop("nums", True), io.drop("nums", 1),',
+    '    io.drop("flags", {"flag": 1}), io.drop("flags", {"flag": True}),',
+    '    io.drop("counts", {"flag": True}), io.drop("counts", {"flag": 1}),',
+    '    io.drop("flaglists", [1]), io.drop("flaglists", [True]),',
+    '    io.drop("numlists", [True]), io.drop("numlists", [1]),',
+    ']))',
   ].join('\n');
   const env: NodeJS.ProcessEnv = { ...process.env, SERVICE_DIR: join(built.dir, 'service'), KV_DRIVER: 'memory' };
   delete env.KV_URL;
@@ -335,4 +349,8 @@ test('python memory dead() reads a planted plain line and drops by the parsed pa
   assert.equal(lines[3], true, 'drop matches an envelope payload regardless of key order');
   assert.deepEqual(lines[4], []);
   assert.equal(lines[5], false, 'the dropped plain line is gone');
+  // JSON values, not Python objects: == would call True equal to 1 and 1.0,
+  // so a wrong-type drop would take the line meant for the other call.
+  assert.deepEqual(lines[6], [false, true, false, true, false, true, false, true, false, true, false, true],
+    'true and 1 (and 1.0, in objects and lists) are distinct payloads');
 });

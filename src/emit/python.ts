@@ -3195,7 +3195,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('            return False');
     lines.push('        values = self._queue_call("LRANGE", key, "0", str(count - 1)) or []');
     lines.push('        for item in values:');
-    lines.push('            if _dead_entry(item)["payload"] == payload:');
+    lines.push('            if _dead_key(_dead_entry(item)["payload"]) == _dead_key(payload):');
     lines.push('                return self._queue_call("LREM", key, "1", item) > 0');
     lines.push('        return False');
     // B115 parity: Node carries queueDead/queueDeadDrop beside dead/drop, the
@@ -3226,6 +3226,26 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('            last_error = ""');
     lines.push('        return {"payload": record["payload"], "attempts": attempts, "lastError": last_error}');
     lines.push('    return {"payload": item, "attempts": 0, "lastError": ""}');
+    lines.push('');
+    lines.push('');
+    lines.push('def _dead_normalize(item):');
+    lines.push('    """A payload with JSON numbers folded: 1.0 reads as 1, as Go and Node');
+    lines.push('    read it, while True and 1 stay different values."""');
+    lines.push('    if item is None or isinstance(item, (bool, str, int)):');
+    lines.push('        return item');
+    lines.push('    if isinstance(item, float):');
+    lines.push('        return int(item) if item.is_integer() else item');
+    lines.push('    if isinstance(item, list):');
+    lines.push('        return [_dead_normalize(entry) for entry in item]');
+    lines.push('    if isinstance(item, dict):');
+    lines.push('        return {key: _dead_normalize(entry) for key, entry in item.items()}');
+    lines.push('    return item');
+    lines.push('');
+    lines.push('');
+    lines.push('def _dead_key(value):');
+    lines.push('    """A payload as sorted-key JSON: drop matches the value, not the dict');
+    lines.push('    order, and does not confuse True with 1 the way == does."""');
+    lines.push('    return json.dumps(_dead_normalize(value), sort_keys=True, separators=(",", ":"))');
     lines.push('');
     lines.push('');
   }

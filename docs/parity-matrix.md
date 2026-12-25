@@ -77,7 +77,8 @@ Notes:
   a plain line that is not an envelope is its payload with no retry history,
   an envelope's attempts and lastError fall back to 0 and "" when they are
   not the declared types, and the drop matches the payload as JSON without
-  depending on key order
+  depending on key order; true and 1 are different payloads (Python's `==`
+  used to call them equal) and 1.0 in a line matches the number 1
   (`test/queue-dead-entry.test.ts` runs the Node facade against a broker
   holding such a line; `test/go-memory-queue.test.ts` and
   `test/python-memory-queue.test.ts` pin the same reading on their memory
