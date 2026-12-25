@@ -57,6 +57,10 @@ const SPEC = [
   '      route: "GET /v1/raw"',
   '    }',
   '',
+  '    public op malformed() -> { count: int, b: int, a: int, attempts: int, lastError: string, removed: boolean, left: int } {',
+  '      route: "GET /v1/malformed"',
+  '    }',
+  '',
   '    public op flakySend(task: string) -> { ok: boolean } {',
   '      route: "POST /v1/flaky"',
   '    }',
@@ -159,6 +163,32 @@ const BODIES: Record<string, string> = {
 		return nil, err
 	}
 	return map[string]any{"count": len(entries), "payload": payload, "attempts": entries[0].Attempts, "lastError": entries[0].LastError, "removed": removed, "left": len(left)}, nil
+}
+`,
+  // An envelope of the right shape with wrong field types: attempts "3" and
+  // lastError 7 read as the defaults, the payload survives, and QueueDrop
+  // matches it by JSON value regardless of key order.
+  malformed: `func opMalformed(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	if err := io.QueueDead("malformed", \`{"payload":{"b":1,"a":2},"attempts":"3","lastError":7}\`); err != nil {
+		return nil, err
+	}
+	entries, err := io.QueueDeadLetters("malformed")
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != 1 {
+		return map[string]any{"count": len(entries)}, nil
+	}
+	payload, _ := entries[0].Payload.(map[string]any)
+	removed, err := io.QueueDrop("malformed", map[string]any{"a": 2, "b": 1})
+	if err != nil {
+		return nil, err
+	}
+	left, err := io.QueueDeadLetters("malformed")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"count": len(entries), "b": payload["b"], "a": payload["a"], "attempts": entries[0].Attempts, "lastError": entries[0].LastError, "removed": removed, "left": len(left)}, nil
 }
 `,
   send: `func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
@@ -350,6 +380,14 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
     const raw = await fetch(url + '/v1/raw');
     assert.equal(raw.status, 200);
     assert.deepEqual(await raw.json(), { count: 1, payload: 'plain line', attempts: 0, lastError: '', removed: true, left: 0 });
+
+    // An envelope of the right shape with wrong field types: attempts "3" and
+    // lastError 7 read as the defaults, the payload is kept, and a drop by the
+    // payload with sorted keys finds it — the Go spelling of the Python
+    // memory-store case.
+    const malformed = await fetch(url + '/v1/malformed');
+    assert.equal(malformed.status, 200);
+    assert.deepEqual(await malformed.json(), { count: 1, b: 1, a: 2, attempts: 0, lastError: '', removed: true, left: 0 });
 
     // retry: 1 requeues once through QueueRequeue on the memory store, then
     // the second failure lands in the dead letter with attempts 2, as in the

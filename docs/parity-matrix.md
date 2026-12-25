@@ -79,11 +79,13 @@ Notes:
   not the declared types, and the drop matches the payload as JSON without
   depending on key order; true and 1 are different payloads (Python's `==`
   used to call them equal) and 1.0 in a line matches the number 1
-  (`test/queue-dead-entry.test.ts` runs the Node facade against a broker
-  holding such a line; `test/go-memory-queue.test.ts` and
-  `test/python-memory-queue.test.ts` pin the same reading on their memory
-  stores, both with a `retry: 1` job that requeues once and reaches
-  attempts 2, and the Python one with a line planted straight into the store).
+  (`test/queue-dead-entry.test.ts` pins queueCanonical on true/1/1.0 and runs
+  the Node facade against a broker holding such a line;
+  `test/go-memory-queue.test.ts` and `test/python-memory-queue.test.ts` pin
+  the same reading on their memory stores, both with a `retry: 1` job that
+  requeues once and reaches attempts 2, the Python one with a line planted
+  straight into the store and the Go one with an envelope whose attempts is
+  "3" and lastError is 7).
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is

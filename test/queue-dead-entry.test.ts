@@ -45,6 +45,14 @@ test('payloads compare as JSON, independent of key order', () => {
   assert.equal(queueCanonical({ b: 1, a: [2, { d: 1, c: 2 }] }), queueCanonical({ a: [2, { c: 2, d: 1 }], b: 1 }));
   assert.notEqual(queueCanonical({ a: 1 }), queueCanonical({ a: 2 }));
   assert.equal(queueCanonical(undefined), 'null', 'an absent payload compares as null, like Go nil');
+  // true and 1 are distinct JSON values: Python's == used to conflate them, so
+  // these pins keep a drop by 1 from taking an entry published as true (and
+  // the same inside an object or a list). 1.0 folds to 1 in all three kits.
+  assert.notEqual(queueCanonical(true), queueCanonical(1), 'true is not 1');
+  assert.notEqual(queueCanonical({ flag: true }), queueCanonical({ flag: 1 }), 'a flag true is not flag 1');
+  assert.notEqual(queueCanonical([true]), queueCanonical([1]), 'a list of true is not a list of 1');
+  assert.equal(queueCanonical(1.0), queueCanonical(1), '1.0 is the number 1, as in Python and Go');
+  assert.notEqual(queueCanonical(true), queueCanonical('true'), 'true is not the string "true"');
 });
 
 const SPEC = [
