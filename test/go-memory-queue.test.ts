@@ -81,6 +81,10 @@ const SPEC = [
   '      route: "GET /v1/flaky-dead"',
   '    }',
   '',
+  '    public op flakyEnq(text: string) -> { ok: boolean } {',
+  '      route: "POST /v1/flaky-enq"',
+  '    }',
+  '',
   '    job work(id: string) {',
   '      on: events.orders',
   '      retry: 0',
@@ -339,6 +343,14 @@ const BODIES: Record<string, string> = {
 	return nil, errors.New("flaky boom")
 }
 `,
+  flakyEnq: `func opFlakyEnq(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	text, _ := in["text"].(string)
+	if err := io.QueueRequeue("flaky", text); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true}, nil
+}
+`,
   flakyDead: `func opFlakyDead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
 	entries, err := io.QueueDeadLetters("flaky")
 	if err != nil {
@@ -529,6 +541,24 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
     assert.deepEqual(await flaky.json(), { ok: true });
     await waitFor('the flaky job to exhaust its retry', async () => (await flakyDead()).attempts === 2);
     assert.deepEqual(await flakyDead(), { attempts: 2, lastError: 'flaky boom' });
+
+    // A bad attempts field reads as 0 (requeue once, dead at 2) and a
+    // fractional one truncates (2.9 counts as 2, dead at 3): the same rule
+    // Node and Python use, instead of dead-lettering the envelope unread as
+    // Go's int field did before.
+    const enqueue = async (text: object): Promise<void> => {
+      const response = await fetch(url + '/v1/flaky-enq', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: JSON.stringify(text) }),
+      });
+      assert.equal(response.status, 201);
+    };
+    await enqueue({ payload: { task: 'abc' }, attempts: 'abc' });
+    await waitFor('a non-numeric attempts to dead-letter at 2', async () => (await flakyDead()).attempts === 4);
+    await enqueue({ payload: { task: 'frac' }, attempts: 2.9 });
+    await waitFor('a fractional attempts to dead-letter at 3', async () => (await flakyDead()).attempts === 7);
+    assert.deepEqual(await flakyDead(), { attempts: 7, lastError: 'flaky boom' });
   } finally {
     service?.kill('SIGKILL');
     await rm(dir, { recursive: true, force: true });

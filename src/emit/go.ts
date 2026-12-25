@@ -657,6 +657,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
   lines.push('\t"net/url"');
   lines.push('\t"os"');
   // The queue consumer names the payload keys a job does not declare (B300).
+  if (jobs.length > 0) lines.push('\t"math"');
   if (jobs.length > 0) lines.push('\t"sort"');
   lines.push('\t"strconv"');
   // The raw-body branch reads the media type; jobs also name payload keys.
@@ -826,7 +827,12 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
     lines.push('\t\t}');
     lines.push('\t\tvar envelope struct {');
     lines.push('\t\t\tPayload  any ' + backtick + 'json:"payload"' + backtick);
-    lines.push('\t\t\tAttempts int ' + backtick + 'json:"attempts"' + backtick);
+    // any, not int: a publisher that wrote "3" or 2.9 (valid JSON, wrong
+    // type for the contract's int) made json.Unmarshal fail and dead-lettered
+    // the whole message as unreadable, while Node and Python read the field
+    // with the dead-letter reader's fallback. envelopeAttempts below does
+    // the same here.
+    lines.push('\t\t\tAttempts any ' + backtick + 'json:"attempts"' + backtick);
     // B298: the id the publisher stamped, the same string the Node consumer
     // hands the body as io.messageId. any, not string: a producer that wrote
     // a number must still be readable instead of dead-lettered.
@@ -860,7 +866,7 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
     lines.push('\t\tif err == nil {');
     lines.push('\t\t\tcontinue');
     lines.push('\t\t}');
-    lines.push('\t\tattempts := envelope.Attempts + 1');
+    lines.push('\t\tattempts := envelopeAttempts(envelope.Attempts) + 1');
     lines.push('\t\tlastError := describeError(err)');
     lines.push('\t\tif attempts > retry {');
     lines.push('\t\t\t// One line, no payload: the reason a job disappeared is the log.');
@@ -1057,6 +1063,17 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
     lines.push('\t\treturn 30 * time.Second');
     lines.push('\t}');
     lines.push('\treturn delay');
+    lines.push('}');
+    lines.push('');
+    lines.push('// envelopeAttempts reads the envelope attempts as the dead-letter reader');
+    lines.push('// does: the contract declares int, so a non-number or bool is 0 and a');
+    lines.push('// fractional number truncates toward zero, the Node and Python rule.');
+    lines.push('func envelopeAttempts(value any) int {');
+    lines.push('\tnumber, ok := value.(float64)');
+    lines.push('\tif !ok || math.IsNaN(number) || math.IsInf(number, 0) {');
+    lines.push('\t\treturn 0');
+    lines.push('\t}');
+    lines.push('\treturn int(number)');
     lines.push('}');
     lines.push('');
     lines.push('// describeError names a failure for the log and the dead letter: a');
