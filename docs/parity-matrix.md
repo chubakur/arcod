@@ -87,6 +87,9 @@ Notes:
   straight into the store and the Go one with an envelope whose attempts is
   "3" and lastError is 7; both memory stores also pin the true/1/1.0 drop
   pairs).
+  A service whose store is sql publishes through the outbox row and still
+  reaches the dead letter of a failing job with io.dead/io.drop: the broker
+  holds it, not the sql store (test/sql-queue-dead.test.ts, sql memory driver).
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is
