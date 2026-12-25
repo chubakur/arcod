@@ -106,6 +106,13 @@ Notes:
   A service whose store is sql publishes through the outbox row and still
   reaches the dead letter of a failing job with io.dead/io.drop: the broker
   holds it, not the sql store (test/sql-queue-dead.test.ts, sql memory driver).
+  Outbox parity is partial: Node routes sql+queue publishes through
+  `arcod_outbox` and runs the relay; the Python sql client now carries the
+  same store methods (`outbox_append/outbox_pending/outbox_mark`,
+  `test/python-outbox-sql.test.ts`), but its `publish` does not use them yet;
+  the Go kit has no outbox methods. Until the wiring lands, a Go or Python
+  sql+queue service publishes straight to the broker, as Node did before the
+  outbox.
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is

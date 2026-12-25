@@ -129,6 +129,7 @@ export function pythonSqlModule(mod: ModuleNode, svc: ServiceNode, dialectName: 
   lines.push('import os');
   lines.push('import sys');
   lines.push('import threading');
+  lines.push('import time');
   lines.push('import uuid');
   lines.push('from urllib.parse import unquote, urlparse');
   lines.push('');
@@ -471,7 +472,26 @@ def _decode_cursor(cursor):
   lines.push('        self.execute("COMMIT")');
   lines.push('');
   lines.push('    def rollback(self):');
-  lines.push('        self.execute("ROLLBACK")');
+  lines.push('        self.execute(\"ROLLBACK\")');
+  lines.push('');
+  // B361: the transactional outbox, the same table Node relays. A body's
+  // publish writes a row inside the open transaction; a relay loop later
+  // pushes it to the broker and marks it published.
+  lines.push('    def outbox_append(self, message_id, topic, payload, due_at=None):');
+  lines.push('        \"\"\"Write an event row in the current transaction.\"\"\"');
+  lines.push('        now = int(time.time() * 1000)');
+  lines.push('        created = int(due_at) if due_at else now');
+  lines.push('        return self.execute(\"INSERT INTO arcod_outbox (id, topic, payload, created_at) VALUES (%s, %s, %s, %s)\", (str(message_id), str(topic), str(payload), created))');
+  lines.push('');
+  lines.push('    def outbox_pending(self, limit=100):');
+  lines.push('        \"\"\"Rows whose due moment has come and that no relay has sent.\"\"\"');
+  lines.push('        now = int(time.time() * 1000)');
+  lines.push('        return self.query(\"SELECT id, topic, payload FROM arcod_outbox WHERE published_at IS NULL AND created_at <= %s ORDER BY created_at LIMIT %s\", (now, int(limit)))');
+  lines.push('');
+  lines.push('    def outbox_mark(self, message_id):');
+  lines.push('        now = int(time.time() * 1000)');
+  lines.push('        self.execute(\"UPDATE arcod_outbox SET published_at = %s WHERE id = %s\", (now, str(message_id)))');
+  lines.push('        return True');
   lines.push('');
   lines.push('    def migrate(self):');
   lines.push('        \"\"\"Applies the changelog deterministically. A version already in');
