@@ -1084,10 +1084,16 @@ lines.push('');
     lines.push('');
     lines.push('');
     lines.push('def _attempts(value):');
-    lines.push('    try:');
-    lines.push('        return int(value or 0)');
-    lines.push('    except (TypeError, ValueError):');
+    // The contract declares attempts int, and the dead-letter reader falls
+    // back to 0 for any other type: bool and strings included, as Go and Node
+    // do. A fractional number truncates toward zero like Go int(attempts).
+    lines.push('    if isinstance(value, bool) or not isinstance(value, (int, float)):');
     lines.push('        return 0');
+    lines.push('    if isinstance(value, float):');
+    lines.push('        if value != value or abs(value) == float("inf"):');
+    lines.push('            return 0');
+    lines.push('        return int(value)');
+    lines.push('    return value');
     lines.push('');
     lines.push('');
     lines.push('def retry_delay(attempts):');

@@ -355,6 +355,42 @@ test('a JSON null envelope runs the job with a null payload instead of stopping 
   assert.deepEqual(dead, []);
 });
 
+test('a bad or fractional attempts in the envelope falls back and truncates like the dead-letter reader', async () => {
+  const calls: Array<[string, string]> = [];
+  const queue: string[] = [
+    JSON.stringify({ payload: { reportId: 'bad' }, attempts: 'abc' }),
+    JSON.stringify({ payload: { reportId: 'frac' }, attempts: 2.9 }),
+  ];
+  const queueDriver = {
+    async receive() {
+      return queue.length > 0 ? queue.shift()! : null;
+    },
+    async requeue(_topic: string, raw: string) {
+      calls.push(['requeue', raw]);
+      queue.push(raw);
+    },
+    async toDead(_topic: string, raw: string) {
+      calls.push(['dead', raw]);
+    },
+  };
+  const src = consumerSource([{ topic: 'jobs', handler: 'process', params: ['reportId'], retry: 1 }]);
+  const factory = new Function('queueDriver', 'makeIo', 'setTimeout', 'QUEUE_POLL_MS', 'process',
+    src + '\nreturn { runConsumer, stop() { consumersStopped = true; } };');
+  const fn = async () => { throw new Error('downstream is down'); };
+  const loaded = factory(queueDriver, () => ({}), setTimeout, 1, fn) as {
+    runConsumer: (spec: unknown) => Promise<void>;
+    stop: () => void;
+  };
+  const run = loaded.runConsumer({ topic: 'jobs', fn, params: ['reportId'], retry: 1 });
+  await waitFor(() => calls.length === 3, 3000);
+  loaded.stop();
+  await run;
+  assert.deepEqual(calls.map((call) => call[0]), ['requeue', 'dead', 'dead']);
+  assert.equal(JSON.parse(calls[0][1]).attempts, 1, 'a non-numeric attempts counts as 0, so the first failure requeues');
+  assert.equal(JSON.parse(calls[1][1]).attempts, 3, '2.9 truncates to 2, plus this failure, same as Go and Python');
+  assert.equal(JSON.parse(calls[2][1]).attempts, 2, 'the requeued message fails once more and dead-letters');
+});
+
 test(
   'a failing attempt is requeued and the next one exhausts the budget',
   async () => {

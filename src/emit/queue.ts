@@ -623,7 +623,14 @@ async function runConsumer(spec) {
         }
         continue;
       }
-      const attempts = Number(envelope.attempts || 0) + 1;
+      // The contract declares attempts int, and the dead-letter reader
+      // falls back to 0 on any other type. A non-numeric string used to make
+      // Number(...) NaN, so attempts > retry stayed false and the message
+      // requeued forever; a fractional number is truncated as Go and Python do.
+      const carried = typeof envelope.attempts === 'number' && Number.isFinite(envelope.attempts)
+        ? Math.trunc(envelope.attempts)
+        : 0;
+      const attempts = carried + 1;
       const maxAttempts = spec.retry + 1;
       const lastError = String((error && error.message) || error);
       try {

@@ -279,6 +279,16 @@ test('a python job consumes the Node envelope, retries, and dead-letters (B143.2
     assert.deepEqual(deadEntries(redis, 'failures')[1], { payload: null, attempts: 0, lastError: 'unreadable message' });
     const listedAgain = await fetch('http://127.0.0.1:' + port + '/v1/dead/failures');
     assert.deepEqual(await listedAgain.json(), { count: 2 });
+
+    // A bad attempts field reads as 0 and a fractional one truncates, the
+    // dead-letter reader's rule and Node's: "abc" requeues once and dies with
+    // attempts 2; 2.9 counts as 2, so the next failure dead-letters as 3.
+    redis.lists.set('arcod:q:failures', [JSON.stringify({ payload: { id: 'abc' }, attempts: 'abc' })]);
+    await waitFor('a non-numeric attempts to dead-letter after the retry', () => deadEntries(redis, 'failures').length === 3);
+    assert.deepEqual(deadEntries(redis, 'failures')[2], { payload: { id: 'abc' }, attempts: 2, lastError: 'Unavailable' });
+    redis.lists.set('arcod:q:failures', [JSON.stringify({ payload: { id: 'frac' }, attempts: 2.9 })]);
+    await waitFor('a fractional attempts to dead-letter', () => deadEntries(redis, 'failures').length === 4);
+    assert.deepEqual(deadEntries(redis, 'failures')[3], { payload: { id: 'frac' }, attempts: 3, lastError: 'Unavailable' });
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));
