@@ -74,17 +74,32 @@ async function freePort(): Promise<number> {
   });
 }
 
-async function waitForHealth(url: string): Promise<void> {
-  for (let attempt = 0; attempt < 300; attempt += 1) {
+// A fixed attempt count is not a time budget: a refused fetch costs ~0 ms, so
+// 300 tries ran out in 30 s and a python child still starting under a loaded
+// batch looked dead. Keep a wall-clock deadline, and notice the child exiting
+// instead of waiting the whole budget out on a dead process.
+const HEALTH_DEADLINE_MS = 60000;
+
+async function waitForHealth(url: string, child: ReturnType<typeof spawn>, log: string[]): Promise<void> {
+  const deadline = Date.now() + HEALTH_DEADLINE_MS;
+  let healthy = 0;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error('the python service exited before answering /healthz at ' + url + ': ' + log.join('').slice(-2000));
+    }
     try {
       const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000), headers: { connection: 'close' } });
-      if (response.ok) return;
+      // A single answer can come from a neighbour that owns the port; two
+      // with our child alive mean the socket is ours.
+      healthy = response.ok ? healthy + 1 : 0;
+      if (healthy >= 2) return;
     } catch {
       // The socket is not up yet; retry until the budget runs out.
+      healthy = 0;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error('the python service never answered /healthz at ' + url);
+  throw new Error('the python service never answered /healthz at ' + url + ' in ' + HEALTH_DEADLINE_MS + 'ms: ' + log.join('').slice(-2000));
 }
 
 test(
@@ -114,10 +129,10 @@ test(
       // probe and the listen; a fresh port is cheaper than reporting the
       // neighbour's EADDRINUSE as a missing health answer.
       let url = '';
-      const log: string[] = [];
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const port = await freePort();
         url = 'http://127.0.0.1:' + port;
+        const log: string[] = [];
         const child = spawn('python3', [join(serviceDir!, 'main.py')], {
           cwd: serviceDir!,
           env: { ...process.env, PORT: String(port) },
@@ -127,10 +142,12 @@ test(
         child.stdout?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
         child.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
         try {
-          await waitForHealth(url);
+          await waitForHealth(url, child, log);
           break;
         } catch (error) {
           child.kill('SIGKILL');
+          // A port lost to a neighbour is worth a fresh port: the child
+          // exited with that reason in the log; otherwise the message says why.
           if (attempt === 2) throw new Error((error as Error).message + ': ' + log.join(''));
         }
       }
