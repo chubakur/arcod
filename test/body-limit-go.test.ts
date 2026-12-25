@@ -70,17 +70,32 @@ async function freePort(): Promise<number> {
   });
 }
 
-async function waitForHealth(url: string): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+// A fixed attempt count is not a time budget: a refused fetch costs ~0 ms, so
+// 100 tries ran out in 10 s and a go child still starting under a loaded batch
+// looked dead. Keep a wall-clock deadline, and notice the child exiting
+// instead of waiting the whole budget out on a dead process.
+const HEALTH_DEADLINE_MS = 30000;
+
+async function waitForHealth(url: string, child: ReturnType<typeof spawn>, log: string[]): Promise<void> {
+  const deadline = Date.now() + HEALTH_DEADLINE_MS;
+  let healthy = 0;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error('the go service exited before answering /healthz at ' + url + ': ' + log.join('').slice(-2000));
+    }
     try {
       const response = await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) });
-      if (response.ok) return;
+      // A single answer can come from a neighbour that owns the port; two
+      // with our child alive mean the socket is ours.
+      healthy = response.ok ? healthy + 1 : 0;
+      if (healthy >= 2) return;
     } catch {
       // The socket is not up yet; retry until the budget runs out.
+      healthy = 0;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error('the go service never answered /healthz at ' + url);
+  throw new Error('the go service never answered /healthz at ' + url + ' in ' + HEALTH_DEADLINE_MS + 'ms: ' + log.join('').slice(-2000));
 }
 
 test(
@@ -108,8 +123,11 @@ test(
       assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
       const port = await freePort();
       const url = 'http://127.0.0.1:' + port;
-      service = spawn(binary, [], { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
-      await waitForHealth(url);
+      const log: string[] = [];
+      service = spawn(binary, [], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+      service.stdout?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+      service.stderr?.on('data', (chunk: Buffer) => log.push(chunk.toString()));
+      await waitForHealth(url, service, log);
 
       const post = async (path: string, body: string): Promise<{ status: number; text: string }> => {
         const response = await fetch(url + path, {
