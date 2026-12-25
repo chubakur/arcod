@@ -65,6 +65,10 @@ const SPEC = [
   '      route: "GET /v1/flagdrop"',
   '    }',
   '',
+  '    public op nullpay() -> { count: int, payloadNull: boolean, attempts: int, lastError: string, stringDrop: boolean, nullDrop: boolean, left: int } {',
+  '      route: "GET /v1/nullpay"',
+  '    }',
+  '',
   '    public op flakySend(task: string) -> { ok: boolean } {',
   '      route: "POST /v1/flaky"',
   '    }',
@@ -238,6 +242,35 @@ const BODIES: Record<string, string> = {
 		}
 	}
 	return map[string]any{"drops": drops}, nil
+}
+`,
+  // A JSON null payload keeps its retry history in QueueDeadLetters, and
+  // QueueDrop matches it with a nil payload; the string "null" is a different
+  // payload, as in the Node and Python kits.
+  nullpay: `func opNullpay(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	if err := io.QueueDead("nulls", \`{"payload":null,"attempts":2,"lastError":"empty"}\`); err != nil {
+		return nil, err
+	}
+	entries, err := io.QueueDeadLetters("nulls")
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != 1 {
+		return map[string]any{"count": len(entries)}, nil
+	}
+	stringDrop, err := io.QueueDrop("nulls", "null")
+	if err != nil {
+		return nil, err
+	}
+	nullDrop, err := io.QueueDrop("nulls", nil)
+	if err != nil {
+		return nil, err
+	}
+	left, err := io.QueueDeadLetters("nulls")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"count": len(entries), "payloadNull": entries[0].Payload == nil, "attempts": entries[0].Attempts, "lastError": entries[0].LastError, "stringDrop": stringDrop, "nullDrop": nullDrop, "left": len(left)}, nil
 }
 `,
   send: `func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
@@ -444,6 +477,13 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
     const flagdrop = await fetch(url + '/v1/flagdrop');
     assert.equal(flagdrop.status, 200);
     assert.deepEqual(await flagdrop.json(), { drops: [false, true, false, true, false, true, false, true, false, true, false, true] });
+
+    // A null payload keeps its retry history and drops by nil; the string
+    // "null" is a different payload. The Python and Node memory tests pin the
+    // same case.
+    const nullpay = await fetch(url + '/v1/nullpay');
+    assert.equal(nullpay.status, 200);
+    assert.deepEqual(await nullpay.json(), { count: 1, payloadNull: true, attempts: 2, lastError: 'empty', stringDrop: false, nullDrop: true, left: 0 });
 
     // retry: 1 requeues once through QueueRequeue on the memory store, then
     // the second failure lands in the dead letter with attempts 2, as in the

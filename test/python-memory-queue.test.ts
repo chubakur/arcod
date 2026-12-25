@@ -329,6 +329,14 @@ test('python memory dead() reads a planted plain line and drops by the parsed pa
     '    io.drop("flaglists", [1]), io.drop("flaglists", [True]),',
     '    io.drop("numlists", [True]), io.drop("numlists", [1]),',
     ']))',
+    '# A JSON null payload is read as None with its retry history, and drop(None)',
+    '# matches it; the string "null" is a different payload.',
+    'io.queue.call("RPUSH", "arcod:q:nulls:dead", json.dumps({"payload": None, "attempts": 2, "lastError": "empty"}))',
+    'print(json.dumps(io.dead("nulls")))',
+    'print(json.dumps(io.drop("nulls", "null")))',
+    'print(json.dumps(io.drop("nulls", None)))',
+    'print(json.dumps(io.drop("nulls", None)))',
+    'print(json.dumps(io.dead("nulls")))',
   ].join('\n');
   const env: NodeJS.ProcessEnv = { ...process.env, SERVICE_DIR: join(built.dir, 'service'), KV_DRIVER: 'memory' };
   delete env.KV_URL;
@@ -353,4 +361,10 @@ test('python memory dead() reads a planted plain line and drops by the parsed pa
   // so a wrong-type drop would take the line meant for the other call.
   assert.deepEqual(lines[6], [false, true, false, true, false, true, false, true, false, true, false, true],
     'true and 1 (and 1.0, in objects and lists) are distinct payloads');
+  assert.deepEqual(lines[7], [{ payload: null, attempts: 2, lastError: 'empty' }],
+    'a null payload keeps its retry history and reads as None');
+  assert.equal(lines[8], false, 'the string "null" is not the null payload');
+  assert.equal(lines[9], true, 'drop(None) matches the null payload');
+  assert.equal(lines[10], false, 'the null payload is gone after the drop');
+  assert.deepEqual(lines[11], []);
 });
