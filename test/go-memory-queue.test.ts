@@ -57,6 +57,14 @@ const SPEC = [
   '      route: "GET /v1/raw"',
   '    }',
   '',
+  '    public op flakySend(task: string) -> { ok: boolean } {',
+  '      route: "POST /v1/flaky"',
+  '    }',
+  '',
+  '    public op flakyDead() -> { attempts: int, lastError: string } {',
+  '      route: "GET /v1/flaky-dead"',
+  '    }',
+  '',
   '    job work(id: string) {',
   '      on: events.orders',
   '      retry: 0',
@@ -65,6 +73,11 @@ const SPEC = [
   '    job fail(task: string) {',
   '      on: events.bad',
   '      retry: 0',
+  '    }',
+  '',
+  '    job flaky(task: string) {',
+  '      on: events.flaky',
+  '      retry: 1',
   '    }',
   '  }',
   '}',
@@ -179,6 +192,38 @@ const BODIES: Record<string, string> = {
 		return nil, err
 	}
 	return map[string]any{"ok": true}, nil
+}
+`,
+  flakySend: `func opFlakySend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	task, _ := in["task"].(string)
+	ok, err := io.QueuePublish("flaky", map[string]any{"task": task})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": ok}, nil
+}
+`,
+  flaky: `func opFlaky(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	return nil, errors.New("flaky boom")
+}
+`,
+  flakyDead: `func opFlakyDead(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	entries, err := io.QueueDeadLetters("flaky")
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return map[string]any{"attempts": 0, "lastError": ""}, nil
+	}
+	attempts := 0
+	lastError := ""
+	for _, entry := range entries {
+		attempts += entry.Attempts
+		if entry.LastError != "" {
+			lastError = entry.LastError
+		}
+	}
+	return map[string]any{"attempts": attempts, "lastError": lastError}, nil
 }
 `,
 };
@@ -305,6 +350,25 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
     const raw = await fetch(url + '/v1/raw');
     assert.equal(raw.status, 200);
     assert.deepEqual(await raw.json(), { count: 1, payload: 'plain line', attempts: 0, lastError: '', removed: true, left: 0 });
+
+    // retry: 1 requeues once through QueueRequeue on the memory store, then
+    // the second failure lands in the dead letter with attempts 2, as in the
+    // Node and Python memory tests.
+    const flakyDead = async (): Promise<{ attempts: number; lastError: string }> => {
+      const response = await fetch(url + '/v1/flaky-dead');
+      assert.equal(response.status, 200);
+      return (await response.json()) as { attempts: number; lastError: string };
+    };
+    assert.deepEqual(await flakyDead(), { attempts: 0, lastError: '' });
+    const flaky = await fetch(url + '/v1/flaky', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ task: 'f1' }),
+    });
+    assert.equal(flaky.status, 201);
+    assert.deepEqual(await flaky.json(), { ok: true });
+    await waitFor('the flaky job to exhaust its retry', async () => (await flakyDead()).attempts === 2);
+    assert.deepEqual(await flakyDead(), { attempts: 2, lastError: 'flaky boom' });
   } finally {
     service?.kill('SIGKILL');
     await rm(dir, { recursive: true, force: true });
