@@ -89,9 +89,11 @@ interface FakeRedis {
   lists: Map<string, string[]>;
   zsets: Map<string, Array<{ score: number; member: string }>>;
   commands: string[][];
-  // Keys whose LRANGE answers a simple string instead of an array, the reply
-  // a broken/other broker could send.
+  // Keys whose LRANGE answers a simple string instead of an array, and keys
+  // whose LLEN answers a simple string, the reply a broken/other broker could
+  // send.
   plainRange: Set<string>;
+  plainLlen: Set<string>;
   close: () => Promise<void>;
 }
 
@@ -100,6 +102,7 @@ function fakeRedis(): Promise<FakeRedis> {
   const zsets = new Map<string, Array<{ score: number; member: string }>>();
   const commands: string[][] = [];
   const plainRange = new Set<string>();
+  const plainLlen = new Set<string>();
   const server = net.createServer((socket) => {
     const reader = respReader();
     socket.on('data', (chunk) => {
@@ -124,7 +127,10 @@ function fakeRedis(): Promise<FakeRedis> {
         lists.set(key, list);
         return ':' + list.length + '\r\n';
       }
-      if (verb === 'LLEN' && key !== undefined) return ':' + (lists.get(key)?.length ?? 0) + '\r\n';
+      if (verb === 'LLEN' && key !== undefined) {
+        if (plainLlen.has(key)) return '+not-a-count\r\n';
+        return ':' + (lists.get(key)?.length ?? 0) + '\r\n';
+      }
       if (verb === 'LRANGE' && key !== undefined) {
         if (plainRange.has(key)) return '+not-an-array\r\n';
         const list = lists.get(key) ?? [];
@@ -152,7 +158,7 @@ function fakeRedis(): Promise<FakeRedis> {
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       const port = typeof address === 'object' && address !== null ? address.port : 0;
-      resolve({ port, lists, zsets, commands, plainRange, close: () => new Promise<void>((done) => server.close(() => done())) });
+      resolve({ port, lists, zsets, commands, plainRange, plainLlen, close: () => new Promise<void>((done) => server.close(() => done())) });
     });
   });
 }
@@ -430,7 +436,7 @@ test('a python body calls io.queuePublish, the spelling the capability declares'
   }
 });
 
-test('language: python dead() and drop() treat a non-array LRANGE as an empty dead letter', async () => {
+test('language: python dead() and drop() treat a non-array LRANGE or non-integer LLEN as an empty dead letter', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'arcod-python-deadrange-'));
   await mkdir(join(dir, 'impl'), { recursive: true });
   await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
@@ -442,6 +448,8 @@ test('language: python dead() and drop() treat a non-array LRANGE as an empty de
   const port = await freePort();
   redis.lists.set('arcod:q:odd:dead', ['{"payload":"alpha","attempts":1,"lastError":"boom"}']);
   redis.plainRange.add('arcod:q:odd:dead');
+  redis.lists.set('arcod:q:weird:dead', ['{"payload":"beta","attempts":1,"lastError":"boom"}']);
+  redis.plainLlen.add('arcod:q:weird:dead');
   const child = spawn('python3', [join(built.dir, 'service', 'main.py')], {
     env: { ...process.env, PORT: String(port), QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -469,6 +477,16 @@ test('language: python dead() and drop() treat a non-array LRANGE as an empty de
     assert.deepEqual(await clear.json(), { removed: false });
     assert.equal(redis.commands.some((args) => args[0] === 'LREM' && args[1] === 'arcod:q:odd:dead'), false,
       'drop must not LREM from a non-array reply');
+    const weirdCount = await fetch(base + '/v1/dead/weird');
+    assert.equal(weirdCount.status, 200, 'dead() must not crash on a non-integer LLEN');
+    assert.deepEqual(await weirdCount.json(), { count: 0 });
+    const weirdClear = await fetch(base + '/v1/clear', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'weird', payload: 'beta' }),
+    });
+    assert.ok(weirdClear.ok, 'clear on a non-integer LLEN answered ' + weirdClear.status);
+    assert.deepEqual(await weirdClear.json(), { removed: false });
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => setTimeout(resolve, 100));

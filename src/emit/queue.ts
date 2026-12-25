@@ -388,7 +388,10 @@ function createRedisQueueDriver(url) {
     async dead(topic) {
       const key = QUEUE_PREFIX + topic + ':dead';
       const length = Number(await command('LLEN', key));
-      if (length === 0) return [];
+      // A broker that answers LLEN with something that is not a count reads
+      // as an empty dead letter, as Go guards it; LRANGE with NaN would be a
+      // broker error instead.
+      if (!Number.isFinite(length) || length <= 0) return [];
       const values = await command('LRANGE', key, '0', String(length - 1));
       return Array.isArray(values) ? values.map(String) : [];
     },

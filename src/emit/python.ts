@@ -3183,7 +3183,10 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('    def dead(self, topic):');
     lines.push('        key = QUEUE_PREFIX + topic + ":dead"');
     lines.push('        count = self._queue_call("LLEN", key)');
-    lines.push('        if not count:');
+    // A broker that answers LLEN with something that is not a positive count
+    // reads as an empty dead letter, as Go guards it; count - 1 on a string
+    // would raise TypeError.
+    lines.push('        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:');
     lines.push('            return []');
     lines.push('        values = self._queue_call("LRANGE", key, "0", str(count - 1)) or []');
     // A broker reply that is not an array is an empty dead letter, as the Go
@@ -3196,7 +3199,7 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     lines.push('    def drop(self, topic, payload):');
     lines.push('        key = QUEUE_PREFIX + topic + ":dead"');
     lines.push('        count = self._queue_call("LLEN", key)');
-    lines.push('        if not count:');
+    lines.push('        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:');
     lines.push('            return False');
     lines.push('        values = self._queue_call("LRANGE", key, "0", str(count - 1)) or []');
     lines.push('        if not isinstance(values, list):');

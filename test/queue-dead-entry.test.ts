@@ -92,7 +92,7 @@ const impl = {
   dropIt: 'export async function dropIt(input, io) { return { result: { dropped: await io.drop(String(input.topic), input.payload) } }; }',
 };
 
-function fakeRedis(seed: Record<string, string[]>) {
+function fakeRedis(seed: Record<string, string[]>, oddLlen: Set<string> = new Set()) {
   const lists = new Map<string, string[]>(Object.entries(seed));
   const server = net.createServer((socket) => {
     const reader = respReader();
@@ -101,8 +101,16 @@ function fakeRedis(seed: Record<string, string[]>) {
       for (const args of reader.feed(chunk)) {
         const [verb, key] = args;
         if (verb === 'PING') { socket.write('+PONG\r\n'); continue; }
-        if (verb === 'LLEN' && key !== undefined) { socket.write(':' + (lists.get(key)?.length ?? 0) + '\r\n'); continue; }
+        if (verb === 'LLEN' && key !== undefined) {
+          if (oddLlen.has(key)) { socket.write('+not-a-count\r\n'); continue; }
+          socket.write(':' + (lists.get(key)?.length ?? 0) + '\r\n');
+          continue;
+        }
         if (verb === 'LRANGE' && key !== undefined) {
+          if (args[3] === undefined || !/^-?[0-9]+$/.test(args[3])) {
+            socket.write('-ERR value is not an integer or out of range\r\n');
+            continue;
+          }
           const list = lists.get(key) ?? [];
           const stop = Number(args[3]);
           const chunk2 = list.slice(Number(args[2]), stop < 0 ? list.length : stop + 1);
@@ -165,6 +173,30 @@ test('the node facade reads and drops a plain dead letter line like its siblings
 
     const missing = await post('/v1/drop', { topic: 'jobs', payload: 'plain' });
     assert.deepEqual(await missing.json(), { dropped: false }, 'a second drop is false');
+  } finally {
+    await svc.stop();
+    await redis.close();
+  }
+});
+
+test('a non-integer LLEN reads as an empty dead letter in the node redis driver', async () => {
+  const redis = await fakeRedis(
+    { 'arcod:q:weird:dead': ['{"payload":"a","attempts":1,"lastError":"boom"}'] },
+    new Set(['arcod:q:weird:dead']),
+  );
+  const svc = await startService(SPEC, { impl, env: { QUEUE_REDIS_URL: 'redis://127.0.0.1:' + redis.port } });
+  const post = (path: string, body: unknown) => fetch(svc.base + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  try {
+    const read = await post('/v1/dead', { topic: 'weird' });
+    assert.equal(read.status, 201, 'dead() must not turn a bogus LLEN into an LRANGE error');
+    assert.deepEqual((await read.json() as { items: unknown }).items, []);
+    const dropped = await post('/v1/drop', { topic: 'weird', payload: 'a' });
+    assert.equal(dropped.status, 201);
+    assert.deepEqual(await dropped.json(), { dropped: false });
   } finally {
     await svc.stop();
     await redis.close();

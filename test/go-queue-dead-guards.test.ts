@@ -98,7 +98,11 @@ func TestDeadLettersOnNonArrayRange(t *testing.T) {
 					}
 					switch args[0] {
 					case "LLEN":
-						_, _ = c.Write([]byte(":1\r\n"))
+						if len(args) > 1 && strings.HasPrefix(args[1], "arcod:q:worse") {
+							_, _ = c.Write([]byte("+not-a-count\r\n"))
+						} else {
+							_, _ = c.Write([]byte(":1\r\n"))
+						}
 					case "LRANGE":
 						_, _ = c.Write([]byte("+not-an-array\r\n"))
 					default:
@@ -122,6 +126,14 @@ func TestDeadLettersOnNonArrayRange(t *testing.T) {
 	removed, err := io.QueueDrop("bad", "x")
 	if err != nil || removed {
 		t.Fatalf("QueueDrop on a non-array reply answered %v err=%v", removed, err)
+	}
+	entries, err = io.QueueDeadLetters("worse")
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("QueueDeadLetters on a non-integer LLEN answered %d entries err=%v", len(entries), err)
+	}
+	removed, err = io.QueueDrop("worse", "x")
+	if err != nil || removed {
+		t.Fatalf("QueueDrop on a non-integer LLEN answered %v err=%v", removed, err)
 	}
 }
 `;
