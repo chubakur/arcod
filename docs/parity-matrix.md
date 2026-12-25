@@ -85,7 +85,8 @@ Notes:
   the same reading on their memory stores, both with a `retry: 1` job that
   requeues once and reaches attempts 2, the Python one with a line planted
   straight into the store and the Go one with an envelope whose attempts is
-  "3" and lastError is 7).
+  "3" and lastError is 7; both memory stores also pin the true/1/1.0 drop
+  pairs).
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is

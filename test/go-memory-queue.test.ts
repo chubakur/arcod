@@ -61,6 +61,10 @@ const SPEC = [
   '      route: "GET /v1/malformed"',
   '    }',
   '',
+  '    public op flagdrop() -> { drops: list<boolean> } {',
+  '      route: "GET /v1/flagdrop"',
+  '    }',
+  '',
   '    public op flakySend(task: string) -> { ok: boolean } {',
   '      route: "POST /v1/flaky"',
   '    }',
@@ -189,6 +193,51 @@ const BODIES: Record<string, string> = {
 		return nil, err
 	}
 	return map[string]any{"count": len(entries), "b": payload["b"], "a": payload["a"], "attempts": entries[0].Attempts, "lastError": entries[0].LastError, "removed": removed, "left": len(left)}, nil
+}
+`,
+  // JSON values, not Go conversion: true, 1.0, a flag true, a flag 1, a list
+  // of true and a list of 1.0 are different payloads, and 1.0 still matches
+  // the number 1.
+  flagdrop: `func opFlagdrop(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	seeds := [][2]string{
+		{"bools", \`{"payload":true}\`},
+		{"nums", \`{"payload":1.0}\`},
+		{"flags", \`{"payload":{"flag":true}}\`},
+		{"counts", \`{"payload":{"flag":1}}\`},
+		{"flaglists", \`{"payload":[true]}\`},
+		{"numlists", \`{"payload":[1.0]}\`},
+	}
+	for _, seed := range seeds {
+		if err := io.QueueDead(seed[0], seed[1]); err != nil {
+			return nil, err
+		}
+	}
+	drops := []bool{}
+	drop := func(topic string, payload any) error {
+		ok, err := io.QueueDrop(topic, payload)
+		if err != nil {
+			return err
+		}
+		drops = append(drops, ok)
+		return nil
+	}
+	checks := []struct {
+		topic   string
+		payload any
+	}{
+		{"bools", 1}, {"bools", true},
+		{"nums", true}, {"nums", 1},
+		{"flags", map[string]any{"flag": 1}}, {"flags", map[string]any{"flag": true}},
+		{"counts", map[string]any{"flag": true}}, {"counts", map[string]any{"flag": 1}},
+		{"flaglists", []any{1}}, {"flaglists", []any{true}},
+		{"numlists", []any{true}}, {"numlists", []any{1}},
+	}
+	for _, check := range checks {
+		if err := drop(check.topic, check.payload); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"drops": drops}, nil
 }
 `,
   send: `func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
@@ -388,6 +437,13 @@ test('go queue runs in-process under KV_DRIVER=memory, without redis', { skip: h
     const malformed = await fetch(url + '/v1/malformed');
     assert.equal(malformed.status, 200);
     assert.deepEqual(await malformed.json(), { count: 1, b: 1, a: 2, attempts: 0, lastError: '', removed: true, left: 0 });
+
+    // true and 1 are different payloads: a wrong-type drop answers false and
+    // leaves the line for the right call; 1.0 matches the number 1, as in
+    // Node and Python. The Python memory test pins the same pairs.
+    const flagdrop = await fetch(url + '/v1/flagdrop');
+    assert.equal(flagdrop.status, 200);
+    assert.deepEqual(await flagdrop.json(), { drops: [false, true, false, true, false, true, false, true, false, true, false, true] });
 
     // retry: 1 requeues once through QueueRequeue on the memory store, then
     // the second failure lands in the dead letter with attempts 2, as in the
