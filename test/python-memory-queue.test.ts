@@ -4,7 +4,7 @@
 // not carry RPUSH" and a python queue service could not run under arcod test,
 // while the Node kit's memory queue driver answers the same calls.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -43,8 +43,16 @@ const SPEC = [
   '      route: "GET /v1/dead"',
   '    }',
   '',
-  '    public op dropDead() -> { removed: boolean } {',
+  '    public op dropDead(topic: string, id: string) -> { removed: boolean } {',
   '      route: "POST /v1/drop"',
+  '    }',
+  '',
+  '    public op deadInfo(topic: string) -> { attempts: int, lastError: string, payloadId: string } {',
+  '      route: "GET /v1/dead-info/:topic"',
+  '    }',
+  '',
+  '    public op flakySend(id: string) -> { ok: boolean } {',
+  '      route: "POST /v1/flaky"',
   '    }',
   '',
   '    job work(id: string) -> { ok: boolean } {',
@@ -55,6 +63,11 @@ const SPEC = [
   '    job bad(id: string) {',
   '      on: events.bad',
   '      retry: 0',
+  '    }',
+  '',
+  '    job flaky(id: string) {',
+  '      on: events.flaky',
+  '      retry: 1',
   '    }',
   '  }',
   '}',
@@ -101,7 +114,28 @@ const BODIES: Record<string, string> = {
   ].join('\n'),
   dropDead: [
     'def dropDead(input, io):',
-    '    return {"removed": io.drop("bad", {"id": "x"})}',
+    '    return {"removed": io.drop(input["topic"], {"id": input["id"]})}',
+    '',
+  ].join('\n'),
+  deadInfo: [
+    'def deadInfo(input, io):',
+    '    entries = io.dead(input["topic"])',
+    '    if not entries:',
+    '        return {"attempts": 0, "lastError": "", "payloadId": ""}',
+    '    entry = entries[0]',
+    '    payload = entry["payload"]',
+    '    ident = payload.get("id", "") if isinstance(payload, dict) else ""',
+    '    return {"attempts": entry["attempts"], "lastError": entry["lastError"], "payloadId": str(ident)}',
+    '',
+  ].join('\n'),
+  flakySend: [
+    'def flakySend(input, io):',
+    '    return {"ok": io.publish("flaky", {"id": input["id"]})}',
+    '',
+  ].join('\n'),
+  flaky: [
+    'def flaky(input, io):',
+    '    raise ValueError("boom")',
     '',
   ].join('\n'),
   bad: [
@@ -210,11 +244,95 @@ test('python queue runs in-process under KV_DRIVER=memory, without redis', async
       return ((await response.json()) as { count: number }).count;
     };
     await waitFor('the failing job to reach the dead letter', async () => (await dead()) === 1);
-    const dropped = await fetch(base + '/v1/drop', { method: 'POST' });
+    // The runtime envelope under KV_DRIVER=memory is what dead() reports:
+    // retry: 0 lands attempts 1 with the body's error, payload intact.
+    const info = async (topic: string): Promise<{ attempts: number; lastError: string; payloadId: string }> => {
+      const response = await fetch(base + '/v1/dead-info/' + topic);
+      assert.equal(response.status, 200);
+      return (await response.json()) as { attempts: number; lastError: string; payloadId: string };
+    };
+    assert.deepEqual(await info('bad'), { attempts: 1, lastError: 'boom', payloadId: 'x' },
+      'a failing job with retry: 0 carries attempts 1 and its error on the memory store');
+    const dropped = await fetch(base + '/v1/drop', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'bad', id: 'x' }),
+    });
     assert.equal(dropped.status, 201);
     assert.deepEqual(await dropped.json(), { removed: true });
     await waitFor('drop to clear the dead letter', async () => (await dead()) === 0);
+    const again = await fetch(base + '/v1/drop', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'bad', id: 'x' }),
+    });
+    assert.deepEqual(await again.json(), { removed: false }, 'a second drop of the same payload is false');
+    // retry: 1 requeues once through LPUSH on the memory store, then the
+    // second failure lands in the dead letter with attempts 2.
+    const flaky = await fetch(base + '/v1/flaky', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'y' }),
+    });
+    assert.equal(flaky.status, 201);
+    await waitFor('the flaky job to exhaust its retry', async () => (await info('flaky')).attempts === 2);
+    assert.deepEqual(await info('flaky'), { attempts: 2, lastError: 'boom', payloadId: 'y' });
+    const droppedFlaky = await fetch(base + '/v1/drop', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ topic: 'flaky', id: 'y' }),
+    });
+    assert.deepEqual(await droppedFlaky.json(), { removed: true });
+    assert.deepEqual(await info('flaky'), { attempts: 0, lastError: '', payloadId: '' },
+      'dead() on an empty topic is empty, not an error');
   } finally {
     child.kill('SIGKILL');
   }
+});
+
+test('python memory dead() reads a planted plain line and drops by the parsed payload', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-python-memdead-'));
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'main.arc'), SPEC, 'utf8');
+  for (const [name, body] of Object.entries(BODIES)) {
+    await writeFile(join(dir, 'impl', name + '.py'), body, 'utf8');
+  }
+  const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+  // No broker and no body write reaches a plain dead letter line: the parse
+  // of a line written by an older runtime is proven by planting one in the
+  // memory store the service binds, the way the fake redis test does.
+  const script = [
+    'import json, os, sys',
+    'sys.path.insert(0, os.environ["SERVICE_DIR"])',
+    'import arcodio',
+    'io = arcodio.connect()',
+    'key = "arcod:q:letters:dead"',
+    'io.queue.call("RPUSH", key, "plain")',
+    'io.queue.call("RPUSH", key, json.dumps({"payload": {"b": 1, "a": 2}, "attempts": "3", "lastError": 7}))',
+    'print(json.dumps(io.dead("letters")))',
+    'print(json.dumps(io.dead("nobody")))',
+    'print(json.dumps(io.drop("letters", "plain")))',
+    'print(json.dumps(io.drop("letters", {"a": 2, "b": 1})))',
+    'print(json.dumps(io.dead("letters")))',
+    'print(json.dumps(io.drop("letters", "plain")))',
+  ].join('\n');
+  const env: NodeJS.ProcessEnv = { ...process.env, SERVICE_DIR: join(built.dir, 'service'), KV_DRIVER: 'memory' };
+  delete env.KV_URL;
+  delete env.REDIS_URL;
+  delete env.KV_HOST;
+  delete env.KV_PORT;
+  delete env.QUEUE_REDIS_URL;
+  delete env.QUEUE_URL;
+  const run = spawnSync('python3', ['-c', script], { env, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const lines = run.stdout.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines[0], [
+    { payload: 'plain', attempts: 0, lastError: '' },
+    { payload: { b: 1, a: 2 }, attempts: 0, lastError: '' },
+  ], 'a plain line is a payload without history; malformed envelope fields read as defaults');
+  assert.deepEqual(lines[1], [], 'dead() on a topic with no dead letter is empty');
+  assert.equal(lines[2], true, 'drop matches the plain line by its payload');
+  assert.equal(lines[3], true, 'drop matches an envelope payload regardless of key order');
+  assert.deepEqual(lines[4], []);
+  assert.equal(lines[5], false, 'the dropped plain line is gone');
 });
