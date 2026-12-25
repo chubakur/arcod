@@ -1293,7 +1293,8 @@ test('python sql: sql with a queue composes into one io (B108.8m)', async () => 
   assert.ok(main.includes('import arcodio'));
   assert.ok(main.includes('import arcodsql'));
   assert.ok(main.includes('class Io:'));
-  assert.ok(main.includes('IO = Io(SQL, CLIENT)'));
+  // sql+queue publishes through the outbox wrapper around the composed io.
+  assert.ok(main.includes('IO = OutboxIo(Io(SQL, CLIENT), SQL)'));
   const sql = await readFile(join(dir, 'service', 'arcodsql.py'), 'utf8');
   assert.ok(sql.includes('class Sql'));
   const bus = await readFile(join(dir, 'service', 'arcodio.py'), 'utf8');
@@ -1543,7 +1544,8 @@ test('python sql: sql, the queue and an external service share one io (B108.8n)'
   await writeFile(join(dir, 'main.arc'), spec, 'utf8');
   const built = await buildExample(parse(spec, 'main.arc'), dir);
   const main = await readFile(join(built.dir, 'service', 'main.py'), 'utf8');
-  assert.ok(main.includes('IO = Io(SQL, CLIENT)'));
+  // sql+queue publishes through the outbox wrapper around the composed io.
+  assert.ok(main.includes('IO = OutboxIo(Io(SQL, CLIENT), SQL)'));
   assert.ok(main.includes('import arcodio'));
   assert.ok(main.includes('import arcodsql'));
   const dockerfile = await readFile(join(built.dir, 'service', 'Dockerfile'), 'utf8');

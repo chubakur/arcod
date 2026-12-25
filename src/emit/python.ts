@@ -586,7 +586,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   }
   // A job consumer runs beside the http server: one thread per job, so a
   // slow body does not stop health checks or other routes.
-  if (jobs.length > 0 || schedules.length > 0) {
+  if (jobs.length > 0 || schedules.length > 0 || (hasSql && hasQueue)) {
     lines.push('import threading');
     lines.push('import time');
   }
@@ -594,7 +594,7 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
   lines.push('from urllib.parse import parse_qs, unquote, urlsplit');
   if (hasStore || hasQueue || hasRemote || hasBlob || hasMixedKv || hasOlap || hasVector) lines.push('import arcodio');
   if (hasSql) lines.push('import arcodsql');
-  if (hasIds) lines.push('import uuid');
+  if (hasIds || (hasSql && hasQueue)) lines.push('import uuid');
   if (hasHash) {
     lines.push('import hashlib');
     lines.push('import hmac');
@@ -678,6 +678,57 @@ export function pythonMain(mod: ModuleNode, svc: ServiceNode, bodies: Record<str
     base = hasSql ? 'arcodsql.connect()' : carries ? 'arcodio.connect()' : 'None';
   }
   let ioExpr = base;
+  if (hasSql && hasQueue) {
+    // The sql+queue outbox (B361): a publish writes an arcod_outbox row in the
+    // caller's transaction, as Node does, instead of pushing to the broker
+    // straight away; outbox_loop relays committed rows.
+    lines.push('');
+    lines.push('');
+    lines.push('class OutboxIo:');
+    lines.push('    def __init__(self, base, sql):');
+    lines.push('        self._base = base');
+    lines.push('        self._sql = sql');
+    lines.push('');
+    lines.push('    def publish(self, topic, message):');
+    lines.push('        text = json.dumps({"payload": message, "attempts": 0, "id": str(uuid.uuid4())}, separators=(",", ":"), ensure_ascii=False)');
+    lines.push('        return self._sql.outbox_append(str(uuid.uuid4()), topic, text)');
+    lines.push('');
+    lines.push('    def publishLater(self, topic, message, delaySeconds):');
+    lines.push('        if isinstance(delaySeconds, bool) or not isinstance(delaySeconds, (int, float)) or delaySeconds != delaySeconds or delaySeconds in (float("inf"), float("-inf")) or delaySeconds < 0:');
+    lines.push('            raise ValueError("arcodio: publishLater needs a non-negative delay")');
+    lines.push('        text = json.dumps({"payload": message, "attempts": 0, "id": str(uuid.uuid4())}, separators=(",", ":"), ensure_ascii=False)');
+    lines.push('        due = int(time.time() * 1000) + int(delaySeconds * 1000)');
+    lines.push('        return self._sql.outbox_append(str(uuid.uuid4()), topic, text, due)');
+    lines.push('');
+    lines.push('    queuePublish = publish');
+    lines.push('    queuePublishLater = publishLater');
+    lines.push('');
+    lines.push('    def __getattr__(self, name):');
+    lines.push('        return getattr(self._base, name)');
+    lines.push('');
+    lines.push('');
+    lines.push('def outbox_loop():');
+    lines.push('    while True:');
+    lines.push('        try:');
+    lines.push('            rows = SQL.outbox_pending(20)');
+    lines.push('        except Exception as error:');
+    lines.push('            sys.stderr.write("outbox poll failed: " + str(error) + "\\n")');
+    lines.push('            time.sleep(0.25)');
+    lines.push('            continue');
+    lines.push('        if not rows:');
+    lines.push('            time.sleep(0.1)');
+    lines.push('            continue');
+    lines.push('        for row in rows:');
+    lines.push('            try:');
+    lines.push('                CLIENT.publishEnvelope(str(row.get("topic")), str(row.get("payload")))');
+    lines.push('                SQL.outbox_mark(str(row.get("id")))');
+    lines.push('            except Exception as error:');
+    lines.push('                # Leave the row pending; the next sweep retries it (at-least-once).');
+    lines.push('                sys.stderr.write("outbox publish failed: " + str(error) + "\\n")');
+    lines.push('');
+    lines.push('');
+    ioExpr = 'OutboxIo(' + ioExpr + ', SQL)';
+  }
   if (hasIds) {
     // ids (B108.8o): `new()` is a v4 uuid from the stdlib, so it needs no
     // client; a store still answers every other name through the base io.
@@ -1854,6 +1905,9 @@ def _next_cron_delay(expr):
     const workers = [...jobs.map((job) => 'consume_' + job.name), ...schedules.map((item) => 'schedule_' + item.name)];
     lines.push('    for worker in (' + workers.join(', ') + (workers.length === 1 ? ',):' : '):'));
     lines.push('        threading.Thread(target=worker, daemon=True).start()');
+  }
+  if (hasSql && hasQueue) {
+    lines.push('    threading.Thread(target=outbox_loop, daemon=True).start()');
   }
   lines.push('    server = ThreadingHTTPServer(("0.0.0.0", port), Handler)');
   lines.push('    print("arcod python service ' + svc.name + ' listening on " + str(port), file=sys.stderr)');
@@ -3161,6 +3215,11 @@ export function pythonArcodio(mod: ModuleNode, svc: ServiceNode): string {
     // The member is '<nonce>\\n<json>', the Node format: a consumer in any
     // language strips the nonce at the first newline, not at a space.
     lines.push('        self._queue_call("ZADD", QUEUE_PREFIX + topic + ":later", str(due), nonce + "\\n" + text)');
+    lines.push('        return True');
+    lines.push('');
+    lines.push('    def publishEnvelope(self, topic, text):');
+    lines.push('        # A pre-encoded envelope: the sql+queue outbox relay hands a committed row.');
+    lines.push('        self._queue_call("RPUSH", QUEUE_PREFIX + topic, text)');
     lines.push('        return True');
     lines.push('');
     // B198: the capability calls these queuePublish/queuePublishLater (Node
