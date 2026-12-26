@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
-import { describeViolation } from '../src/constraints.ts';
+import { boundsNote, boundsOf, constraintOf, constraintTable, describeViolation, lengthBoundsOf } from '../src/constraints.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
 import { migrationPlan } from '../src/migrate.ts';
 import { startService } from './harness.ts';
@@ -166,4 +166,61 @@ service api : http {
   assert.equal(a060.length, 1, 'only the bad default is reported');
   assert.equal(a060[0].path, 'types.Site.bad');
   assert.match(a060[0].message, /must be a url/);
+});
+
+test('describeViolation enforces email, enum and geometry directly', () => {
+  const plan = { format: null, enumValues: ['free', 'pro'] };
+  assert.equal(describeViolation(plan, 'pro'), null, 'an allowed enum value passes');
+  assert.equal(describeViolation(plan, 'trial'), 'must be one of free, pro');
+  const email = { format: 'email' as const, enumValues: null };
+  assert.equal(describeViolation(email, 'a@example.com'), null, 'a valid email passes');
+  assert.equal(describeViolation(email, 'nope'), 'must be an email');
+  const geometry = { format: 'geometry' as const, enumValues: null };
+  assert.equal(describeViolation(geometry, 'POLYGON ((0 0, 1 0, 1 1, 0 0))'), null, 'a valid WKT passes');
+  assert.match(String(describeViolation(geometry, 'not a geometry')), /^must be a geometry \(WKT or GeoJSON\):/);
+});
+
+test('bounds and lengths resolve through an alias and narrow at the use site', () => {
+  const source = `module c @0.1.0 {}
+type Count = int(max: 100)
+type Score = number(min: 0.5, max: 9.5)
+type Slug = string(max: 40)
+type Payload = bytes(min: 1, max: 2kb)
+type Tag = string(min: 3)
+type Wide = number(max: 10)
+service S : http {
+  contract {
+    public op submit(count: Count(min: 10), score: Score, slug: Slug(min: 2), payload: Payload(min: 4), tag: Tag, wide: Wide(min: 2)) -> string {
+      route: "POST /v1/s"
+    }
+  }
+}
+`;
+  const mod = parse(source, 'main.arc');
+  const op = specOf(mod).contract[0];
+  assert.ok(op.kind === 'op');
+  const byName = Object.fromEntries(op.params.map((param) => [param.name, param]));
+  assert.deepEqual(boundsOf(mod, byName.count.type), { min: 10, max: 100, integer: true });
+  assert.deepEqual(boundsOf(mod, byName.score.type), { min: 0.5, max: 9.5, integer: false });
+  assert.deepEqual(boundsOf(mod, byName.wide.type), { min: 2, max: 10, integer: false }, 'the use site narrows the alias');
+  assert.deepEqual(lengthBoundsOf(mod, byName.slug.type), { min: 2, max: 40 });
+  assert.deepEqual(lengthBoundsOf(mod, byName.payload.type), { min: 4, max: 2048 });
+  assert.equal(boundsNote(mod, byName.tag.type), 'at least 3 characters', 'a min-only length keeps its unit');
+  assert.deepEqual(constraintTable(mod, op.params), {
+    count: { integer: true, min: 10, max: 100 },
+    score: { min: 0.5, max: 9.5 },
+    slug: { minLength: 2, maxLength: 40 },
+    payload: { minLength: 4, maxLength: 2048, unit: 'bytes' },
+    tag: { minLength: 3 },
+    wide: { min: 2, max: 10 },
+  });
+});
+
+test('constraintOf has no constraint for a union or a record', () => {
+  const mod = parse('module c @0.1.0 {}\ntype Choice = string | number\ntype Pair = { a: string }\n', 'main.arc');
+  const union = mod.types.find((item) => item.name === 'Choice');
+  const record = mod.types.find((item) => item.name === 'Pair');
+  assert.ok(union && record);
+  assert.deepEqual(constraintOf(mod, union.type), { format: null, enumValues: null });
+  assert.deepEqual(constraintOf(mod, record.type), { format: null, enumValues: null });
 });
