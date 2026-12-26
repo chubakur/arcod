@@ -106,20 +106,16 @@ Notes:
   A service whose store is sql publishes through the outbox row and still
   reaches the dead letter of a failing job with io.dead/io.drop: the broker
   holds it, not the sql store (test/sql-queue-dead.test.ts, sql memory driver).
-  Outbox parity is partial: Node routes sql+queue publishes through
-  `arcod_outbox` and runs the relay, and automatically wraps an op that both
-  writes and publishes in one transaction. The Python sql client carries the
-  same store methods (`outbox_append/outbox_pending/outbox_mark`,
-  `test/python-outbox-sql.test.ts`), its `publish`/`publishLater` write the
-  row and `outbox_loop` relays it (`test/python-outbox-publish.test.ts`); an
-  explicitly `transactional op` commits the write and the event together. The Go kit
-  carries the same store methods (`OutboxAppend/OutboxPending/OutboxMark`,
-  `test/go-outbox-sql.test.ts`); on a sql+queue service
-  `QueuePublish/QueueLater` write the row instead of the broker, main calls
-  `EnableOutbox` and starts `OutboxLoop` to relay committed rows, and an
-  `effects`-only op that writes and publishes gets the same automatic
-  transaction as Node (`test/go-outbox-sql.test.ts`). The Python automatic
-  tx for `effects`-only ops remains the open gap.
+  Outbox parity is carried by all three kits: a sql+queue service routes its
+  publishes through `arcod_outbox` and runs a relay, and automatically wraps
+  an op that both writes and publishes in one transaction. Node does it with
+  `outboxOps` and the outbox dispatcher; Python with `OutboxIo` and
+  `outbox_loop`, its sql client carrying
+  `outbox_append/outbox_pending/outbox_mark`
+  (`test/python-outbox-sql.test.ts`, `test/python-outbox-publish.test.ts`);
+  Go with `OutboxAppend/OutboxPending/OutboxMark`, `EnableOutbox` and
+  `OutboxLoop` started from main (`test/go-outbox-sql.test.ts`). All three
+  share the table, the store methods and the envelope shape.
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is
