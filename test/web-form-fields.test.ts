@@ -167,3 +167,18 @@ environment dev { deploy docker }
   assert.equal(short.kind, 'textarea', 'over 512 bytes gets a textarea');
   assert.equal(short.max, 2048);
 });
+
+test('a non-literal bound leaves the form field without a max instead of guessing', async () => {
+  const { uiParam } = await import('../src/emit/ui-ops.ts');
+  const mod = parse(`module m @0.1.0 {}
+service S : http {
+  contract { public op one(limit: string(max: Bound)) -> string { route: "POST /v1/one" } }
+}
+environment dev { deploy docker }
+`, 'm.arc');
+  const op = mod.services[0]!.contract[0]!;
+  assert.equal(op.kind, 'op');
+  const param = uiParam(mod, op.params[0]!, 'body');
+  assert.equal(param.kind, 'text');
+  assert.equal(param.max, null);
+});
