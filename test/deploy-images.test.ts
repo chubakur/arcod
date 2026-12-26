@@ -115,3 +115,35 @@ test('formatDeploy names the target, summarizes an unknown one and reports a mis
   ].join('\n'), 'main.arc');
   assert.equal(formatDeploy(bare, bare.environments[0]), 'dev: deploy is not declared');
 });
+
+test('deploy manifest: trigger after a delay and after another workflow keep their source values', () => {
+  // `after 500ms` is a delay (seconds for a runner) and `after Delay` waits
+  // for another workflow: both travel as data, so the manifest names the
+  // duration or the workflow instead of dropping the argument.
+  const source = `module tf @0.1.0 {}
+
+workflow Delay {
+  trigger after 500ms
+  step ping() -> string { call: Ping.ok }
+}
+workflow Chain {
+  trigger after Delay
+  step ping() -> string { call: Ping.ok }
+}
+workflow Empty {
+  trigger after 1 + 1
+  step ping() -> string { call: Ping.ok }
+}
+service Ping : http { contract { public op ok() -> string { route: "GET /v1/ok" } } }
+environment dev { deploy docker }
+`;
+  const mod = parse(source, 't.arc');
+  const env = mod.environments[0]!;
+  const workflows = (deployManifest(mod, env) as { workflows: Array<{ name: string; trigger: { afterSeconds: number | null; args: Array<{ value: string }> } }> }).workflows;
+  const byName = new Map(workflows.map((wf) => [wf.name, wf]));
+  assert.equal(byName.get('Delay')!.trigger.afterSeconds, 0.5);
+  assert.equal(byName.get('Delay')!.trigger.args[0]!.value, '500ms');
+  assert.equal(byName.get('Chain')!.trigger.afterSeconds, null);
+  assert.equal(byName.get('Chain')!.trigger.args[0]!.value, 'Delay');
+  assert.equal(byName.get('Empty')!.trigger.args[0]!.value, '<expr>');
+});
