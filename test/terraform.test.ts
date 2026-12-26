@@ -333,3 +333,13 @@ test('a multi-service module outputs an image per service', () => {
   assert.match(main, /output "image_cache" {\n  value = "arcod\/shop-Cache:0\.1\.0"\n}/);
 });
 
+test('an external provider on aws becomes a sensitive input variable', () => {
+  const source = FAX_SPEC.replace(
+    'deploy yandex(region: "ru-central1", folder: "f", service: "faxer")',
+    'deploy aws(region: "eu-west-1", service: "faxer")',
+  );
+  const variables = terraformFiles(parse(source, 'main.arc'), { environment: 'prod', registry: faxRegistry() })
+    .find((file) => file.path === 'variables.tf')!.content;
+  assert.match(variables, /variable "faxapi_fax_token" {\n  type        = string\n  description = "faxapi credential"\n  sensitive   = true\n}/);
+});
+
