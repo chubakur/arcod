@@ -82,3 +82,12 @@ test('hour 24 is not a time of day', () => {
   assert.equal(errors.length, 1);
   assert.equal(errors[0]!.code, 'A059');
 });
+
+test('an offset without a colon is the same zone as the colon spelling', () => {
+  // ISO 8601 allows +0300 beside +03:00; the parser accepts the bare form,
+  // and the canonical instant must move the clock the same three hours.
+  assert.equal(isIsoInstant('2026-11-30T00:30:00+0300'), true);
+  assert.equal(canonicalInstant('2026-11-30T00:30:00+0300'), '2026-11-29T21:30:00Z');
+  assert.equal(canonicalInstant('2026-11-30T23:30:00-0500'), '2026-12-01T04:30:00Z');
+  assert.equal(utcDateTime('2026-11-30T00:30:00+0300'), '2026-11-29 21:30:00');
+});
