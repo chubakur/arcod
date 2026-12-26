@@ -33,6 +33,18 @@ test('both READMEs say the Go queue envelope stamps an id', async () => {
   assert.ok(ru.includes('`{ payload, attempts, id }`'), 'README_rus Node envelope bullet has no id');
 });
 
+test('both READMEs describe W017 and W022 with their current limits', async () => {
+  const en = await read('README.md');
+  const ru = await read('README_rus.md');
+  assert.ok(en.includes('`W017` `job` is not executed in v0.1 (unless it declares an `on:` queue consumer)'),
+    'README W017 does not name the queue-backed exception');
+  assert.match(en, /`W022` a workflow trigger or step is not driven by the emitted Node runner yet/);
+  assert.ok(ru.includes('`W017` `job` не исполняется в v0.1 (если только он не объявляет консьюмер `on:`)'),
+    'README_rus W017 does not name the queue-backed exception');
+  assert.ok(ru.includes('`W022` триггер или шаг workflow пока не исполняется сгенерированным Node-раннером'),
+    'README_rus W022 still says workflows are not executed at all');
+});
+
 test('both READMEs say all three kits carry a transactional op', async () => {
   const en = await read('README.md');
   const ru = await read('README_rus.md');
