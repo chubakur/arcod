@@ -94,6 +94,12 @@ test('S3 driver uploads a stream in 8 MiB parts and reads it back in chunks', as
       res.writeHead(200).end();
     });
   });
+  // A loaded host can pause between requests past the default 5 s keep-alive
+  // timer: the server then closes the idle socket as undici picks it for the
+  // next call and fetch fails with ECONNRESET. Keep the sockets longer than
+  // any pause in this test.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
@@ -229,6 +235,12 @@ test('a failed part aborts the multipart upload and surfaces the error', async (
       res.writeHead(200).end();
     });
   });
+  // A loaded host can pause between requests past the default 5 s keep-alive
+  // timer: the server then closes the idle socket as undici picks it for the
+  // next call and fetch fails with ECONNRESET. Keep the sockets longer than
+  // any pause in this test.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
@@ -273,6 +285,12 @@ test('an empty stream stores an empty object instead of an empty upload', async 
       res.writeHead(200).end();
     });
   });
+  // A loaded host can pause between requests past the default 5 s keep-alive
+  // timer: the server then closes the idle socket as undici picks it for the
+  // next call and fetch fails with ECONNRESET. Keep the sockets longer than
+  // any pause in this test.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert.ok(address && typeof address === 'object');
