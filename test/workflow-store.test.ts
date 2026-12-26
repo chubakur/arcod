@@ -19,6 +19,7 @@ import {
   workflowOutboxTopic,
   workflowStepIdempotencyKey,
   type WorkflowDriveDeps,
+  type WorkflowStepOutcome,
   type WorkflowStore,
 } from '../src/workflow-store.ts';
 
@@ -134,7 +135,7 @@ test('an executor that throws an Error records its message as the failure', asyn
   const store = new MemStore();
   const wf = workflow('Orders', [step('charge', [])]);
   const run = createWorkflowRun(wf, 'r-throw', 100);
-  const outcomes: Array<{ step: string; ok: boolean; error?: string }> = [];
+  const outcomes: WorkflowStepOutcome[] = [];
   await advanceWorkflowRun(wf, run, {
     store,
     now: () => 200,
@@ -153,7 +154,7 @@ test('an executor that throws a non-Error still runs a continue sibling and ends
     step('settle', []),
   ]);
   const run = createWorkflowRun(wf, 'r-throw-plain', 100);
-  const outcomes: Array<{ step: string; ok: boolean; error?: string }> = [];
+  const outcomes: WorkflowStepOutcome[] = [];
   await advanceWorkflowRun(wf, run, {
     store,
     now: () => 200,
