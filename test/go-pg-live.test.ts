@@ -116,6 +116,8 @@ type FakePg = {
   rows: Map<string, { value: string; expires: number }>;
   // The typed table the record verbs write: id, title and the bool done.
   tasks: Map<string, { id: string; title: string; done: string }>;
+  // The transactional outbox rows the sql client writes and relays.
+  outbox: Array<{ id: string; topic: string; payload: string; created: number; published: number | null }>;
   queries: string[];
   close: () => Promise<void>;
 };
@@ -128,6 +130,7 @@ type FakePg = {
 function fakePg(auth: 'trust' | 'scram' = 'trust'): Promise<FakePg> {
   const rows = new Map<string, { value: string; expires: number }>();
   const tasks = new Map<string, { id: string; title: string; done: string }>();
+  const outbox: Array<{ id: string; topic: string; payload: string; created: number; published: number | null }> = [];
   const queries: string[] = [];
   const cstr = (value: string): Buffer => Buffer.concat([Buffer.from(value, 'utf8'), Buffer.from([0])]);
   const message = (type: string, payload: Buffer): Buffer => {
@@ -273,6 +276,39 @@ function fakePg(auth: 'trust' | 'scram' = 'trust'): Promise<FakePg> {
         if (type !== 'Q') continue;
         const sql = payload.subarray(0, payload.indexOf(0) < 0 ? payload.length : payload.indexOf(0)).toString('utf8');
         queries.push(sql);
+        const outboxInsert = /^INSERT INTO arcod_outbox \(id, topic, payload, created_at\) VALUES \('((?:[^']|'')*)', '((?:[^']|'')*)', '((?:[^']|'')*)', (\d+)\)$/.exec(sql);
+        if (outboxInsert) {
+          outbox.push({
+            id: unquote(outboxInsert[1]!),
+            topic: unquote(outboxInsert[2]!),
+            payload: unquote(outboxInsert[3]!),
+            created: Number(outboxInsert[4]),
+            published: null,
+          });
+          socket.write(complete('INSERT 0 1'));
+          socket.write(ready());
+          continue;
+        }
+        const outboxPending = /^SELECT id, topic, payload FROM arcod_outbox WHERE published_at IS NULL AND created_at <= (\d+) ORDER BY created_at LIMIT (\d+)$/.exec(sql);
+        if (outboxPending) {
+          const due = outbox
+            .filter((row) => row.published === null && row.created <= Number(outboxPending[1]))
+            .sort((a, b) => a.created - b.created)
+            .slice(0, Number(outboxPending[2]));
+          socket.write(rowDescription(['id', 'topic', 'payload'], [25, 25, 25]));
+          for (const row of due) socket.write(dataRow([row.id, row.topic, row.payload]));
+          socket.write(complete('SELECT ' + due.length));
+          socket.write(ready());
+          continue;
+        }
+        const outboxMark = /^UPDATE arcod_outbox SET published_at = (\d+) WHERE id = '((?:[^']|'')*)'$/.exec(sql);
+        if (outboxMark) {
+          const row = outbox.find((item) => item.id === unquote(outboxMark[2]!));
+          if (row) row.published = Number(outboxMark[1]);
+          socket.write(complete('UPDATE ' + (row ? 1 : 0)));
+          socket.write(ready());
+          continue;
+        }
         const insert = /^INSERT INTO arcod_kv \(k, v, expires_at\) VALUES \('((?:[^']|'')*)', decode\('([0-9a-f]*)', 'hex'\), (\d+)\)/.exec(sql);
         if (insert) {
           rows.set(unquote(insert[1]!), {
@@ -373,6 +409,7 @@ function fakePg(auth: 'trust' | 'scram' = 'trust'): Promise<FakePg> {
         port,
         rows,
         tasks,
+        outbox,
         queries,
         close: () => new Promise((done) => server.close(() => done())),
       });
@@ -733,6 +770,111 @@ test(
       // value as a literal postgres casts: the Node dialect, not a driver.
       assert.ok(pg.queries.some((sql) => sql.includes('INSERT INTO "tasks" ("done", "id", "title")')));
       assert.ok(pg.queries.some((sql) => sql.includes('SELECT * FROM "tasks" WHERE "id" = ')));
+    } finally {
+      service?.kill('SIGKILL');
+      await pg.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+
+const outboxSpec = `module pgoutbox @0.1.0 {}
+
+use capability arcod.std.sql @1
+
+service Outbox : http {
+  language: go
+  uses store: sql
+
+  contract {
+    public op append() -> { ok: bool } {
+      route: "POST /v1/append"
+      errors: none
+    }
+
+    public op drain() -> { ok: bool } {
+      route: "POST /v1/drain"
+      errors: none
+    }
+  }
+}
+
+environment dev {
+  bind store -> postgres(host: "db", port: 5432)
+  deploy docker
+}
+`;
+
+const appendBody = `func opAppend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	if err := io.OutboxAppend("m1", "orders", "{\\"payload\\":\\"hi\\"}", 0); err != nil {
+		return nil, err
+	}
+	if err := io.OutboxAppend("m2", "orders", "{\\"payload\\":\\"later\\"}", 9999999999999); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true}, nil
+}
+`;
+
+const drainBody = `func opDrain(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {
+	rows, err := io.OutboxPending(5)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if err := io.OutboxMark(row.ID); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"ok": true}, nil
+}
+`;
+
+test(
+  'the go postgres client writes, reads and marks outbox rows',
+  { skip: hasGo ? false : 'no go toolchain on PATH' },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-gopgoutbox-'));
+    const pg = await fakePg();
+    let service: ReturnType<typeof spawn> | null = null;
+    try {
+      await mkdir(join(dir, 'impl'), { recursive: true });
+      await writeFile(join(dir, 'impl', 'append.go'), appendBody, 'utf8');
+      await writeFile(join(dir, 'impl', 'drain.go'), drainBody, 'utf8');
+      const result = await buildExample(parse(outboxSpec, 'main.arc'), dir, { reference: true });
+      assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'pg.go'))), 'pg.go is emitted');
+      const serviceDir = join(dir, '.arcod', 'build', 'service');
+      const binary = join(dir, 'service');
+      const built = spawnSync('go', ['build', '-o', binary, '.'], {
+        cwd: serviceDir,
+        encoding: 'utf8',
+        env: { ...process.env, GOFLAGS: '-mod=mod' },
+      });
+      assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+      const port = await freePort();
+      const url = 'http://127.0.0.1:' + port;
+      service = spawn(binary, [], {
+        env: { ...process.env, PORT: String(port), DATABASE_URL: 'postgres://arcod:arcod@127.0.0.1:' + pg.port + '/arcod', ARCod_MIGRATE: '0' },
+        stdio: 'ignore',
+      });
+      await waitFor('the service to answer /healthz', () => health(url));
+
+      const appended = await fetch(url + '/v1/append', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      assert.ok(appended.ok, 'append answered ' + appended.status + ': ' + (await appended.text()));
+      assert.equal(pg.outbox.length, 2);
+      assert.equal(pg.outbox[0]!.id, 'm1');
+      assert.equal(pg.outbox[0]!.topic, 'orders');
+      assert.equal(pg.outbox[0]!.payload, '{"payload":"hi"}');
+      assert.ok(pg.outbox[0]!.created > 1_600_000_000_000, 'created_at is a millisecond clock');
+      assert.equal(pg.outbox[1]!.created, 9999999999999, 'a future dueAt parks the row');
+
+      const drained = await fetch(url + '/v1/drain', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      assert.ok(drained.ok, 'drain answered ' + drained.status + ': ' + (await drained.text()));
+      assert.notEqual(pg.outbox[0]!.published, null, 'the due row is marked published');
+      assert.equal(pg.outbox[1]!.published, null, 'the parked row keeps waiting');
+      assert.ok(pg.queries.some((sql) => sql.startsWith('SELECT id, topic, payload FROM arcod_outbox WHERE published_at IS NULL')), 'pending query logged');
+      assert.ok(pg.queries.some((sql) => sql.startsWith("UPDATE arcod_outbox SET published_at = ") && sql.includes("WHERE id = 'm1'")), 'mark names the row id');
     } finally {
       service?.kill('SIGKILL');
       await pg.close();
