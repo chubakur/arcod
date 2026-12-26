@@ -13,6 +13,8 @@ import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { parse } from '../src/parser.ts';
+import { buildExample } from '../src/build.ts';
 import { arcodioSource } from '../src/emit/arcodio.ts';
 import { arcodioMysqlSource } from '../src/emit/arcodio-mysql.ts';
 import { arcodioPgSource } from '../src/emit/arcodio-pg.ts';
@@ -164,6 +166,10 @@ function fakeMysql(password = 'arcod'): Promise<{ port: number; outbox: OutboxRo
       socket.write(packet(1, okPacket(row ? 1 : 0)));
       return;
     }
+    if (/^(INSERT|UPDATE|DELETE|CREATE|START|COMMIT|ROLLBACK)/.test(sql)) {
+      socket.write(packet(1, okPacket(1)));
+      return;
+    }
     sendResult(socket, ['?column?'], [['1']]);
   };
   const server = createServer((socket: Socket) => {
@@ -268,6 +274,137 @@ test(
       assert.equal(mysql.outbox[0]!.published !== null, true, 'the row is stamped');
       assert.equal(mysql.outbox[1]!.published, null, 'the future row stays pending');
     } finally {
+      await mysql.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+const OUTBOX_SPEC = [
+  'module gooutp @0.1.0 {}',
+  'use capability arcod.std.sql @1',
+  'use capability arcod.std.queue @1',
+  'type Order = { id: uuid, state: string }',
+  'service Shop : http {',
+  '  language: go',
+  '  uses store: sql',
+  '  uses events: queue',
+  '  effects { allow store.insert, events.publish }',
+  '  contract {',
+  '    public op send(message: string) -> { ok: boolean } {',
+  '      route: "POST /v1/send"',
+  '      effects: store.insert, events.publish',
+  '    }',
+  '    public op ping(message: string) -> { ok: boolean } {',
+  '      route: "POST /v1/ping"',
+  '      effects: none',
+  '    }',
+  '  }',
+  '}',
+  'environment dev {',
+  '  bind store -> mysql',
+  '  bind events -> redis(host: "q", port: 6379)',
+  '}',
+].join(String.fromCharCode(10));
+
+const SEND_BODY = [
+  'func opSend(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+  '\tmsg, _ := in["message"].(string)',
+  '\tif _, err := io.StoreInsert("order", arcodio.StoreRecord{"id": "o1", "state": "new"}); err != nil {',
+  '\t\treturn nil, err',
+  '\t}',
+  '\tif _, err := io.QueuePublish("orders", map[string]any{"text": msg}); err != nil {',
+  '\t\treturn nil, err',
+  '\t}',
+  '\treturn map[string]any{"ok": true}, nil',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+const PING_BODY = [
+  'func opPing(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) {',
+  '\treturn map[string]any{"ok": true}, nil',
+  '}',
+  '',
+].join(String.fromCharCode(10));
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  return new Promise((resolve) => {
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitFor(what: string, check: () => Promise<boolean> | boolean): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('timed out waiting for ' + what);
+}
+
+test(
+  'a go sql+queue service publishes through the outbox and relays it',
+  { skip: hasGo ? false : 'no go toolchain on PATH' },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-gooutbox-e2e-'));
+    const mysql = await fakeMysql();
+    let service: ReturnType<typeof spawn> | null = null;
+    try {
+      await mkdir(join(dir, 'impl'), { recursive: true });
+      await writeFile(join(dir, 'impl', 'send.go'), SEND_BODY, 'utf8');
+      await writeFile(join(dir, 'impl', 'ping.go'), PING_BODY, 'utf8');
+      const result = await buildExample(parse(OUTBOX_SPEC, 'main.arc'), dir, { reference: true });
+      assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'queue.go'))), 'queue.go is emitted');
+      assert.ok(result.files.some((file) => file.endsWith(join('arcodio', 'mysql.go'))), 'mysql.go is emitted');
+      const serviceDir = join(dir, '.arcod', 'build', 'service');
+      const binary = join(dir, 'service');
+      const built = spawnSync('go', ['build', '-o', binary, '.'], {
+        cwd: serviceDir,
+        encoding: 'utf8',
+        env: { ...process.env, GOFLAGS: '-mod=mod' },
+      });
+      assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+      const port = await freePort();
+      const url = 'http://127.0.0.1:' + port;
+      service = spawn(binary, [], {
+        env: { ...process.env, PORT: String(port), MYSQL_URL: 'mysql://arcod:arcod@127.0.0.1:' + mysql.port + '/arcod', KV_DRIVER: 'memory', ARCod_MIGRATE: '0' },
+        stdio: 'ignore',
+      });
+      await waitFor('the service to answer /healthz', async () => {
+        try {
+          return (await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
+        } catch {
+          return false;
+        }
+      });
+
+      const ping = await fetch(url + '/v1/ping', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'hi' }) });
+      assert.ok(ping.ok, 'ping answered ' + ping.status);
+      assert.equal(mysql.queries.some((sql) => sql.startsWith('START TRANSACTION')), false, 'an effects-less op is not wrapped in a transaction');
+
+      const sent = await fetch(url + '/v1/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'hi' }) });
+      assert.ok(sent.ok, 'send answered ' + sent.status + ': ' + (await sent.text()));
+
+      assert.ok(mysql.queries.some((sql) => sql === 'START TRANSACTION'), 'the effects op opens a transaction');
+      assert.ok(mysql.queries.some((sql) => sql.startsWith('INSERT INTO ') && sql.includes('order')), 'the fact is written');
+      assert.ok(mysql.queries.some((sql) => sql === 'COMMIT'), 'the fact and the event commit together');
+      const row = mysql.outbox.find((item) => item.topic === 'orders');
+      assert.ok(row, 'the publish wrote an outbox row, not the broker');
+      const envelope = JSON.parse(row!.payload) as { payload: { text: string }; attempts: number; id: string };
+      assert.deepEqual(envelope.payload, { text: 'hi' });
+      assert.equal(envelope.attempts, 0);
+      assert.match(envelope.id, /^[0-9a-f-]{36}$/, 'the envelope carries a message id');
+      assert.notEqual(envelope.id, row!.id, 'the row handle and the envelope id are separate');
+
+      await waitFor('the relay to mark the row published', () => row!.published !== null);
+      assert.ok(mysql.queries.some((sql) => sql.startsWith('SELECT id, topic, payload FROM arcod_outbox WHERE published_at IS NULL')), 'the relay polls pending rows');
+      assert.ok(mysql.queries.some((sql) => sql.startsWith('UPDATE arcod_outbox SET published_at = ')), 'the relay marks the row');
+    } finally {
+      service?.kill('SIGKILL');
       await mysql.close();
       await rm(dir, { recursive: true, force: true });
     }

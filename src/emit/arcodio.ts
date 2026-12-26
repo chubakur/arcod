@@ -1284,8 +1284,8 @@ func stringValue(value any) string {
 // — RPUSH on 'arcod:q:<topic>' with the envelope {"payload":…,"attempts":0},
 // LPOP to receive, and '<topic>:dead' for messages out of retries — so a Go
 // publisher feeds a Node consumer and a Go consumer drains a Node publisher.
-export function arcodioQueueSource(): string {
-  return [
+export function arcodioQueueSource(outbox = false): string {
+  const lines: string[] = [
     '// Code generated from the .arc model by arcod. DO NOT EDIT.',
     '//',
     '// The queue: a body calls io.QueuePublish(topic, message) and the message',
@@ -1602,5 +1602,75 @@ export function arcodioQueueSource(): string {
     '\t}',
     '\treturn false, nil',
     '}',
-  ].join('\n');
+  ];
+  if (outbox) {
+    const importAt = lines.indexOf('\t"fmt"');
+    lines.splice(importAt + 1, 0, '\t"log"');
+    const publishAt = lines.indexOf('func (io *IO) QueuePublish(topic string, message any) (bool, error) {');
+    lines.splice(publishAt + 1, 0, '\tif outboxEnabled {', '\t\treturn io.outboxPublish(topic, message, 0)', '\t}');
+    const laterAt = lines.indexOf('func (io *IO) QueueLater(topic string, message any, delay time.Duration) (bool, error) {');
+    lines.splice(laterAt + 1, 0, '\tif outboxEnabled {', '\t\tif delay < 0 {', '\t\t\treturn false, errors.New("arcodio: QueueLater needs a non-negative delay")', '\t\t}', '\t\treturn io.outboxPublish(topic, message, time.Now().Add(delay).UnixMilli())', '\t}');
+    lines.push(
+      '',
+      '// outboxEnabled routes publishes through arcod_outbox: a service that has',
+      '// both sql and queue writes the event in the caller transaction and the',
+      '// relay later pushes it, as Node and Python do.',
+      'var outboxEnabled bool',
+      '',
+      '// EnableOutbox switches QueuePublish and QueueLater to the outbox row. main',
+      '// calls it and starts OutboxLoop when the service binds sql and queue.',
+      'func EnableOutbox() { outboxEnabled = true }',
+      '',
+      '// outboxPublish writes one event row in the caller transaction: the row id',
+      '// is the relay handle and the envelope carries its own message id, matching',
+      '// the Node and Python publishers.',
+      'func (io *IO) outboxPublish(topic string, message any, dueAt int64) (bool, error) {',
+      '\ttext, err := json.Marshal(map[string]any{"payload": message, "attempts": 0, "id": queueMessageID()})',
+      '\tif err != nil {',
+      '\t\treturn false, err',
+      '\t}',
+      '\tif dueAt <= 0 {',
+      '\t\tdueAt = time.Now().UnixMilli()',
+      '\t}',
+      '\tif err := io.OutboxAppend(queueMessageID(), topic, string(text), dueAt); err != nil {',
+      '\t\treturn false, err',
+      '\t}',
+      '\treturn true, nil',
+      '}',
+      '',
+      '// OutboxLoop drains the due rows: each stored envelope is pushed to its',
+      '// topic as-is and the row is then stamped published. A failed push leaves',
+      '// the row pending for the next sweep (at-least-once).',
+      'func OutboxLoop(arc *IO) {',
+      '\tfor {',
+      '\t\trows, err := arc.OutboxPending(20)',
+      '\t\tif err != nil {',
+      '\t\t\tlog.Printf("outbox poll failed: %v", err)',
+      '\t\t\ttime.Sleep(250 * time.Millisecond)',
+      '\t\t\tcontinue',
+      '\t\t}',
+      '\t\tif len(rows) == 0 {',
+      '\t\t\ttime.Sleep(100 * time.Millisecond)',
+      '\t\t\tcontinue',
+      '\t\t}',
+      '\t\tfor _, row := range rows {',
+      '\t\t\tclient := queueConnection()',
+      '\t\t\tif client == nil {',
+      '\t\t\t\tlog.Printf("outbox publish failed: no queue bound")',
+      '\t\t\t\ttime.Sleep(250 * time.Millisecond)',
+      '\t\t\t\tbreak',
+      '\t\t\t}',
+      '\t\t\tif _, err := client.call("RPUSH", queuePrefix+row.Topic, row.Payload); err != nil {',
+      '\t\t\t\tlog.Printf("outbox publish failed: %v", err)',
+      '\t\t\t\tcontinue',
+      '\t\t\t}',
+      '\t\t\tif err := arc.OutboxMark(row.ID); err != nil {',
+      '\t\t\t\tlog.Printf("outbox mark failed: %v", err)',
+      '\t\t\t}',
+      '\t\t}',
+      '\t}',
+      '}',
+    );
+  }
+  return lines.join('\n');
 }

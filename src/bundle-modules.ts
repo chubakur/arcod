@@ -20,7 +20,7 @@ import { arcodioOlapSource } from './emit/arcodio-olap.ts';
 import { arcodioMailSource } from './emit/arcodio-mail.ts';
 import { pythonArcodio, pythonDockerfile, pythonMain, pythonUnsupported } from './emit/python.ts';
 import { pythonSqlModule } from './emit/python-sql.ts';
-import { goBlobBound, goDockerfile, goIdentityBound, goMailBound, goMod, goOlapBound, goOps, goPatternCollisions, goQueueBound, goSqlBound, goStreamBound, goUnsupported, goVectorBound, goMain } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goIdentityBound, goMailBound, goMod, goOlapBound, goOps, goOutboxActive, goPatternCollisions, goQueueBound, goSqlBound, goStreamBound, goUnsupported, goVectorBound, goMain } from './emit/go.ts';
 import { kebab } from './plan.ts';
 import { moduleDirectory } from './lockfile.ts';
 import { entitiesFromBodies, migrationPlans } from './migrate.ts';
@@ -166,7 +166,7 @@ export async function bundleUsedModules(
         emit(base + 'ops.go', item.name, item.version, svc, language, goOps(item.module, svc, loaded.bodies, loaded.helpers ?? []));
         emit(base + 'arcodio/arcodio.go', item.name, item.version, svc, language, arcodioSource());
         if (goIdentityBound(svc)) emit(base + 'arcodio/identity.go', item.name, item.version, svc, language, arcodioIdentitySource());
-        if (goQueueBound(svc)) emit(base + 'arcodio/queue.go', item.name, item.version, svc, language, arcodioQueueSource());
+        if (goQueueBound(svc)) emit(base + 'arcodio/queue.go', item.name, item.version, svc, language, arcodioQueueSource(goOutboxActive(svc)));
         if (goBlobBound(svc)) emit(base + 'arcodio/blob.go', item.name, item.version, svc, language, arcodioBlobSource());
         if (goSqlBound(svc) && dialect === 'mysql' && !goVectorBound(svc)) {
           emit(base + 'arcodio/mysql.go', item.name, item.version, svc, language, arcodioMysqlSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual', svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias ?? ''));

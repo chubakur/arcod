@@ -6,7 +6,7 @@ import type { EnvironmentNode, ModuleNode } from './ast.ts';
 import { emitService, maxBodyBytes, pickService, runtimeTopLevelNames } from './emit/service.ts';
 import { storageKind } from './capabilities.ts';
 import { emitWeb, ssrFirstScreenOp } from './emit/web.ts';
-import { goBlobBound, goDockerfile, goIdentityBound, goMain, goMailBound, goMod, goOlapBound, goOperationNames, goOps, goPatternCollisions, goQueueBound, goSqlBound, goStreamBound, goUnsupported, goVectorBound } from './emit/go.ts';
+import { goBlobBound, goDockerfile, goIdentityBound, goMain, goMailBound, goMod, goOlapBound, goOperationNames, goOps, goOutboxActive, goPatternCollisions, goQueueBound, goSqlBound, goStreamBound, goUnsupported, goVectorBound } from './emit/go.ts';
 import { arcodioStreamSource } from './emit/arcodio-stream.ts';
 import { arcodioVectorSource } from './emit/arcodio-vector.ts';
 import { arcodioIdentitySource } from './emit/arcodio-identity.ts';
@@ -1053,7 +1053,7 @@ async function buildInto(mod: ModuleNode, exampleDir: string, dir: string, optio
         // A bound queue is a second file in the package: a service without one
         // carries no queue code at all.
         ...(goQueueBound(svc)
-          ? [[join(serviceDir, 'arcodio', 'queue.go'), arcodioQueueSource()] as [string, string]]
+          ? [[join(serviceDir, 'arcodio', 'queue.go'), arcodioQueueSource(goOutboxActive(svc))] as [string, string]]
           : []),
         // The object store is a third file, emitted only for a service that
         // declares it: a job reads a blob by key instead of carrying the

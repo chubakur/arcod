@@ -8,6 +8,7 @@ import { contractOps, successOutcomes, successStatus, type ContractOp, type Para
 import { bodyLimits, bytesParamOf, messageForError, routeOf, statusForError } from './service.ts';
 import { endpointEnv } from '../providers.ts';
 import { goModulePath } from './arcodio.ts';
+import { storageUse } from '../capabilities.ts';
 
 // Features the first Go kit does not carry. It refuses by name instead of
 // emitting a service that silently answers half the contract: a store-less
@@ -135,6 +136,33 @@ export function goQueueBound(svc: ServiceNode): boolean {
   return svc.uses.some(
     (use) => use.capability.replace(/^arcod\.std\./, '') === 'queue' || use.alias === 'queue',
   );
+}
+
+// goOutboxActive says the Go service carries both a sql store and a queue
+// capability: its publishes go through arcod_outbox and main starts the relay
+// loop, the same condition Node's outboxActive and Python's OutboxIo use.
+export function goOutboxActive(svc: ServiceNode): boolean {
+  return goSqlBound(svc) && svc.uses.some((use) => use.capability === 'queue' || use.capability.endsWith('.queue'));
+}
+
+// goOutboxOps names the operations whose declared effects write a fact and
+// publish an event: like Node's outboxOps, their handler wraps the body in one
+// transaction so the row and the event commit or roll back together.
+export function goOutboxOps(svc: ServiceNode): Set<string> {
+  const out = new Set<string>();
+  if (!goOutboxActive(svc)) return out;
+  const store = storageUse(svc)?.alias;
+  const queue = svc.uses.find((use) => use.capability === 'queue' || use.capability.endsWith('.queue'))?.alias;
+  if (!store || !queue) return out;
+  const writes = new Set([store + '.insert', store + '.update', store + '.updateWhere', store + '.incr', store + '.remove', store + '.set', store + '.del', store + '.takeIf']);
+  for (const op of svc.contract) {
+    if (op.kind !== 'op') continue;
+    const effects = op.clauses.find((clause) => clause.kind === 'effects');
+    if (!effects || effects.kind !== 'effects') continue;
+    const names = effects.names;
+    if (names.some((name) => writes.has(name)) && names.some((name) => name === queue + '.publish')) out.add(op.name);
+  }
+  return out;
 }
 
 // One consumer per queue-backed job. The topic, the parameters and the retry
@@ -622,6 +650,8 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
   const ops = contractOps(mod, svc.contract).filter((op) => op.route !== null);
   const jobs = goJobs(svc);
   const schedules = goSchedules(svc);
+  const outboxActive = goOutboxActive(svc);
+  const outboxOps = goOutboxOps(svc);
   const errors = errorsIn(svc);
   const hasIdentity = goIdentityBound(svc);
   const hasStream = goStreamBound(svc);
@@ -726,6 +756,12 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
     lines.push('	\tlog.Printf("arcod migrate: %s up to date", ' + goString(svc.name) + ')');
     lines.push('	\treturn');
     lines.push('	}');
+  }
+  if (outboxActive) {
+    lines.push('\t// sql+queue: publishes write arcod_outbox in the caller transaction and');
+    lines.push('\t// this relay pushes committed rows to the broker, as Node and Python do.');
+    lines.push('\tarcodio.EnableOutbox()');
+    lines.push('\tgo arcodio.OutboxLoop(arc)');
   }
   lines.push('\tmux := http.NewServeMux()');
   lines.push('\t// A probe is a read: POST /healthz stays a 404, as in the Node runtime.');
@@ -1275,20 +1311,23 @@ export function goMain(mod: ModuleNode, svc: ServiceNode, guardsOn = true): stri
     // B392: a transactional op runs on a facade pinning one connection with
     // BEGIN..COMMIT; an error rolls back before the handler answers. The
     // shared facade is untouched, so concurrent requests stay independent.
-    if (op.transactional) {
+    // An effects-only op that writes and publishes gets the same wrapper on
+    // the sql+queue outbox, as Node's outboxOps does.
+    const inTx = op.transactional || outboxOps.has(op.name);
+    if (inTx) {
       lines.push('\ttxArc, txErr := arcodio.BeginTx(reqArc)');
       lines.push('\tif txErr != nil {');
       lines.push('\t\tfail(w, txErr)');
       lines.push('\t\treturn');
       lines.push('\t}');
     }
-    lines.push('\tout, err := op' + pascal(op.name) + '(' + (op.transactional ? 'txArc' : 'reqArc') + ', in, ' + (hasIdentity ? 'actor' : 'nil') + ')');
+    lines.push('\tout, err := op' + pascal(op.name) + '(' + (inTx ? 'txArc' : 'reqArc') + ', in, ' + (hasIdentity ? 'actor' : 'nil') + ')');
     lines.push('\tif err != nil {');
-    if (op.transactional) lines.push('\t\tarcodio.RollbackTx(txArc)');
+    if (inTx) lines.push('\t\tarcodio.RollbackTx(txArc)');
     lines.push('\t\tfail(w, err)');
     lines.push('\t\treturn');
     lines.push('\t}');
-    if (op.transactional) {
+    if (inTx) {
       lines.push('\tif err := arcodio.CommitTx(txArc); err != nil {');
       lines.push('\t\tfail(w, err)');
       lines.push('\t\treturn');
