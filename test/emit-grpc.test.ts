@@ -281,3 +281,21 @@ service S : http {
   assert.equal(proto.includes('message A'), false, 'an alias cycle is not a message');
   parseProto(proto);
 });
+
+test('grpc: a module with several services asks which one to emit', () => {
+  const source = `module two @0.1.0 {}
+
+service Alpha : http {
+  contract { public op one() -> string { route: "GET /v1/one" } }
+}
+service Beta : http {
+  contract { public op two() -> string { route: "GET /v1/two" } }
+}
+`;
+  const mod = parse(source, 'two.arc');
+  assert.throws(() => grpcProto(mod), /this module declares 2 services \(Alpha, Beta\); pass --service <name> to emit gRPC for one/);
+  const beta = grpcProto(mod, { service: 'Beta' });
+  assert.ok(beta.includes('service Beta {'));
+  assert.equal(beta.includes('service Alpha {'), false);
+  assert.throws(() => grpcProto(mod, { service: 'Nope' }), /no service named Nope to emit gRPC for/);
+});

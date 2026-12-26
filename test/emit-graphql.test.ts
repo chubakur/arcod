@@ -427,3 +427,19 @@ test('graphql: an inline union argument ignores non-record variants instead of f
   const errors = validateSchema(schema);
   assert.deepEqual(errors.map((error) => error.message), []);
 });
+
+test('graphql: a module with several services asks which one to emit', () => {
+  const source = `module two @0.1.0 {}
+
+service Alpha : http {
+  contract { public op one() -> string { route: "GET /v1/one" } }
+}
+service Beta : http {
+  contract { public op two() -> string { route: "GET /v1/two" } }
+}
+`;
+  const mod = parse(source, 'two.arc');
+  assert.throws(() => graphqlSchema(mod), /this module declares 2 services \(Alpha, Beta\); pass --service <name> to emit GraphQL for one/);
+  assert.match(graphqlSchema(mod, { service: 'Beta' }), /two: String!/);
+  assert.throws(() => graphqlSchema(mod, { service: 'Nope' }), /no service named Nope to emit GraphQL for/);
+});
