@@ -832,6 +832,56 @@ func (s *IO) StoreScan(prefix string) ([]StoreItem, error) {
 	return items, nil
 }
 
+// OutboxRow is one event waiting for the relay: the row id (which the relay
+// hands the broker as the envelope message id), the topic and the JSON payload.
+type OutboxRow struct {
+	ID      string
+	Topic   string
+	Payload string
+}
+
+// OutboxAppend writes an event row in the open transaction, the same
+// arcod_outbox table the Node and Python runtimes relay. dueAt is the
+// millisecond moment the event becomes due; zero means now. The DDL predates
+// delayed publishes, so the due moment is stored in created_at (which the
+// pending query compares against now), not in a separate column.
+func (s *IO) OutboxAppend(id, topic, payload string, dueAt int64) error {
+	created := dueAt
+	if created <= 0 {
+		created = time.Now().UnixMilli()
+	}
+	_, err := s.mysqlQuery("INSERT INTO arcod_outbox (id, topic, payload, created_at) VALUES (" +
+		mysqlHex(id) + ", " + mysqlHex(topic) + ", " + mysqlHex(payload) + ", " + strconv.FormatInt(created, 10) + ")")
+	return err
+}
+
+// OutboxPending lists the due rows no relay has sent yet, oldest first.
+func (s *IO) OutboxPending(limit int) ([]OutboxRow, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	result, err := s.mysqlQuery("SELECT id, topic, payload FROM arcod_outbox WHERE published_at IS NULL AND created_at <= " +
+		strconv.FormatInt(time.Now().UnixMilli(), 10) + " ORDER BY created_at LIMIT " + strconv.Itoa(limit))
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]OutboxRow, 0, len(result.Rows))
+	for _, row := range result.Rows {
+		if len(row) < 3 {
+			continue
+		}
+		rows = append(rows, OutboxRow{ID: row[0].Text, Topic: row[1].Text, Payload: row[2].Text})
+	}
+	return rows, nil
+}
+
+// OutboxMark stamps published_at so the next sweep skips the row.
+func (s *IO) OutboxMark(id string) error {
+	_, err := s.mysqlQuery("UPDATE arcod_outbox SET published_at = " + strconv.FormatInt(time.Now().UnixMilli(), 10) +
+		" WHERE id = " + mysqlHex(id))
+	return err
+}
+
 // StoreRecord is one row of a declared table: column name to value.
 type StoreRecord map[string]any
 

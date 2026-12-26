@@ -113,8 +113,12 @@ Notes:
   `test/python-outbox-sql.test.ts`), its `publish`/`publishLater` write the
   row and `outbox_loop` relays it (`test/python-outbox-publish.test.ts`); an
   explicitly `transactional op` commits the write and the event together, but
-  the automatic tx for `effects`-only ops is still Node-only. The Go kit has
-  no outbox methods and publishes straight to the broker.
+  the automatic tx for `effects`-only ops is still Node-only. The Go sql
+  clients (pg.go and mysql.go) carry the same store methods
+  (`OutboxAppend/OutboxPending/OutboxMark`, `test/go-outbox-sql.test.ts`),
+  but the Go body still publishes straight to the broker: wiring publish and
+  publishLater through the row, the relay loop in main and the automatic tx
+  for write+publish ops remain open.
 - Multi-store sql (two sql aliases with a `store <Record> -> <alias>` rule
   each) is carried by the Node kit. The Go kit has one sql client
   (mysql.go/pg.go read MYSQL_URL or DATABASE_URL), so a second sql alias is
