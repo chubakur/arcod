@@ -15,6 +15,7 @@ error NotFound
 type RawId = uuid
 type Big = bytes(min: 1kb, max: 2gb)
 type Small = bytes(max: 255)
+type ByteExact = bytes(max: 5b)
 type Contact = string(format: email)
 type Landing = string(format: url)
 type Money = decimal
@@ -52,6 +53,7 @@ test('openapi: builtin refinements keep their limits and formats', () => {
   // so the unit travels beside it instead of being read as characters.
   assert.deepEqual(schemas.Big, { type: 'string', minLength: 1024, maxLength: 2 * 1024 * 1024 * 1024, 'x-arcod-unit': 'bytes' });
   assert.deepEqual(schemas.Small, { type: 'string', maxLength: 255, 'x-arcod-unit': 'bytes' });
+  assert.deepEqual(schemas.ByteExact, { type: 'string', maxLength: 5, 'x-arcod-unit': 'bytes' });
   assert.deepEqual(schemas.Contact, { type: 'string', format: 'email' });
   assert.deepEqual(schemas.Landing, { type: 'string', format: 'uri' });
   assert.deepEqual(schemas.Money, { type: 'number', format: 'decimal' });
