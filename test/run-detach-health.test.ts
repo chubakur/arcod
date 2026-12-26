@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli.ts';
-import { parseComposePs, brokenServices, pendingServices } from '../src/run-health.ts';
+import { parseComposePs, brokenServices, pendingServices, watchRun } from '../src/run-health.ts';
 
 // `docker compose up -d` answers 0 once the containers exist, so `arcod run
 // --detach` used to call a project started even when a service died on its
@@ -123,6 +123,28 @@ test('parseComposePs skips what is not a container', () => {
   assert.deepEqual(parseComposePs(''), []);
   assert.deepEqual(parseComposePs('NAME  IMAGE  STATUS\n'), [], 'a table from an old compose is not a row');
   assert.deepEqual(parseComposePs('{oops'), []);
+  assert.deepEqual(parseComposePs('[broken array'), [], 'a malformed array is skipped, not thrown');
+});
+
+test('watchRun names an empty docker log instead of leaving the dead service silent', async () => {
+  const lines: string[] = [];
+  const fakeSpawn = ((_command: string, args: string[]) => {
+    if (args.includes('ps')) return { status: 0, stdout: '{"Service":"api","State":"exited","ExitCode":3}\n' };
+    return { status: 0, stdout: '' };
+  }) as any;
+  const result = await watchRun({
+    files: { dir: '.', base: 'compose.yml', override: null },
+    waitMs: 0,
+    pollMs: 1,
+    sleep: async () => {},
+    spawn: fakeSpawn,
+    write: (line) => lines.push(line),
+  });
+  assert.equal(result.known, true);
+  assert.deepEqual(result.broken.map((item) => item.service), ['api']);
+  assert.match(result.report.join('\n'), /service api is exited \(code 3\)/);
+  assert.match(result.report.join('\n'), /docker kept no log for it/);
+  assert.deepEqual(lines, result.report, 'every report line goes through write');
 });
 
 test('run --detach reports a service that died right after compose returned', async () => {
