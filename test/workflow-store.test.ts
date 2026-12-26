@@ -130,6 +130,46 @@ test('onFail skip lets a sibling finish and marks the run succeeded', async () =
   assert.equal(store.outbox.length, 1);
 });
 
+test('an executor that throws an Error records its message as the failure', async () => {
+  const store = new MemStore();
+  const wf = workflow('Orders', [step('charge', [])]);
+  const run = createWorkflowRun(wf, 'r-throw', 100);
+  const outcomes: Array<{ step: string; ok: boolean; error?: string }> = [];
+  await advanceWorkflowRun(wf, run, {
+    store,
+    now: () => 200,
+    execute: async () => { throw new Error('gateway timeout'); },
+  }, outcomes);
+  assert.equal(run.steps.charge.status, 'failed');
+  assert.equal(run.status, 'failed');
+  assert.equal(outcomes[0].ok, false);
+  assert.equal(outcomes[0].error, 'gateway timeout');
+});
+
+test('an executor that throws a non-Error still runs a continue sibling and ends failed', async () => {
+  const store = new MemStore();
+  const wf = workflow('Orders', [
+    step('notify', [], { onFail: 'continue' }),
+    step('settle', []),
+  ]);
+  const run = createWorkflowRun(wf, 'r-throw-plain', 100);
+  const outcomes: Array<{ step: string; ok: boolean; error?: string }> = [];
+  await advanceWorkflowRun(wf, run, {
+    store,
+    now: () => 200,
+    execute: async (item) => {
+      if (item.name === 'notify') throw 'smtp closed';
+      return { ok: true };
+    },
+  }, outcomes);
+  assert.equal(run.steps.notify.status, 'failed');
+  assert.equal(run.steps.settle.status, 'succeeded');
+  // continue lets the independent branch finish but the run still reports the
+  // failed step at the end (the contract pinned in workflow-run.test.ts).
+  assert.equal(run.status, 'failed');
+  assert.equal(outcomes.find((item) => item.step === 'notify')?.error, 'smtp closed');
+});
+
 test('a step due in the future waits, then runs when the timer fires', async () => {
   const store = new MemStore();
   const wf = workflow('Orders', [step('cleanup', [])]);
