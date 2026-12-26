@@ -212,3 +212,57 @@ test('an included file without a module header is rejected', () => {
     (error: unknown) => error instanceof ModuleLoadError && error.message.includes('must start with `module'),
   );
 });
+
+test('a lex error in an included file keeps its own file, line and column', () => {
+  const root = temp();
+  put(root, 'bad.arc', block('module shop @0.1.0 {}', 'type Item = "unterminated'));
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {}', 'include "./bad.arc"'));
+  assert.throws(
+    () => loadModule(entry, { label: 'main.arc' }),
+    (error: unknown) => error instanceof ModuleLoadError
+      && error.message.includes('unterminated string')
+      && error.file.endsWith('bad.arc')
+      && error.loc.line === 2,
+  );
+});
+
+test('a module header without a name is rejected at the module keyword', () => {
+  const root = temp();
+  put(root, 'noname.arc', block('module @0.1.0 {}'));
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {}', 'include "./noname.arc"'));
+  assert.throws(
+    () => loadModule(entry, { label: 'main.arc' }),
+    (error: unknown) => error instanceof ModuleLoadError
+      && error.message.includes('expected a module name after `module`')
+      && error.file.endsWith('noname.arc'),
+  );
+});
+
+test('a dotted module name in an included file matches the dotted entry', () => {
+  const root = temp();
+  put(root, 'types.arc', block('module shared.orders @0.1.0 {}', '', 'type Item = { id: string }'));
+  const entry = put(root, 'main.arc', block('module shared.orders @0.1.0 {}', '', 'include "./types.arc"'));
+  const loaded = loadModule(entry, { label: 'main.arc' });
+  const mod = parse(loaded.source, loaded.file);
+  assert.deepEqual(mod.types.map((type) => type.name), ['Item']);
+});
+
+test('a module header without an opening brace is rejected', () => {
+  const root = temp();
+  put(root, 'noopen.arc', block('module shop @0.1.0'));
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {}', 'include "./noopen.arc"'));
+  assert.throws(
+    () => loadModule(entry, { label: 'main.arc' }),
+    (error: unknown) => error instanceof ModuleLoadError && error.message.includes('expected `{` after the module name'),
+  );
+});
+
+test('a module header without a closing brace reports a missing `}`', () => {
+  const root = temp();
+  put(root, 'noclose.arc', block('module shop @0.1.0 {'));
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {}', 'include "./noclose.arc"'));
+  assert.throws(
+    () => loadModule(entry, { label: 'main.arc' }),
+    (error: unknown) => error instanceof ModuleLoadError && error.message.includes('missing closing `}`'),
+  );
+});
