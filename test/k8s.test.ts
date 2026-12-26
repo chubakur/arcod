@@ -582,3 +582,48 @@ test('helm: the migration Job is a pre-upgrade hook', () => {
   assert.match(job, /helm\.sh\/hook-delete-policy: before-hook-creation/);
   assert.match(job, /image: \{\{ \.Values\.image\.repository \}\}:\{\{ \.Values\.image\.tag \}\}/);
 });
+
+test('k8s: two sql services get one migration Job each, with their own env', () => {
+  const twoSql = `module shop @0.1.0 {}
+type Item = { id: string, title: string }
+service Store : http {
+  uses db: sql
+  contract { public op create(title: string) -> Item { route: "POST /v1/items" } }
+}
+service Cache : http {
+  uses db: sql
+  contract { public op get(key: string) -> string { route: "GET /v1/cache/:key" } }
+}
+environment dev {
+  bind db -> postgres()
+  deploy docker
+}
+`;
+  const files = k8sManifests(parse(twoSql, 'main.arc'), { image: 'acme/shop:1' });
+  const first = need(files, 'service-migrate-job.yaml');
+  const second = need(files, 'service-cache-migrate-job.yaml');
+  assert.match(first, /name: service-migrate/);
+  assert.match(second, /name: service-cache-migrate/);
+  assert.match(second, /image: arcod\/shop-Cache:0\.1\.0/);
+  // The later service does not inherit the first service's ConfigMap; its
+  // environment comes through the shared Secret it already references.
+  assert.match(second, /secretKeyRef:\n\s+name: arcod-shop-env\n\s+key: DATABASE_URL/);
+});
+
+test('k8s: a provider with no command healthcheck falls back to a tcp probe', () => {
+  const proxy = `module shop @0.1.0 {}
+use capability arcod.std.proxy @1
+service Web : http {
+  uses edge: proxy
+  contract { public op ping() -> { ok: bool } { route: "GET /ping" } }
+}
+environment dev {
+  bind edge -> nginx(host: "edge")
+  deploy docker
+}
+`;
+  const files = k8sManifests(parse(proxy, 'main.arc'), { image: 'acme/x:1' });
+  const edge = need(files, 'edge.yaml');
+  assert.match(edge, /readinessProbe:\n\s+tcpSocket:\n\s+port: 80/);
+  assert.doesNotMatch(edge, /exec:/);
+});
