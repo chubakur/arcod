@@ -124,3 +124,34 @@ test('manifest shape errors name the field and ignore the plugin', async () => {
     assert.ok(result.errors.some((m) => expected.test(m)), name + ': ' + result.errors.join('; '));
   }
 });
+
+test('two plugins declaring the same capability get a warning, not an error', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-plugins-dup-'));
+  await pluginDir(root, 'one', manifest({ providers: [{ name: 'one-q', capability: 'queue' }] }));
+  await pluginDir(root, 'two', manifest({ providers: [{ name: 'two-q', capability: 'queue' }] }));
+  process.env.ARC_PLUGIN_PATH = root;
+  try {
+    const scan = scanPlugins(root);
+    assert.equal(scan.plugins.length, 2);
+    assert.ok(scan.issues.some((item) => item.severity === 'warning' && /declared by more than one plugin/.test(item.message)));
+    assert.equal(scan.issues.filter((item) => item.severity === 'error').length, 0);
+  } finally {
+    delete process.env.ARC_PLUGIN_PATH;
+  }
+});
+
+test('a plugin root that is a file is skipped and other roots are still scanned', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'arcod-plugins-file-'));
+  await mkdir(join(cwd, '.arcod'), { recursive: true });
+  await writeFile(join(cwd, '.arcod', 'plugins'), 'not a directory', 'utf8');
+  const other = await mkdtemp(join(tmpdir(), 'arcod-plugins-other-'));
+  await pluginDir(other, 'nats', manifest());
+  process.env.ARC_PLUGIN_PATH = other;
+  try {
+    const scan = scanPlugins(cwd);
+    assert.equal(scan.plugins.length, 1);
+    assert.equal(scan.issues.length, 0);
+  } finally {
+    delete process.env.ARC_PLUGIN_PATH;
+  }
+});
