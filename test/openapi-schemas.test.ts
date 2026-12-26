@@ -287,3 +287,29 @@ service S : http {
   assert.deepEqual(doc.paths['/v1/x'].post.requestBody.content['application/json'].schema.properties.r,
     { $ref: '#/components/schemas/Result' });
 });
+
+test('openapi: a datetime default is published in the stored spelling', () => {
+  // The client sees the value the server would insert/return, not the offset
+  // spelling of the spec: 02:00+02:00 is midnight UTC in the row.
+  const source = `module stamps @0.1.0 {}
+
+type Stamp = {
+  id: uuid,
+  at: datetime = "2026-01-01T00:00:00Z",
+  local: datetime = "2026-01-01T02:00:00+02:00",
+  note: string = "hello"
+}
+
+service Stamps : http {
+  contract {
+    public op make(at: datetime?) -> Stamp { route: "POST /v1/stamps" }
+  }
+}
+`;
+  const mod = parse(source, 'main.arc');
+  assert.deepEqual(check(mod).filter((d) => d.severity === 'error'), []);
+  const schemas = (emitOpenapi(mod) as Record<string, any>).components.schemas;
+  assert.equal(schemas.Stamp.properties.at.default, '2026-01-01T00:00:00Z');
+  assert.equal(schemas.Stamp.properties.local.default, '2026-01-01T00:00:00Z', 'the offset is converted, not dropped');
+  assert.equal(schemas.Stamp.properties.note.default, 'hello', 'a non-datetime default is published as written');
+});
