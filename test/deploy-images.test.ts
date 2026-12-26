@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parse } from '../src/parser.ts';
-import { deployManifest, imageContract } from '../src/deploy.ts';
+import { deployManifest, formatDeploy, imageContract } from '../src/deploy.ts';
 import { k8sManifests } from '../src/emit/k8s.ts';
 
 // An image name is a contract between the build and every runner. It comes
@@ -91,4 +91,27 @@ test('the deploy manifest carries images and their parts', async () => {
   assert.equal(svc.tag, '0.1.0');
   assert.equal(manifest.images.TaskBoard.image, svc.image);
   assert.equal(manifest.images.TaskBoard.repository, 'arcod/tasks');
+});
+
+test('formatDeploy names the target, summarizes an unknown one and reports a missing target', () => {
+  const mod = unpinned();
+  const line = formatDeploy(mod, mod.environments[0]);
+  assert.match(line, /^prod: yandex — Yandex Cloud/);
+  assert.match(line, /region=ru-central1/);
+  assert.match(line, /folder=f/);
+  assert.match(line, /service=board/);
+
+  const unknown = parse([
+    'module m @0.1.0 {}',
+    'service S : http { contract {} }',
+    'environment dev { deploy nope(region: "x") }',
+  ].join('\n'), 'main.arc');
+  assert.equal(formatDeploy(unknown, unknown.environments[0]), 'dev: nope — unknown provider · region=x');
+
+  const bare = parse([
+    'module m @0.1.0 {}',
+    'service S : http { contract {} }',
+    'environment dev {}',
+  ].join('\n'), 'main.arc');
+  assert.equal(formatDeploy(bare, bare.environments[0]), 'dev: deploy is not declared');
 });
