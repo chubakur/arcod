@@ -627,3 +627,31 @@ environment dev {
   assert.match(edge, /readinessProbe:\n\s+tcpSocket:\n\s+port: 80/);
   assert.doesNotMatch(edge, /exec:/);
 });
+
+test('helm: a multi-service chart exposes every service image in values', () => {
+  const twoSql = `module shop @0.1.0 {}
+use capability arcod.std.sql @1
+type Item = { id: string, title: string }
+service Store : http {
+  uses db: sql
+  contract { public op create(title: string) -> Item { route: "POST /v1/items" } }
+}
+service Cache : http {
+  uses db: sql
+  contract { public op get(key: string) -> string { route: "GET /v1/cache/:key" } }
+}
+environment dev {
+  bind db -> postgres()
+  deploy docker
+}
+`;
+  const files = helmChart(parse(twoSql, 'main.arc'), { image: 'acme/shop:1', host: 'shop.example.com' });
+  const values = need(files, 'values.yaml');
+  assert.match(values, /services:\n  service:\n    repository: arcod\/shop-Store\n    tag: 0\.1\.0/);
+  assert.match(values, /  service-cache:\n    repository: arcod\/shop-Cache\n    tag: 0\.1\.0/);
+  const templates = files.filter((file) => file.path.startsWith('templates/')).map((file) => file.content).join('\n');
+  assert.ok(templates.includes('index .Values.services "service-cache" "repository"'), 'the second service reads its own values entry');
+  const ingress = need(files, 'templates/ingress.yaml');
+  assert.match(ingress, /path: \/v1\/cache/);
+  assert.match(ingress, /path: \/v1\/items/);
+});
