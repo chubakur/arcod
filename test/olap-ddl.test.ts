@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
-import { clickhouseType, olapColumns, createTableSql, insertSql, readOnlySql, selectSql, olapUseOptions } from '../src/emit/olap.ts';
+import { clickhouseType, olapColumns, createTableSql, insertSql, readOnlySql, selectSql, olapUseOptions, olapTablesFromTypes } from '../src/emit/olap.ts';
 
 const mod = parse([
   'module demo @0.1.0 {',
@@ -185,4 +185,10 @@ test('an optional column is Nullable, and a named type resolves', () => {
   const row = decl.types.find((item) => item.name === 'Row')!.type;
   const { columns } = olapColumns(row.kind === 'record' ? row.fields : [], names);
   assert.deepEqual(columns.map((column) => column.type), ['String', 'Nullable(String)']);
+});
+
+test('an orderBy naming a field the record does not have is reported, not dropped', () => {
+  const { tables, problems } = olapTablesFromTypes(mod.types, { orderBy: ['at', 'missing'] });
+  assert.deepEqual(problems, ['DeliveryEvent: orderBy names missing, which the record does not have']);
+  assert.deepEqual(tables[0]!.orderBy, ['at'], 'the valid key is kept');
 });
