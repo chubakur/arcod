@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { main } from '../src/cli.ts';
 import { parse } from '../src/parser.ts';
-import { resolveUsedModules } from '../src/used-modules.ts';
+import { resolveUsedModules, useModuleKey } from '../src/used-modules.ts';
 import { runPipeline } from '../src/pipeline.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -474,6 +474,29 @@ test('lightweight CLI commands use the module resolver (test on locked project)'
   assert.equal(tested.code, 0, text);
   assert.match(text, /no examples or rules declared/);
   assert.doesNotMatch(text, /A122|A152/);
+});
+
+test('resolveUsedModules reports a missing lock file and an unlocked module', async () => {
+  const bare = await mkdtemp(join(tmpdir(), 'arcod-usemod-nolock-'));
+  const uses = parse(['module app @0.1.0 {}', 'use module shared.orders @1.2.0', ''].join(String.fromCharCode(10))).uses;
+  try {
+    const noLock = resolveUsedModules(bare, uses);
+    assert.equal(noLock.modules.length, 0);
+    assert.equal(noLock.problems.length, 1);
+    assert.equal(noLock.problems[0].code, 'A152');
+    assert.match(noLock.problems[0].message, /cannot read arcod\.lock/);
+
+    await writeFile(join(bare, ARCOD_LOCK_FILE), serializeArcodLock({ version: 1, modules: {} }), 'utf8');
+    const unlocked = resolveUsedModules(bare, uses);
+    assert.equal(unlocked.problems.length, 1);
+    assert.equal(unlocked.problems[0].code, 'A152');
+    assert.match(unlocked.problems[0].message, /is not recorded in arcod\.lock/);
+    assert.match(unlocked.problems[0].hint, /arcod deps add <name>@<version>/);
+  } finally {
+    await rm(bare, { recursive: true, force: true });
+  }
+  assert.equal(useModuleKey('shared.orders'), 'shared.orders@*');
+  assert.equal(useModuleKey('shared.orders', '1.2.0'), 'shared.orders@1.2.0');
 });
 
 test('a module that uses an unlocked dependency is A152 at the importing use', async () => {
