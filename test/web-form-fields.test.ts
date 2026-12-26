@@ -147,3 +147,23 @@ test('an email parameter is an email field and a bounded int carries its bounds'
   const unbounded = control({ name: 'limit', kind: 'number', min: null, max: null });
   assert.equal(unbounded.min, undefined, 'no invented bound when the contract has none');
 });
+
+test('a byte limit in bare bytes stays a plain text field with that max', () => {
+  const bare = `module bare @0.1.0 {}
+
+service S : http {
+  contract {
+    public op one(exact: bytes(max: 5b), short: bytes(max: 2kb)) -> string { route: "POST /v1/one" }
+  }
+}
+ui Web { kind: spa route: "/" title: "Bare" uses S.one }
+environment dev { deploy docker }
+`;
+  const html = emitWeb(parse(bare, 'bare.arc'), { maxBytes: 65536 });
+  const exact = fields(html, 'exact');
+  assert.equal(exact.kind, 'text');
+  assert.equal(exact.max, 5, 'a bare byte unit is not scaled');
+  const short = fields(html, 'short');
+  assert.equal(short.kind, 'textarea', 'over 512 bytes gets a textarea');
+  assert.equal(short.max, 2048);
+});
