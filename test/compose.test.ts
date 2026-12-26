@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
-import { composeYaml } from '../src/emit/compose.ts';
+import { composeYaml, nginxConf } from '../src/emit/compose.ts';
 
 const twoBinds = `
 module saga @0.1.0 {}
@@ -236,4 +236,28 @@ test('the external service URL reaches every internal service, not just the fron
   // compose service of its own.
   const insurerBlock = String.fromCharCode(10) + '  Insurer:' + String.fromCharCode(10);
   assert.equal(yaml.includes(insurerBlock), false, yaml);
+});
+
+test('nginx proxies the browser IdP paths to keycloak and falls back to its defaults', () => {
+  const source = (bind: string) => [
+    'module webapp @0.1.0 {}',
+    'service App : http {',
+    '  contract {',
+    '    public op ping() -> string { route: "GET /api/ping" }',
+    '  }',
+    '}',
+    'environment dev {',
+    '  ' + bind,
+    '  deploy docker',
+    '}',
+  ].join('\n');
+
+  const explicit = nginxConf(parse(source('bind auth -> keycloak(host: "idp", port: 9090)'), 'main.arc'));
+  assert.match(explicit, /location \/realms\/ \{\n    proxy_pass http:\/\/idp:9090;/);
+  assert.match(explicit, /location \/resources\/ \{\n    proxy_pass http:\/\/idp:9090;/);
+  assert.match(explicit, /location \/admin\/ \{\n    proxy_pass http:\/\/idp:9090;/);
+  assert.match(explicit, /proxy_set_header Host \$host;/);
+
+  const defaults = nginxConf(parse(source('bind auth -> keycloak()'), 'main.arc'));
+  assert.match(defaults, /location \/realms\/ \{\n    proxy_pass http:\/\/keycloak:8080;/);
 });
