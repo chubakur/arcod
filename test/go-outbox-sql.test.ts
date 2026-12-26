@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
 import { buildExample } from '../src/build.ts';
-import { arcodioSource } from '../src/emit/arcodio.ts';
+import { arcodioQueueSource, arcodioSource } from '../src/emit/arcodio.ts';
 import { arcodioMysqlSource } from '../src/emit/arcodio-mysql.ts';
 import { arcodioPgSource } from '../src/emit/arcodio-pg.ts';
 
@@ -230,6 +230,11 @@ test('both go sql clients declare the outbox store methods', () => {
     assert.match(source, /SELECT id, topic, payload FROM arcod_outbox WHERE published_at IS NULL AND created_at <= /, name + ' pending');
     assert.match(source, /UPDATE arcod_outbox SET published_at = /, name + ' mark');
   }
+  const queue = arcodioQueueSource(true);
+  assert.match(queue, /func outboxLog\(kind string, err error\)/, 'the relay throttles its failure log');
+  assert.match(queue, /now-seen < 30000/, 'one line per 30 seconds');
+  assert.match(queue, /outboxLog\("poll", err\)/);
+  assert.doesNotMatch(arcodioQueueSource(false), /outboxEnabled/, 'a queue-only service carries no outbox code');
   assert.match(arcodioMysqlSource(), /UNHEX\('/, 'mysql writes binary literals');
   assert.match(arcodioPgSource(), /pgQuote\(id\)/, 'pg quotes text literals');
 });
