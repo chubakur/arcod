@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
-import { geometryProblem, geometryRelation, GEOMETRY_RUNTIME_SOURCE } from '../src/geometry.ts';
+import { geometryProblem, geometryRelation, geometryShape, GEOMETRY_RUNTIME_SOURCE } from '../src/geometry.ts';
 import { baseType, migrationPlan } from '../src/migrate.ts';
 import { DIALECTS } from '../src/dialects.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
@@ -32,8 +32,12 @@ const samples: Array<{ text: string; ok: boolean }> = [
   { text: 'MULTIPOLYGON (((0 0,1 0,1 1,0 0)),((2 2,3 2,3 3,2 2)))', ok: true },
   { text: 'MULTILINESTRING ((0 0,1 1),(2 2,3 3))', ok: true },
   { text: 'MULTIPOINT ((1 2),(3 4))', ok: true },
+  { text: 'MULTIPOINT (1 2, 3 4)', ok: true },
   { text: 'GEOMETRYCOLLECTION (POINT (1 2), LINESTRING (0 0, 1 1))', ok: true },
   { text: '{"type":"Point","coordinates":[1,2]}', ok: true },
+  { text: '{"type":"LineString","coordinates":[[0,0],[1,1]]}', ok: true },
+  { text: '{"type":"MultiPoint","coordinates":[[1,2],[3,4]]}', ok: true },
+  { text: '{"type":"MultiLineString","coordinates":[[[0,0],[1,1]]]}', ok: true },
   { text: '{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,0]]]}', ok: true },
   { text: '', ok: false },
   { text: 'not a geometry', ok: false },
@@ -309,6 +313,16 @@ const relations: Array<[string, string, string, boolean]> = [
   ['POLYGON ((0 0, 1 0, 1 1, 0 1, 0 0))', 'contains', 'POINT (0.5\t0.5)', true],
   [SQUARE, 'intersects', 'SRID=4326;LINESTRING (0.25 0.25, 0.75 0.75)', true],
   [SQUARE, 'intersects', 'POLYGON empty', false],
+  // GeoJSON shapes beyond Point: every kind has a shape the predicate reads.
+  ['{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}', 'contains', 'POINT (0.5 0.5)', true],
+  ['{"type":"LineString","coordinates":[[0,0],[1,0]]}', 'intersects', 'POINT (0.5 0)', true],
+  ['{"type":"MultiPoint","coordinates":[[0.5,0.5],[9,9]]}', 'intersects', SQUARE, true],
+  ['{"type":"MultiLineString","coordinates":[[[0,0],[0,1]],[[5,5],[6,6]]]}', 'intersects', SQUARE, true],
+  ['{"type":"MultiPolygon","coordinates":[[[[0,0],[1,0],[1,1],[0,1],[0,0]]]]}', 'contains', 'POINT (0.5 0.5)', true],
+  // Multi-geometries in WKT, with and without a nested position group.
+  ['MULTIPOINT (0.5 0.5, 9 9)', 'intersects', SQUARE, true],
+  ['MULTIPOINT ((0.5 0.5), (9 9))', 'intersects', SQUARE, true],
+  ['MULTILINESTRING ((0 0, 1 0), (5 5, 6 6))', 'intersects', 'POINT (0.5 0)', true],
 ];
 
 test('the shape predicate answers the same in the compiler and the service', () => {
@@ -332,6 +346,21 @@ test('the shape predicate answers the same in the compiler and the service', () 
     assert.equal(typeof mine, 'string', 'refused: ' + left);
     assert.equal(typeof runtime(left, 'contains', right), 'string', 'runtime refuses: ' + left);
   }
+});
+
+test('the shape predicate refuses non-text and unknown operators, and a bad shape is null', () => {
+  assert.match(String(geometryRelation(1, 'contains', 'POINT (0 0)')), /geometry text on both sides/);
+  assert.match(String(geometryRelation(SQUARE, 'within', 'POINT (0.5 0.5)')), /unknown spatial operator "within"/);
+  assert.equal(geometryShape('{not json'), null, 'invalid JSON has no shape');
+  assert.equal(geometryShape(''), null, 'empty text has no shape');
+  // geometryShape reads only validated text in a service; a malformed
+  // coordinates value still answers an empty shape instead of throwing.
+  const line = geometryShape('{"type":"LineString","coordinates":5}');
+  assert.deepEqual(line?.points, []);
+  const polygon = geometryShape('{"type":"Polygon","coordinates":5}');
+  assert.deepEqual(polygon?.rings, []);
+  const point = geometryShape('{"type":"Point","coordinates":["a",2]}');
+  assert.deepEqual(point?.points, []);
 });
 
 // The backlog's own criterion (B277): a point inside and outside a polygon and
