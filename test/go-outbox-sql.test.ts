@@ -415,3 +415,52 @@ test(
     }
   },
 );
+
+test(
+  'a failed go relay push leaves the outbox row pending for the next sweep',
+  { skip: hasGo ? false : 'no go toolchain on PATH' },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'arcod-gooutbox-fail-'));
+    const mysql = await fakeMysql();
+    let service: ReturnType<typeof spawn> | null = null;
+    try {
+      await mkdir(join(dir, 'impl'), { recursive: true });
+      await writeFile(join(dir, 'impl', 'send.go'), SEND_BODY, 'utf8');
+      await writeFile(join(dir, 'impl', 'ping.go'), PING_BODY, 'utf8');
+      await buildExample(parse(OUTBOX_SPEC, 'main.arc'), dir, { reference: true });
+      const serviceDir = join(dir, '.arcod', 'build', 'service');
+      const binary = join(dir, 'service');
+      const built = spawnSync('go', ['build', '-o', binary, '.'], {
+        cwd: serviceDir,
+        encoding: 'utf8',
+        env: { ...process.env, GOFLAGS: '-mod=mod' },
+      });
+      assert.equal(built.status, 0, 'go build failed: ' + built.stderr);
+      const port = await freePort();
+      const url = 'http://127.0.0.1:' + port;
+      service = spawn(binary, [], {
+        env: { ...process.env, PORT: String(port), MYSQL_URL: 'mysql://arcod:arcod@127.0.0.1:' + mysql.port + '/arcod', KV_URL: 'redis://127.0.0.1:1/0', ARCod_MIGRATE: '0' },
+        stdio: 'ignore',
+      });
+      await waitFor('the service to answer /healthz', async () => {
+        try {
+          return (await fetch(url + '/healthz', { signal: AbortSignal.timeout(1000) })).ok;
+        } catch {
+          return false;
+        }
+      });
+      const sent = await fetch(url + '/v1/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message: 'hi' }) });
+      assert.ok(sent.ok, 'send answered ' + sent.status + ': ' + (await sent.text()));
+      await waitFor('the relay to try the pending row', () => mysql.queries.some((sql) => sql.startsWith('SELECT id, topic, payload FROM arcod_outbox WHERE published_at IS NULL')));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      assert.equal(mysql.outbox.length, 1, 'the event row is written');
+      assert.equal(mysql.outbox[0]!.published, null, 'an unreachable broker leaves the row pending');
+      assert.equal(mysql.queries.some((sql) => sql.startsWith('UPDATE arcod_outbox SET published_at = ')), false, 'no row is marked when the push failed');
+    } finally {
+      service?.kill('SIGKILL');
+      await mysql.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
