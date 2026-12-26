@@ -2173,10 +2173,10 @@ opens one transaction around the whole body, so every store effect in it
 commits together or not at all (a thrown or declared error rolls back). The
 clause needs a `sql` store (A125) and names a body that declares no store
 write as a warning (A126), because an empty transaction would only serialize
-the service. The Node and Python kits carry the clause (Python opens the
-transaction on the handler thread's SQL connection and rolls back on an
-error); the Go kit still refuses it by name. `publish` inside such a body
-still goes through the outbox and commits with the rows.
+the service. All three kits carry the clause: Node opens the transaction on
+its store, Python on the handler thread's SQL connection, and Go pins one
+connection with `BeginTx`; a declared error rolls back. `publish` inside
+such a body still goes through the outbox and commits with the rows.
 
 When a service uses `queue` on the `sql` driver, a publish in an operation that
 also writes a fact goes through the **outbox**: the body runs in a transaction,
