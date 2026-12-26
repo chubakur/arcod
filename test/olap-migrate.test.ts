@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -174,4 +175,25 @@ test('a migration that cannot reach ClickHouse exits 1 and keeps the schema file
   assert.match(result.out, /"error": "olap: /);
   const sql = await readFile(join(dir, '.arcod', 'build', 'clickhouse', 'schema.sql'), 'utf8');
   assert.match(sql, /CREATE TABLE IF NOT EXISTS "DeliveryEvent"/);
+});
+
+test('a ClickHouse that never answers is refused with the configured timeout', async () => {
+  const sockets = new Set<import('node:net').Socket>();
+  const server = http.createServer(() => { /* deliberately never answers */ });
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  try {
+    await assert.rejects(
+      () => applyClickhouseSchema(tables().slice(0, 1), { url: 'http://127.0.0.1:' + port, timeoutMs: 50 }),
+      /ClickHouse did not answer within 50ms at http:\/\/127\.0\.0\.1:/,
+    );
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });

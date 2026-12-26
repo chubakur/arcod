@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deployNames, deployProvider } from '../src/deploy.ts';
-import { providerFor } from '../src/providers.ts';
+import { providerFor, providerNames } from '../src/providers.ts';
 
 test('an unregistered deploy provider is null, not a prototype member', () => {
   for (const name of ['toString', 'constructor', 'hasOwnProperty', 'valueOf', 'nope']) {
@@ -23,4 +23,12 @@ test('an unregistered capability provider is null, not a prototype member', () =
     assert.equal(providerFor(name), null, name);
   }
   assert.ok(providerFor('redis'), 'a real provider still resolves');
+});
+
+test('providerNames lists every provider in sorted order', () => {
+  const names = providerNames();
+  assert.ok(names.length > 0);
+  assert.deepEqual(names, [...names].sort());
+  assert.ok(names.includes('redis'));
+  assert.ok(names.includes('mysql'));
 });
