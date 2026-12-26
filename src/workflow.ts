@@ -156,11 +156,8 @@ export function settleWorkflowRun(wf: WorkflowNode, run: WorkflowRun, now = run.
 // A failed step only keeps the run alive when its onFail is continue; the
 // state itself does not name the step, so callers check by name.
 function continues(wf: WorkflowNode, run: WorkflowRun, state: WorkflowStepRun): boolean {
-  for (const [name, item] of Object.entries(run.steps)) {
-    if (item !== state) continue;
-    return workflowStep(wf, name)?.onFail === 'continue';
-  }
-  return false;
+  const name = Object.keys(run.steps).find((key) => run.steps[key] === state);
+  return name !== undefined && workflowStep(wf, name)?.onFail === 'continue';
 }
 
 // Data travels through typed ports: a step's parameter takes the output of
