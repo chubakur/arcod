@@ -61,3 +61,20 @@ test('an external call is named in the io line of the compact prompt', () => {
 test('both prompt formats name the same external call', () => {
   assert.ok(promptOf('full').includes('io.' + remote), 'the full format spells io.remote');
 });
+
+test('compact prompt spells out bounded parameters in the units the check uses', () => {
+  const source = `module bounds @0.1.0 {}
+
+service Files : http {
+  contract {
+    public op upload(text: string(min: 1, max: 12), blob: bytes(max: 2kb), huge: bytes(max: 1mb), tiny: bytes(max: 5b), tick: int(max: 5s)) -> string {
+      route: "POST /v1/upload"
+    }
+  }
+}
+environment dev { deploy docker }
+`;
+  const task = buildPrompts(parse(source, 'bounds.arc'), { format: 'compact' }).tasks.find((item) => item.op === 'upload');
+  assert.ok(task, 'upload has a prompt');
+  assert.match(task!.prompt, /in: \{ text: string \/\* 1\.\.12 chars \*\/, blob: string \/\* 2048 bytes \*\/, huge: string \/\* 1048576 bytes \*\/, tiny: string \/\* 5 bytes \*\/, tick: [^ ]+ \/\* 5000 chars \*\/ \}/);
+});

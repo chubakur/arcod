@@ -139,3 +139,19 @@ async function sourceOf(name: string): Promise<string> {
 test('a module without a service is an error, not an empty prompt set', () => {
   assert.throws(() => buildPrompts(parse('module empty @0.1.0 {}', 'main.arc')), /no service to build prompts for/);
 });
+
+test('full prompt of a Python sql service describes the Python client, not arcodio keys', async () => {
+  const mod = await load('tasks-sql-py');
+  const prompt = buildPrompts(mod, { format: 'full' }).tasks[0]!.prompt;
+  assert.match(prompt, /io owns table names, column names and the dialect/);
+  assert.match(prompt, /fetch\(entity, id\) -> dict \| null; insert\(entity, record\) -> dict/);
+  assert.match(prompt, /takeIf\(id, value\) -> bool/);
+  assert.ok(!prompt.includes('io owns key layout'), 'no key/value storage text on a sql service');
+});
+
+test('full prompt of a Python kv service explains the arcodio envelope', async () => {
+  const mod = await load('shelf');
+  const prompt = buildPrompts(mod, { format: 'full' }).tasks[0]!.prompt;
+  assert.match(prompt, /stored value = the payload itself: arcodio\.set wraps it as \{ b, h: null \}/);
+  assert.ok(!prompt.includes('stored value = the message text as is.'));
+});
