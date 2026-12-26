@@ -161,6 +161,18 @@ test('an empty in-list matches nothing instead of everything', () => {
   assert.match(sql, /WHERE 0/);
 });
 
+test('a non-empty in-list binds every member as its own typed parameter', () => {
+  const { sql, params } = selectSql('DeliveryEvent', EVENTS, { where: { day: { in: ['2026-11-27', '2026-11-28'] } } });
+  assert.match(sql, /WHERE "day" IN \(\{p1:String\}, \{p2:String\}\)/);
+  assert.deepEqual(params, { p1: '2026-11-27', p2: '2026-11-28' });
+});
+
+test('a null filter asks for IS NULL instead of comparing to a string', () => {
+  const { sql, params } = selectSql('DeliveryEvent', EVENTS, { where: { at: null, sent: { gte: 3 } } });
+  assert.match(sql, /WHERE "at" IS NULL AND "sent" >= \{p1:Int64\}/);
+  assert.deepEqual(params, { p1: '3' });
+});
+
 test('contains is a position, not a LIKE with user text in the pattern', () => {
   const { sql, params } = selectSql('DeliveryEvent', EVENTS, { where: { day: { contains: '%' } } });
   assert.match(sql, /position\("day", \{p1:String\}\) > 0/);
