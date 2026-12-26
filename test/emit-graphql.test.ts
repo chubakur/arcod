@@ -401,3 +401,29 @@ test('graphql: an undeclared type name keeps the SDL valid', () => {
   const errors = validateSchema(buildSchema(sdl));
   assert.deepEqual(errors.map((error) => error.message), []);
 });
+
+test('graphql: an inline union argument ignores non-record variants instead of failing', () => {
+  // GraphQL has no input unions, so an inline argument merges the fields of
+  // its record variants; a scalar variant contributes no fields and must not
+  // throw or invent one. The schema stays valid and the scalar alternative is
+  // simply represented by "all fields optional".
+  const source = [
+    'module uinput @0.1.0 {}',
+    'type OkBody = { ok: bool, id: uuid }',
+    'service S : http {',
+    '  contract {',
+    '    public op read() -> OkBody { route: "GET /v1/y" }',
+    '    public op put(r: OkBody | string) -> OkBody { route: "POST /v1/x" }',
+    '  }',
+    '}',
+  ].join('\n');
+  const sdl = graphqlSchema(parse(source, 'uinput.arc'));
+  const arg = /put\(r: (\w+)!\): OkBody!/.exec(sdl);
+  assert.ok(arg, sdl);
+  const schema = buildSchema(sdl);
+  const input = schema.getType(arg![1]);
+  assert.ok(isInputObjectType(input), 'inline union argument is an input object');
+  assert.deepEqual(Object.keys(input.getFields()).sort(), ['id', 'ok']);
+  const errors = validateSchema(schema);
+  assert.deepEqual(errors.map((error) => error.message), []);
+});

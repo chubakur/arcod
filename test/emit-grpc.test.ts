@@ -257,3 +257,27 @@ service S : http {
   assert.match(proto, /google\.protobuf\.Value result = 1;/, proto);
   assert.equal(proto.includes('oneof value'), false);
 });
+
+test('grpc: an alias cycle and a dangling alias fall back to Value without hanging', () => {
+  // check rejects both shapes, but grpcProto is also called on a module straight
+  // from parse (tooling, CLI error paths). The alias resolver is bounded and an
+  // unresolved chain must keep the proto compilable with the honest Value hole.
+  const source = `module acycle @0.1.0 {
+}
+type A = B
+type B = A
+type Dangling = Missing
+
+service S : http {
+  contract {
+    public op get() -> A { route: "GET /v1/a" }
+    public op hole() -> Dangling { route: "GET /v1/b" }
+  }
+}
+`;
+  const proto = grpcProto(parse(source, 'acycle.arc'));
+  assert.match(proto, /import "google\/protobuf\/struct\.proto";/, proto);
+  assert.match(proto, /google\.protobuf\.Value result = 1;/, proto);
+  assert.equal(proto.includes('message A'), false, 'an alias cycle is not a message');
+  parseProto(proto);
+});
