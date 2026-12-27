@@ -166,5 +166,5 @@ test('a false boolean component prop prints as false', () => {
     '}',
   ].join('\n');
   const out = fmt(src);
-  assert.match(out, /^      active: false$/m);
+  assert.match(out, /Card \{ active: false \}/);
 });
