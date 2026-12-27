@@ -62,3 +62,12 @@ test('empty braces are printed tight, not as two spaces', () => {
   parse(out, 'main.arc');
   assert.equal(formatSource(out, 'main.arc'), out);
 });
+
+test('a named type keeps its value arguments, named and bare', () => {
+  const source = 'module m @0.1.0 {}' + String.fromCharCode(10)
+    + 'type X = Fixed(5, scale: 2)' + String.fromCharCode(10);
+  const out = formatSource(source, 'main.arc');
+  assert.match(out, /type X = Fixed\(5, scale: 2\)/);
+  parse(out, 'main.arc');
+  assert.equal(formatSource(out, 'main.arc'), out);
+});
