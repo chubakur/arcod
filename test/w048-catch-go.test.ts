@@ -59,6 +59,11 @@ test('a go service gets no W048 and no A134 for a carried remote call', () => {
   assert.deepEqual(errors, []);
 });
 
+test('a go call whose paren never closes keeps W048 without throwing', () => {
+  const diags = goDiags('\tanswer, err := io.Call("Foreign", "look", in\n\treturn answer.Status, nil');
+  assert.equal(diags.length, 1);
+});
+
 test('a go body that checks the call\'s error answers W048', () => {
   assert.deepEqual(goDiags('\tanswer, err := io.Call("Foreign", "look", in)\n\tif err != nil {\n\t\treturn 502, nil\n\t}\n\treturn answer.Status, nil'), []);
 });
