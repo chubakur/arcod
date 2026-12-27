@@ -268,6 +268,14 @@ test('check accepts blobSign on s3 and names a provider that cannot sign (B205)'
   assert.ok(a124, JSON.stringify(diags.map((entry) => entry.code)));
   assert.match(a124!.message, /provider disk does not sign URLs/);
 
+  // A service with no blob capability at all still gets A124, naming the gap
+  // before the author looks for a provider that cannot possibly sign.
+  const noBlob = check(parse(signSpec('', 'bind files -> s3(host: "s3", port: 9000)', signBody), 'main.arc'),
+    { impl: { upload: signBody } });
+  const noBlobDiag = noBlob.find((entry) => entry.code === 'A124');
+  assert.ok(noBlobDiag, JSON.stringify(noBlob.map((entry) => entry.code)));
+  assert.match(noBlobDiag!.message, /io\.blobSign needs a blob capability, and service Vault does not declare one/);
+
   // The same rule reads a Python body: the kit refuses at runtime, and check
   // should not make the author find that out from a 500.
   const pythonBody = ['def upload(input, io):', '    return io.blobSign(str(input.get("key")), "PUT", 600)'].join(String.fromCharCode(10));
