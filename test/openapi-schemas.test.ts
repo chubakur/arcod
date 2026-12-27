@@ -313,3 +313,55 @@ service Stamps : http {
   assert.equal(schemas.Stamp.properties.local.default, '2026-01-01T00:00:00Z', 'the offset is converted, not dropped');
   assert.equal(schemas.Stamp.properties.note.default, 'hello', 'a non-datetime default is published as written');
 });
+
+test('openapi: the void and null builtins both publish JSON null', () => {
+  const source = `module empty @0.1.0 {}
+
+type Nothing = null
+type Empty = void
+
+service EmptyApi : http {
+  contract {
+    public op reset() -> Empty { route: "POST /v1/reset" }
+    public op clear() -> Nothing { route: "POST /v1/clear" }
+  }
+}
+`;
+  const mod = parse(source, 'main.arc');
+  assert.deepEqual(check(mod).filter((d) => d.severity === 'error'), []);
+  const doc = emitOpenapi(mod) as Record<string, any>;
+  assert.deepEqual(doc.components.schemas.Nothing, { type: 'null' });
+  assert.deepEqual(doc.components.schemas.Empty, { type: 'null' });
+});
+
+test('openapi: several services put the token on each guarded operation, not the document', () => {
+  const source = `module multi @0.1.0 {}
+
+service Vault : http {
+  uses auth: identity
+
+  contract {
+    public op status() -> string { route: "GET /v1/status" }
+    auth op peek() -> string { route: "GET /v1/secret" }
+  }
+}
+
+service Open : http {
+  contract {
+    public op health() -> string { route: "GET /health" }
+  }
+}
+
+environment dev {
+  bind auth -> keycloak(host: "idp", port: 8080)
+}
+`;
+  const mod = parse(source, 'main.arc');
+  assert.deepEqual(check(mod).filter((d) => d.severity === 'error'), []);
+  const doc = emitOpenapi(mod) as Record<string, any>;
+  assert.equal(doc.security, undefined, 'one default cannot speak for the unguarded service');
+  assert.ok(doc.components.securitySchemes.bearerAuth);
+  assert.deepEqual(doc.paths['/v1/secret'].get.security, [{ bearerAuth: [] }]);
+  assert.deepEqual(doc.paths['/v1/status'].get.security, [], 'a public op still opts out explicitly');
+  assert.equal(doc.paths['/health'].get.security, undefined, 'the unguarded service inherits nothing');
+});
