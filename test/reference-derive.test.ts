@@ -316,3 +316,22 @@ test('an inline record reference round-trips update/delete/list', async () => {
     await svc.stop();
   }
 });
+
+test('a kv list with a filter derives the item comparison and a job is a named gap', () => {
+  const mod = parse(`module r @0.1.0 {}
+use capability arcod.std.kv @1
+service S : http {
+  uses store: kv
+  contract {
+    public op list(title: string?) -> list<{ id: string, title: string }> { route: "GET /v1/notes" }
+    job cleanup() { }
+  }
+}
+environment dev { deploy docker }
+`, 'r.arc');
+  const svc = mod.services[0]!;
+  const derived = referenceBodies(mod, svc);
+  assert.deepEqual(derived.gaps, [{ op: 'cleanup', reason: 'a job has no HTTP body to derive' }]);
+  assert.match(derived.bodies.list!, /items\.filter\(\(item\) => item\.title === input\.title\)/);
+  assert.match(derived.bodies.list!, /return \{ result: filtered \}/);
+});
