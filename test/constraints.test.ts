@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
-import { boundsNote, boundsOf, constraintOf, constraintTable, describeViolation, lengthBoundsOf } from '../src/constraints.ts';
+import { boundsNote, boundsOf, constraintOf, constraintTable, describeViolation, lengthBoundsOf, lengthUnitOf } from '../src/constraints.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
 import { migrationPlan } from '../src/migrate.ts';
 import { startService } from './harness.ts';
@@ -223,4 +223,31 @@ test('constraintOf has no constraint for a union or a record', () => {
   assert.ok(union && record);
   assert.deepEqual(constraintOf(mod, union.type), { format: null, enumValues: null });
   assert.deepEqual(constraintOf(mod, record.type), { format: null, enumValues: null });
+});
+
+// The alias readers are recursive over AST input that may come from a stale
+// lock, a hand-edited file or a failed parse. A cycle must terminate, and a
+// chain deeper than the guard must stop instead of walking forever.
+test('an alias cycle terminates in every constraint reader', () => {
+  const mod = parse(`module cycle @0.1.0 {}
+type A = B
+type B = A
+`, 'cycle.arc');
+  const type = mod.types[0]!.type;
+  assert.deepEqual(constraintOf(mod, type), { format: null, enumValues: null });
+  assert.deepEqual(boundsOf(mod, type), { min: null, max: null, integer: false });
+  assert.deepEqual(lengthBoundsOf(mod, type), { min: null, max: null });
+  assert.equal(lengthUnitOf(mod, type), 'characters');
+});
+
+test('an alias chain deeper than eight stops without reading the far bound', () => {
+  const lines = ['module deep @0.1.0 {}'];
+  for (let i = 0; i < 10; i += 1) lines.push('type T' + i + ' = ' + (i === 9 ? 'string(max: 5)' : 'T' + (i + 1)));
+  const mod = parse(lines.join('\n'), 'deep.arc');
+  assert.deepEqual(check(mod).filter((d) => d.severity === 'error'), []);
+  const top = mod.types[0]!.type;
+  assert.deepEqual(lengthBoundsOf(mod, top), { min: null, max: null }, 'depth 9 is past the guard');
+  assert.deepEqual(constraintOf(mod, top), { format: null, enumValues: null });
+  const next = mod.types[1]!.type;
+  assert.deepEqual(lengthBoundsOf(mod, next), { min: null, max: 5 }, 'depth 8 still reads the bound');
 });
