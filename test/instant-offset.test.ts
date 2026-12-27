@@ -91,3 +91,20 @@ test('an offset without a colon is the same zone as the colon spelling', () => {
   assert.equal(canonicalInstant('2026-11-30T23:30:00-0500'), '2026-12-01T04:30:00Z');
   assert.equal(utcDateTime('2026-11-30T00:30:00+0300'), '2026-11-29 21:30:00');
 });
+
+test('the instant readers refuse malformed text and keep the millisecond spelling', () => {
+  // Not an ISO instant at all: shape check fails before parsing.
+  assert.equal(isIsoInstant('tomorrow'), false);
+  assert.equal(canonicalInstant('tomorrow'), null);
+  assert.equal(utcDateTime('tomorrow'), null);
+  // Seconds are optional in the grammar; the absent second is zero.
+  assert.equal(isIsoInstant('2026-01-01T12:00Z'), true);
+  assert.equal(canonicalInstant('2026-01-01T12:00Z'), '2026-01-01T12:00:00Z');
+  // An out-of-range offset passes the shape but names no moment.
+  assert.equal(isIsoInstant('2026-01-01T12:00:00+99:99'), false);
+  assert.equal(canonicalInstant('2026-01-01T12:00:00+99:99'), null);
+  // A non-zero millisecond is kept; a zero one is dropped.
+  assert.equal(canonicalInstant('2026-01-01T12:00:00.123Z'), '2026-01-01T12:00:00.123Z');
+  assert.equal(utcDateTime('2026-01-01T12:00:00.123Z'), '2026-01-01 12:00:00.123');
+  assert.equal(canonicalInstant('2026-01-01T00:00:00.000Z'), '2026-01-01T00:00:00Z');
+});
