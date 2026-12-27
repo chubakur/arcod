@@ -56,8 +56,9 @@ environment dev {}
 const hasPython = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
 // Raw sockets answer on 'end'; this timer is only the fallback for a hung
 // service. 3 s was tight under the loaded VM (the full suite once failed
-// here while the file passed four times in parallel).
-const SOCKET_DEADLINE_MS = 10000;
+// here while the file passed four times in parallel); 10 s still failed once
+// on a loaded CI runner, so the fallback is generous now.
+const SOCKET_DEADLINE_MS = 30000;
 
 function body(name: string): string {
   return 'def ' + name + '(input, io):\n' + '    return "ok"\n';
@@ -166,8 +167,8 @@ test(
             });
             return { status: response.status, text: await response.text() };
           } catch (error) {
-            if (attempt >= 2) throw error;
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            if (attempt >= 4) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
           }
         }
       };
@@ -182,8 +183,8 @@ test(
             });
             return { status: response.status, text: await response.text() };
           } catch (error) {
-            if (attempt >= 2) throw error;
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            if (attempt >= 4) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
           }
         }
       };
@@ -193,29 +194,38 @@ test(
       // to read only content-length and answered the minimum for a real file.
       const postChunked = async (path: string, type: string, pieces: string[]): Promise<{ status: number; text: string }> => {
         const parsed = new URL(url);
-        return new Promise((resolve, reject) => {
-          const req = httpRequest(
-            {
-              host: parsed.hostname,
-              port: Number(parsed.port),
-              path,
-              method: 'POST',
-              headers: { 'content-type': type, 'transfer-encoding': 'chunked', connection: 'close' },
-              agent: false,
-            },
-            (response) => {
-              let text = '';
-              response.setEncoding('utf8');
-              response.on('data', (chunk: string) => {
-                text += chunk;
-              });
-              response.on('end', () => resolve({ status: response.statusCode ?? 0, text }));
-            },
-          );
-          req.on('error', reject);
-          for (const piece of pieces) req.write(piece);
-          req.end();
-        });
+        const once = (): Promise<{ status: number; text: string }> =>
+          new Promise((resolve, reject) => {
+            const req = httpRequest(
+              {
+                host: parsed.hostname,
+                port: Number(parsed.port),
+                path,
+                method: 'POST',
+                headers: { 'content-type': type, 'transfer-encoding': 'chunked', connection: 'close' },
+                agent: false,
+              },
+              (response) => {
+                let text = '';
+                response.setEncoding('utf8');
+                response.on('data', (chunk: string) => {
+                  text += chunk;
+                });
+                response.on('end', () => resolve({ status: response.statusCode ?? 0, text }));
+              },
+            );
+            req.on('error', reject);
+            for (const piece of pieces) req.write(piece);
+            req.end();
+          });
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            return await once();
+          } catch (error) {
+            if (attempt >= 4) throw error;
+            await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+          }
+        }
       };
 
       const big = await post('/v1/snap', JSON.stringify({ blob: 'x'.repeat(178 * 1024) }));
