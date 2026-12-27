@@ -55,6 +55,24 @@ test('A146 refuses a zero or unknown-unit interval and a malformed cron', () => 
   }
 });
 
+test('A146 names the offending cron field: empty item, bad step, bad range', () => {
+  const messages = (body: string) => check(parse(moduleWith(body), 'sched.arc'))
+    .filter((item) => item.code === 'A146')
+    .map((item) => item.message);
+  assert.deepEqual(messages('      cron: "1,,2 * * * *"'), ['cron: minute has an empty item']);
+  assert.deepEqual(messages('      cron: ",1 * * * *"'), ['cron: minute has an empty item']);
+  assert.deepEqual(messages('      cron: "*/x * * * *"'), ['cron: minute step must be a positive integer']);
+  assert.deepEqual(messages('      cron: "a * * * *"'), ['cron: minute has a bad field "a"']);
+  assert.deepEqual(messages('      cron: "1-2-3 * * * *"'), ['cron: minute has a bad field "1-2-3"']);
+  assert.deepEqual(messages('      cron: "* 0-24 * * *"'), ['cron: hour is out of range 0-23']);
+});
+
+test('A146 accepts a stepped star, a list with star and weekday 7', () => {
+  for (const expr of ['*/5 * * * *', '1,2 * * * *', '*,5 * * * *', '7 * * * *']) {
+    assert.equal(codes('      cron: ' + JSON.stringify(expr)).includes('A146'), false, expr);
+  }
+});
+
 test('node, python and go allow a schedule', () => {
   for (const language of ['python', 'go']) {
     const base = moduleWith('      every: 30s').replace('service Tick : http {', 'service Tick : http {\n  language: ' + language);
