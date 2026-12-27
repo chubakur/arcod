@@ -45,3 +45,25 @@ test('a section with no recorded close still prints its brace', () => {
   assert.equal(lines.filter((line) => line === '      }').length, 3, 'each section closes at its own indent');
   parse(out, 'main.arc');
 });
+
+// The printer falls back to the literal value when `raw` was trimmed from the
+// AST; a number has no other spelling to preserve.
+test('a numeric literal without raw text still prints its value', () => {
+  const mod = parse(SOURCE, 'main.arc');
+  const plain = printModule(mod);
+  const seen = new WeakSet<object>();
+  let trimmed = 0;
+  const walk = (value: unknown): void => {
+    if (value === null || typeof value !== 'object' || seen.has(value)) return;
+    seen.add(value);
+    const node = value as { kind?: string; value?: unknown; raw?: string };
+    if (node.kind === 'literal' && typeof node.value === 'number' && node.raw) {
+      delete node.raw;
+      trimmed += 1;
+    }
+    for (const entry of Object.values(node)) walk(entry);
+  };
+  walk(mod);
+  assert.ok(trimmed > 0, 'the source has a numeric literal');
+  assert.equal(printModule(mod), plain);
+});
