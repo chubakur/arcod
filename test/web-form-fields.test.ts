@@ -213,3 +213,31 @@ environment dev { deploy docker }
   // route because describeOp is called only for published operations.
   assert.deepEqual(routeOfOp(hidden), { method: 'HIDDEN', path: '/' });
 });
+
+// A list, map or json parameter has no single input control either: the page
+// ships a JSON field, and the server parses it. The alias-cycle guard keeps a
+// recursive type from expanding forever while the form is built.
+test('list, map, json and a recursive alias become JSON or text without looping', async () => {
+  const { uiParam, describeOp } = await import('../src/emit/ui-ops.ts');
+  const mod = parse(`module m @0.1.0 {}
+type Loop = Loop
+service S : http {
+  contract {
+    public op put(tags: list<string>, attrs: map<string, int>, raw: json, loop: Loop) -> string { route: "POST /v1/put" }
+    public op head(x: string) -> string { route: "HEAD /v1/head" }
+  }
+}
+environment dev { deploy docker }
+`, 'm.arc');
+  const ops = mod.services[0]!.contract;
+  const put = ops[0]!;
+  const head = ops[1]!;
+  assert.equal(put.kind, 'op');
+  assert.equal(head.kind, 'op');
+  assert.equal(uiParam(mod, put.params[0]!, 'body').kind, 'json');
+  assert.equal(uiParam(mod, put.params[1]!, 'body').kind, 'json');
+  assert.equal(uiParam(mod, put.params[2]!, 'body').kind, 'json');
+  assert.equal(uiParam(mod, put.params[3]!, 'body').kind, 'text', 'a recursive alias stays text instead of looping');
+  // HEAD is body-less like GET: its parameters travel in the query string.
+  assert.equal(describeOp(mod, head).params[0]!.where, 'query');
+});
