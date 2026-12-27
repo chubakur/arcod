@@ -150,3 +150,21 @@ test('ui assets and locale clauses print and stay idempotent', () => {
   assert.match(out, /^  locale: "ru"$/m);
   assert.match(out, /^  locales: "en, ru"$/m);
 });
+
+test('a false boolean component prop prints as false', () => {
+  const src = [
+    'module m @0.1.0 {}',
+    'ui Board {',
+    '  kind: component',
+    '  route: "/"',
+    '  screen room {',
+    '    title: "Room"',
+    '    Card {',
+    '      active: false',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  const out = fmt(src);
+  assert.match(out, /^      active: false$/m);
+});
