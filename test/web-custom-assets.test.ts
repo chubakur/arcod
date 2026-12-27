@@ -108,6 +108,18 @@ test('build copies the custom frontend tree byte-for-byte into the web context',
   }
 });
 
+test('build re-applies the lexical assets rule even without check', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-custom-ui-escape-'));
+  try {
+    const spec = SPEC.replace('assets: "frontend"', 'assets: "../escape"');
+    await writeFile(join(root, 'main.arc'), spec);
+    await assert.rejects(buildExample(parse(spec, 'main.arc'), root),
+      /ui assets: assets path cannot contain empty, "\." or "\.\." segments/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('build refuses a FIFO inside the assets tree', async () => {
   const root = await mkdtemp(join(tmpdir(), 'arcod-custom-ui-fifo-'));
   try {
