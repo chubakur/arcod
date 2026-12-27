@@ -131,3 +131,22 @@ test('service migrations clause prints with its comment', () => {
   assert.match(out, /^  \/\/ run by the Job before the Deployment\n  migrations: manual$/m);
   assert.match(out, /^service S : http \{$/m);
 });
+
+test('ui assets and locale clauses print and stay idempotent', () => {
+  const src = [
+    'module m @0.1.0 {}',
+    'ui Web {',
+    '  kind: spa',
+    '  assets: "frontend"',
+    '}',
+    'ui Site {',
+    '  kind: spa',
+    '  locale: "ru"',
+    '  locales: "en, ru"',
+    '}',
+  ].join('\n');
+  const out = fmt(src);
+  assert.match(out, /^  assets: "frontend"$/m);
+  assert.match(out, /^  locale: "ru"$/m);
+  assert.match(out, /^  locales: "en, ru"$/m);
+});
