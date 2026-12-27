@@ -182,3 +182,34 @@ environment dev { deploy docker }
   assert.equal(param.kind, 'text');
   assert.equal(param.max, null);
 });
+
+// A geometry has no HTML input type and is not a format the browser knows:
+// the form keeps it a text field so the server can answer 400 for non-WKT
+// text. A bool is a checkbox candidate rather than a text box.
+test('geometry stays a text field without a format and bool is its own kind', async () => {
+  const { uiParam, describeOp, routeOfOp } = await import('../src/emit/ui-ops.ts');
+  const mod = parse(`module m @0.1.0 {}
+service S : http {
+  contract {
+    public op track(shape: geometry, flag: bool) -> string { route: "POST /v1/track" }
+    public op ping() { route: "GET /v1/ping" }
+    internal op hidden(x: string) -> string { }
+  }
+}
+environment dev { deploy docker }
+`, 'm.arc');
+  const ops = mod.services[0]!.contract;
+  const track = ops[0]!;
+  const ping = ops[1]!;
+  const hidden = ops[2]!;
+  assert.equal(track.kind, 'op');
+  const shape = uiParam(mod, track.params[0]!, 'body');
+  assert.equal(shape.kind, 'text');
+  assert.equal(shape.format, null, 'geometry is not an input format');
+  assert.equal(uiParam(mod, track.params[1]!, 'body').kind, 'bool');
+  // An operation without a declared return is void to the page.
+  assert.equal(describeOp(mod, ping).returns, 'void');
+  // An internal op has no route clause; the fallback never becomes a page
+  // route because describeOp is called only for published operations.
+  assert.deepEqual(routeOfOp(hidden), { method: 'HIDDEN', path: '/' });
+});
