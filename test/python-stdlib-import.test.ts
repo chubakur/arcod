@@ -237,6 +237,22 @@ test('a bare import io is refused: the io parameter is the facade (B284)', async
   });
 });
 
+test('an aliased io import is refused: the alias would hide io.open (B284)', async () => {
+  const body = [
+    'import io as mem',
+    '',
+    'def digest(input, io):',
+    '    return {"hex": mem.StringIO().getvalue()}',
+    '',
+  ].join(String.fromCharCode(10));
+  await assert.rejects(async () => { await project(body); }, (error: unknown) => {
+    const message = String((error as Error).message);
+    assert.match(message, /impl\/digest\.py:1 imports io/);
+    assert.match(message, /alias would hide io\.open/);
+    return true;
+  });
+});
+
 test('from io import open is refused: only the buffers are in memory (B284)', async () => {
   const body = [
     'from io import open',
