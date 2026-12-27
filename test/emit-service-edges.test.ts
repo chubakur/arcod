@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
 import { budgetConcurrency, emitService, pickService, storageTtlMs } from '../src/emit/service.ts';
-import { hasSqlStore } from '../src/emit/python-sql.ts';
+import { hasSqlStore, pythonSqlModule } from '../src/emit/python-sql.ts';
 import { pythonMain, pythonSchedules } from '../src/emit/python.ts';
 
 const EDGE_SPEC = [
@@ -82,6 +82,23 @@ test('a Python cron job emits the cron matcher and a body stub when no impl is g
   assert.match(main, /def _next_cron_delay\(expr\):/);
   assert.match(main, /time\.sleep\(_next_cron_delay\("0 3 \* \* 1-5"\)\)/);
   assert.match(main, /def night\(input, io\):\n    raise ArcError\("NotImplemented"\)/);
+});
+
+test('a non-duration sql ttl expression emits TTL_MS = 0', () => {
+  const mod = parse([
+    'module ps @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'type Row = { id: uuid, n: int }',
+    'service S : http {',
+    '  language: python',
+    '  uses store: sql(ttl: limit)',
+    '  contract {',
+    '    public op p(id: uuid) -> Row { route: "GET /v1/p/:id" effects: store.fetch }',
+    '  }',
+    '}',
+  ].join('\n'), 'ps.arc');
+  const sql = pythonSqlModule(mod, mod.services[0]!, 'postgres');
+  assert.match(sql, /^TTL_MS = 0$/m);
 });
 
 test('hasSqlStore names only a sql-backed service', () => {
