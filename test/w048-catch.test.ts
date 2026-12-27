@@ -193,3 +193,28 @@ test('a brace inside a string does not close the try block', () => {
   const call = text.indexOf('io.remote(');
   assert.ok(ranges[0]![0] < call && call < ranges[0]![1], 'the call sits inside the try body');
 });
+
+// The scanner stops at end of file rather than guessing: an unterminated
+// comment, string or block is a blind spot, so no handler is claimed and the
+// warning stays. None of these shapes may throw.
+test('an unterminated literal, comment or brace opens no handler', () => {
+  const cases = [
+    '/* try { await io.remote("Foreign", "look", {}); } catch (e) {}',
+    'try { // no newline and no brace',
+    'try { const s = "unterminated',
+    'try { await io.remote("Foreign", "look", {});',
+  ];
+  for (const text of cases) assert.deepEqual(tryCatchBodyRanges(text), [], text);
+});
+
+test('an escaped quote does not match a different effect name', () => {
+  const body = [
+    'export async function guarded(input, io) {',
+    '  const answer = await io.remote("For\\"eign", "look", {});',
+    '  return { result: { status: 200 } };',
+    '}',
+  ].join(String.fromCharCode(10));
+  const diags = warnsFor({ guarded: body }, 'guarded');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].message, /Foreign\.look/);
+});
