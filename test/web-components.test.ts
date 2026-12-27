@@ -160,6 +160,24 @@ test('A148 validates types, enums, icons and nested children', () => {
     /component Divider has no property "gap"|component Divider takes no nested components/);
 });
 
+test('A148 checks numeric ranges, boolean props, op refs and Each.as', () => {
+  assert.match(screenDiag(SAMPLE.replace('level: 1', 'level: 9')),
+    /Heading\.level must be a whole number from 1 to 6/);
+  assert.match(screenDiag(SAMPLE.replace('Heading { text: "Planning Poker", level: 1 }',
+    'Grid { cols: 0\n        Text { text: "x" }\n      }')),
+    /Grid\.cols must be a whole number from 1 to 6/);
+  assert.match(screenDiag(SAMPLE.replace('Input { name: "card", label: "Card" }',
+    'Input { name: "card", label: "Card", required: "yes" }')),
+    /Input\.required requires true or false/);
+  assert.match(screenDiag(SAMPLE.replace('Form { op: Api.vote, submit: "Vote"',
+    'Form { op: "Api.vote", submit: "Vote"')),
+    /Form\.op requires an operation reference like Service\.op/);
+  assert.match(screenDiag(SAMPLE.replace('as: "p"', 'as: "a b"')),
+    /Each\.as must be a plain identifier/);
+  assert.match(screenDiag(SAMPLE.replace('  screen home {', '  slide "One" {\n    body: "x"\n  }\n\n  screen home {')),
+    /screens cannot be combined with slides/);
+});
+
 test('A148 checks screen clauses and structure', () => {
   assert.match(screenDiag(SAMPLE.replace('layout: forms', 'layout: forms').replace('  theme: dark', '  layout: chat\n  theme: dark')),
     /screens build their own page; layout: chat is not used/);
