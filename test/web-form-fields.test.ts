@@ -241,3 +241,26 @@ environment dev { deploy docker }
   // HEAD is body-less like GET: its parameters travel in the query string.
   assert.equal(describeOp(mod, head).params[0]!.where, 'query');
 });
+
+// A type alias carries the limit to the use site: Note = bytes(max: 2kb)
+// still renders a textarea with 2048. An alias that points nowhere has no
+// bound and no kind of its own, so the page keeps the plain text default.
+test('an alias to bytes keeps its limit and an unknown alias stays text', async () => {
+  const { uiParam } = await import('../src/emit/ui-ops.ts');
+  const mod = parse(`module m @0.1.0 {}
+type Note = bytes(max: 2kb)
+type Unknown = Missing
+service S : http {
+  contract { public op save(note: Note, other: Unknown) -> string { route: "POST /v1/save" } }
+}
+environment dev { deploy docker }
+`, 'm.arc');
+  const op = mod.services[0]!.contract[0]!;
+  assert.equal(op.kind, 'op');
+  const note = uiParam(mod, op.params[0]!, 'body');
+  assert.equal(note.kind, 'textarea');
+  assert.equal(note.max, 2048);
+  const other = uiParam(mod, op.params[1]!, 'body');
+  assert.equal(other.kind, 'text');
+  assert.equal(other.max, null);
+});
