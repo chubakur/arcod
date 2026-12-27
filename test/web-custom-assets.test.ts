@@ -105,6 +105,24 @@ test('build copies the custom frontend tree byte-for-byte into the web context',
   }
 });
 
+test('build refuses a symlinked assets directory and a plain file in its place', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-custom-ui-link-'));
+  try {
+    await writeFile(join(root, 'main.arc'), SPEC);
+    const outside = join(root, 'outside');
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, 'index.html'), '<!doctype html>\n');
+    await symlink(outside, join(root, 'frontend'));
+    await assert.rejects(buildExample(parse(SPEC, 'main.arc'), root), /ui assets directory cannot be a symbolic link: frontend/);
+
+    await rm(join(root, 'frontend'));
+    await writeFile(join(root, 'frontend'), 'not a directory\n');
+    await assert.rejects(buildExample(parse(SPEC, 'main.arc'), root), /ui assets path is not a directory: frontend/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('build refuses missing assets, missing index and reserved files', async () => {
   const root = await mkdtemp(join(tmpdir(), 'arcod-custom-ui-bad-'));
   try {
