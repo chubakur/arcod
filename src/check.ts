@@ -5403,6 +5403,24 @@ function valueLabel(expr: Expr): string {
 
 // Returns a complaint ("Member.age expects int, got "old"") or null. The label
 // walks into the value, so the message points at the leaf that is wrong.
+// Follow declared aliases to the type that actually judges an example value:
+// a builtin name, a record shape, an enum name, or null when the chain ends
+// in a name somebody else reports on (or loops).
+function exampleTarget(mod: ModuleNode, type: TypeExpr): TypeExpr | null {
+  let cur: TypeExpr = type;
+  const seen = new Set<string>();
+  while (cur.kind === 'named') {
+    const name = cur.name;
+    if (BUILTIN_TYPE_NAMES.has(name)) return cur;
+    if (mod.enums.some((item) => item.name === name) || seen.has(name)) return cur;
+    seen.add(name);
+    const decl = mod.types.find((item) => item.name === name);
+    if (!decl) return null;
+    cur = decl.type;
+  }
+  return cur.kind === 'record' ? cur : null;
+}
+
 function exampleMismatch(type: TypeExpr, expr: Expr, mod: ModuleNode, label = ''): string | null {
   const at = label ? label + ' ' : '';
   if (type.kind === 'optional') {
@@ -5424,31 +5442,41 @@ function exampleMismatch(type: TypeExpr, expr: Expr, mod: ModuleNode, label = ''
     return null;
   }
   if (expr.kind === 'record') {
-    // Only a declared record type can judge a record literal; an unknown name is
-    // somebody else's diagnostic, not this one.
-    if (type.kind !== 'named') return null;
-    const decl = mod.types.find((item) => item.name === type.name);
-    if (!decl || decl.type.kind !== 'record') return null;
+    // Only a record shape can judge a record literal (direct, inline or
+    // through an alias); an unknown name is somebody else's diagnostic.
+    const target = type.kind === 'record' ? type : exampleTarget(mod, type);
+    if (!target || target.kind !== 'record') return null;
+    const named = type.kind === 'named' ? type.name : typeLabel(type);
     for (const field of expr.fields) {
-      const param = decl.type.fields.find((item) => item.name === field.name);
-      if (!param) return type.name + ' has no field ' + field.name;
-      const inner = exampleMismatch(param.type, field.value, mod, type.name + '.' + field.name);
+      const param = target.fields.find((item) => item.name === field.name);
+      if (!param) return named + ' has no field ' + field.name;
+      const inner = exampleMismatch(param.type, field.value, mod, named + '.' + field.name);
       if (inner) return inner;
     }
     return null;
   }
   if (expr.kind !== 'literal') return null;
   if (expr.value === null) return at + 'expects ' + typeLabel(type) + ', got null';
+  if (type.kind === 'record') return at + 'expects ' + typeLabel(type) + ', got ' + valueLabel(expr);
   if (type.kind !== 'named') return null;
   if (type.name === 'list') return at + 'expects ' + typeLabel(type) + ', got ' + valueLabel(expr);
+  const target = exampleTarget(mod, type);
+  if (!target) return null;
+  if (target.kind === 'record') return at + 'expects ' + typeLabel(type) + ', got ' + valueLabel(expr);
+  if (target.kind !== 'named') return null;
+  if (mod.enums.some((item) => item.name === target.name)) {
+    const values = mod.enums.find((item) => item.name === target.name)!.values;
+    if (!values.includes(String(expr.value))) return at + 'expects ' + typeLabel(type) + ', got ' + valueLabel(expr);
+    return null;
+  }
   const kind = typeof expr.value;
-  const name = type.name.toLowerCase();
+  const name = target.name.toLowerCase();
   const wants = name === 'string' || name === 'uuid' || name === 'url' || name === 'email' || name === 'datetime' ? 'string'
     : name === 'int' || name === 'number' || name === 'float' || name === 'decimal' ? 'number'
     : name === 'bool' ? 'boolean'
     : null;
   if (wants === null || kind === wants) return null;
-  return at + 'expects ' + type.name + ', got ' + valueLabel(expr);
+  return at + 'expects ' + typeLabel(type) + ', got ' + valueLabel(expr);
 }
 
 function collectMentionedOps(svc: ServiceNode): Set<string> {

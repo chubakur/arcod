@@ -536,3 +536,37 @@ test('A063: an example argument that fits no union variant names the union', () 
   ]);
 });
 
+test('A063 follows aliases, enums and inline records instead of accepting any literal', () => {
+  const spec = (decls: string, param: string, call: string) => [
+    'module gaps @0.1.0 {', '}', '', decls, '',
+    'service S : http {',
+    '  contract {',
+    '    public op save(' + param + ') -> string {',
+    '      route: "POST /v1/save"',
+    '    }',
+    '  }', '',
+    '  examples {',
+    '    example bad {',
+    '      when {',
+    '        ' + call,
+    '      }',
+    '      then { true }',
+    '    }',
+    '  }',
+    '}', '',
+  ].join('\n');
+  assert.deepEqual(messages(spec('enum Color { red, green }', 'c: Color', 'save("blue")'), 'A063'), [
+    'example bad: argument 1 of save: expects Color, got "blue"',
+  ]);
+  assert.deepEqual(messages(spec('enum Color { red, green }', 'c: Color', 'save("red")'), 'A063'), []);
+  assert.deepEqual(messages(spec('type Item = { id: uuid }', 'item: Item', 'save("x")'), 'A063'), [
+    'example bad: argument 1 of save: expects Item, got "x"',
+  ]);
+  assert.deepEqual(messages(spec('type Alias = int', 'a: Alias', 'save("x")'), 'A063'), [
+    'example bad: argument 1 of save: expects Alias, got "x"',
+  ]);
+  assert.deepEqual(messages(spec('', 'payload: { a: int }', 'save({ a: "x" })'), 'A063'), [
+    'example bad: argument 1 of save: record.a expects int, got "x"',
+  ]);
+});
+
