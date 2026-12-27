@@ -119,3 +119,32 @@ test('an empty Go body is refused with its file name', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+const GO_BODY = 'func opPing(io *arcodio.IO, in map[string]any, actor *arcodio.Actor) (any, error) { return "ok", nil }\n';
+
+test('a Go file with no body and no helper is refused with the signature', async () => {
+  const dir = await project();
+  try {
+    await writeFile(join(dir, 'impl', 'ping.go'), 'const x = 1\n');
+    await assert.rejects(
+      () => buildExample(parse(GO_SPEC, 'main.arc'), dir),
+      /Go body impl\/ping\.go has no func op<Name>\(in map\[string\]any\) \(any, error\) signature and no helper function/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('two Go files defining the same operation body are refused', async () => {
+  const dir = await project();
+  try {
+    await writeFile(join(dir, 'impl', 'one.go'), GO_BODY);
+    await writeFile(join(dir, 'impl', 'two.go'), GO_BODY);
+    await assert.rejects(
+      () => buildExample(parse(GO_SPEC, 'main.arc'), dir),
+      /operation ping has two Go bodies: impl\/two\.go/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
