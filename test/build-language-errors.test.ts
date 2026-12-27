@@ -74,3 +74,48 @@ test('a Python body without its def is refused with the file and the signature',
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+const GO_SPEC = [
+  'module gobad @0.1.0 {}',
+  '',
+  'service GoSvc : http {',
+  '  language: go',
+  '',
+  '  contract {',
+  '    public op ping() -> string {',
+  '      route: "GET /v1/ping"',
+  '    }',
+  '  }',
+  '}',
+  '',
+  'environment dev {',
+  '  deploy docker',
+  '}',
+  '',
+].join('\n');
+
+test('an empty Python body is refused with its file name', async () => {
+  const dir = await project();
+  try {
+    await writeFile(join(dir, 'impl', 'ping.py'), '  \n\n');
+    await assert.rejects(
+      () => buildExample(parse(PY_SPEC, 'main.arc'), dir),
+      /Python body impl\/ping\.py is empty/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an empty Go body is refused with its file name', async () => {
+  const dir = await project();
+  try {
+    await writeFile(join(dir, 'impl', 'ping.go'), '  \n');
+    await assert.rejects(
+      () => buildExample(parse(GO_SPEC, 'main.arc'), dir),
+      /Go body impl\/ping\.go is empty/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
