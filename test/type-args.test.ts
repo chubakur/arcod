@@ -51,6 +51,23 @@ test('a bound on an alias must still be a number', () => {
   assert.match(diags[0].message, /Title\(max:\) needs a number/);
 });
 
+test('a type argument on a refined alias is A087, not a dropped generic', () => {
+  const diags = a087(title + 'type Account = { name: Title<uuid> }');
+  assert.equal(diags.length, 1);
+  assert.match(diags[0].message, /Title refines string, which takes no type argument/);
+});
+
+test('format on an alias follows the string rule: empty, unknown, email', () => {
+  const empty = a087(title + 'type Account = { name: Title(format: "") }');
+  assert.equal(empty.length, 1);
+  assert.match(empty[0].message, /Title\(format: \.\.\.\) needs a format name/);
+  const unknown = a087(title + 'type Account = { name: Title(format: "xml") }');
+  assert.equal(unknown.length, 1);
+  assert.match(unknown[0].message, /unknown string format xml on Title/);
+  const valid = a087(title + 'type Account = { name: Title(format: "email") }');
+  assert.deepEqual(valid, []);
+});
+
 test('an alias of a builtin that reads nothing rejects every argument', () => {
   const diags = a087('type Id = uuid\ntype Account = { id: Id(max: 5) }');
   assert.equal(diags.length, 1);
