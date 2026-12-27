@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { parse } from '../src/parser.ts';
 import { formatSource } from '../src/fmt.ts';
@@ -85,6 +86,7 @@ test('build copies the custom frontend tree byte-for-byte into the web context',
     // A browser-side .mjs is not a backend impl body and must not be syntax-checked
     // as one (this file is intentionally not valid JavaScript for the backend).
     await writeFile(join(root, 'frontend', 'browser.mjs'), 'export const broken = ;\n');
+    await writeFile(join(root, 'frontend', '.DS_Store'), 'finder\n');
 
     const result = await buildExample(parse(SPEC, 'main.arc'), root);
     const web = join(result.dir, 'web');
@@ -100,6 +102,20 @@ test('build copies the custom frontend tree byte-for-byte into the web context',
     const compose = await readFile(join(result.dir, 'docker-compose.yml'), 'utf8');
     assert.match(compose, /\n  web:\n/);
     assert.ok(existsSync(join(web, 'app.js')));
+    assert.equal(existsSync(join(web, '.DS_Store')), false, '.DS_Store is skipped, not copied');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('build refuses a FIFO inside the assets tree', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-custom-ui-fifo-'));
+  try {
+    await writeFile(join(root, 'main.arc'), SPEC);
+    await mkdir(join(root, 'frontend'), { recursive: true });
+    await writeFile(join(root, 'frontend', 'index.html'), '<!doctype html>\n');
+    execFileSync('mkfifo', [join(root, 'frontend', 'pipe')]);
+    await assert.rejects(buildExample(parse(SPEC, 'main.arc'), root), /ui assets contains a special file: frontend\/pipe/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
