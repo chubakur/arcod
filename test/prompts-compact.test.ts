@@ -78,3 +78,26 @@ environment dev { deploy docker }
   assert.ok(task, 'upload has a prompt');
   assert.match(task!.prompt, /in: \{ text: string \/\* 1\.\.12 chars \*\/, blob: string \/\* 2048 bytes \*\/, huge: string \/\* 1048576 bytes \*\/, tiny: string \/\* 5 bytes \*\/, tick: [^ ]+ \/\* 5000 chars \*\/ \}/);
 });
+
+// A union or a record has no single builtin to read a bound from; the io line
+// names the type without inventing a limit comment. A bound that cannot be
+// resolved to a number prints no comment at all instead of "/*  chars */".
+test('compact prompt leaves union and record parameters without a limit and never prints an empty one', () => {
+  const source = `module mixed @0.1.0 {}
+
+type Filter = { q: string }
+
+service Mixed : http {
+  contract {
+    public op take(pick: string | int, rec: Filter, limit: string(max: Bound)) -> string {
+      route: "POST /v1/take"
+    }
+  }
+}
+environment dev { deploy docker }
+`;
+  const task = buildPrompts(parse(source, 'mixed.arc'), { format: 'compact' }).tasks.find((item) => item.op === 'take');
+  assert.ok(task, 'take has a prompt');
+  const line = task!.prompt.split('\n').find((text) => text.includes('in:'));
+  assert.equal(line, 'in: { pick: string | string, rec: { q: string }, limit: string }');
+});

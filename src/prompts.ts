@@ -460,6 +460,9 @@ function limitComment(type: TypeExpr, named: Map<string, TypeExpr>): string {
   if (!min && !max) return '';
   const lo = min ? numberArg(min.value) : null;
   const hi = max ? numberArg(max.value) : null;
+  // A bound written as an identifier has no number to print; an empty
+  // `/*  chars */` would read as a limit the contract does not have.
+  if (lo === null && hi === null) return '';
   const unit = actual.name === 'bytes' ? 'bytes' : 'chars';
   const left = lo === null ? '' : String(lo);
   const right = hi === null ? '' : String(hi);
