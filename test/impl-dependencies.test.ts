@@ -721,3 +721,27 @@ test('a vendored Go module body and helper are read from the .arcod/impl fallbac
     await rm(vendor, { recursive: true, force: true });
   }
 });
+
+test('a vendored module body importing a missing helper fails the build', async () => {
+  const vendor = await mkdtemp(join(tmpdir(), 'arcod-vendor-missing-'));
+  const dir = await mkdtemp(join(tmpdir(), 'arcod-dep-missing-'));
+  try {
+    await put(vendor, {
+      'main.arc': MODULE_ARC,
+      'impl/ping.mjs': "import { helper } from './lib/missing.mjs';\nexport async function ping() { return { result: helper() }; }\n",
+    });
+    await put(dir, {
+      'main.arc': MAIN_ARC('use module shared.orders @1.0.0'),
+      'impl/hello.mjs': 'export async function hello() { return { result: "hello" }; }\n',
+    });
+    const added = await run(['deps', 'add', 'shared.orders@1.0.0', '--from', vendor, dir]);
+    assert.equal(added.code, 0, added.out + added.err);
+    await assert.rejects(
+      () => buildExample(parse(MAIN_ARC('use module shared.orders @1.0.0'), 'main.arc'), dir),
+      /impl\/lib\/missing\.mjs does not exist/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+    await rm(vendor, { recursive: true, force: true });
+  }
+});
