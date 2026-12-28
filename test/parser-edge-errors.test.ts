@@ -152,3 +152,52 @@ test('op modifiers refuse internal auth, stream on a job and transactional on a 
 test('workflow overlap takes only skip, queue or parallel', () => {
   assert.throws(() => parse('module m @0.1.0 {}' + L + 'workflow W { trigger manual overlap: sometimes }', 'a.arc'), /overlap must be skip, queue or parallel/);
 });
+
+test('service migrations, rules and environment members are validated', () => {
+  assert.throws(() => parse('module m @0.1.0 {}' + L + 'service S : http { migrations: sometimes }', 'a.arc'), /migrations expects manual or auto/);
+  assert.throws(() => parse('module m @0.1.0 {}' + L + 'service S : http { rules { bogus X } }', 'a.arc'), /unknown rule/);
+  assert.throws(() => parse('module m @0.1.0 {}' + L + 'environment dev { bogus }', 'a.arc'), /unexpected environment member/);
+});
+
+test('a duplicate meta key is refused', () => {
+  assert.throws(
+    () => parse('module m @0.1.0 { meta { status: "draft" status: "live" } }', 'a.arc'),
+    /duplicate meta key "status"/,
+  );
+});
+
+test('op clauses retry, status, relay, every and cron refuse bad values', () => {
+  const opClause = (clause: string) => [
+    'module m @0.1.0 {}',
+    'service S : http {',
+    '  contract {',
+    '    public op p() -> string {',
+    '      route: "GET /p"',
+    '      ' + clause,
+    '    }',
+    '  }',
+    '}',
+  ].join(L);
+  assert.throws(() => parse(opClause('retry: -1'), 'a.arc'), /retry expects a non-negative integer/);
+  assert.throws(() => parse(opClause('status: bogus'), 'a.arc'), /status expects a code or a named outcome/);
+  assert.throws(() => parse(opClause('status: 700'), 'a.arc'), /status expects an HTTP status code/);
+  assert.throws(() => parse(opClause('relay: code'), 'a.arc'), /relay expects .status./);
+  assert.throws(() => parse(opClause('every: 30s'), 'a.arc'), /every. belongs on a job/);
+  assert.throws(() => parse(opClause('cron: "0 3 * * *"'), 'a.arc'), /cron. belongs on a job/);
+  assert.throws(() => parse(opClause('bogus: 1'), 'a.arc'), /unknown op clause "bogus"/);
+});
+
+test('a failure hook is an own op, a slide title is quoted and onFail is validated', () => {
+  assert.throws(() => parse([
+    'module m @0.1.0 {}',
+    'service S : http { contract { job tick() { on failure: Other.op } } }',
+  ].join(L), 'a.arc'), /on failure expects an own operation/);
+  assert.throws(() => parse(ui('  slide 5 { }'), 'a.arc'), /slide requires a quoted title/);
+  assert.throws(() => parse([
+    'module m @0.1.0 {}',
+    'workflow W {',
+    '  trigger manual',
+    '  step s() { call: S.p onFail: sometimes }',
+    '}',
+  ].join(L), 'a.arc'), /onFail must be stop, skip, retry or continue/);
+});
