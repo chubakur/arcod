@@ -1,0 +1,73 @@
+// Python emitter edges the main examples do not hit: every default literal
+// kind (string, int, bool and null), a pre guard, a cron job whose body is
+// supplied, and the names pythonUnsupported reports for ui/roles/auth.
+import '../src/build.ts';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parse } from '../src/parser.ts';
+import { pythonMain, pythonQueueIoSurface, pythonUnsupported } from '../src/emit/python.ts';
+
+const L = String.fromCharCode(10);
+
+test('pythonMain emits every default literal kind and a pre guard', () => {
+  const mod = parse([
+    'module pe @0.1.0 {}',
+    'service P : http {',
+    '  language: python',
+    '  contract {',
+    '    public op pick(a: string = "EUR", b: int = 20, c: bool = true, d: string? = null) -> string {',
+    '      route: "POST /v1/pick"',
+    '      pre: b > 0',
+    '    }',
+    '  }',
+    '}',
+  ].join(L), 'pe.arc');
+  const main = pythonMain(mod, mod.services[0]!);
+  assert.match(main, /"a": "EUR",/);
+  assert.match(main, /"b": 20,/);
+  assert.match(main, /"c": True,/);
+  assert.match(main, /"d": None,/);
+  assert.match(main, /PRE_GUARDS = \{\n    "pick": lambda values: \(\(values\.get\("b"\) > 0\)\),/);
+});
+
+test('a supplied cron job body replaces the NotImplemented stub', () => {
+  const mod = parse([
+    'module pc @0.1.0 {}',
+    'service Tick : http {',
+    '  language: python',
+    '  contract {',
+    '    job night() { cron: "0 3 * * 1-5" }',
+    '  }',
+    '}',
+  ].join(L), 'pc.arc');
+  const body = 'def night(input, io):' + L + '    return "tick"';
+  const main = pythonMain(mod, mod.services[0]!, { night: body });
+  assert.ok(main.includes(body), 'the supplied body is emitted verbatim');
+  assert.ok(!main.includes('raise ArcError("NotImplemented")'), 'no stub is left behind');
+  assert.match(main, /time\.sleep\(_next_cron_delay\("0 3 \* \* 1-5"\)\)/);
+});
+
+test('pythonUnsupported names ui pages, service roles and auth ops', () => {
+  const mod = parse([
+    'module pu @0.1.0 {}',
+    'use capability arcod.std.auth @1',
+    'service P : http {',
+    '  language: python',
+    '  roles: user',
+    '  contract {',
+    '    auth op me() -> string { route: "GET /v1/me" roles: user }',
+    '  }',
+    '}',
+    'ui Web { kind: spa route: "/" }',
+  ].join(L), 'pu.arc');
+  const names = pythonUnsupported(mod, mod.services[0]!);
+  assert.ok(names.includes('ui page'), names.join(', '));
+  assert.ok(names.includes('roles'), names.join(', '));
+  assert.ok(names.includes('auth'), names.join(', '));
+});
+
+test('pythonQueueIoSurface lists the queue io words', () => {
+  const surface = pythonQueueIoSurface();
+  assert.match(surface, /^io\.publish, io\.publishLater, /);
+  assert.match(surface, / and io\.queueDeadDrop$/);
+});
