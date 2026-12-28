@@ -5,7 +5,7 @@ import '../src/build.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
-import { pythonMain, pythonQueueIoSurface, pythonUnsupported } from '../src/emit/python.ts';
+import { pythonArcodio, pythonMain, pythonQueueIoSurface, pythonUnsupported } from '../src/emit/python.ts';
 
 const L = String.fromCharCode(10);
 
@@ -95,4 +95,30 @@ test('outbox wrapping covers ops, not jobs in the same contract', () => {
   const main = pythonMain(mod, mod.services[0]!);
   assert.match(main, /TRANSACTIONAL = frozenset\(\(("send",)\)\)/);
   assert.ok(!/TRANSACTIONAL = frozenset\([^\n]*tick/.test(main), 'a job is never wrapped in the outbox transaction');
+});
+
+test('a host-local openai baseUrl pins ipv4 first in the Python arcodio kit', () => {
+  const mod = parse([
+    'module pa @0.1.0 {}',
+    'use capability arcod.std.llm @1',
+    'external service Ledger : http {',
+    '  contract {',
+    '    op record(amount: int) -> { id: string } { route: "POST /v1/entries" }',
+    '  }',
+    '}',
+    'service P : http {',
+    '  language: python',
+    '  contract {',
+    '    public op ping() -> string { route: "GET /v1/ping" }',
+    '  }',
+    '}',
+    'environment dev {',
+    '  bind model -> openai(baseUrl: "http://localhost:8080/v1")',
+    '  bind Ledger -> endpoint(url: "http://127.0.0.1:9009")',
+    '}',
+  ].join(L), 'pa.arc');
+  const svc = mod.services.find((item) => item.name === 'P')!;
+  const kit = pythonArcodio(mod, svc);
+  assert.match(kit, /socket\.getaddrinfo = _ipv4_first/);
+  assert.match(kit, /_GETADDRINFO = socket\.getaddrinfo/);
 });
