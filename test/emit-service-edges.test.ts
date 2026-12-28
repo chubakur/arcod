@@ -101,6 +101,24 @@ test('a non-duration sql ttl expression emits TTL_MS = 0', () => {
   assert.match(sql, /^TTL_MS = 0$/m);
 });
 
+test('pythonMain emits a stub body for an internal op and a job with no impl', () => {
+  const mod = parse([
+    'module pstub @0.1.0 {}',
+    'service P : http {',
+    '  language: python',
+    '  contract {',
+    '    public op ping() -> string { route: "GET /v1/ping" }',
+    '    internal op helper() -> string {}',
+    '    job tick() { every: 30s }',
+    '  }',
+    '}',
+  ].join('\n'), 'pstub.arc');
+  const out = pythonMain(mod, mod.services[0]!, { ping: 'def ping(input, io):\n    return "ok"' });
+  assert.match(out, /^def helper\(input, io\):\n    raise ArcError\("NotImplemented"\)$/m);
+  assert.match(out, /^def tick\(input, io\):\n    raise ArcError\("NotImplemented"\)$/m);
+  assert.match(out, /^def ping\(input, io\):\n    return "ok"$/m, 'a supplied body is emitted verbatim');
+});
+
 test('hasSqlStore names only a sql-backed service', () => {
   const sqlMod = parse('module s @0.1.0 {} use capability arcod.std.sql @1 service S : http { uses store: sql contract { public op p() -> string { route: "GET /v1/p" } } }', 's.arc');
   const kvMod = parse('module k @0.1.0 {} use capability arcod.std.kv @1 service K : http { uses store: kv contract { public op p() -> string { route: "GET /v1/p" } } }', 'k.arc');
