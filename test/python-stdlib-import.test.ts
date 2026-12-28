@@ -284,3 +284,20 @@ test('io.FileIO is refused before the file is written (B284)', async () => {
   });
   assert.match(validatePythonBody(body, 'digest') ?? '', /filesystem/);
 });
+
+test('builtin open() is refused even without an io import (B284)', async () => {
+  const body = [
+    'def digest(input, io):',
+    '    with open("/etc/passwd") as handle:',
+    '        text = handle.read()',
+    '    return {"hex": text}',
+    '',
+  ].join(String.fromCharCode(10));
+  await assert.rejects(async () => { await project(body); }, (error: unknown) => {
+    const message = String((error as Error).message);
+    assert.match(message, /impl\/digest\.py:2 calls open\(\)/);
+    assert.match(message, /deny fs/);
+    return true;
+  });
+  assert.match(validatePythonBody(body, 'digest') ?? '', /filesystem/);
+});

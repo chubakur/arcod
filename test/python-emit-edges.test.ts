@@ -15,7 +15,7 @@ test('pythonMain emits every default literal kind and a pre guard', () => {
     'service P : http {',
     '  language: python',
     '  contract {',
-    '    public op pick(a: string = "EUR", b: int = 20, c: bool = true, d: string? = null) -> string {',
+    '    public op pick(a: string = "EUR", b: int = 20, c: bool = true, d: string? = null, e: bool = false) -> string {',
     '      route: "POST /v1/pick"',
     '      pre: b > 0',
     '    }',
@@ -27,6 +27,7 @@ test('pythonMain emits every default literal kind and a pre guard', () => {
   assert.match(main, /"b": 20,/);
   assert.match(main, /"c": True,/);
   assert.match(main, /"d": None,/);
+  assert.match(main, /"e": False,/);
   assert.match(main, /PRE_GUARDS = \{\n    "pick": lambda values: \(\(values\.get\("b"\) > 0\)\),/);
 });
 
@@ -70,4 +71,28 @@ test('pythonQueueIoSurface lists the queue io words', () => {
   const surface = pythonQueueIoSurface();
   assert.match(surface, /^io\.publish, io\.publishLater, /);
   assert.match(surface, / and io\.queueDeadDrop$/);
+});
+
+test('outbox wrapping covers ops, not jobs in the same contract', () => {
+  const mod = parse([
+    'module pj @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'use capability arcod.std.queue @1',
+    'service Shop : http {',
+    '  language: python',
+    '  uses store: sql',
+    '  uses events: queue',
+    '  contract {',
+    '    public op send() -> string { route: "POST /v1/send" effects: store.insert, events.publish }',
+    '    job tick() { every: 5m effects: store.insert, events.publish }',
+    '  }',
+    '}',
+    'environment dev {',
+    '  bind store -> mysql',
+    '  bind events -> redis(host: "q", port: 6379)',
+    '}',
+  ].join(L), 'pj.arc');
+  const main = pythonMain(mod, mod.services[0]!);
+  assert.match(main, /TRANSACTIONAL = frozenset\(\(("send",)\)\)/);
+  assert.ok(!/TRANSACTIONAL = frozenset\([^\n]*tick/.test(main), 'a job is never wrapped in the outbox transaction');
 });
