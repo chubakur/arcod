@@ -5,7 +5,7 @@ import '../src/build.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
-import { pythonArcodio, pythonMain, pythonQueueIoSurface, pythonUnsupported } from '../src/emit/python.ts';
+import { pythonArcodio, pythonImportSplit, pythonMain, pythonQueueIoSurface, pythonUnsupported } from '../src/emit/python.ts';
 
 const L = String.fromCharCode(10);
 
@@ -121,4 +121,40 @@ test('a host-local openai baseUrl pins ipv4 first in the Python arcodio kit', ()
   const kit = pythonArcodio(mod, svc);
   assert.match(kit, /socket\.getaddrinfo = _ipv4_first/);
   assert.match(kit, /_GETADDRINFO = socket\.getaddrinfo/);
+});
+
+test('a job-only service with a sql store takes the outbox guard without a queue', () => {
+  const mod = parse([
+    'module ps @0.1.0 {}',
+    'use capability arcod.std.sql @1',
+    'service Store : http {',
+    '  language: python',
+    '  contract {',
+    '    job tick() { every: 30s }',
+    '  }',
+    '}',
+  ].join(L), 'ps.arc');
+  const main = pythonMain(mod, mod.services[0]!);
+  assert.match(main, /def tick\(/);
+  assert.ok(!main.includes('TRANSACTIONAL'), 'no queue publish means no outbox wrapper');
+});
+
+test('every: 0s has no interval to sleep, so the cron delay is emitted', () => {
+  const mod = parse([
+    'module pz @0.1.0 {}',
+    'service Zero : http {',
+    '  language: python',
+    '  contract {',
+    '    job tick() { every: 0s }',
+    '  }',
+    '}',
+  ].join(L), 'pz.arc');
+  const main = pythonMain(mod, mod.services[0]!);
+  assert.match(main, /time\.sleep\(_next_cron_delay\(""\)\)/);
+});
+
+test('a from-import of io with no names is kept without a refusal detail', () => {
+  const split = pythonImportSplit('from io' + L);
+  assert.equal(split.refused.length, 0);
+  assert.ok(split.imports.some((entry) => entry.statement === 'from io'));
 });
