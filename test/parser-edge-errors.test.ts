@@ -74,3 +74,66 @@ test('unknown saga, workflow and step clauses are named', () => {
 test('a trigger must be a call, manual, after or at', () => {
   assert.throws(() => parse('module m @0.1.0 {}' + L + 'workflow W { trigger 5 }' + L, 'a.arc'), /trigger must be cron/);
 });
+
+test('module header refuses a bad use word, unquoted include and out-of-range error status', () => {
+  assert.throws(() => parse('module m @0.1.0 {}' + L + 'use widget X', 'a.arc'), /expected module or capability/);
+  assert.throws(() => parse('module m @0.1.0 {}' + L + 'include ./billing.arc', 'a.arc'), /include takes a quoted path/);
+  assert.throws(() => parse('module m @0.1.0 {}' + L + 'error Locked status 200', 'a.arc'), /error status must be an http error code/);
+});
+
+test('a file: clause must name a quoted media type, a media type and a filename', () => {
+  const fileOp = (clause: string) => [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.blob @1',
+    'service S : http {',
+    '  uses files: blob',
+    '  contract {',
+    '    public op get() -> bytes {',
+    '      route: "GET /v1/get"',
+    '      ' + clause,
+    '    }',
+    '  }',
+    '}',
+  ].join(L);
+  assert.throws(() => parse(fileOp('file: text/csv, "x.csv"'), 'a.arc'), /file expects a quoted media type/);
+  assert.throws(() => parse(fileOp('file: "csv", "x.csv"'), 'a.arc'), /file: media type must look like/);
+  assert.throws(() => parse(fileOp('file: "text/csv"'), 'a.arc'), /file also names the download file/);
+});
+
+test('every and cron refuse a non-duration and an unquoted expression', () => {
+  const jobClause = (clause: string) => [
+    'module m @0.1.0 {}',
+    'service S : http { contract { job tick() { ' + clause + ' } } }',
+  ].join(L);
+  assert.throws(() => parse(jobClause('every: 30'), 'a.arc'), /every expects a duration/);
+  assert.throws(() => parse(jobClause('cron: 5'), 'a.arc'), /cron expects a quoted five-field expression/);
+});
+
+test('a unique tuple cannot mix record types', () => {
+  const src = [
+    'module m @0.1.0 {}',
+    'type A = { x: string }',
+    'type B = { y: string }',
+    'service S : http {',
+    '  rules { unique A.x, B.y }',
+    '  contract { public op p() -> string { route: "GET /" } }',
+    '}',
+  ].join(L);
+  assert.throws(() => parse(src, 'a.arc'), /a unique tuple must stay on one record type/);
+});
+
+test('an example section must be given, when or then and catchup is validated', () => {
+  const src = [
+    'module m @0.1.0 {}',
+    'service S : http {',
+    '  contract { public op p() -> string { route: "GET /" } }',
+    '  examples { example e { bogus { } } }',
+    '}',
+  ].join(L);
+  assert.throws(() => parse(src, 'a.arc'), /expected given, when or then, got bogus/);
+  assert.throws(() => parse('module m @0.1.0 {}' + L + 'workflow W { trigger manual catchup: sometimes }', 'a.arc'), /catchup must be none, last or all/);
+});
+
+test('a screen title must be quoted', () => {
+  assert.throws(() => parse(ui('  screen room { title: 5 }'), 'a.arc'), /screen title requires a quoted string/);
+});
