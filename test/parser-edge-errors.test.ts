@@ -137,3 +137,18 @@ test('an example section must be given, when or then and catchup is validated', 
 test('a screen title must be quoted', () => {
   assert.throws(() => parse(ui('  screen room { title: 5 }'), 'a.arc'), /screen title requires a quoted string/);
 });
+
+test('op modifiers refuse internal auth, stream on a job and transactional on a job', () => {
+  const contract = (member: string) => [
+    'module m @0.1.0 {}',
+    'service S : http { contract { ' + member + ' } }',
+  ].join(L);
+  assert.throws(() => parse(contract('internal auth op x() -> string { }'), 'a.arc'), /internal.*and.*auth.*mutually exclusive/);
+  assert.throws(() => parse(contract('public auth op x() -> string { }'), 'a.arc'), /public and auth are mutually exclusive/);
+  assert.throws(() => parse(contract('auth stream job tick() { }'), 'a.arc'), /stream.*belongs on an op/);
+  assert.throws(() => parse(contract('transactional job tick() { }'), 'a.arc'), /transactional.*belongs on an op/);
+});
+
+test('workflow overlap takes only skip, queue or parallel', () => {
+  assert.throws(() => parse('module m @0.1.0 {}' + L + 'workflow W { trigger manual overlap: sometimes }', 'a.arc'), /overlap must be skip, queue or parallel/);
+});
