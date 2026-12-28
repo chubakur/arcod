@@ -66,3 +66,20 @@ test('every known ui property still parses and survives fmt', () => {
   assert.match(out, /^  locales: "en, ru"$/m);
   assert.match(out, /^  slide "One" \{$/m);
 });
+
+test('a locale must be a quoted BCP-47 tag', () => {
+  assert.match(parseError(head + 'ui Board {\n  kind: spa\n  locale: ru\n}\n').message, /locale requires a quoted tag/);
+  assert.match(parseError(head + 'ui Board {\n  kind: spa\n  locale: "english"\n}\n').message, /locale must be a BCP-47 tag/);
+});
+
+test('a locales list is quoted, non-empty, valid and unique', () => {
+  assert.match(parseError(head + 'ui Board {\n  kind: spa\n  locales: en\n}\n').message, /locales requires a quoted list/);
+  assert.match(parseError(head + 'ui Board {\n  kind: spa\n  locales: " , "\n}\n').message, /locales needs at least one tag/);
+  assert.match(parseError(head + 'ui Board {\n  kind: spa\n  locales: "en, english"\n}\n').message, /locales must be BCP-47 tags/);
+  assert.match(parseError(head + 'ui Board {\n  kind: spa\n  locales: "en, ru, en"\n}\n').message, /locales repeats a tag/);
+});
+
+test('layout, assets and render take only their declared forms', () => {
+  assert.match(parseError(head + 'ui Board {\n  kind: spa\n  layout: grid\n}\n').message, /layout must be forms, chat or presentation/);
+  assert.match(parseError(head + 'ui Board {\n  kind: spa\n  assets: web\n}\n').message, /assets requires a quoted directory/);
+});
