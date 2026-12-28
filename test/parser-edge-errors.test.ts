@@ -201,3 +201,20 @@ test('a failure hook is an own op, a slide title is quoted and onFail is validat
     '}',
   ].join(L), 'a.arc'), /onFail must be stop, skip, retry or continue/);
 });
+
+test('stray top-level, service and expression tokens are named', () => {
+  assert.throws(() => parse('module m @0.1.0 {} garbage', 'a.arc'), /unexpected top-level token "garbage"/);
+  assert.throws(() => parse('module m @0.1.0 {' + L, 'a.arc'), /missing closing .* for the module header/);
+  assert.throws(() => parse('module m @0.1.0 {} service S : http { bogus }', 'a.arc'), /unexpected member "bogus"/);
+  assert.throws(() => parse([
+    'module m @0.1.0 {}',
+    'service S : http {',
+    '  contract {',
+    '    public op p() -> string {',
+    '      route: "GET /p"',
+    '      pre: ]',
+    '    }',
+    '  }',
+    '}',
+  ].join(L), 'a.arc'), /unexpected token in expression/);
+});
