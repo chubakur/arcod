@@ -71,6 +71,58 @@ test('a forms page without theme or title falls back to auto and the module name
   assert.match(html, /var LOCALES = null;/);
 });
 
+test('a presentation page without a title falls back to the module name', () => {
+  const source = moduleWith([
+    '  layout: presentation',
+    '  start: Chat.start',
+    '  join: Chat.start',
+    '  state: Chat.list',
+    '  advance: Chat.start',
+    '  slide "One" {',
+    '    body: "b"',
+    '  }',
+  ].join('\n'));
+  const html = emitWeb(parse(source, 'main.arc'), { maxBytes: 65536 });
+  assert.match(html, /<title>m<\/title>/);
+  assert.match(html, /"title":"m"/);
+  assert.match(html, /var HAS_AUTH = false;/);
+});
+
+test('a chat page without a title falls back to the module name', () => {
+  const source = moduleWith([
+    '  layout: chat',
+    '  history: Chat.history',
+    '  send: Chat.send',
+    '  uses Chat.history, Chat.send',
+  ].join('\n'));
+  const html = emitWeb(parse(source, 'main.arc'), { maxBytes: 65536 });
+  assert.match(html, /<title>m<\/title>/);
+  assert.match(html, /var HAS_AUTH = false;/);
+});
+
+test('a password operation turns the auth path on for presentation and chat pages', () => {
+  const withPassword = (uiBody: string) => moduleWith(uiBody).replace('  contract {',
+    '  contract {\n    public op login(password: string) -> string {\n      route: "POST /v1/login"\n    }');
+  const deck = emitWeb(parse(withPassword([
+    '  layout: presentation',
+    '  start: Chat.start',
+    '  join: Chat.start',
+    '  state: Chat.list',
+    '  advance: Chat.start',
+    '  slide "One" {',
+    '    body: "b"',
+    '  }',
+  ].join('\n')), 'main.arc'), { maxBytes: 65536 });
+  assert.match(deck, /var HAS_AUTH = true;/);
+  const chat = emitWeb(parse(withPassword([
+    '  layout: chat',
+    '  history: Chat.history',
+    '  send: Chat.send',
+    '  uses Chat.history, Chat.send',
+  ].join('\n')), 'main.arc'), { maxBytes: 65536 });
+  assert.match(chat, /var HAS_AUTH = true;/);
+});
+
 test('a presentation page refuses an unknown operation binding', () => {
   const source = moduleWith([
     '  layout: presentation',
