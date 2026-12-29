@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { parse } from '../src/parser.ts';
 import type { ModuleNode } from '../src/ast.ts';
 import { buildExample } from '../src/build.ts';
-import { helmChart, k8sManifests, type EmittedFile } from '../src/emit/k8s.ts';
+import { execProbe, helmChart, k8sManifests, type EmittedFile } from '../src/emit/k8s.ts';
 import { MANAGED_ENDPOINTS } from '../src/emit/terraform.ts';
 import { providerFor } from '../src/providers.ts';
 
@@ -654,4 +654,13 @@ environment dev {
   const ingress = need(files, 'templates/ingress.yaml');
   assert.match(ingress, /path: \/v1\/cache/);
   assert.match(ingress, /path: \/v1\/items/);
+});
+
+test('k8s: a malformed or unknown healthcheck falls back to the tcp probe', () => {
+  assert.equal(execProbe(undefined), null);
+  assert.equal(execProbe('not json'), null, 'an unparsable Docker test does not break the manifest');
+  assert.equal(execProbe('["CMD"]'), null, 'a probe with no command is ignored');
+  assert.deepEqual(execProbe('["CMD", "redis-cli", "ping"]'), ['redis-cli', 'ping']);
+  assert.deepEqual(execProbe('["CMD-SHELL", "pg_isready", "-U", "arcod"]'), ['/bin/sh', '-c', 'pg_isready -U arcod']);
+  assert.equal(execProbe('["NONE", "x"]'), null, 'only CMD and CMD-SHELL map onto an exec probe');
 });

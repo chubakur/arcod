@@ -57,7 +57,7 @@ function selectorPairs(name: string, component: string, indent: string): string[
 
 // Docker healthchecks are either ["CMD", ...] or ["CMD-SHELL", "..."]; both map
 // onto an exec probe. Anything unparsable falls back to a tcp probe.
-function execProbe(test: string | undefined): string[] | null {
+export function execProbe(test: string | undefined): string[] | null {
   if (!test) return null;
   let parsed: unknown;
   try {
