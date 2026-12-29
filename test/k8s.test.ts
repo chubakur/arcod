@@ -664,3 +664,92 @@ test('k8s: a malformed or unknown healthcheck falls back to the tcp probe', () =
   assert.deepEqual(execProbe('["CMD-SHELL", "pg_isready", "-U", "arcod"]'), ['/bin/sh', '-c', 'pg_isready -U arcod']);
   assert.equal(execProbe('["NONE", "x"]'), null, 'only CMD and CMD-SHELL map onto an exec probe');
 });
+
+test('k8s: the migration Job runs the migrate command of the service language', () => {
+  const source = (language: string) => `module kvonly @0.1.0 {}
+use capability arcod.std.sql @1
+service Store : http {
+  language: ${language}
+  uses db: sql
+  contract { public op list() -> string { route: "GET /api/items" } }
+}
+`;
+  const files = (language: string) => k8sManifests(parse(source(language), 'main.arc'), { image: 'acme/kvonly:1' });
+  assert.match(need(files('go'), 'migrate-job.yaml'), /command: \["\/app\/service","migrate"\]/);
+  assert.match(need(files('python'), 'migrate-job.yaml'), /command: \["python3","main.py","migrate"\]/);
+  assert.match(need(files('node'), 'migrate-job.yaml'), /command: \["node","index.mjs","migrate"\]/);
+  // Without --image or a deploy environment the fallback name is shared by
+  // the Deployment and the Job, so the pod that migrates is the pod that runs.
+  const fallback = k8sManifests(parse(source('go'), 'main.arc'), {});
+  assert.match(need(fallback, 'service.yaml'), /image: arcod-kvonly:latest/);
+  assert.match(need(fallback, 'migrate-job.yaml'), /image: arcod-kvonly:latest/);
+});
+
+test('k8s: a multi-service module without a deploy environment defaults every image', () => {
+  const source = `module shop @0.1.0 {}
+type Item = { id: string, title: string }
+service Store : http {
+  uses db: sql
+  contract { public op create(title: string) -> Item { route: "POST /v1/items" } }
+}
+service Cache : http {
+  uses db: sql
+  contract { public op get(key: string) -> string { route: "GET /v1/cache/:key" } }
+}
+`;
+  const files = k8sManifests(parse(source, 'main.arc'), {});
+  assert.match(need(files, 'service.yaml'), /image: arcod-shop-service:latest/);
+  assert.match(need(files, 'service-cache.yaml'), /image: arcod-shop-service-cache:latest/);
+  assert.match(need(files, 'service-cache-migrate-job.yaml'), /image: arcod-shop-service-cache:latest/);
+  const values = need(helmChart(parse(source, 'main.arc'), {}), 'values.yaml');
+  assert.match(values, /services:\n  service:\n    repository: arcod-shop-service\n    tag: latest/);
+  assert.match(values, /  service-cache:\n    repository: arcod-shop-service-cache\n    tag: latest/);
+});
+
+test('k8s: a vault bind with a runtime path or store keeps the plain Secret', () => {
+  const source = (pathArg: string, storeArg: string) => `module shop @0.1.0 {}
+use capability arcod.std.sql @1
+use capability arcod.std.secrets @1
+service Store : http {
+  uses db: sql
+  uses keys: secrets
+  contract { public op list() -> string { route: "GET /api/items" } }
+}
+environment dev {
+  bind db -> postgres()
+  deploy docker
+}
+environment prod {
+  bind db -> postgres(host: "pg", port: 5432)
+  bind keys -> vault(${pathArg}${storeArg})
+  deploy yandex(region: "ru-central1", folder: "f", service: "shop")
+}
+`;
+  // A literal path with a runtime store name still fetches the Secret, from
+  // the default ClusterSecretStore every operator installs.
+  const stored = k8sManifests(parse(source('path: "secret/data/shop"', ', store: env("VAULT_STORE")'), 'shop.arc'), { environment: 'prod' });
+  assert.match(need(stored, 'externalsecret.yaml'), /name: vault-backend/);
+  assert.equal(stored.some((file) => file.path === 'secret.yaml'), false);
+  // Without a literal path there is nothing to point an ExternalSecret at:
+  // the manifest falls back to a placeholder Secret instead of a broken fetch.
+  const runtime = k8sManifests(parse(source('path: env("VAULT_PATH")', ''), 'shop.arc'), { environment: 'prod' });
+  assert.ok(need(runtime, 'secret.yaml'));
+  assert.equal(runtime.some((file) => file.path === 'externalsecret.yaml'), false);
+});
+
+test('k8s: --web-image wins over the derived web default in both targets', async () => {
+  const ast = await onetime();
+  const k8s = need(k8sManifests(ast, { image: 'acme/app:1', webImage: 'acme/web:2' }), 'web.yaml');
+  assert.match(k8s, /image: acme\/web:2/);
+  assert.doesNotMatch(k8s, /image: arcod-onetimemessage-web:latest/);
+  const values = need(helmChart(ast, { image: 'acme/app:1', webImage: 'acme/web:2' }), 'values.yaml');
+  assert.match(values, /web:\n  image:\n    repository: acme\/web\n    tag: 2/);
+});
+
+test('k8s: a module without services still gets the app name as its image', () => {
+  const ast = parse('module empty @0.1.0 {}\n', 'main.arc');
+  const files = k8sManifests(ast, {});
+  assert.match(need(files, 'service.yaml'), /image: arcod-empty:latest/);
+  const values = need(helmChart(ast, {}), 'values.yaml');
+  assert.match(values, /image:\n  repository: arcod-empty\n  tag: latest/);
+});
