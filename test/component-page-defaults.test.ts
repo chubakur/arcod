@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
 import { emitWeb } from '../src/emit/web.ts';
+import { fillTemplate } from '../src/emit/component-page.ts';
 
 function page(extra: string, serviceUses = ''): string {
   return [
@@ -84,6 +85,22 @@ test('a component page with a password-guarded operation ships the auth path', (
   );
   const html = emitWeb(parse(source, 'main.arc'), { maxBytes: 65536 });
   assert.match(html, /var HAS_AUTH = true;/);
+});
+
+test('a qualified identity capability still turns the auth path on', () => {
+  const html = emitWeb(parse(page('', '  uses auth: acme.identity'), 'main.arc'), { maxBytes: 65536 });
+  assert.match(html, /var HAS_AUTH = true;/);
+});
+
+test('a ui title is the fallback for screens and the document', () => {
+  const html = emitWeb(parse(page('  title: "Table"'), 'main.arc'), { maxBytes: 65536 });
+  assert.match(html, /<title>Table<\/title>/);
+  assert.match(html, /"name":"home","title":"Table"/);
+});
+
+test('the template filler keeps unmatched markers and never rescans inserted values', () => {
+  assert.equal(fillTemplate('__A__ __KEEP__', { A: '__B__', B: 'x' }), '__B__ __KEEP__');
+  assert.equal(fillTemplate('__B__', { B: 'x' }), 'x');
 });
 
 test('a screen naming an operation no service declares is refused', () => {

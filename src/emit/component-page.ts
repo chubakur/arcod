@@ -83,7 +83,7 @@ function jsonForScript(value: unknown): string {
 
 // One pass over a template: a value inserted for a marker is never rescanned,
 // so a label that happens to contain marker text stays author text.
-function fillTemplate(template: string, values: Record<string, string>): string {
+export function fillTemplate(template: string, values: Record<string, string>): string {
   return template.replace(/__([A-Z0-9_]+)__/g, (marker, key: string) => {
     return Object.hasOwn(values, key) ? values[key]! : marker;
   });
@@ -738,9 +738,9 @@ export function emitComponentPage(mod: ModuleNode, ui: UiNode, svc: ServiceNode,
     TITLE: escapeHtml(title),
     CSS: UI_KIT_CSS,
     RUNTIME: runtime,
-    TOKEN_PLACEHOLDER: escapeHtml(strings.tokenPlaceholder ?? 'Bearer token'),
-    TOKEN_LABEL: escapeHtml(strings.token ?? 'Access token'),
-    SAVE: escapeHtml(strings.save ?? 'Save'),
+    TOKEN_PLACEHOLDER: escapeHtml(strings.tokenPlaceholder!),
+    TOKEN_LABEL: escapeHtml(strings.token!),
+    SAVE: escapeHtml(strings.save!),
     NOSCRIPT: escapeHtml(title + ' needs JavaScript'),
   });
 }
