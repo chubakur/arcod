@@ -168,6 +168,31 @@ environment dev { deploy docker }
   assert.equal(short.max, 2048);
 });
 
+// The helpers also see partial ASTs (older caches, tooling that patches a
+// tree by hand): a max that is not an expression, a duration without a unit
+// and an empty route clause all keep their safe defaults instead of throwing.
+test('ui-ops keeps defaults for a malformed bound and an empty route clause', async () => {
+  const { uiParam, routeOfOp } = await import('../src/emit/ui-ops.ts');
+  const mod = parse(`module m @0.1.0 {}
+service S : http {
+  contract { public op save(blob: bytes(max: 2kb)) -> string { route: "POST /v1/save" } }
+}
+environment dev { deploy docker }
+`, 'm.arc');
+  const op = mod.services[0]!.contract[0]!;
+  assert.equal(op.kind, 'op');
+  const type = op.params[0]!.type;
+  assert.equal(type.kind, 'named');
+  if (type.kind !== 'named') return;
+  const arg = type.args.find((item) => item.name === 'max')!;
+  (arg as { value: unknown }).value = 7;
+  assert.equal(uiParam(mod, op.params[0]!, 'body').max, null, 'a bare number is not an expression');
+  (arg as { value: unknown }).value = { kind: 'duration', value: 10 };
+  assert.equal(uiParam(mod, op.params[0]!, 'body').max, 10, 'a unitless duration keeps its count');
+  const empty = { name: '', clauses: [{ kind: 'route', value: '' }] } as unknown as Parameters<typeof routeOfOp>[0];
+  assert.deepEqual(routeOfOp(empty), { method: 'GET', path: '/' });
+});
+
 test('a non-literal bound leaves the form field without a max instead of guessing', async () => {
   const { uiParam } = await import('../src/emit/ui-ops.ts');
   const mod = parse(`module m @0.1.0 {}

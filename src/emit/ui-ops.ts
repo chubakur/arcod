@@ -46,12 +46,6 @@ function numberValue(value: unknown): number | null {
   return null;
 }
 
-function maxOf(type: TypeExpr): number | null {
-  if (type.kind !== 'named') return null;
-  const arg = type.args.find((item) => item.name === 'max');
-  return arg ? numberValue(arg.value) : null;
-}
-
 export function uiParam(mod: ModuleNode, param: Param, where: 'path' | 'query' | 'body'): UiParam {
   const resolved = expand(mod, param.type);
   const optional = param.type.kind === 'optional' || resolved.kind === 'optional';
@@ -89,7 +83,8 @@ export function uiParam(mod: ModuleNode, param: Param, where: 'path' | 'query' |
     else if (resolved.name === 'bytes' || resolved.name === 'string') {
       // Both refinements carry a character limit; only bytes is large enough
       // to need a textarea, a string limit is a plain maxlength attribute.
-      max = maxOf(resolved);
+      const arg = resolved.args.find((item) => item.name === 'max');
+      max = arg ? numberValue(arg.value) : null;
       kind = resolved.name === 'bytes' && max !== null && max > 512 ? 'textarea' : 'text';
     }
   }
