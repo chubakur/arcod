@@ -50,9 +50,9 @@ const COMPONENT_STRINGS: Record<string, Record<string, string>> = {
   },
 };
 
-function componentStrings(locale: string | null): Record<string, string> {
-  const base = (locale ?? 'en').split('-')[0].toLowerCase();
-  return { ...COMPONENT_STRINGS.en, ...(COMPONENT_STRINGS[base] ?? {}), lang: locale ?? 'en' };
+function componentStrings(locale: string): Record<string, string> {
+  const base = locale.split('-')[0].toLowerCase();
+  return { ...COMPONENT_STRINGS.en, ...(COMPONENT_STRINGS[base] ?? {}), lang: locale };
 }
 
 function blockJson(component: UiComponent): JsonBlock {
@@ -719,7 +719,7 @@ export function emitComponentPage(mod: ModuleNode, ui: UiNode, svc: ServiceNode,
 
   const title = options.title ?? ui.title ?? mod.name;
   const locale = ui.locale ?? 'en';
-  const theme = ui.theme ?? 'auto';
+  const theme = ui.theme;
   const strings = componentStrings(locale);
   const hasAuth = mod.services.some((item) =>
     item.uses.some((use) => use.capability === 'identity' || use.capability.endsWith('.identity')) || isGuarded(item));

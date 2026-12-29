@@ -589,7 +589,7 @@ export function emitWeb(mod: ModuleNode, options: WebOptions): string {
   const guarded = isGuarded(svc);
 
   const locale = ui.locale ?? ui.locales?.[0] ?? 'en';
-  const theme = ui.theme ?? 'auto';
+  const theme = ui.theme;
   const catalogs = ui.locales ? Object.fromEntries(ui.locales.map((tag) => [tag, pageStrings(tag)])) : null;
   const withLang = (html: string) => fillAll(html, {
     __LANG_RUNTIME__: LANG_RUNTIME,

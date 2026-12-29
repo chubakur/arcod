@@ -77,6 +77,15 @@ test('a page whose service uses identity ships the auth path', () => {
   assert.match(html, /var HAS_AUTH = true;/);
 });
 
+test('a component page with a password-guarded operation ships the auth path', () => {
+  const source = page('').replace(
+    '    public op list() -> Room {\n      route: "GET /v1/rooms"\n    }',
+    '    public op login(password: string) -> string {\n      route: "POST /v1/login"\n    }',
+  );
+  const html = emitWeb(parse(source, 'main.arc'), { maxBytes: 65536 });
+  assert.match(html, /var HAS_AUTH = true;/);
+});
+
 test('a screen naming an operation no service declares is refused', () => {
   const source = page('').replace('  screen home {', '  screen home {\n    data: Api.nope');
   assert.throws(() => emitWeb(parse(source, 'main.arc'), { maxBytes: 65536 }), /references unknown operation Api\.nope/);
