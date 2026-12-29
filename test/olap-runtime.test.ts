@@ -199,3 +199,13 @@ test('a DateTime where-parameter is normalized like an appended row', async () =
     await clickhouse.stop();
   }
 });
+
+// A service that declares no olap tables still gets the adapter (the uses
+// clause picks the dialect), and its table map must be a legal empty literal
+// so a body naming any entity fails as an unknown table instead of a syntax
+// error.
+test('the adapter with no declared tables carries an empty table map', () => {
+  const source = olapRuntime([]);
+  assert.match(source, /const OLAP_TABLES = \{\};/);
+  assert.match(source, /function olapTable\(entity\)/);
+});
