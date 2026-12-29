@@ -133,3 +133,24 @@ test('the runtime and OpenAPI answer a DELETE with the same status', async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('paramDefaults: a literal default enters the contract, a refused one is dropped', async () => {
+  const { paramDefaults } = await import('../src/emit/contract.ts');
+  const mod = parse([
+    'module defaults @0.1.0 {}',
+    '',
+    'service Api : http {',
+    '  contract {',
+    '    public op list(limit: int = "nope", page: int = 2) -> string {',
+    '      route: "GET /v1/x"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n'), 'defaults.arc');
+  const op = mod.services[0].contract[0];
+  // The mismatched default is refused by the compiler, so it must not reach
+  // the contract: a runtime filling it would hand the body a string where the
+  // parameter promises an int; the omitted default stays absent instead.
+  assert.deepEqual(paramDefaults(mod, op), { page: { value: 2, kind: 'int' } });
+});
