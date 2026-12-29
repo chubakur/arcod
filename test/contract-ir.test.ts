@@ -154,3 +154,29 @@ test('paramDefaults: a literal default enters the contract, a refused one is dro
   // parameter promises an int; the omitted default stays absent instead.
   assert.deepEqual(paramDefaults(mod, op), { page: { value: 2, kind: 'int' } });
 });
+
+test('parseRoute: an empty route clause defaults to GET /<op>, a bare method keeps /<op>', () => {
+  const mod = parse([
+    'module edges @0.1.0 {}',
+    '',
+    'service Api : http {',
+    '  contract {',
+    '    public op empty(flag: boolean) -> string { route: "" }',
+    '    public op head() -> string { route: "HEAD /v1/head" }',
+    '    public op any() -> string { route: "ANY /v1/any" }',
+    '    public op bare() -> string { }',
+    '  }',
+    '}',
+    '',
+  ].join('\n'), 'edges.arc');
+  const [empty, head, any, bare] = mod.services[0].contract;
+  assert.deepEqual(parseRoute(empty), { method: 'GET', path: '/empty' });
+  assert.deepEqual(inputKinds(mod, empty), { flag: 'bool' });
+  assert.deepEqual(parseRoute(head), { method: 'HEAD', path: '/v1/head' });
+  assert.deepEqual(parseRoute(any), { method: 'ANY', path: '/v1/any' });
+  // Reads, HEAD and a relay ANY answer 200; a route-less op has no write
+  // method to imply 201, so the default read answer is 200.
+  assert.equal(successStatus(head), 200);
+  assert.equal(successStatus(any), 200);
+  assert.equal(successStatus(bare), 200);
+});
