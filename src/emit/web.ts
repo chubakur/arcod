@@ -544,6 +544,12 @@ function chatOps(mod: ModuleNode, svc: ServiceNode, ui: UiNode): Record<string, 
   };
 }
 
+// A ui reference is `Service.op` (or a dotted module path); the operation is
+// always the final segment, and slicing has no empty-array branch to miss.
+function lastSegment(ref: string): string {
+  return ref.slice(ref.lastIndexOf('.') + 1);
+}
+
 // The first screen is the first public GET operation that needs no path
 // parameter: the service can call it with no input, so an ssr page can ship
 // its result inside the HTML instead of asking the browser to fetch it again.
@@ -551,7 +557,7 @@ export function ssrFirstScreenOp(mod: ModuleNode): string | null {
   const ui = mod.uis[0];
   const svc = pickService(mod);
   if (!ui || !svc) return null;
-  const wanted = new Set(ui.uses.map((entry) => entry.split('.').pop() ?? entry));
+  const wanted = new Set(ui.uses.map(lastSegment));
   for (const op of svc.contract) {
     if (op.kind !== 'op' || (!op.isPublic && !op.auth)) continue;
     if (wanted.size > 0 && !wanted.has(op.name)) continue;
@@ -571,7 +577,7 @@ export function emitWeb(mod: ModuleNode, options: WebOptions): string {
   // emitters below are not involved.
   if (ui.screens.length > 0) return emitComponentPage(mod, ui, svc, { title: options.title });
 
-  const wanted = new Set(ui.uses.map((entry) => entry.split('.').pop() ?? entry));
+  const wanted = new Set(ui.uses.map(lastSegment));
   const ops = svc.contract
     .filter((op) => op.kind === 'op' && (op.isPublic || op.auth))
     .filter((op) => wanted.size === 0 || wanted.has(op.name))
