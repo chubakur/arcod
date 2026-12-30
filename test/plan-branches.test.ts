@@ -60,3 +60,89 @@ test('an operation returning a record literal names each field', () => {
   const plan = planBody(mod, svc, svc.contract[0]);
   assert.ok(plan.steps.includes('return { result: { title: rec.title, extra: rec.extra } }'), plan.steps.join(' | '));
 });
+
+test('an auth.actor operation with a declared Unauthorized error guards the actor', () => {
+  const spec = [
+    'module m @0.1.0 {}',
+    'type Item = { id: uuid, owner: string }',
+    'error Unauthorized',
+    'service S : http {',
+    '  uses store: kv',
+    '  uses auth: identity',
+    '  contract {',
+    '    auth op list() -> list<Item> {',
+    '      route: "GET /v1/items"',
+    '      effects: store.scan, auth.actor',
+    '      errors: Unauthorized',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join(NL);
+  const mod = parse(spec, 'main.arc');
+  const svc = mod.services[0];
+  const plan = planBody(mod, svc, svc.contract[0]);
+  assert.ok(plan.steps.includes("if (!actor) return { error: 'Unauthorized' }"), plan.steps.join(' | '));
+});
+
+test('a directory listing answers users when auth.users is allowed', () => {
+  const spec = [
+    'module m @0.1.0 {}',
+    'type User = { id: string, name: string }',
+    'service S : http {',
+    '  uses auth: identity',
+    '  contract {',
+    '    auth op list() -> list<User> {',
+    '      route: "GET /v1/users"',
+    '      effects: auth.users',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join(NL);
+  const mod = parse(spec, 'main.arc');
+  const svc = mod.services[0];
+  const plan = planBody(mod, svc, svc.contract[0]);
+  assert.deepEqual(plan.steps, ['users = await io.users()', 'return { result: users }']);
+  assert.ok(plan.intents.includes('directory'));
+});
+
+test('blob.put without a bytes parameter is left unresolved, never invented', () => {
+  const spec = [
+    'module m @0.1.0 {}',
+    'use capability arcod.std.blob @1',
+    'service S : http {',
+    '  uses files: blob',
+    '  contract {',
+    '    public op save(id: uuid, name: string) -> string {',
+    '      route: "POST /v1/files"',
+    '      effects: files.put',
+    '    }',
+    '  }',
+    '}',
+    'environment dev { bind files -> s3(host: "s3", port: 9000) }',
+    '',
+  ].join(NL);
+  const mod = parse(spec, 'main.arc');
+  const svc = mod.services[0];
+  const plan = planBody(mod, svc, svc.contract[0]);
+  assert.ok(plan.unresolved.some((line) => /blob\.put is declared but the operation has no bytes parameter/.test(line)), plan.unresolved.join(' | '));
+});
+
+test('an operation with no effects and no result still answers an object', () => {
+  const spec = [
+    'module m @0.1.0 {}',
+    'service S : http {',
+    '  contract {',
+    '    public op ping() {',
+    '      route: "GET /v1/ping"',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join(NL);
+  const mod = parse(spec, 'main.arc');
+  const svc = mod.services[0];
+  const plan = planBody(mod, svc, svc.contract[0]);
+  assert.deepEqual(plan.steps, ['return {}']);
+});
