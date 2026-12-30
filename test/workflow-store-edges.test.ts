@@ -123,3 +123,20 @@ test('notifyWorkflowFinished skips running runs and stores a marker without an o
   assert.equal(store.map.has('workflow:notified:r1'), true, 'the marker still stops a repeat');
   assert.equal(await notifyWorkflowFinished(store, run), false, 'a notified run is skipped');
 });
+
+test('a pending step without a timer is due now but never a wake timer', () => {
+  const wf = workflow('W', [step('a'), step('b')]);
+  const run = createWorkflowRun(wf, 'r1', 1);
+  assert.equal(run.steps.a.dueAt, null);
+  run.steps.a.status = 'succeeded';
+  run.steps.a.dueAt = 50;
+  assert.equal(nextWorkflowWakeAt([run]), null, 'only the pending step with null dueAt remains');
+  assert.deepEqual(dueWorkflowRuns([run], 5).map((item) => item.id), ['r1'], 'null dueAt is due at any time');
+  run.steps.b.dueAt = 10;
+  assert.deepEqual(dueWorkflowRuns([run], 5), [], 'a future pending step is not due yet');
+  assert.deepEqual(dueWorkflowRuns([run], 10).map((item) => item.id), ['r1']);
+  assert.equal(nextWorkflowWakeAt([run]), 10, 'the succeeded step timer is ignored');
+  run.status = 'succeeded';
+  assert.deepEqual(dueWorkflowRuns([run], 10), []);
+  assert.equal(nextWorkflowWakeAt([run]), null);
+});
