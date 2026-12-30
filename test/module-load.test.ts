@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
-import { loadModule, locate, mapLoc, ModuleLoadError } from '../src/modules.ts';
+import { loadModule, locate, mapLoc, ModuleLoadError, type LoadedModule } from '../src/modules.ts';
 import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 
@@ -265,4 +265,96 @@ test('a module header without a closing brace reports a missing `}`', () => {
     () => loadModule(entry, { label: 'main.arc' }),
     (error: unknown) => error instanceof ModuleLoadError && error.message.includes('missing closing `}`'),
   );
+});
+
+test('the default label is the entry path as given', () => {
+  const root = temp();
+  put(root, 'types.arc', TYPES);
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {}', 'include "./types.arc"'));
+  const loaded = loadModule(entry);
+  assert.equal(loaded.file, entry, 'no label option keeps the path the caller passed');
+  assert.equal(loaded.files[0].file, entry);
+  assert.ok(loaded.files[1].file.endsWith('types.arc'));
+});
+
+test('an empty included file is refused at 1:1, not as a read failure', () => {
+  const root = temp();
+  put(root, 'empty.arc', '');
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {}', 'include "./empty.arc"'));
+  assert.throws(
+    () => loadModule(entry, { label: 'main.arc' }),
+    (error: unknown) => error instanceof ModuleLoadError
+      && error.message.includes('must start with `module')
+      && error.file.endsWith('empty.arc')
+      && error.loc.line === 1
+      && error.loc.col === 1
+      && error.loc.offset === 0,
+  );
+});
+
+test('an unreadable entry is reported with its label and 1:1', () => {
+  const root = temp();
+  const missing = join(root, 'missing.arc');
+  assert.throws(
+    () => loadModule(missing, { label: 'missing.arc' }),
+    (error: unknown) => error instanceof ModuleLoadError
+      && error.message === 'cannot read missing.arc'
+      && error.file === 'missing.arc'
+      && error.loc.line === 1
+      && error.loc.col === 1,
+  );
+});
+
+test('files without a trailing newline still keep their line table', () => {
+  const root = temp();
+  put(root, 'types.arc', ['module shop @0.1.0 {}', 'type Item = { id: string }'].join(NL));
+  const entry = put(root, 'main.arc', ['module shop @0.1.0 {}', 'include "./types.arc"'].join(NL));
+  const loaded = loadModule(entry, { label: 'main.arc' });
+  assert.ok(loaded.source.endsWith(NL), 'the joined source ends with a newline');
+  const types = loaded.files[1];
+  assert.equal(types.startLine, 3, 'the include sits on the entry line after its own lines');
+  assert.equal(types.lineCount, 2);
+  const mod = parse(loaded.source, loaded.file);
+  assert.deepEqual(mod.types.map((type) => type.name), ['Item']);
+});
+
+test('a cycle through a file outside the entry directory names it by basename', () => {
+  const root = temp();
+  // The entry directory is temp(), so the sibling must sit next to it.
+  const mainDir = join(root, 'main');
+  const otherDir = join(root, 'elsewhere');
+  mkdirSync(mainDir);
+  mkdirSync(otherDir);
+  put(mainDir, 'main.arc', block('module shop @0.1.0 {}', 'include "../elsewhere/b.arc"'));
+  put(otherDir, 'b.arc', block('module shop @0.1.0 {}', 'include "../main/main.arc"'));
+  assert.throws(
+    () => loadModule(join(mainDir, 'main.arc'), { label: 'main.arc' }),
+    (error: unknown) => error instanceof ModuleLoadError
+      && error.message.includes('include cycle: main.arc -> b.arc -> main.arc'),
+  );
+});
+
+test('mapLoc clamps a range that ends in another file to the start line', () => {
+  const root = temp();
+  put(root, 'types.arc', TYPES);
+  put(root, 'api.arc', API);
+  const entry = put(root, 'main.arc', block('module shop @0.1.0 {}', 'include "./types.arc"', 'include "./api.arc"'));
+  const loaded = loadModule(entry, { label: 'main.arc' });
+  const types = loaded.files[1];
+  const api = loaded.files[2];
+  const mapped = mapLoc(loaded, {
+    code: 'A000',
+    severity: 'error',
+    file: 'main.arc',
+    message: 'spans two files',
+    range: { line: types.startLine + 1, col: 1, endLine: api.startLine, endCol: 1 },
+  } as Parameters<typeof mapLoc>[1]);
+  assert.equal(mapped.file, types.file);
+  assert.equal(mapped.range.line, 2, 'line within the included file');
+  assert.equal(mapped.range.endLine, mapped.range.line, 'end line in another file falls back to the start line');
+});
+
+test('locate falls back to the entry file for an empty line table', () => {
+  const loaded: LoadedModule = { source: '', file: 'main.arc', files: [], includes: [] };
+  assert.deepEqual(locate(loaded, 7), { file: 'main.arc', line: 7 });
 });
