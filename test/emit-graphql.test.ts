@@ -451,6 +451,7 @@ test('graphql: bare list, optional elements, dangling alias, nested union varian
     'type ErrBody = { message: string }',
     'type Inline = { a: string } | OkBody',
     'type Maybe = OkBody? | OkBody',
+    'type Loop = Loop',
     'type Nested = (OkBody | ErrBody) | OkBody',
     'type Bare = list',
     'type OptList = list<string?>',
@@ -461,12 +462,14 @@ test('graphql: bare list, optional elements, dangling alias, nested union varian
     '  contract {',
     '    public op one(x: Inline, y: Maybe, z: Nested, l: OptList) -> Bare { route: "GET /v1/one" }',
     '    public op two() -> Dangling { route: "GET /v1/two" }',
+    '    public op loop() -> Loop { route: "GET /v1/loop" }',
     '  }',
     '}',
   ].join('\n');
   const sdl = graphqlSchema(parse(source, 'edges.arc'));
   assert.match(sdl, /one\(x: InlineInput!, y: MaybeInput!, z: JSON!, l: \[String\]!\): \[JSON!\]!/, sdl);
   assert.match(sdl, /two: JSON!/, sdl);
+  assert.match(sdl, /loop: JSON!/, sdl);
   assert.match(sdl, /enum Second \{\n  b\n\}/, sdl);
   assert.ok(sdl.indexOf('enum First') < sdl.indexOf('enum Second'), 'enums are sorted by name');
   const errors = validateSchema(buildSchema(sdl));

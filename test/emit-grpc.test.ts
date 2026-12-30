@@ -332,6 +332,7 @@ test('grpc: alias chains to optional, union and record, self-alias and union wit
   const source = `module edges @0.1.0 {}
 type OkBody = { ok: bool }
 type Mixed = list<string> | OkBody
+type Inline = { a: string } | OkBody
 type Loop = Loop
 type Opt = string?
 type AliasRec = OkBody
@@ -346,6 +347,7 @@ service S : http {
     public op c() -> AliasOpt { route: "GET /v1/c" }
     public op d() -> AliasUnion { route: "GET /v1/d" }
     public op e() { }
+    public op f() -> Inline { route: "GET /v1/f" }
   }
 }
 `;
@@ -355,6 +357,7 @@ service S : http {
   assert.match(proto, /optional string l = 2;/);
   assert.match(proto, /optional string result = 1;/);
   assert.equal(proto.includes('rpc E'), false, 'an op without a route stays out of the wire');
+  assert.match(proto, /FResponse \{\n  google\.protobuf\.Value result = 1;\n\}/);
   parseProto(proto);
 });
 
