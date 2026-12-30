@@ -220,3 +220,12 @@ test('examples/orders renders both clouds from one file', async () => {
   assert.doesNotMatch(yandex.find((file) => file.path === 'main.tf')!.content, /aws_db_instance/);
   assert.equal(yandex.filter((file) => file.path === 'backend.tf').length, 0);
 });
+
+test('RDS engine versions default to 16 for postgres and 8.0 for mysql', () => {
+  for (const [bind, version] of [['postgres()', '16'], ['mysql()', '8.0']] as const) {
+    const source = spec(AWS).replace('bind db -> postgres(version: "16")', 'bind db -> ' + bind);
+    const main = terraformFiles(parse(source, 'main.arc'), { environment: 'prod' })
+      .find((file) => file.path === 'main.tf')!.content;
+    assert.match(main, new RegExp('engine_version\\s*=\\s*"' + version.replace('.', '\\.') + '"'), bind);
+  }
+});

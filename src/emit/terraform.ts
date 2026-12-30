@@ -780,7 +780,6 @@ export function terraformFiles(mod: ModuleNode, options: TerraformOptions = {}):
   // would tell a deploy pipeline to build one of two containers (B75).
   const services = mod.services.filter((item) => !item.external);
   const images = services.map((svc) => ({ name: svc.name, image: imageContract(mod, env, svc.name).image }));
-  const image = images.length > 0 ? images[0].image : null;
   const imageOutputs = images.map((entry, index) => {
     const output = index === 0 ? 'image' : 'image_' + entry.name.toLowerCase().replace(/[^a-z0-9-]/g, '-');
     return 'output "' + output + '" {\n  value = ' + hclString(entry.image) + '\n}\n';

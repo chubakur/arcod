@@ -325,3 +325,40 @@ service S : http {
   assert.equal(proto.includes('rpc Tick'), false, 'a job has no HTTP route and no rpc');
   parseProto(proto);
 });
+
+test('grpc: alias chains to optional, union and record, self-alias and union with a list', () => {
+  // The parser also allows tooling to call grpcProto on shapes check rejects
+  // (self alias, unrouteable op), so the emitter must not hang or crash.
+  const source = `module edges @0.1.0 {}
+type OkBody = { ok: bool }
+type Mixed = list<string> | OkBody
+type Loop = Loop
+type Opt = string?
+type AliasRec = OkBody
+type AliasOpt = Opt
+type AliasUnion = Mixed
+type MaybeList = list<string>?
+
+service S : http {
+  contract {
+    public op a(x: Mixed, l: MaybeList) -> AliasRec { route: "GET /v1/a" }
+    public op b() -> Loop { route: "GET /v1/b" }
+    public op c() -> AliasOpt { route: "GET /v1/c" }
+    public op d() -> AliasUnion { route: "GET /v1/d" }
+    public op e() { }
+  }
+}
+`;
+  const proto = grpcProto(parse(source, 'edges.arc'));
+  assert.match(proto, /OkBody result = 1;/);
+  assert.match(proto, /google\.protobuf\.Value result = 1;/);
+  assert.match(proto, /optional string l = 2;/);
+  assert.match(proto, /optional string result = 1;/);
+  assert.equal(proto.includes('rpc E'), false, 'an op without a route stays out of the wire');
+  parseProto(proto);
+});
+
+test('grpc: a module without a service reports that instead of emitting an empty proto', () => {
+  const mod = parse('module empty @0.1.0 {}', 'empty.arc');
+  assert.throws(() => grpcProto(mod), /no service to emit gRPC for/);
+});

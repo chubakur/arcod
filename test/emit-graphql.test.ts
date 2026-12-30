@@ -443,3 +443,37 @@ service Beta : http {
   assert.match(graphqlSchema(mod, { service: 'Beta' }), /two: String!/);
   assert.throws(() => graphqlSchema(mod, { service: 'Nope' }), /no service named Nope to emit GraphQL for/);
 });
+
+test('graphql: bare list, optional elements, dangling alias, nested union variants and sorted enums', () => {
+  const source = [
+    'module edges @0.1.0 {}',
+    'type OkBody = { ok: bool }',
+    'type ErrBody = { message: string }',
+    'type Inline = { a: string } | OkBody',
+    'type Maybe = OkBody? | OkBody',
+    'type Nested = (OkBody | ErrBody) | OkBody',
+    'type Bare = list',
+    'type OptList = list<string?>',
+    'type Dangling = Missing',
+    'enum First { a }',
+    'enum Second { b }',
+    'service S : http {',
+    '  contract {',
+    '    public op one(x: Inline, y: Maybe, z: Nested, l: OptList) -> Bare { route: "GET /v1/one" }',
+    '    public op two() -> Dangling { route: "GET /v1/two" }',
+    '  }',
+    '}',
+  ].join('\n');
+  const sdl = graphqlSchema(parse(source, 'edges.arc'));
+  assert.match(sdl, /one\(x: InlineInput!, y: MaybeInput!, z: JSON!, l: \[String\]!\): \[JSON!\]!/, sdl);
+  assert.match(sdl, /two: JSON!/, sdl);
+  assert.match(sdl, /enum Second \{\n  b\n\}/, sdl);
+  assert.ok(sdl.indexOf('enum First') < sdl.indexOf('enum Second'), 'enums are sorted by name');
+  const errors = validateSchema(buildSchema(sdl));
+  assert.deepEqual(errors.map((error) => error.message), []);
+});
+
+test('graphql: a module without a service reports that instead of emitting an empty schema', () => {
+  const mod = parse('module empty @0.1.0 {}', 'empty.arc');
+  assert.throws(() => graphqlSchema(mod), /no service to emit GraphQL for/);
+});

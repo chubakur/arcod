@@ -343,3 +343,45 @@ test('an external provider on aws becomes a sensitive input variable', () => {
   assert.match(variables, /variable "faxapi_fax_token" {\n  type        = string\n  description = "faxapi credential"\n  sensitive   = true\n}/);
 });
 
+test('cloud defaults fill region and zone when the deploy omits them', () => {
+  const aws = [
+    'module cloudedge @0.1.0 {}',
+    'environment prod {',
+    '  bind events -> websocket',
+    '  deploy aws(service: "s")',
+    '}',
+  ].join('\n');
+  const files = terraformFiles(parse(aws, 'main.arc'), { environment: 'prod' });
+  const by = (path: string) => files.find((file) => file.path === path)!.content;
+  assert.match(by('backend.tf'), /region         = "eu-west-1"/);
+  assert.match(by('main.tf'), /External providers: configured outside this plan/);
+  assert.match(by('main.tf'), /#   websocket\n/);
+  assert.doesNotMatch(by('main.tf'), /declared by/);
+  assert.doesNotMatch(by('main.tf'), /inputs:/);
+  assert.match(by('variables.tf'), /default     = "eu-west-1"/);
+  assert.match(by('terraform.tfvars.example'), /region = "eu-west-1"/);
+  assert.doesNotMatch(by('main.tf'), /output "image"/, 'a module without services has no image output');
+
+  const yandex = [
+    'module ycloud @0.1.0 {}',
+    'environment prod {',
+    '  deploy yandex(folder: "f", service: "s")',
+    '}',
+  ].join('\n');
+  const yfiles = terraformFiles(parse(yandex, 'main.arc'), { environment: 'prod' });
+  const ymain = yfiles.find((file) => file.path === 'main.tf')!.content;
+  const yvars = yfiles.find((file) => file.path === 'variables.tf')!.content;
+  const ytfvars = yfiles.find((file) => file.path === 'terraform.tfvars.example')!.content;
+  assert.match(ymain, /resource "yandex_vpc_network" "main"/);
+  assert.match(yvars, /default = "ru-central1-a"/);
+  assert.match(ytfvars, /zone      = "ru-central1-a"/);
+});
+
+test('an environment without deploy reports the missing target instead of rendering half a plan', () => {
+  const source = ['module bare @0.1.0 {}', 'environment prod {', '}'].join('\n');
+  assert.throws(
+    () => terraformFiles(parse(source, 'main.arc'), { environment: 'prod' }),
+    /environment prod declares no deploy target/,
+  );
+});
+
