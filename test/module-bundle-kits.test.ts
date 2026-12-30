@@ -5,6 +5,7 @@
 // BundleError refusals that stop a build before half a kit is emitted.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -335,4 +336,42 @@ test('a Go body loader without helpers still emits ops.go', async () => {
   });
   const ops = source(built.files, BASE + 'ops.go');
   assert.match(ops, /go-body-only/);
+});
+
+test('modules.json records each service with the sha256 of its primary file', async () => {
+  const spec = [
+    'module shared.kit @1.0.0 {}',
+    '',
+    'service Py : http {',
+    '  language: python',
+    '  contract {',
+    '    public op ping() -> string {',
+    '      route: "GET /v1/ping"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'service GoSvc : http {',
+    '  language: go',
+    '  contract {',
+    '    public op ping() -> string {',
+    '      route: "GET /v1/go-ping"',
+    '    }',
+    '  }',
+    '}',
+    '',
+    'environment dev {}',
+    '',
+  ].join('\n');
+  const built = await bundle(spec);
+  assert.deepEqual(built.entries.map((entry) => entry.service + ':' + entry.language + ':' + entry.file), [
+    'Py:python:modules/shared.kit/1.0.0/service/main.py',
+    'GoSvc:go:modules/shared.kit/1.0.0/service-go-svc/main.go',
+  ]);
+  for (const entry of built.entries) {
+    const emitted = source(built.files, entry.file);
+    assert.equal(entry.sha256, createHash('sha256').update(emitted).digest('hex'));
+  }
+  const manifest = JSON.parse(source(built.files, 'modules.json'));
+  assert.deepEqual(manifest, { modules: built.entries });
 });
