@@ -68,3 +68,21 @@ test('workflowSource describes every trigger form the runtime keeps or skips', (
     assert.ok(source.includes(fragment), String(trigger) + ' -> ' + fragment);
   }
 });
+
+test('workflow descriptors tolerate missing calls, returns, param types and trigger args', () => {
+  const mod = parse(spec('trigger manual'), 'main.arc');
+  const svc = mod.services[0]!;
+  assert.equal(workflowSource(svc, [], []), '', 'a service without workflows emits no runtime');
+  const bare = structuredClone(mod.workflows[0]!);
+  bare.trigger = { kind: 'after', args: [], loc: bare.loc };
+  const step = bare.steps[0]!;
+  step.call = null;
+  step.returns = null;
+  step.params = [{ name: 'x', type: { kind: 'list' } as never, loc: bare.loc }];
+  assert.equal(workflowsForService([bare], svc).length, 0, 'a step without a call is not owned');
+  const source = workflowSource(svc, [bare], []);
+  assert.ok(source.includes('"trigger":{"kind":"after"}'), 'an after trigger without args falls back to after');
+  assert.ok(source.includes('"call":null'));
+  assert.ok(source.includes('"returns":null'));
+  assert.ok(source.includes('"params":[{"name":"x","type":null}]'));
+});
