@@ -365,3 +365,20 @@ environment dev {
   assert.deepEqual(doc.paths['/v1/status'].get.security, [], 'a public op still opts out explicitly');
   assert.equal(doc.paths['/health'].get.security, undefined, 'the unguarded service inherits nothing');
 });
+
+test('openapi: a list type without an item argument publishes an unconstrained array', () => {
+  const source = `module bare @0.1.0 {}
+
+type Bare = list
+
+service Api : http {
+  contract {
+    public op all() -> Bare { route: "GET /v1/all" }
+  }
+}
+`;
+  const mod = parse(source, 'main.arc');
+  assert.deepEqual(check(mod).filter((d) => d.severity === 'error'), []);
+  const doc = emitOpenapi(mod) as Record<string, any>;
+  assert.deepEqual(doc.components.schemas.Bare, { type: 'array', items: {} });
+});

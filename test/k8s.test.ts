@@ -753,3 +753,28 @@ test('k8s: a module without services still gets the app name as its image', () =
   const values = need(helmChart(ast, {}), 'values.yaml');
   assert.match(values, /image:\n  repository: arcod-empty\n  tag: latest/);
 });
+
+test('k8s: a later service migrating with only secret env still lists its secret keys in the Job', () => {
+  const source = `module shop @0.1.0 {}
+use capability arcod.std.sql @1
+use capability arcod.std.secrets @1
+service Store : http {
+  uses db: sql
+  contract { public op list() -> string { route: "GET /v1/items" } }
+}
+service Cache : http {
+  uses db: sql
+  uses keys: secrets
+  contract { public op get() -> string { route: "GET /v1/cache" } }
+}
+environment prod {
+  bind db -> postgres()
+  bind keys -> vault(path: "secret/data/shop", store: "vault-prod")
+  deploy kubernetes(image: "acme/shop:1")
+}
+`;
+  const files = k8sManifests(parse(source, 'main.arc'), { image: 'acme/shop:1' });
+  const job = need(files, 'service-cache-migrate-job.yaml');
+  assert.match(job, /- name: DATABASE_URL\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: arcod-shop-env\n\s+key: DATABASE_URL/);
+  assert.doesNotMatch(job, /configMapRef:/);
+});
