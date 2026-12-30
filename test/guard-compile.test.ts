@@ -86,6 +86,32 @@ test('a storage call maps the python delete spelling and both go storage kinds',
   assert.deepEqual(compileGuardGo(sqlHas, syntheticCtx), { ok: true, code: 'gSQLHas(io, in["id"])' });
 });
 
+test('index access refuses a bad object, a bad index and a missing index in all three flavours', () => {
+  const tags = asExpr({ kind: 'ident', name: 'tags' });
+  const missing = asExpr({ kind: 'ident', name: 'missing' });
+  const zero = asExpr({ kind: 'literal', value: 0 });
+  const indexCall = (object: Expr, args: Expr[]): Expr => asExpr({
+    kind: 'call',
+    callee: { kind: 'member', object, property: '[]' },
+    args: args.map((value) => ({ value })),
+  });
+  const cases: Array<[Expr, RegExp]> = [
+    [indexCall(missing, [zero]), /unknown name missing/],
+    [indexCall(tags, [missing]), /unknown name missing/],
+    [indexCall(tags, []), /index access without an index/],
+  ];
+  for (const [expr, pattern] of cases) {
+    for (const compiled of [
+      compileGuard(expr, syntheticCtx),
+      compileGuardPython(expr, syntheticCtx),
+      compileGuardGo(expr, syntheticCtx),
+    ]) {
+      assert.equal(compiled.ok, false);
+      if (!compiled.ok) assert.match(compiled.error, pattern);
+    }
+  }
+});
+
 test('every compiler refuses the predicates check rejects (A150)', () => {
   const refused: Array<[string, 'pre' | 'post', RegExp]> = [
     ['result != null', 'pre', /result is only available in a post condition/],
