@@ -39,7 +39,6 @@ export function isIsoInstant(text: string): boolean {
 export function canonicalInstant(text: string): string | null {
   if (!isIsoInstant(text)) return null;
   const at = Date.parse(withColonOffset(text));
-  if (Number.isNaN(at)) return null;
   const iso = new Date(at).toISOString();
   const fraction = iso.slice(20, 23);
   return iso.slice(0, 19) + (fraction === '000' ? '' : '.' + fraction) + 'Z';
