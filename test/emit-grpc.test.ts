@@ -299,3 +299,29 @@ service Beta : http {
   assert.equal(beta.includes('service Alpha {'), false);
   assert.throws(() => grpcProto(mod, { service: 'Nope' }), /no service named Nope to emit gRPC for/);
 });
+
+test('grpc: a non-scalar map and a bare list keep Value, jobs stay out of the wire', () => {
+  const source = `module shapes @0.1.0 {}
+
+type Item = { id: uuid, title: string }
+type Mixed = map<uuid, Item>
+type BareList = list
+type Tags = list<string>
+
+service S : http {
+  contract {
+    public op mixed() -> Mixed { route: "GET /v1/mixed" }
+    public op bare() -> BareList { route: "GET /v1/bare" }
+    public op tags() -> Tags { route: "GET /v1/tags" }
+    job tick() { every: 30s }
+  }
+}
+`;
+  const proto = grpcProto(parse(source, 'shapes.arc'));
+  assert.match(proto, /import "google\/protobuf\/struct\.proto";/, proto);
+  assert.match(proto, /google\.protobuf\.Struct result = 1;/);
+  assert.match(proto, /repeated google\.protobuf\.Value result = 1;/);
+  assert.match(proto, /repeated string result = 1;/, 'a list alias keeps its element type');
+  assert.equal(proto.includes('rpc Tick'), false, 'a job has no HTTP route and no rpc');
+  parseProto(proto);
+});

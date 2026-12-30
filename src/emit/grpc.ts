@@ -116,7 +116,7 @@ class Registry {
       // is Object.prototype.toString — a type alias with that name stopped at
       // the alias instead of resolving, and the field's type came out as a
       // function ("scalar.startsWith is not a function").
-      if (Object.hasOwn(SCALARS, decl.type.name) || isEnumDecl(this.mod, decl.type.name) || isRecordDecl(this.mod, decl.type.name)) {
+      if (Object.hasOwn(SCALARS, decl.type.name) || decl.type.name === 'list' || isEnumDecl(this.mod, decl.type.name) || isRecordDecl(this.mod, decl.type.name)) {
         return decl.type;
       }
       name2 = decl.type.name;
