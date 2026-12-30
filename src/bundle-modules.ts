@@ -169,7 +169,8 @@ export async function bundleUsedModules(
         if (goQueueBound(svc)) emit(base + 'arcodio/queue.go', item.name, item.version, svc, language, arcodioQueueSource(goOutboxActive(svc)));
         if (goBlobBound(svc)) emit(base + 'arcodio/blob.go', item.name, item.version, svc, language, arcodioBlobSource());
         if (goSqlBound(svc) && dialect === 'mysql' && !goVectorBound(svc)) {
-          emit(base + 'arcodio/mysql.go', item.name, item.version, svc, language, arcodioMysqlSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual', svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias ?? ''));
+          // goSqlBound(svc) is true here, so the sql use (and its alias) exists.
+          emit(base + 'arcodio/mysql.go', item.name, item.version, svc, language, arcodioMysqlSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual', svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))!.alias));
         } else if (goSqlBound(svc) || goVectorBound(svc)) {
           emit(base + 'arcodio/pg.go', item.name, item.version, svc, language, arcodioPgSource(goMigrations, svc.name, goTables, svc.migrations !== 'manual', svc.uses.find((use) => use.capability === 'sql' || use.capability.endsWith('.sql'))?.alias ?? ''));
         }

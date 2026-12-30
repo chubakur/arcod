@@ -109,6 +109,7 @@ const GO_SQL = [
   '',
   'service GoSvc : http {',
   '  language: go',
+  '  uses cache: kv',
   '  uses store: sql',
   '  contract {',
   '    public op ping() -> string {',
