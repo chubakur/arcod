@@ -3,7 +3,7 @@
 // and never touch the network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { main } from '../src/cli.ts';
 import { parse } from '../src/parser.ts';
 import { resolveUsedModules, useModuleKey } from '../src/used-modules.ts';
@@ -25,6 +25,7 @@ import {
   validateLockGraph,
   verifyLockedModule,
   type ArcodLock,
+  type ArcodLockModule,
 } from '../src/lockfile.ts';
 
 async function moduleDir(files: Record<string, string>): Promise<string> {
@@ -142,6 +143,59 @@ test('parse rejects a malformed lock with a sentence per problem', () => {
   assert.match(bad((lock) => { lock.modules['shared.orders'].requires = [{ name: 'Bad Name', version: '1' }]; }), /invalid requirement name/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].requires = [{ name: 'other', version: 'latest' }]; }), /needs a numeric version/);
   assert.match(bad((lock) => { lock.modules['shared.orders'].requires = [{ name: 'other', version: '1' }, { name: 'other', version: '1' }]; }), /requires other twice/);
+});
+
+test('lock file paths refuse traversal, absolute, backslash, NUL and non-string entries', () => {
+  const good = {
+    version: 1,
+    modules: { m: { version: '1', source: 'path:./m', files: [{ path: 'main.arc', sha256: sha256Hex('x') }] } },
+  };
+  const bad = (mutate: (files: unknown[]) => void): string => {
+    const copy = JSON.parse(JSON.stringify(good)) as typeof good;
+    mutate(copy.modules.m.files as unknown[]);
+    const result = parseArcodLock(JSON.stringify(copy));
+    assert.equal(result.lock, null);
+    return result.errors.join('; ');
+  };
+  const unsafe = ['', '/etc/passwd', 'a\\b.arc', 'a\0b.arc', './main.arc', 'a//b.arc', 'a/../b.arc', 'a/./b.arc'];
+  for (const path of unsafe) {
+    assert.match(
+      bad((files) => files.push({ path, sha256: sha256Hex('x') })),
+      /unsafe or missing file path/,
+      'refuses ' + JSON.stringify(path),
+    );
+  }
+  assert.match(bad((files) => files.push('main.arc')), /unsafe or missing file path/, 'a bare string is not a file entry');
+  assert.match(bad((files) => files.push(null)), /unsafe or missing file path/, 'null is not a file entry');
+});
+
+test('a requirement entry that is not an object is refused with its raw value', () => {
+  const lock = {
+    version: 1,
+    modules: {
+      m: {
+        version: '1',
+        source: 'path:./m',
+        files: [{ path: 'main.arc', sha256: sha256Hex('x') }],
+        requires: ['shared.other'],
+      },
+    },
+  };
+  const parsed = parseArcodLock(JSON.stringify(lock));
+  assert.equal(parsed.lock, null);
+  assert.match(parsed.errors.join('; '), /invalid requirement name "shared\.other"/);
+});
+
+test('buildLockModule refuses bad metadata and a directory with no regular files', async () => {
+  const dir = await moduleDir({ 'main.arc': 'module m @1 {}' + String.fromCharCode(10) });
+  assert.throws(() => buildLockModule('Bad', '1', 'path:x', dir), /not a dotted lower-case name/);
+  assert.throws(() => buildLockModule('m', 'latest', 'path:x', dir), /is not numeric/);
+  assert.throws(() => buildLockModule('m', '1', '  ', dir), /source must not be empty/);
+  const empty = await mkdtemp(join(tmpdir(), 'arcod-lockmod-empty-'));
+  assert.throws(() => buildLockModule('m', '1', 'path:x', empty), /has no files/);
+  const linked = await moduleDir({ 'main.arc': 'module m @1 {}' + String.fromCharCode(10) });
+  await symlink('/etc/hostname', join(linked, 'leak.arc'));
+  assert.throws(() => buildLockModule('m', '1', 'path:x', linked), /leak\.arc is not a regular file/);
 });
 
 test('validateLockGraph checks requirements against locked versions and rejects cycles', () => {
@@ -509,4 +563,130 @@ test('a module that uses an unlocked dependency is A152 at the importing use', a
   assert.match(text, /A152/);
   assert.match(text, /uses module shared\.tax @1/);
   assert.match(text, /not recorded in arcod\.lock/);
+});
+
+const ARC_NL = String.fromCharCode(10);
+
+// Builds a project whose lock pins several vendored modules, so a module can
+// itself name another one. Each layer gets the same main.arc in vendor/ and
+// arc_modules/, matching what buildLockModule hashes.
+async function nestedProject(layers: Array<{ name: string; version: string; body: string[] }>): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-usemod-nested-'));
+  const modules: Record<string, ArcodLockModule> = {};
+  for (const layer of layers) {
+    const vendor = join(root, 'vendor', layer.name, layer.version);
+    await mkdir(vendor, { recursive: true });
+    await mkdir(join(root, ARCOD_MODULES_DIR, layer.name, layer.version), { recursive: true });
+    const text = layer.body.join(ARC_NL) + ARC_NL;
+    await writeFile(join(vendor, 'main.arc'), text, 'utf8');
+    await writeFile(join(root, ARCOD_MODULES_DIR, layer.name, layer.version, 'main.arc'), text, 'utf8');
+    modules[layer.name] = buildLockModule(layer.name, layer.version, 'path:vendor/' + layer.name, vendor);
+  }
+  await writeFile(join(root, ARCOD_LOCK_FILE), serializeArcodLock({ version: 1, modules }), 'utf8');
+  return root;
+}
+
+function usesOf(spec: string) {
+  return parse('module app @0.1.0 {}' + ARC_NL + spec + ARC_NL).uses;
+}
+
+test('resolveUsedModules returns empty for no uses or only capability uses', () => {
+  assert.deepEqual(resolveUsedModules('/nonexistent', []), { modules: [], problems: [] });
+  assert.deepEqual(resolveUsedModules('/nonexistent', usesOf('use capability kv')), { modules: [], problems: [] });
+});
+
+test('a locked module that uses another locked module resolves', async () => {
+  const root = await nestedProject([
+    { name: 'shared.base', version: '1.0.0', body: ['module shared.base @1.0.0 {}', 'type Id = string'] },
+    { name: 'shared.top', version: '1.0.0', body: ['module shared.top @1.0.0 {}', 'use module shared.base @1.0.0', 'type Wrap = { id: string }'] },
+  ]);
+  try {
+    const resolved = resolveUsedModules(root, usesOf('use module shared.top @1.0.0'));
+    assert.deepEqual(resolved.problems, []);
+    assert.deepEqual(resolved.modules.map((item) => item.name + '@' + item.version), ['shared.top@1.0.0']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a nested use names whether the locked version or no entry exists', async () => {
+  const root = await nestedProject([
+    { name: 'shared.base', version: '1.0.0', body: ['module shared.base @1.0.0 {}', 'type Id = string'] },
+    { name: 'shared.top', version: '1.0.0', body: ['module shared.top @1.0.0 {}', 'use module shared.base @2.0.0', 'type Wrap = { id: string }'] },
+  ]);
+  try {
+    const pinned = resolveUsedModules(root, usesOf('use module shared.top @1.0.0'));
+    assert.equal(pinned.problems.length, 1);
+    assert.match(pinned.problems[0].message, /uses module shared\.base @2\.0\.0, but arcod\.lock has @1\.0\.0/);
+    assert.match(pinned.problems[0].hint, /arcod deps add shared\.base@2\.0\.0/);
+
+    const bare = await nestedProject([
+      { name: 'shared.base', version: '1.0.0', body: ['module shared.base @1.0.0 {}', 'type Id = string'] },
+      { name: 'shared.top', version: '1.0.0', body: ['module shared.top @1.0.0 {}', 'use module shared.base', 'type Wrap = { id: string }'] },
+    ]);
+    try {
+      const unpinned = resolveUsedModules(bare, usesOf('use module shared.top @1.0.0'));
+      assert.deepEqual(unpinned.problems, [], 'an unversioned nested use follows the locked version');
+      assert.deepEqual(unpinned.modules.map((item) => item.name + '@' + item.version), ['shared.top@1.0.0']);
+    } finally {
+      await rm(bare, { recursive: true, force: true });
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a nested use with no lock entry names the missing module and a hint', async () => {
+  const root = await nestedProject([
+    { name: 'shared.top', version: '1.0.0', body: ['module shared.top @1.0.0 {}', 'use module shared.absent', 'type Wrap = { id: string }'] },
+  ]);
+  try {
+    const resolved = resolveUsedModules(root, usesOf('use module shared.top @1.0.0'));
+    assert.equal(resolved.problems.length, 1);
+    assert.match(resolved.problems[0].message, /uses module shared\.absent, which is not recorded in arcod\.lock/);
+    assert.match(resolved.problems[0].hint, /arcod deps add shared\.absent@<version>/);
+
+    const withVersion = await nestedProject([
+      { name: 'shared.top', version: '1.0.0', body: ['module shared.top @1.0.0 {}', 'use module shared.absent @0.9.0', 'type Wrap = { id: string }'] },
+    ]);
+    try {
+      const pinned = resolveUsedModules(withVersion, usesOf('use module shared.top @1.0.0'));
+      assert.equal(pinned.problems.length, 1);
+      assert.match(pinned.problems[0].message, /uses module shared\.absent @0\.9\.0, which is not recorded in arcod\.lock/);
+      assert.match(pinned.problems[0].hint, /arcod deps add shared\.absent@0\.9\.0/);
+    } finally {
+      await rm(withVersion, { recursive: true, force: true });
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a direct use module without a version says so without an empty @', async () => {
+  const root = await nestedProject([
+    { name: 'shared.base', version: '1.0.0', body: ['module shared.base @1.0.0 {}', 'type Id = string'] },
+  ]);
+  try {
+    const resolved = resolveUsedModules(root, usesOf('use module shared.nope'));
+    assert.equal(resolved.problems.length, 1);
+    assert.equal(resolved.problems[0].code, 'A152');
+    assert.match(resolved.problems[0].message, /use module shared\.nope is not recorded in arcod\.lock/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a vendored module whose header cannot be scanned is A155 with the loader location', async () => {
+  const root = await nestedProject([
+    { name: 'shared.top', version: '1.0.0', body: ['module shared.top @1.0.0 {}', 'type Wrap = "unterminated'] },
+  ]);
+  try {
+    const resolved = resolveUsedModules(root, usesOf('use module shared.top @1.0.0'));
+    assert.equal(resolved.problems.length, 1);
+    assert.equal(resolved.problems[0].code, 'A155');
+    assert.match(resolved.problems[0].message, /cannot be loaded: .*\(line 2, column /);
+    assert.match(resolved.problems[0].hint, /fix arc_modules\/shared\.top\/1\.0\.0\/main\.arc/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
