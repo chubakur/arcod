@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/parser.ts';
-import { workflowCronSchedules, workflowsForService } from '../src/emit/workflow.ts';
+import { workflowCronSchedules, workflowSource, workflowsForService } from '../src/emit/workflow.ts';
 
 const NL = String.fromCharCode(10);
 
@@ -47,4 +47,24 @@ test('workflowsForService matches qualified and bare calls and skips foreign ser
   assert.equal(workflowsForService(bare.workflows, bare.services[0]!).length, 1, 'a bare call has no prefix to compare');
   const foreign = parse(spec('trigger manual', 'Other.a'), 'main.arc');
   assert.equal(workflowsForService(foreign.workflows, foreign.services[0]!).length, 0);
+});
+
+test('workflowSource describes every trigger form the runtime keeps or skips', () => {
+  const cases: Array<[string | null, string]> = [
+    ['trigger after S.a', '"trigger":{"kind":"after-job","job":"a"}'],
+    ['trigger after 5s', '"trigger":{"kind":"after","delayMs":5000}'],
+    ['trigger after 5w', '"trigger":{"kind":"after"}'],
+    ['trigger at(2026-12-31T00:00:00Z)', '"trigger":{"kind":"at","atMs":'],
+    ['trigger at(not-a-date)', '"trigger":{"kind":"at"}'],
+    ['trigger event("orders")', '"trigger":{"kind":"event","topic":"orders"}'],
+    ['trigger event(x)', '"trigger":{"kind":"event"}'],
+    ['trigger cron("0 3 * * *")', '"trigger":{"kind":"cron","cron":"0 3 * * *"}'],
+    ['trigger cron', '"trigger":{"kind":"cron"}'],
+    [null, '"trigger":{"kind":"none"}'],
+  ];
+  for (const [trigger, fragment] of cases) {
+    const mod = parse(spec(trigger), 'main.arc');
+    const source = workflowSource(mod.services[0]!, mod.workflows, []);
+    assert.ok(source.includes(fragment), String(trigger) + ' -> ' + fragment);
+  }
 });
