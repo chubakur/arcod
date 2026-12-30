@@ -26,6 +26,8 @@ test('compareVersions orders numerically, not lexically', () => {
   assert.equal(compareVersions('0.1.0', '0.2.0'), -1);
   assert.equal(compareVersions('0.10.0', '0.9.0'), 1);
   assert.equal(compareVersions('1.0', '1.0.0'), 0, 'missing segments count as zero');
+  assert.equal(compareVersions('1.0.0', '1.0'), 0, 'missing segments on the right count as zero too');
+  assert.equal(compareVersions('1.0', '1.0.1'), -1, 'a missing right segment loses to a real one');
   assert.equal(compareVersions('2.0.0', '10.0.0'), -1);
 });
 
