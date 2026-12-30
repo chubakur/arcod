@@ -690,3 +690,16 @@ test('a vendored module whose header cannot be scanned is A155 with the loader l
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('a nested capability use in a locked module is not a missing dependency', async () => {
+  const root = await nestedProject([
+    { name: 'shared.top', version: '1.0.0', body: ['module shared.top @1.0.0 {}', 'use capability kv', 'type Wrap = { id: string }'] },
+  ]);
+  try {
+    const resolved = resolveUsedModules(root, usesOf('use module shared.top @1.0.0'));
+    assert.deepEqual(resolved.problems, [], 'a capability use is not a modules entry');
+    assert.deepEqual(resolved.modules.map((item) => item.name + '@' + item.version), ['shared.top@1.0.0']);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
