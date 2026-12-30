@@ -10,6 +10,7 @@ import {
   finishWorkflowStep,
   readyWorkflowSteps,
   workflowRetryDelay,
+  type WorkflowRun,
 } from '../src/workflow.ts';
 
 const loc = { line: 1, col: 1, endLine: 1, endCol: 1, offset: 0, end: 0 };
@@ -111,6 +112,27 @@ test('a step due in the future waits for its timer', () => {
   run.steps.cleanup.dueAt = 500;
   assert.deepEqual(readyWorkflowSteps(wf, run, 499), []);
   assert.deepEqual(readyWorkflowSteps(wf, run, 500), ['cleanup']);
+});
+
+test('terminal runs have no ready steps and stale finishes are ignored', () => {
+  const wf = workflow([step('a', []), step('b', [])]);
+  const run = createWorkflowRun(wf, 'r7', 100);
+  assert.equal(beginWorkflowStep(run, 'ghost', 101), false, 'an unknown step cannot start');
+  assert.equal(beginWorkflowStep(run, 'a', 101), true);
+  assert.equal(beginWorkflowStep(run, 'a', 102), false, 'a running step cannot start twice');
+  finishWorkflowStep(wf, run, 'ghost', true, 103);
+  finishWorkflowStep(wf, run, 'b', true, 104);
+  assert.equal(run.steps.a.status, 'running', 'an unknown step name changes nothing');
+  assert.equal(run.steps.b.status, 'pending', 'a pending step cannot be finished');
+  assert.equal(run.updatedAt, 101);
+  const partial = {
+    id: 'r8', workflow: 'Order', status: 'running', steps: { a: { status: 'running', attempts: 1, dueAt: null } }, createdAt: 1, updatedAt: 1,
+  } as WorkflowRun;
+  finishWorkflowStep(wf, partial, 'b', true, 105);
+  assert.deepEqual(Object.keys(partial.steps), ['a'], 'a step missing from the run stays missing');
+  assert.equal(partial.updatedAt, 1);
+  run.status = 'succeeded';
+  assert.deepEqual(readyWorkflowSteps(wf, run), [], 'a finished run has no ready steps');
 });
 
 test('run persists as versioned JSON and rejects malformed records', async () => {
