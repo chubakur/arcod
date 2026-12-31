@@ -8,6 +8,7 @@ import { parse } from '../src/parser.ts';
 import { check } from '../src/check.ts';
 import { emitOpenapi } from '../src/emit/openapi.ts';
 import { adoptOpenapi } from '../src/adopt.ts';
+import { startService } from './harness.ts';
 
 function src(spec: string): string {
   return [
@@ -40,6 +41,33 @@ test('a default outside a negative bound is A060 with the negative limit', () =>
     .filter((d) => d.code === 'A060');
   assert.equal(diags.length, 1);
   assert.match(diags[0].message, /must be >= -5/);
+});
+
+test('the runtime enforces a negative lower bound', async () => {
+  const source = [
+    'module m @0.1.0 {}',
+    'service Temps : http {',
+    '  contract {',
+    '    public op read(c: int(min: -40, max: 60)) -> { c: int } {',
+    '      route: "GET /v1/temps"',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  const impl = 'export async function read(input) { return { result: { c: Number(input.c) } }; }';
+  const svc = await startService(source, { impl: { read: impl } });
+  try {
+    const ok = await fetch(svc.base + '/v1/temps?c=-40');
+    assert.equal(ok.status, 200);
+    const low = await fetch(svc.base + '/v1/temps?c=-41');
+    assert.equal(low.status, 400);
+    assert.match(await low.text(), /must be >= -40/);
+    const high = await fetch(svc.base + '/v1/temps?c=61');
+    assert.equal(high.status, 400);
+    assert.match(await high.text(), /must be <= 60/);
+  } finally {
+    await svc.stop();
+  }
 });
 
 test('adopting a document with negative minimums yields a checking module', () => {
