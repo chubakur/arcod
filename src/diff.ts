@@ -43,14 +43,17 @@ export function diffSpecs(aSource: string, aFile: string, bSource: string, bFile
   if (!changed) return out.join('\n') + '\n';
 
   const CTX = 3;
-  // convert ops to lines with a running a-line / b-line counter
-  const lines: Array<{ op: Op; aNo: number; bNo: number }> = [];
-  let aNo = 1;
-  let bNo = 1;
+  // Convert ops to lines. aAt/bAt name the line that follows the current
+  // position on each side: an insertion has no a-line of its own, so a hunk
+  // opening with one starts at the line it is inserted before; a deletion has
+  // no b-line and starts at the next b-line.
+  const lines: Array<{ op: Op; aAt: number; bAt: number }> = [];
+  let nextA = 1;
+  let nextB = 1;
   for (const op of ops) {
-    if (op.kind === 'del') lines.push({ op, aNo: aNo++, bNo: -1 });
-    else if (op.kind === 'ins') lines.push({ op, aNo: -1, bNo: bNo++ });
-    else lines.push({ op, aNo: aNo++, bNo: bNo++ });
+    if (op.kind === 'del') lines.push({ op, aAt: nextA++, bAt: nextB });
+    else if (op.kind === 'ins') lines.push({ op, aAt: nextA, bAt: nextB++ });
+    else lines.push({ op, aAt: nextA++, bAt: nextB++ });
   }
 
   // find changed ranges and emit hunks
@@ -68,10 +71,8 @@ export function diffSpecs(aSource: string, aFile: string, bSource: string, bFile
     start = Math.max(0, start);
     end = Math.min(lines.length - 1, end);
 
-    const aStart = lines[start].aNo >= 0 ? lines[start].aNo : lines[start + 1]?.aNo ?? 1;
-    const aEnd = lines[end].aNo >= 0 ? lines[end].aNo : aNo - 1;
-    const bStart = lines[start].bNo >= 0 ? lines[start].bNo : lines[start + 1]?.bNo ?? 1;
-    const bEnd = lines[end].bNo >= 0 ? lines[end].bNo : bNo - 1;
+    const aStart = lines[start].aAt;
+    const bStart = lines[start].bAt;
 
     let aCount = 0;
     let bCount = 0;
