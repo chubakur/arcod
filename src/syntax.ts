@@ -71,11 +71,13 @@ const GO_BODY_SIGNATURE = /^func\s+op([A-Z][A-Za-z0-9_]*)\s*\(\s*[A-Za-z_][A-Za-
 
 export function goSignatureProblem(source: string): GoSignatureProblem | null {
   for (const match of source.matchAll(/^func\s+op([A-Z][A-Za-z0-9_]*)\s*\(([\s\S]*?)\)/gm)) {
-    const rest = source.slice(match.index ?? 0);
+    // matchAll always fills index and every group of this pattern.
+    const at = match.index;
+    const rest = source.slice(at);
     if (GO_BODY_SIGNATURE.test(rest)) continue;
-    const raw = match[2] ?? '';
+    const raw = match[2];
     const params = raw.trim() === '' ? 0 : raw.split(',').filter((part) => part.trim() !== '').length;
-    return { name: match[1]!, line: source.slice(0, match.index ?? 0).split('\n').length, params };
+    return { name: match[1]!, line: source.slice(0, at).split('\n').length, params };
   }
   return null;
 }

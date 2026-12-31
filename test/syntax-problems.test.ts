@@ -109,6 +109,17 @@ test('goSourceProblem skips the probe when gofmt is not on PATH', () => {
   });
 });
 
+test('goSourceProblem surfaces a spawn error that is not ENOENT', () => {
+  stub('gofmt', 0, '', 0o644);
+  // PATH holds only the non-executable file, so execvp stops at EACCES.
+  onPath(dir, () => {
+    const problem = goSourceProblem('x\n', 'impl/ping.go');
+    assert.ok(problem, 'a host that cannot spawn the probe still reports');
+    assert.equal(problem.line, 1);
+    assert.match(problem.message, /EACCES/);
+  });
+});
+
 test('goSourceProblem accepts a body gofmt parses', () => {
   stub('gofmt', 0, '');
   onPath(withStubs, () => {
