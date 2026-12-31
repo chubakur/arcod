@@ -80,3 +80,52 @@ service S : http {
   assert.ok(plan.steps.includes('body = await io.blobGet(id)'), plan.steps.join(' | '));
   assert.ok(plan.intents.includes('read-object'));
 });
+
+test('an entity literal fills the owner from the actor and required datetimes from now', () => {
+  const source = `module extra @0.1.0 {}
+type Card = { id: uuid, owner: string, title: string, createdAt: datetime }
+service S : http {
+  uses store: kv
+  uses uuid: ids
+  uses auth: identity
+  contract {
+    public op create(title: string) -> Card {
+      route: "POST /v1/cards"
+      effects: store.set, uuid.new, auth.actor
+    }
+  }
+}
+`;
+  const mod = parse(source, 'extra.arc');
+  const svc = mod.services[0]!;
+  const op = svc.contract[0]!;
+  assert.ok(op.kind === 'op');
+  const plan = planBody(mod, svc, op);
+  assert.ok(
+    plan.steps.some((step) => step === 'record = { id: id, owner: actor.id, title: title, createdAt: new Date().toISOString() }'),
+    plan.steps.join(' | '),
+  );
+});
+
+test('an update reads the stored record, patches it and returns it', () => {
+  const source = `module extra @0.1.0 {}
+type Card = { id: uuid, title: string }
+service S : http {
+  uses store: kv
+  contract {
+    public op update(id: uuid, title: string) -> Card {
+      route: "PUT /v1/cards/:id"
+      effects: store.get, store.set
+    }
+  }
+}
+`;
+  const mod = parse(source, 'extra.arc');
+  const svc = mod.services[0]!;
+  const op = svc.contract[0]!;
+  assert.ok(op.kind === 'op');
+  const plan = planBody(mod, svc, op);
+  assert.ok(plan.steps.includes('rec = { ...rec, title: title }'), plan.steps.join(' | '));
+  assert.ok(plan.steps.includes('await io.set(id, rec)'), plan.steps.join(' | '));
+  assert.equal(plan.steps[plan.steps.length - 1], 'return { result: rec }');
+});
