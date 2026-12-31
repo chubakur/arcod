@@ -76,7 +76,9 @@ function stringWidth(unique: boolean, max: number | null | undefined, cap: numbe
   if (typeof max !== 'number' || !(max > 0)) return unique ? 191 : null;
   const width = unique ? Math.min(max, 191) : max;
   if (width <= cap) return width;
-  return unique ? 191 : null;
+  // unique was already capped at 191, below both dialects' caps: only a wide
+  // non-unique bound lands here and keeps TEXT.
+  return null;
 }
 
 // The key width MySQL can index for a utf8mb4 string. A non-unique index on a
