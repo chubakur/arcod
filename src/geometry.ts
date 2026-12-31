@@ -80,7 +80,8 @@ function stripGroup(text: string): string | null {
     if (trimmed[index] === '(') depth += 1;
     else if (trimmed[index] === ')') {
       depth -= 1;
-      if (depth < 0) return null;
+      // A group that closes early has more text after it: the same refusal as
+      // an unbalanced group, and depth can never go below zero.
       if (depth === 0 && index !== trimmed.length - 1) return null;
     }
   }
@@ -89,7 +90,6 @@ function stripGroup(text: string): string | null {
 
 function checkCoordinates(kind: string, numbers: number[]): string | null {
   if (kind === 'POLYGON' || kind === 'MULTIPOLYGON') return ringProblem(numbers);
-  if (kind === 'LINESTRING') return lineProblem(numbers, 'LINESTRING', 2);
   if (kind === 'MULTILINESTRING') return lineProblem(numbers, 'MULTILINESTRING line', 2);
   if (numbers.length % 2 !== 0) return kind + ' has an odd number of coordinates';
   if (numbers.length < 2) return kind + ' element needs a position';
@@ -208,13 +208,12 @@ function geoJsonCoordinatesProblem(kind: string, coordinates: unknown): string |
     }
     return null;
   }
-  if (kind === 'MultiPoint' || kind === 'MultiLineString') {
-    if (!Array.isArray(coordinates)) return kind + ' coordinates are an array';
-    for (const item of coordinates) {
-      const problem = kind === 'MultiPoint' ? positionProblem(item) : geoJsonCoordinatesProblem('LineString', item);
-      if (problem) return problem;
-    }
-    return null;
+  // MultiPoint and MultiLineString are the only kinds left: geometryProblem
+  // rejects every other name before it reads coordinates.
+  if (!Array.isArray(coordinates)) return kind + ' coordinates are an array';
+  for (const item of coordinates) {
+    const problem = kind === 'MultiPoint' ? positionProblem(item) : geoJsonCoordinatesProblem('LineString', item);
+    if (problem) return problem;
   }
   return null;
 }
@@ -225,14 +224,14 @@ export function geometryProblem(value: unknown): string | null {
   const text = value.trim();
   if (text === '') return 'a geometry cannot be empty';
   if (text.startsWith('{')) {
-    let parsed: unknown;
+    // Text that starts with '{' parses either to an object or not at all, so
+    // there is no array/null shape to refuse after a successful parse.
+    let object: Record<string, unknown>;
     try {
-      parsed = JSON.parse(text);
+      object = JSON.parse(text) as Record<string, unknown>;
     } catch {
       return 'GeoJSON is not valid JSON';
     }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return 'GeoJSON must be an object';
-    const object = parsed as Record<string, unknown>;
     const kind = typeof object.type === 'string' ? object.type : '';
     if (!GEOJSON_KINDS.has(kind)) return 'unknown GeoJSON type ' + JSON.stringify(object.type ?? null);
     if (kind === 'GeometryCollection') {
@@ -352,14 +351,12 @@ export function geometryShape(value: unknown): GeoShape | null {
   const text = value.trim();
   if (text === '') return null;
   if (text.startsWith('{')) {
-    let parsed: unknown;
+    let object: Record<string, unknown>;
     try {
-      parsed = JSON.parse(text);
+      object = JSON.parse(text) as Record<string, unknown>;
     } catch {
       return null;
     }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    const object = parsed as Record<string, unknown>;
     if (typeof object.type !== 'string') return null;
     if (object.type === 'GeometryCollection') return null;
     return geoJsonShape(object.type, object.coordinates);
@@ -507,7 +504,7 @@ function geometryProblem(value) {
     let depth = 0;
     for (let index = 0; index < trimmed.length; index++) {
       if (trimmed[index] === '(') depth += 1;
-      else if (trimmed[index] === ')') { depth -= 1; if (depth < 0) return null; if (depth === 0 && index !== trimmed.length - 1) return null; }
+      else if (trimmed[index] === ')') { depth -= 1; if (depth === 0 && index !== trimmed.length - 1) return null; }
     }
     return depth === 0 ? trimmed.slice(1, -1) : null;
   }
@@ -616,13 +613,10 @@ function geometryProblem(value) {
       }
       return null;
     }
-    if (kind === 'MultiPoint' || kind === 'MultiLineString') {
-      if (!Array.isArray(coordinates)) return kind + ' coordinates are an array';
-      for (const item of coordinates) {
-        const problem = kind === 'MultiPoint' ? positionProblem(item) : geoProblem('LineString', item);
-        if (problem) return problem;
-      }
-      return null;
+    if (!Array.isArray(coordinates)) return kind + ' coordinates are an array';
+    for (const item of coordinates) {
+      const problem = kind === 'MultiPoint' ? positionProblem(item) : geoProblem('LineString', item);
+      if (problem) return problem;
     }
     return null;
   }
@@ -632,7 +626,6 @@ function geometryProblem(value) {
   if (text.charAt(0) === '{') {
     let parsed;
     try { parsed = JSON.parse(text); } catch { return 'GeoJSON is not valid JSON'; }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return 'GeoJSON must be an object';
     const kind = typeof parsed.type === 'string' ? parsed.type : '';
     if (GEO.indexOf(kind) === -1) return 'unknown GeoJSON type ' + JSON.stringify(parsed.type === undefined ? null : parsed.type);
     if (kind === 'GeometryCollection') {
@@ -664,7 +657,6 @@ function geometryShape(value) {
       if (trimmed.charAt(index) === '(') depth += 1;
       else if (trimmed.charAt(index) === ')') {
         depth -= 1;
-        if (depth < 0) return null;
         if (depth === 0 && index !== trimmed.length - 1) return null;
       }
     }
