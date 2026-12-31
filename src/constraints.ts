@@ -76,47 +76,39 @@ function narrower(a: number | null, b: number | null, pick: 'min' | 'max'): numb
 // has to pick a variant, and v0.1 does not guess.
 export function constraintOf(mod: ModuleNode, type: TypeExpr, depth = 0): Constraint {
   if (depth > 8) return EMPTY_CONSTRAINT;
-  switch (type.kind) {
-    case 'optional':
-      return constraintOf(mod, type.inner, depth + 1);
-    case 'union':
-      return EMPTY_CONSTRAINT;
-    case 'record':
-      return EMPTY_CONSTRAINT;
-    case 'named': {
-      // Own key: the table maps three builtin names, and a plain read answers
-      // for a type called toString with the inherited function — it became
-      // this type's format.
-      const shorthand = isFormatBuiltin(type.name) ? FORMAT_BUILTINS[type.name] : undefined;
-      if (shorthand) return { format: shorthand, enumValues: null };
-      // geometry is its own builtin: email/url are spellings of string, a
-      // geometry is a value the store validates as a shape (B277).
-      if (type.name === 'geometry') return { format: 'geometry', enumValues: null };
-      if (type.name === 'string') {
-        const format = formatArgOf(type.args as { name?: string; value: { kind: string; name?: string } }[]);
-        if (format && isFormatBuiltin(format)) return { format: FORMAT_BUILTINS[format], enumValues: null };
-        return EMPTY_CONSTRAINT;
-      }
-      const decl = mod.types.find((item) => item.name === type.name);
-      if (decl) {
-        // A use site may name a format the declaration left open: `type Text =
-        // string` plus `Text(format: email)` (B128).
-        const target = finalBuiltinName(mod, type.name);
-        if ((target === 'string' || isFormatBuiltin(target ?? '')) && type.args.length > 0) {
-          const useSite = formatArgOf(type.args as { name?: string; value: { kind: string; name?: string } }[]);
-          if (useSite && isFormatBuiltin(useSite)) return { format: FORMAT_BUILTINS[useSite], enumValues: null };
-        }
-        const inner = constraintOf(mod, decl.type, depth + 1);
-        if (!isEmpty(inner)) return inner;
-        return EMPTY_CONSTRAINT;
-      }
-      const en = mod.enums.find((item) => item.name === type.name);
-      if (en) return { format: null, enumValues: en.values.slice() };
-      return EMPTY_CONSTRAINT;
-    }
-    default:
-      return EMPTY_CONSTRAINT;
+  if (type.kind === 'optional') return constraintOf(mod, type.inner, depth + 1);
+  // A union of constrained alternatives is not itself constrained, and a
+  // record carries no format or enum of its own.
+  if (type.kind !== 'named') return EMPTY_CONSTRAINT;
+  // Own key: the table maps three builtin names, and a plain read answers
+  // for a type called toString with the inherited function — it became
+  // this type's format.
+  const shorthand = isFormatBuiltin(type.name) ? FORMAT_BUILTINS[type.name] : undefined;
+  if (shorthand) return { format: shorthand, enumValues: null };
+  // geometry is its own builtin: email/url are spellings of string, a
+  // geometry is a value the store validates as a shape (B277).
+  if (type.name === 'geometry') return { format: 'geometry', enumValues: null };
+  if (type.name === 'string') {
+    const format = formatArgOf(type.args as { name?: string; value: { kind: string; name?: string } }[]);
+    if (format && isFormatBuiltin(format)) return { format: FORMAT_BUILTINS[format], enumValues: null };
+    return EMPTY_CONSTRAINT;
   }
+  const decl = mod.types.find((item) => item.name === type.name);
+  if (decl) {
+    // A use site may name a format the declaration left open: `type Text =
+    // string` plus `Text(format: email)` (B128).
+    const target = finalBuiltinName(mod, type.name);
+    if ((target === 'string' || isFormatBuiltin(target ?? '')) && type.args.length > 0) {
+      const useSite = formatArgOf(type.args as { name?: string; value: { kind: string; name?: string } }[]);
+      if (useSite && isFormatBuiltin(useSite)) return { format: FORMAT_BUILTINS[useSite], enumValues: null };
+    }
+    const inner = constraintOf(mod, decl.type, depth + 1);
+    if (!isEmpty(inner)) return inner;
+    return EMPTY_CONSTRAINT;
+  }
+  const en = mod.enums.find((item) => item.name === type.name);
+  if (en) return { format: null, enumValues: en.values.slice() };
+  return EMPTY_CONSTRAINT;
 }
 
 // Unknown `format:` names are a model error, never silently ignored.
