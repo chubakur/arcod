@@ -397,3 +397,28 @@ test('a step that throws becomes a failed step, not a stack trace', async () => 
   assert.match(text, /prompts +fail /);
   assert.doesNotMatch(text, /done in/);
 });
+
+test('a passing example reports the test step as ok with its count', async () => {
+  const dir = await project(WITH_EXAMPLE);
+  await mkdir(join(dir, 'impl'), { recursive: true });
+  await writeFile(join(dir, 'impl', 'ping.mjs'), 'export async function ping() { return "pong"; }\n', 'utf8');
+  await writeFile(join(dir, 'impl', 'echo.mjs'), 'export async function echo(input) { return input.text; }\n', 'utf8');
+  const result = await runPipeline(parse(WITH_EXAMPLE, 'main.arc'), dir, { skipImpl: true });
+  assert.ok(result.ok, JSON.stringify(result.steps));
+  const testStep = result.steps.find((step) => step.name === 'test')!;
+  assert.equal(testStep.ok, true);
+  assert.equal(testStep.skipped, undefined);
+  assert.equal(testStep.detail, '1 passed');
+  assert.equal(testStep.error, undefined);
+});
+
+test('a remote model endpoint without allowRemote is a refused impl step, not a crash', async () => {
+  const dir = await project(BARE);
+  const result = await runPipeline(parse(BARE, 'main.arc'), dir, { endpoint: 'https://api.example.com', noTest: true });
+  assert.equal(result.ok, false);
+  const impl = result.steps.find((step) => step.name === 'impl')!;
+  assert.equal(impl.ok, false);
+  assert.equal(impl.detail, 'refused');
+  assert.match(impl.error ?? '', /refusing to send prompts/);
+  assert.ok(!result.steps.some((step) => step.name === 'build'), 'nothing is built after a refused impl');
+});
