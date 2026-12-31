@@ -156,8 +156,8 @@ function schemaType(schema: any, typeNames: Set<string>): TypeExpr {
         maximum -= 1;
       }
       const args: TypeArg[] = [];
-      if (minimum !== null) args.push(numericArg('min', minimum));
-      if (maximum !== null) args.push(numericArg('max', maximum));
+      if (minimum !== null && Number.isFinite(minimum)) args.push(numericArg('min', minimum));
+      if (maximum !== null && Number.isFinite(maximum)) args.push(numericArg('max', maximum));
       return args.length > 0 ? { kind: 'named', name: 'int', args, loc: loc() } : named('int');
     }
     case 'number': {
@@ -175,8 +175,11 @@ function schemaType(schema: any, typeNames: Set<string>): TypeExpr {
       if (exclusiveMax !== null) maximum = -nextUp(-exclusiveMax);
       else if (schema.exclusiveMaximum === true && maximum !== null) maximum = -nextUp(-maximum);
       const args: TypeArg[] = [];
-      if (minimum !== null) args.push(numericArg('min', minimum));
-      if (maximum !== null) args.push(numericArg('max', maximum));
+      // JSON.parse turns an out-of-range number such as 1e400 into Infinity;
+      // 'Infinity' is not a literal the language holds and no double exceeds
+      // it, so the bound is dropped instead of emitting a file check rejects.
+      if (minimum !== null && Number.isFinite(minimum)) args.push(numericArg('min', minimum));
+      if (maximum !== null && Number.isFinite(maximum)) args.push(numericArg('max', maximum));
       // `format: decimal` is money, not a float: the column must keep the
       // scale the source states, so the type is `decimal`, not `number`.
       const name = schema.format === 'decimal' ? 'decimal' : 'number';

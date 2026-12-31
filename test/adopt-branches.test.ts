@@ -140,3 +140,11 @@ test('requestBody with a Swagger-style schema and an empty requestBody', () => {
   }));
   assert.match(bare, /body: string/);
 });
+
+test('a non-finite bound from an out-of-range number is dropped', () => {
+  // JSON.parse('1e400') is Infinity; no double is above it, so the bound
+  // carries no information — and Infinity is not a literal the language has.
+  assert.match(clean(adoptOpenapi(doc({ type: 'number', minimum: Number.NEGATIVE_INFINITY, maximum: Infinity }))), /value: number\b/);
+  assert.match(clean(adoptOpenapi(doc({ type: 'integer', maximum: Infinity }))), /value: int\b/);
+  assert.match(clean(adoptOpenapi(doc({ type: 'number', exclusiveMinimum: Infinity }))), /value: number\b/);
+});
