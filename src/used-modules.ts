@@ -66,7 +66,8 @@ export function resolveUsedModules(root: string, uses: UseNode[]): UsedModules {
   try {
     lockText = readFileSync(join(root, ARCOD_LOCK_FILE), 'utf8');
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    // fs.readFileSync always throws a Node SystemError here
+    const reason = (error as Error).message;
     for (const use of moduleUses) {
       add(use, 'A152', 'use module ' + use.name + ' is not locked: cannot read arcod.lock (' + reason + ')', depHint);
     }
@@ -95,9 +96,11 @@ export function resolveUsedModules(root: string, uses: UseNode[]): UsedModules {
     if (!entry) {
       const other = lock.modules[use.name];
       if (other) {
+        // lockedModule only rejects an existing entry when the use site pins another version,
+        // so use.version is always set here.
         add(use, 'A152',
-          'use module ' + use.name + (use.version ? ' @' + use.version : '') + ' is not the locked version: arcod.lock has @' + other.version,
-          'pin @' + other.version + ', or lock the other version with `arcod deps add ' + use.name + '@' + (use.version ?? '<version>') + ' --from <dir>`');
+          'use module ' + use.name + ' @' + use.version + ' is not the locked version: arcod.lock has @' + other.version,
+          'pin @' + other.version + ', or lock the other version with `arcod deps add ' + use.name + '@' + use.version + ' --from <dir>`');
       } else {
         add(use, 'A152', 'use module ' + use.name + (use.version ? ' @' + use.version : '') + ' is not recorded in arcod.lock', depHint);
       }
@@ -145,7 +148,9 @@ export function resolveUsedModules(root: string, uses: UseNode[]): UsedModules {
         add(use, 'A152',
           'module ' + use.name + '@' + entry.version + ' uses module ' + nested.name + (nested.version ? ' @' + nested.version : '')
             + (other ? ', but arcod.lock has @' + other.version : ', which is not recorded in arcod.lock'),
-          'lock the dependency too with `arcod deps add ' + nested.name + '@' + (nested.version ?? other?.version ?? '<version>') + ' --from <dir>`');
+          // An unversioned nested use follows the locked entry when one exists, so a problem here
+          // always has either a pinned nested.version or no lock entry at all.
+          'lock the dependency too with `arcod deps add ' + nested.name + '@' + (nested.version ?? '<version>') + ' --from <dir>`');
       }
       if (nestedMissing) continue;
       modules.push({ name: use.name, version: entry.version, module: body });
@@ -153,7 +158,7 @@ export function resolveUsedModules(root: string, uses: UseNode[]): UsedModules {
       const where = error instanceof ParseError || error instanceof ModuleLoadError
         ? error.loc
         : null;
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = (error as Error).message;
       add(use, 'A155', 'module ' + use.name + '@' + entry.version + ' cannot be loaded: ' + reason +
         (where ? ' (line ' + where.line + ', column ' + where.col + ')' : ''),
         'fix ' + label + '; check parses the module before any build');
