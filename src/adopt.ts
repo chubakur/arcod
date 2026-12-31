@@ -41,27 +41,43 @@ function named(name: string, args: TypeArg[] = []): TypeExpr {
   return { kind: 'named', name, args, loc: loc() };
 }
 
+// A JSON document can state a bound like 1e-7 or 1e300, but the language has
+// no exponent literal: the tokenizer reads '1' and leaves 'e-7' behind, and
+// check answers A087. Expanding to a plain decimal keeps the stated bound
+// instead of dropping it or emitting a file that does not parse.
+function plainNumber(value: number): string {
+  const s = String(value);
+  if (!/e/i.test(s)) return s;
+  const m = /^(-?)(\d+)(?:\.(\d+))?e([+-]\d+)$/i.exec(s)!;
+  const digits = m[2] + (m[3] ?? '');
+  const point = m[2].length + Number(m[4]);
+  // String(number) uses exponent form only when the point lands outside the
+  // mantissa digits: below the first one (1e-7) or past the last (1e21).
+  const out = point <= 0
+    ? '0.' + '0'.repeat(-point) + digits
+    : digits + '0'.repeat(point - digits.length);
+  return m[1] + out;
+}
+
 function numericArg(name: string, value: number): TypeArg {
-  return { name, value: { kind: 'literal', value, raw: String(value), loc: loc() }, loc: loc() };
+  return { name, value: { kind: 'literal', value, raw: plainNumber(value), loc: loc() }, loc: loc() };
 }
 
 // The next double above `value`. A real exclusive bound cannot be written in
 // the language, which has inclusive bounds only; the next representable value
-// is the tightest inclusive bound with the same effect. A value that would
-// need exponent notation (5e-324) has no literal form here, so `decimalOr`
-// keeps the named value instead of emitting a file the parser reads as a
-// duration and a subtraction.
+// is the tightest inclusive bound with the same effect. A next value that
+// needs exponent notation (5e-324) is expanded by `plainNumber` when printed,
+// so the bound is never widened to the stated value.
 function nextUp(value: number): number {
   if (!Number.isFinite(value)) return value;
   if (value === 0) return Number.MIN_VALUE;
   const view = new DataView(new ArrayBuffer(8));
   view.setFloat64(0, value);
   view.setBigUint64(0, view.getBigUint64(0) + (value > 0 ? 1n : -1n));
-  return view.getFloat64(0);
-}
-
-function decimalOr(original: number, next: number): number {
-  return Number.isFinite(next) && !/e/i.test(String(next)) ? next : original;
+  const next = view.getFloat64(0);
+  // Stepping up from the largest double would be Infinity, which is not a
+  // literal the language can hold; keep the stated bound in that corner.
+  return Number.isFinite(next) ? next : value;
 }
 
 // A string keeps the format it declares: `format: uuid` is the same fact as the
@@ -154,10 +170,10 @@ function schemaType(schema: any, typeNames: Set<string>): TypeExpr {
       let maximum = typeof schema.maximum === 'number' ? schema.maximum : null;
       const exclusiveMin = typeof schema.exclusiveMinimum === 'number' ? schema.exclusiveMinimum : null;
       const exclusiveMax = typeof schema.exclusiveMaximum === 'number' ? schema.exclusiveMaximum : null;
-      if (exclusiveMin !== null) minimum = decimalOr(exclusiveMin, nextUp(exclusiveMin));
-      else if (schema.exclusiveMinimum === true && minimum !== null) minimum = decimalOr(minimum, nextUp(minimum));
-      if (exclusiveMax !== null) maximum = decimalOr(exclusiveMax, -nextUp(-exclusiveMax));
-      else if (schema.exclusiveMaximum === true && maximum !== null) maximum = decimalOr(maximum, -nextUp(-maximum));
+      if (exclusiveMin !== null) minimum = nextUp(exclusiveMin);
+      else if (schema.exclusiveMinimum === true && minimum !== null) minimum = nextUp(minimum);
+      if (exclusiveMax !== null) maximum = -nextUp(-exclusiveMax);
+      else if (schema.exclusiveMaximum === true && maximum !== null) maximum = -nextUp(-maximum);
       const args: TypeArg[] = [];
       if (minimum !== null) args.push(numericArg('min', minimum));
       if (maximum !== null) args.push(numericArg('max', maximum));

@@ -263,9 +263,9 @@ class Parser {
           if (this.peek().kind === 'ident' && this.peek(1).value === ':') {
             const argName = this.next().value;
             this.expect(':');
-            args.push({ name: argName, value: this.parseExpr(), loc: locOf(argStart) });
+            args.push({ name: argName, value: this.parseArgValue(), loc: locOf(argStart) });
           } else {
-            args.push({ value: this.parseExpr(), loc: locOf(argStart) });
+            args.push({ value: this.parseArgValue(), loc: locOf(argStart) });
           }
           this.accept(',');
         }
@@ -278,6 +278,23 @@ class Parser {
       type = { kind: 'optional', inner: type, loc: this.loc(start, this.prev()) };
     }
     return type;
+  }
+
+  // A signed literal is already a number, not an expression: `number(min: -10)`
+  // and `int(max: -1)` are bounds check and emitters read as literals (A087).
+  private parseArgValue(): Expr {
+    const minus = this.peek();
+    if (minus.kind === 'punct' && minus.value === '-' && this.peek(1).kind === 'number') return this.parseSignedNumber();
+    return this.parseExpr();
+  }
+
+  // A negative bound (`number(min: -10)`) is a literal number, not a unary
+  // expression: check reads bounds as literal values (A087) and adopt emits a
+  // negative minimum for any document that states one.
+  private parseSignedNumber(): Expr {
+    const minus = this.next();
+    const num = this.next();
+    return { kind: 'literal', value: -Number(num.value), raw: '-' + String(num.value), loc: this.loc(minus, num) };
   }
 
   private parseParam(): Param {
