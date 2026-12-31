@@ -117,8 +117,6 @@ export function exprText(expr: Expr): string {
       return '[' + expr.items.map(exprText).join(', ') + ']';
     case 'record':
       return '{ ' + expr.fields.map((field) => field.name + ': ' + exprText(field.value)).join(', ') + ' }';
-    default:
-      return '';
   }
 }
 
@@ -139,8 +137,6 @@ export function typeText(type: TypeExpr): string {
       );
       return type.name + '(' + args.join(', ') + ')';
     }
-    default:
-      return '';
   }
 }
 
@@ -161,20 +157,18 @@ export function wireType(type: TypeExpr, named: Map<string, TypeExpr>): string {
   if (type.kind === 'record') {
     return '{ ' + type.fields.map((field) => field.name + ': ' + wireType(field.type, named)).join(', ') + ' }';
   }
-  if (type.kind === 'named') {
-    if (type.name === 'list') {
-      const element = type.args[0];
-      return 'list<' + (element && element.isType ? wireType(element.value as TypeExpr, named) : 'string') + '>';
-    }
-    if (type.name === 'map') return 'map<string, string>';
-    const base = named.get(type.name);
-    if (base) return wireType(base, named);
-    // hasOwn first: an undeclared type named `toString` would otherwise answer
-    // Object.prototype.toString, and the prompt would describe the field with
-    // that function's source text.
-    return Object.hasOwn(WIRE, type.name) ? WIRE[type.name] : 'string';
+  // The remaining TypeExpr kind is 'named'.
+  if (type.name === 'list') {
+    const element = type.args[0];
+    return 'list<' + (element && element.isType ? wireType(element.value as TypeExpr, named) : 'string') + '>';
   }
-  return 'unknown';
+  if (type.name === 'map') return 'map<string, string>';
+  const base = named.get(type.name);
+  if (base) return wireType(base, named);
+  // hasOwn first: an undeclared type named `toString` would otherwise answer
+  // Object.prototype.toString, and the prompt would describe the field with
+  // that function's source text.
+  return Object.hasOwn(WIRE, type.name) ? WIRE[type.name] : 'string';
 }
 
 function aliasMap(svc: ServiceNode): Array<[string, string]> {
@@ -452,18 +446,32 @@ function numberArg(value: Expr | TypeExpr): number | null {
 }
 
 function limitComment(type: TypeExpr, named: Map<string, TypeExpr>): string {
-  const resolved = type.kind === 'optional' ? type.inner : type;
-  const actual = resolved.kind === 'named' ? named.get(resolved.name) ?? resolved : resolved;
-  if (actual.kind !== 'named') return '';
-  const min = actual.args.find((arg) => arg.name === 'min');
-  const max = actual.args.find((arg) => arg.name === 'max');
-  if (!min && !max) return '';
-  const lo = min ? numberArg(min.value) : null;
-  const hi = max ? numberArg(max.value) : null;
+  let current: TypeExpr = type.kind === 'optional' ? type.inner : type;
+  let name: string | null = null;
+  const mins: Array<Expr | TypeExpr> = [];
+  const maxs: Array<Expr | TypeExpr> = [];
+  // Follow the alias chain: a use site narrows the declaration (`Slug(min: 4)`
+  // against `type Slug = string(max: 9)`), so both levels contribute.
+  for (let depth = 0; depth < 10 && current.kind === 'named'; depth += 1) {
+    name = current.name;
+    for (const arg of current.args) {
+      if (arg.name === 'min') mins.push(arg.value);
+      if (arg.name === 'max') maxs.push(arg.value);
+    }
+    const next = named.get(current.name);
+    if (!next) break;
+    current = next;
+  }
+  if (name === null || current.kind !== 'named') return '';
+  if (mins.length === 0 && maxs.length === 0) return '';
+  const minValues = mins.map(numberArg).filter((value): value is number => value !== null);
+  const maxValues = maxs.map(numberArg).filter((value): value is number => value !== null);
+  const lo = minValues.length > 0 ? Math.max(...minValues) : null;
+  const hi = maxValues.length > 0 ? Math.min(...maxValues) : null;
   // A bound written as an identifier has no number to print; an empty
   // `/*  chars */` would read as a limit the contract does not have.
   if (lo === null && hi === null) return '';
-  const unit = actual.name === 'bytes' ? 'bytes' : 'chars';
+  const unit = name === 'bytes' ? 'bytes' : 'chars';
   const left = lo === null ? '' : String(lo);
   const right = hi === null ? '' : String(hi);
   return ' /* ' + (lo === null ? right : right ? left + '..' + right : '>=' + left) + ' ' + unit + ' */';
