@@ -27,9 +27,7 @@ function resolveType(mod: ModuleNode, type: { kind: string; name?: string; inner
 
 export function opEffects(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean): Array<[string, string]> {
   // Declared effects win: the model says exactly what the body touches.
-  const declared = op.clauses
-    .filter((clause) => clause.kind === 'effects')
-    .flatMap((clause) => (clause.kind === 'effects' ? clause.names : []));
+  const declared = op.clauses.flatMap((clause) => (clause.kind === 'effects' ? clause.names : []));
   if (declared.length > 0) {
     return declared.map((entry) => {
       const [alias, name] = entry.split('.');
@@ -146,9 +144,7 @@ export function planBody(mod: ModuleNode, svc: ServiceNode, op: OpNode): BodyPla
   const guarded = svc.uses.some((use) => use.capability === 'hash' || use.capability.endsWith('.hash'));
   const effects = opEffects(mod, svc, op, guarded);
   const names = new Set(effects.map(([, name]) => name));
-  const errors = op.clauses
-    .filter((clause) => clause.kind === 'errors')
-    .flatMap((clause) => (clause.kind === 'errors' ? clause.names : []));
+  const errors = op.clauses.flatMap((clause) => (clause.kind === 'errors' ? clause.names : []));
 
   const once = svc.rules
     .map((rule) => (rule.kind === 'invariant' ? asOnce(rule.expr) : null))
