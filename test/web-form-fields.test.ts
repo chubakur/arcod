@@ -289,3 +289,30 @@ environment dev { deploy docker }
   assert.equal(other.kind, 'text');
   assert.equal(other.max, null);
 });
+
+// A route parameter belongs in the path, not in a form field: the page builds
+// the URL from it. The rest of the parameters follow the method — query for
+// GET, body for a write.
+test('a path parameter stays in the path while the rest follow the method', async () => {
+  const { describeOp } = await import('../src/emit/ui-ops.ts');
+  const mod = parse(`module m @0.1.0 {}
+service S : http {
+  contract {
+    public op get(id: uuid, verbose: bool) -> string { route: "GET /v1/items/:id" }
+    public op update(id: uuid, note: string) -> string { route: "PATCH /v1/items/:id" }
+  }
+}
+environment dev { deploy docker }
+`, 'm.arc');
+  const ops = mod.services[0]!.contract;
+  const get = ops[0]!;
+  const update = ops[1]!;
+  assert.equal(get.kind, 'op');
+  assert.equal(update.kind, 'op');
+  const read = describeOp(mod, get);
+  assert.equal(read.params.find((p) => p.name === 'id')!.where, 'path');
+  assert.equal(read.params.find((p) => p.name === 'verbose')!.where, 'query');
+  const write = describeOp(mod, update);
+  assert.equal(write.params.find((p) => p.name === 'id')!.where, 'path');
+  assert.equal(write.params.find((p) => p.name === 'note')!.where, 'body');
+});
