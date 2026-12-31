@@ -156,3 +156,14 @@ test('header names come from the caller, not from the module', () => {
   const patch = diffSpecs(base, 'left/main.arc', withB, 'right/main.arc');
   assert.ok(patch.startsWith('--- left/main.arc\n+++ right/main.arc\n'), patch);
 });
+
+// A change to the module header is the first line of the file: the hunk opens
+// with the deletion, so its old and new ranges both start at line 1.
+test('a change on the first line starts the hunk at line 1 on both sides', () => {
+  const bumped = base.replace('@0.1.0', '@0.2.0');
+  const patch = diff(base, bumped);
+  const [hunk] = parseHunks(patch);
+  assert.equal(hunk.aStart, 1);
+  assert.equal(hunk.bStart, 1);
+  assert.deepEqual(apply(canonical(base), patch), canonical(bumped));
+});
