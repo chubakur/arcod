@@ -35,6 +35,10 @@ const source = [
 const impl = {
   slow: [
     'export async function slow(input, io) {',
+    // The marker on stdout reports that the handler is actually in flight: a
+    // fixed sleep before the second call lost the race whenever the child took
+    // longer than that to start handling the first request under batch load.
+    "  console.log('ENTERED');",
     "  await new Promise((resolve) => setTimeout(resolve, 800));",
     '  return { result: { ok: true } };',
     '}',
@@ -48,10 +52,19 @@ const call = (base: string) =>
 test('budget concurrency: the request above the limit is 503 and the slot returns', async () => {
   const svc = await startService(source, { impl });
   try {
+    let enter: () => void = () => {};
+    const entered = new Promise<void>((resolve) => { enter = resolve; });
+    svc.child.stdout?.on('data', (chunk: Buffer) => {
+      if (chunk.toString().includes('ENTERED')) enter();
+    });
     const first = call(svc.base);
-    // The first request is inside its 800 ms body; the second must be refused
-    // rather than queued, because the ceiling is one in flight.
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Wait until the handler itself reports that it is inside its 800 ms body;
+    // the second request must be refused rather than queued, because the
+    // ceiling is one in flight.
+    await Promise.race([
+      entered,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('handler did not start')), 5000)),
+    ]);
     const second = await call(svc.base);
     assert.equal(second.status, 503, 'above the ceiling answers 503');
     assert.equal((await second.json()).error, 'Unavailable');
