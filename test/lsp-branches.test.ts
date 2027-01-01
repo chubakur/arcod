@@ -133,3 +133,27 @@ test('a type declaration whose name wraps keeps the declaration range for its sy
   assert.equal(foo!.range.start.line, 1, 'the range starts on the type keyword line');
   assert.deepEqual(foo!.range, foo!.selectionRange, 'the name range falls back to the declaration');
 });
+
+test('references find a need written flush against the needs: keyword', () => {
+  const text = [
+    'module wf @0.1.0 {}',
+    'service Api : http {',
+    '  contract {',
+    '    public op prep() -> string { route: "GET /v1/p" }',
+    '  }',
+    '}',
+    'workflow Nightly {',
+    '  trigger manual',
+    '  step prep() -> string { call: Api.prep }',
+    '  step finish() -> string {',
+    '    call: Api.prep',
+    '    needs:prep',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+  const needLine = lineWith(text, 'needs:prep');
+  const at = text.split('\n')[needLine]!.indexOf('prep');
+  const spots = references(text, needLine, at).map((r) => r.range.start.line + ':' + r.range.start.character);
+  assert.ok(spots.includes(needLine + ':' + at), 'the flush needs entry itself: ' + spots);
+});
