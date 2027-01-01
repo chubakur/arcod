@@ -150,3 +150,70 @@ test('a derived list without the optional filter lists every row; an optional re
   }
 });
 
+
+test('an inline record parameter still chooses the entity and stores the fields', () => {
+  const out = derived('public op create(body: { title: string, status: string }) -> Task { route: "POST /v1/tasks" }');
+  assert.deepEqual(out.gaps, []);
+  assert.deepEqual(out.entities, ['Task']);
+  assert.match(out.bodies.create!, /io\.insert\("Task", record\)/);
+});
+
+test('a non-invariant rule before once() is skipped, not read as a consume rule', () => {
+  const out = derived(
+    'public op read(id: uuid) -> Task { route: "GET /v1/tasks/:id" errors: NotFound }',
+    '  rules {\n    unique Task.title\n    invariant r: once(read, by: id)\n  }',
+  );
+  assert.deepEqual(out.gaps, []);
+  assert.match(out.bodies.read!, /io\.remove\("Task", id\)/);
+});
+
+test('read and list without a route are gaps; create keeps the first of two record params', () => {
+  assert.equal(gapOf('public op read(id: uuid) -> Task { errors: NotFound }'), 'the operation has no route');
+  assert.equal(gapOf('public op list() -> list<Task> { }'), 'the operation has no route');
+  const out = derived('public op create(a: Task, b: Task) -> Task { route: "POST /v1/tasks" }');
+  assert.deepEqual(out.gaps, []);
+  assert.deepEqual(out.entities, ['Task']);
+  assert.match(out.bodies.create!, /const record = \{ \.\.\.input\.a, id: io\.new\(\) \};/);
+});
+
+test('create answers the stored id when the contract returns a scalar', () => {
+  const out = derived('public op create(t: Task) -> string { route: "POST /v1/tasks" }');
+  assert.deepEqual(out.gaps, []);
+  assert.match(out.bodies.create!, /io\.insert\("Task", record\)/);
+  assert.match(out.bodies.create!, /return \{ result: stored\.id \};/);
+});
+
+test('a job in the contract is a gap of its own and leaves the create body alone', () => {
+  const out = derived('public op create(title: string) -> string { route: "POST /v1/notes" }\njob tick() { every: 30s }');
+  assert.equal(out.gaps.length, 1);
+  assert.equal(out.gaps[0]!.reason, 'a job has no HTTP body to derive');
+  // title is covered by both Task and Other, so create falls back to the value store.
+  assert.match(out.bodies.create!, /io\.set\(id, record\)/);
+  assert.match(out.bodies.create!, /return \{ result: id \};/);
+});
+
+test('a value-store create keeps the called id and answers id or record by the return type', () => {
+  const idOnly = derived('public op create(id: uuid, total: int) -> string { route: "POST /v1/t" }');
+  assert.deepEqual(idOnly.gaps, []);
+  assert.deepEqual(idOnly.entities, []);
+  assert.match(idOnly.bodies.create!, /const id = String\(input\.id\);/);
+  assert.match(idOnly.bodies.create!, /await io\.set\(id, record\);/);
+  assert.match(idOnly.bodies.create!, /return \{ result: id \};/);
+  const asRecord = derived('public op create(id: uuid, total: int) -> { id: uuid, total: int } { route: "POST /v1/t" }');
+  assert.deepEqual(asRecord.gaps, []);
+  assert.match(asRecord.bodies.create!, /return \{ result: record \};/);
+});
+
+test('a create with an id parameter keeps it instead of minting a second one', () => {
+  const out = derived('public op create(id: uuid, title: string) -> Task { route: "POST /v1/tasks" }');
+  assert.deepEqual(out.gaps, []);
+  assert.match(out.bodies.create!, /const record = \{ id: input\.id, title: input\.title \};/);
+  assert.doesNotMatch(out.bodies.create!, /io\.new\(\)/);
+});
+
+test('a list passes an optional limit through to the query', () => {
+  const out = derived('public op list(status: string?, limit: int?) -> Page { route: "GET /v1/tasks" }');
+  assert.deepEqual(out.gaps, []);
+  assert.match(out.bodies.list!, /limit: input\.limit/);
+});
+
