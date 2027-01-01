@@ -121,3 +121,32 @@ service Docs : http {
   const testStep = result.steps.find((step) => step.name === 'test');
   if (testStep && !testStep.ok) assert.ok(testStep.error && testStep.error.length > 0);
 });
+
+test('a failing example in the test step names the example and its error', async () => {
+  const SRC = `module pipefail @0.1.0 {}
+
+service Ping : http {
+  contract {
+    public op ping() -> string {
+      route: "GET /v1/ping"
+      post: result == "pong"
+    }
+  }
+
+  examples {
+    example bad {
+      when { let r = ping() }
+      then { r == "nope" }
+    }
+  }
+}
+`;
+  const dir = await project(SRC);
+  const result = await runPipeline(parse(SRC, 'main.arc'), dir, { skipImpl: true });
+  const testStep = result.steps.find((step) => step.name === 'test')!;
+  assert.equal(testStep.ok, false, JSON.stringify(result.steps));
+  assert.match(testStep.detail, /0 passed, 1 failed/);
+  assert.match(testStep.error ?? '', /bad: op ping has no implementation/);
+  assert.equal(result.ok, false);
+});
+
