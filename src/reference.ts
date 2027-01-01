@@ -114,9 +114,24 @@ function declaresError(op: OpNode, name: string): boolean {
 // no honest answer, so the operation is a gap rather than a 500.
 function missingAnswer(op: OpNode): string | null {
   if (declaresError(op, 'NotFound')) return "{ error: 'NotFound' }";
-  const inner = unwrap(op.returns);
-  if (inner && inner.kind === 'optional') return '{ result: null }';
+  // Check the declared return itself: unwrap() strips `?`, so asking the
+  // unwrapped type for kind 'optional' could never be true and a contract
+  // that answers `-> Task?` was refused as a gap instead of answering null.
+  if (op.returns && op.returns.kind === 'optional') return '{ result: null }';
   return null;
+}
+
+// A page record is the shape a list operation answers when it is not a bare
+// `list<T>`: a declared or inline record with an `items` field (`items` may
+// itself be `list<T>`). Returned as the record so both callers can look at it.
+function pageRecord(mod: ModuleNode, type: TypeExpr | null): TypeExpr | null {
+  const inner = unwrap(type);
+  if (!inner) return null;
+  const record = inner.kind === 'named'
+    ? mod.types.find((decl) => decl.name === inner.name)?.type ?? null
+    : inner.kind === 'record' ? inner : null;
+  if (!record || record.kind !== 'record') return null;
+  return record.fields.some((field) => field.name === 'items') ? record : null;
 }
 
 function quote(value: string): string {
@@ -140,11 +155,15 @@ function shapeFor(mod: ModuleNode, op: OpNode): Shape | { gap: string } {
     if (path.length > 0) return { gap: 'list carries a path parameter' };
     const inner = unwrap(op.returns);
     const list = inner && inner.kind === 'named' && inner.name === 'list' ? (inner.args[0]?.value as TypeExpr | undefined) : undefined;
-    const pageType = inner && inner.kind === 'named' ? mod.types.find((decl) => decl.name === inner.name) : undefined;
-    const pageItems = pageType && pageType.type.kind === 'record'
-      ? pageType.type.fields.find((field) => field.name === 'items')?.type ?? null
+    const page = pageRecord(mod, op.returns);
+    const pageItems = page && page.kind === 'record'
+      ? page.fields.find((field) => field.name === 'items')?.type ?? null
       : null;
-    const itemType = list ?? pageItems;
+    const rawItem = list ?? pageItems;
+    // `items: list<T>` is the usual spelling of a page; the item type is T.
+    const itemType = rawItem && rawItem.kind === 'named' && rawItem.name === 'list'
+      ? (rawItem.args[0]?.value as TypeExpr | undefined) ?? null
+      : rawItem;
     if (!itemType || !returnsRecord(mod, itemType)) return { gap: 'list does not return a list of records' };
     return { form, entity: chooseEntity(mod, op, fields, itemType), pathParam: null, fields };
   }
@@ -265,22 +284,31 @@ function generatedDelete(mod: ModuleNode, shape: Shape, op: OpNode): string {
 
 function generatedList(mod: ModuleNode, shape: Shape, op: OpNode): string {
   const filters = shape.fields.filter((field) => !['limit', 'cursor', 'offset', 'sort', 'page'].includes(field));
-  const where = '{ ' + filters.map((field) => field + ': input.' + field).join(', ') + ' }';
+  // An omitted optional query parameter is not a filter for `undefined`: it
+  // is no filter at all. `list(status: string?)` called without `?status=`
+  // used to compare every row's status with undefined and answer an empty
+  // page, while the contract says the whole collection is listed.
+  const optional = new Set(op.params.filter((param) => param.type.kind === 'optional').map((param) => param.name));
+  const where = '{ ' + filters.map((field) => optional.has(field)
+    ? '...(input.' + field + ' == null ? {} : { ' + field + ': input.' + field + ' })'
+    : field + ': input.' + field).join(', ') + ' }';
   const limit = shape.fields.includes('limit') ? 'input.limit' : 'null';
   const lines = ['export async function list(input, io) {'];
+  const page = pageRecord(mod, op.returns) !== null;
   if (!shape.entity) {
     lines.push('  const scanned = await io.scan();');
     lines.push('  const items = scanned.map((item) => item.b).filter((item) => item != null);');
     if (filters.length > 0) {
-      lines.push('  const filtered = items.filter((item) => ' + filters.map((field) => 'item.' + field + ' === input.' + field).join(' && ') + ');');
+      lines.push('  const filtered = items.filter((item) => ' + filters.map((field) => optional.has(field)
+        ? '(input.' + field + ' == null || item.' + field + ' === input.' + field + ')'
+        : 'item.' + field + ' === input.' + field).join(' && ') + ');');
     }
-    lines.push('  return { result: ' + (filters.length > 0 ? 'filtered' : 'items') + ' };', '}', '');
+    const found = filters.length > 0 ? 'filtered' : 'items';
+    lines.push('  return { result: ' + (page ? '{ items: ' + found + ', next: null }' : found) + ' };', '}', '');
     return lines.join('\n');
   }
   lines.push('  const found = await io.find(' + quote(shape.entity) + ', { where: ' + where + ', limit: ' + limit + ' });');
   lines.push('  const items = Array.isArray(found) ? found : (found && found.items) || [];');
-  const inner = unwrap(op.returns);
-  const page = inner && inner.kind === 'named' ? mod.types.find((decl) => decl.name === inner.name && decl.type.kind === 'record') : undefined;
   if (page) lines.push('  return { result: { items, next: (found && found.next) || null } };');
   else lines.push('  return { result: items };');
   lines.push('}', '');

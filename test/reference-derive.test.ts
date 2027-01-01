@@ -332,6 +332,6 @@ environment dev { deploy docker }
   const svc = mod.services[0]!;
   const derived = referenceBodies(mod, svc);
   assert.deepEqual(derived.gaps, [{ op: 'cleanup', reason: 'a job has no HTTP body to derive' }]);
-  assert.match(derived.bodies.list!, /items\.filter\(\(item\) => item\.title === input\.title\)/);
+  assert.match(derived.bodies.list!, /items\.filter\(\(item\) => \(input\.title == null \|\| item\.title === input\.title\)\)/);
   assert.match(derived.bodies.list!, /return \{ result: filtered \}/);
 });
