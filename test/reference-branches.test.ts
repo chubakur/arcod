@@ -54,6 +54,7 @@ test('a CRUD operation that cannot be derived is a named gap', () => {
   assert.equal(gapOf('public op update(id: uuid, title: string) -> string { route: "PATCH /v1/tasks/:id" errors: NotFound }'), 'update does not return a record');
   assert.equal(gapOf('public op list() -> list<Task> { route: "GET /v1/tasks/:id" }'), 'list carries a path parameter');
   assert.equal(gapOf('public op list() -> Total { route: "GET /v1/tasks" }'), 'list does not return a list of records');
+  assert.equal(gapOf('public op list() -> string { route: "GET /v1/tasks" }'), 'list does not return a list of records');
 });
 
 test('an optional return answers null instead of needing a declared NotFound', () => {
