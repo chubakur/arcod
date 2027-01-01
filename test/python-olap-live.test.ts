@@ -205,7 +205,7 @@ test(
       assert.equal(inserts.length, 2);
       const first = JSON.parse(inserts[0]!.body.trim());
       assert.equal(first.id, 'e1');
-      assert.match(first.at, /^2026-\d\d-\d\d \d\d:\d\d:\d\d/, 'ISO T/Z is normalized to the ClickHouse DateTime text');
+      assert.match(first.at, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/, 'ISO T/Z is normalized to the ClickHouse DateTime text');
 
       let res = await fetch(url + '/v1/daily');
       let body = await res.json();
