@@ -154,6 +154,6 @@ test('references find a need written flush against the needs: keyword', () => {
   ].join('\n');
   const needLine = lineWith(text, 'needs:prep');
   const at = text.split('\n')[needLine]!.indexOf('prep');
-  const spots = references(text, needLine, at).map((r) => r.range.start.line + ':' + r.range.start.character);
+  const spots = references(text, needLine, at, 'file:///wf.arc').map((r) => r.range.start.line + ':' + r.range.start.character);
   assert.ok(spots.includes(needLine + ':' + at), 'the flush needs entry itself: ' + spots);
 });
