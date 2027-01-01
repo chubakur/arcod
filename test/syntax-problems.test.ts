@@ -191,3 +191,12 @@ test('goSignatureProblem skips a current op and reports the next stale one with 
 test('goSignatureProblem ignores functions that are not ops', () => {
   assert.equal(goSignatureProblem('func helper(a string, b string) string { return a }\n'), null);
 });
+
+test('goSignatureProblem counts the parameters of a stale two-argument signature', () => {
+  const source = [
+    'func opPing(io *codio.IO, in map[string]any) (any, error) {',
+    '\treturn nil, nil',
+    '}',
+  ].join('\n');
+  assert.deepEqual(goSignatureProblem(source), { name: 'Ping', params: 2, line: 1 });
+});
