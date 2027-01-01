@@ -217,3 +217,33 @@ test('a list passes an optional limit through to the query', () => {
   assert.match(out.bodies.list!, /limit: input\.limit/);
 });
 
+
+test('a field covered by exactly one record chooses it as the entity', () => {
+  const out = derived('public op create(total: int) -> string { route: "POST /v1/t" }');
+  assert.deepEqual(out.gaps, []);
+  assert.deepEqual(out.entities, ['Total']);
+  assert.match(out.bodies.create!, /io\.insert\("Total", record\)/);
+});
+
+test('a required list filter compares directly, in the entity and the value store', () => {
+  const entity = derived('public op list(status: string) -> Page { route: "GET /v1/tasks" }');
+  assert.deepEqual(entity.gaps, []);
+  assert.match(entity.bodies.list!, /where: \{ status: input\.status \}, limit: null/);
+  const value = derived('public op list(title: string) -> { items: list<{ id: string, title: string }>, next: string? } { route: "GET /v1/n" }');
+  assert.deepEqual(value.gaps, []);
+  assert.match(value.bodies.list!, /item\.title === input\.title/);
+  assert.doesNotMatch(value.bodies.list!, /input\.title == null/);
+});
+
+test('a delete that returns the record answers it, not null', () => {
+  const out = derived('public op delete(id: uuid) -> Task { route: "DELETE /v1/tasks/:id" errors: NotFound }');
+  assert.deepEqual(out.gaps, []);
+  assert.match(out.bodies.delete!, /return \{ result: record \};/);
+});
+
+
+test('a delete that returns a scalar answers null', () => {
+  const out = derived('public op delete(id: uuid) -> string { route: "DELETE /v1/tasks/:id" errors: NotFound }');
+  assert.deepEqual(out.gaps, []);
+  assert.match(out.bodies.delete!, /return \{ result: null \};/);
+});

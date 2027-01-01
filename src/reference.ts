@@ -22,7 +22,7 @@
 // body instead of building a 501 that looks like a service.
 import type { ModuleNode, OpNode, Param, ServiceNode, TypeExpr } from './ast.ts';
 import { asOnce } from './check.ts';
-import { parseRoute } from './emit/contract.ts';
+import { parseRoute, type RouteParts } from './emit/contract.ts';
 
 export interface ReferenceBodies {
   bodies: Record<string, string>;
@@ -68,9 +68,9 @@ function returnsRecord(mod: ModuleNode, type: TypeExpr | null): boolean {
   return namedRecord(mod, type) !== null || inlineRecord(type) !== null;
 }
 
-function pathParams(op: OpNode): string[] {
-  const route = parseRoute(op);
-  if (!route) return [];
+// The caller has already parsed the route: passing it in keeps the check in
+// one place instead of a second parse that could only return the same route.
+function pathParams(route: RouteParts): string[] {
   return [...route.path.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map((match) => match[1]!);
 }
 
@@ -143,7 +143,7 @@ function shapeFor(mod: ModuleNode, op: OpNode): Shape | { gap: string } {
   if (!form) return { gap: 'not a CRUD form (create/read/update/delete/list)' };
   const route = parseRoute(op);
   if (!route) return { gap: 'the operation has no route' };
-  const path = pathParams(op);
+  const path = pathParams(route);
   const fields = bodyParams(op, path).map((param) => param.name);
 
   if (form === 'create') {
