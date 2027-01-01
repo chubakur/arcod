@@ -202,3 +202,25 @@ test('fmt --to refuses a module: migrating the entry alone would break the versi
   assert.match(result.out, /b\.arc/, 'the refusal names the include');
   assert.equal(readFileSync(join(root, 'main.arc'), 'utf8'), before, 'nothing is written');
 });
+
+test('fmt --to on a module answers the same refusal as JSON in check and write mode', () => {
+  const root = project({
+    'main.arc': block('module shop @0.1.0 {', '}', '', 'include "./b.arc"'),
+    'b.arc': block('module shop @0.1.0 {', '}'),
+  });
+  const before = readFileSync(join(root, 'main.arc'), 'utf8');
+  for (const mode of ['--check', '--write']) {
+    const result = arcod(['fmt', 'main.arc', '--to', '0.2.0', mode, '--json'], root);
+    assert.equal(result.code, 1, result.out);
+    const report = JSON.parse(result.out);
+    assert.equal(report.mode, mode === '--write' ? 'write' : 'check');
+    assert.equal(report.ok, false);
+    assert.equal(report.changed, 0);
+    assert.equal(report.failed, 1);
+    assert.equal(report.files.length, 1);
+    assert.equal(report.files[0].file, 'main.arc');
+    assert.equal(report.files[0].status, 'failed');
+    assert.match(report.files[0].error, /fmt --to migrates one file/);
+    assert.equal(readFileSync(join(root, 'main.arc'), 'utf8'), before, 'nothing is written');
+  }
+});
