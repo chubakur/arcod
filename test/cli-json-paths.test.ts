@@ -106,8 +106,10 @@ test('build --json reports the reference gap as data', async () => {
   assert.equal(result.err, '', 'a parser reads stdout; the failure is not prose');
   const parsed = JSON.parse(result.out) as { error?: string; missing?: string[]; advice?: string };
   assert.match(parsed.error ?? '', /^no operation bodies to build: the contract does not imply a CRUD body for every operation\.$/);
-  assert.deepEqual(parsed.missing, ['list', 'move'], 'the operations without a body are named');
-  assert.match(parsed.advice ?? '', /impl\/list\.mjs/);
+  // list returns a page record `{ items: list<Task>, next }` and is derivable
+  // now; move is not one of the CRUD forms.
+  assert.deepEqual(parsed.missing, ['move'], 'the operations without a body are named');
+  assert.match(parsed.advice ?? '', /impl\/move\.mjs/);
 });
 
 test('test --json keeps the report shape when the reference gap stops it', async () => {
@@ -118,7 +120,7 @@ test('test --json keeps the report shape when the reference gap stops it', async
   const parsed = JSON.parse(result.out) as { examples?: unknown[]; rules?: unknown[]; missing?: string[]; advice?: string };
   assert.deepEqual(parsed.examples, [], 'a failed run is still an empty report');
   assert.deepEqual(parsed.rules, []);
-  assert.deepEqual(parsed.missing, ['list', 'move']);
+  assert.deepEqual(parsed.missing, ['move']);
   assert.match(parsed.advice ?? '', /arcod impl/);
 });
 
