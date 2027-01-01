@@ -73,6 +73,58 @@ test('two bodies import one module inside impl/ and both call it', async () => {
   }
 });
 
+test('a side-effect import of a local module is inlined once and removed from the body', async () => {
+  const dir = await project({
+    'lib/register.mjs': 'globalThis.__registered = true;\n',
+    'one.mjs': "import './lib/register.mjs';\n\nexport async function one(input) { return { result: String(input.text) }; }\n",
+  });
+  try {
+    const built = await buildExample(parse(SPEC, 'main.arc'), dir);
+    const js = await readFile(join(built.dir, 'service', 'index.mjs'), 'utf8');
+    assert.equal((js.match(/const __arcodImplModule/g) ?? []).length, 1, 'the module is inlined once');
+    assert.match(js, /globalThis\.__registered = true;/);
+    assert.doesNotMatch(js, /import '\.\/lib\/register\.mjs'/);
+    await run(process.execPath, ['--check', join(built.dir, 'service', 'index.mjs')]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a side-effect import that leaves impl/ is refused', async () => {
+  const dir = await project({
+    'one.mjs': "import '../outside.mjs';\nexport async function one(input) { return { result: String(input.text) }; }\n",
+  });
+  try {
+    await assert.rejects(
+      () => buildExample(parse(SPEC, 'main.arc'), dir),
+      (error: any) => {
+        assert.match(String(error.message), /impl\/one\.mjs/);
+        assert.match(String(error.message), /leaves impl\//);
+        return true;
+      },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a side-effect import of a missing file is refused with the path named', async () => {
+  const dir = await project({
+    'one.mjs': "import './lib/absent.mjs';\nexport async function one(input) { return { result: String(input.text) }; }\n",
+  });
+  try {
+    await assert.rejects(
+      () => buildExample(parse(SPEC, 'main.arc'), dir),
+      (error: any) => {
+        assert.match(String(error.message), /impl\/lib\/absent\.mjs/);
+        return true;
+      },
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('an import that leaves impl/ is refused with the importing file named', async () => {
   const dir = await project({
     'one.mjs': "import { tokenize } from '../outside.mjs';\nexport async function one(input) { return { result: tokenize(input.text) }; }\n",
