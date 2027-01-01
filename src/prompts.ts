@@ -265,13 +265,12 @@ function storageLines(svc: ServiceNode, guarded: boolean): string[] {
 function taskFor(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean): PromptTask {
   const fence = '```';
   const plan = buildPlan(mod);
-  const planTask = plan.tasks.find((task) => task.kind === 'implement' && task.service === svc.name && task.op === op.name);
+  // buildPlan gives every non-job op exactly one implement task.
+  const planTask = plan.tasks.find((task) => task.kind === 'implement' && task.service === svc.name && task.op === op.name)!;
   const named = new Map(mod.types.map((decl) => [decl.name, decl.type]));
-  const id = planTask?.id ?? 'impl.' + svc.name + '.' + op.name;
+  const id = planTask.id;
   const route = routeOf(op) ?? '';
-  const errors = op.clauses
-    .filter((clause) => clause.kind === 'errors')
-    .flatMap((clause) => (clause.kind === 'errors' ? clause.names : []));
+  const errors = op.clauses.flatMap((clause) => (clause.kind === 'errors' ? clause.names : []));
 
   const inputFields = op.params.map((param) => param.name + ': ' + wireType(param.type, named));
   const resultWire = op.returns ? wireType(op.returns, named) : 'void';
@@ -479,8 +478,9 @@ function limitComment(type: TypeExpr, named: Map<string, TypeExpr>): string {
 
 function compactTask(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boolean): PromptTask {
   const plan = buildPlan(mod);
-  const planTask = plan.tasks.find((task) => task.kind === 'implement' && task.service === svc.name && task.op === op.name);
-  const id = planTask?.id ?? 'impl.' + svc.name + '.' + op.name;
+  // buildPlan gives every non-job op exactly one implement task.
+  const planTask = plan.tasks.find((task) => task.kind === 'implement' && task.service === svc.name && task.op === op.name)!;
+  const id = planTask.id;
   const named = new Map(mod.types.map((decl) => [decl.name, decl.type]));
   const capabilityOf = new Map(svc.uses.map((use) => [use.alias, use.capability]));
   const bodyPlan = planBody(mod, svc, op);
@@ -488,9 +488,7 @@ function compactTask(mod: ModuleNode, svc: ServiceNode, op: OpNode, guarded: boo
   const input = op.params
     .map((param) => param.name + ': ' + wireType(param.type, named) + limitComment(param.type, named))
     .join(', ');
-  const errors = op.clauses
-    .filter((clause) => clause.kind === 'errors')
-    .flatMap((clause) => (clause.kind === 'errors' ? clause.names : []));
+  const errors = op.clauses.flatMap((clause) => (clause.kind === 'errors' ? clause.names : []));
   const resultWire = op.returns ? wireType(op.returns, named) : 'void';
   const result = errors.length
     ? '{ result: ' + resultWire + ' } | { error: ' + errors.map((name) => '"' + name + '"').join(' | ') + ' }'
