@@ -1,7 +1,7 @@
 // B396 slice 3: arcod deps add/list/verify vendored modules and arcod.lock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../src/cli.ts';
@@ -97,4 +97,34 @@ test('deps list and verify report a missing lock; unknown subcommand is a usage 
   const usage = await run(['deps', 'show']);
   assert.equal(usage.code, 2);
   assert.match(usage.err, /^usage: arcod deps/);
+});
+
+test('deps list reports a lock path that is a directory and refuses a file as --from', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'arcod-deps-dir-'));
+  await mkdir(join(root, 'arcod.lock'));
+  const listed = await run(['deps', 'list', root]);
+  assert.equal(listed.code, 1);
+  assert.match(listed.err, /cannot read .*arcod\.lock: is a directory \(pass a file path\)/);
+
+  const { vendor } = await fixture();
+  const fromFile = join(root, 'not-a-dir.txt');
+  await writeFile(fromFile, 'x' + String.fromCharCode(10), 'utf8');
+  const added = await run(['deps', 'add', 'shared.orders@1.2.0', '--from', fromFile, root]);
+  assert.equal(added.code, 1);
+  assert.match(added.err, /--from must be a directory/);
+});
+
+test('deps add refuses a spec without @, a non-numeric version, and a symlink in the module', async () => {
+  const { root, vendor } = await fixture();
+  const noAt = await run(['deps', 'add', 'shared.orders', '--from', vendor, root]);
+  assert.equal(noAt.code, 2);
+  assert.match(noAt.err, /^usage: arcod deps add <name>@<version>/);
+  const badVersion = await run(['deps', 'add', 'shared.orders@v1', '--from', vendor, root]);
+  assert.equal(badVersion.code, 2);
+  assert.match(badVersion.err, /version must be numeric, got "v1"/);
+
+  await symlink(join(vendor, 'main.arc'), join(vendor, 'link.arc'));
+  const linked = await run(['deps', 'add', 'shared.orders@1.2.0', '--from', vendor, root]);
+  assert.equal(linked.code, 1);
+  assert.match(linked.err, /module file .*link\.arc is not a regular file/);
 });
