@@ -19,7 +19,21 @@ import {
   implModulesFor,
   pythonBodiesFor,
 } from './build.ts';
-import { runExamples } from './test.ts';
+import { runExamples, type ExampleResult, type RuleResult } from './test.ts';
+
+// A thrown value may be anything, not just an Error: keep make's report in
+// words instead of crashing on String.prototype access.
+export function pipelineErrorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// The test step reports every failing example or rule on one line; a rule
+// failure without its own detail still names the rule.
+export function failedCheckText(item: ExampleResult | RuleResult): string {
+  return 'example' in item
+    ? item.example + ': ' + item.error
+    : item.rule + ': ' + (item.detail ?? 'failed');
+}
 
 export interface PipelineOptions {
   model?: string;
@@ -68,7 +82,7 @@ export async function runPipeline(
       steps.push({ name, ok: result.ok !== false, detail: result.detail, skipped: result.skipped, error: result.error, ms: Date.now() - started });
       return steps[steps.length - 1];
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = pipelineErrorText(error);
       steps.push({ name, ok: false, detail: message, error: message, ms: Date.now() - started });
       return steps[steps.length - 1];
     }
@@ -180,7 +194,7 @@ export async function runPipeline(
         cache: true,
       });
     } catch (error) {
-      return { detail: 'refused', ok: false, error: error instanceof Error ? error.message : String(error) };
+      return { detail: 'refused', ok: false, error: pipelineErrorText(error) };
     }
     const { results } = applied;
     const failed = results.filter((item) => !item.ok);
@@ -215,7 +229,7 @@ export async function runPipeline(
     const failed = all.filter((item) => !item.ok);
     const detail = all.length - failed.length + ' passed' + (failed.length > 0 ? ', ' + failed.length + ' failed' : '');
     if (failed.length > 0) {
-      return { detail, ok: false, error: failed.map((item) => ('example' in item ? item.example + ': ' + item.error : item.rule + ': ' + (item.detail ?? 'failed'))).join('; ') };
+      return { detail, ok: false, error: failed.map(failedCheckText).join('; ') };
     }
     return { detail };
   });

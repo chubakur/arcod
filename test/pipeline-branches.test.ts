@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from '../src/parser.ts';
-import { formatPipeline, runPipeline, type PipelineResult } from '../src/pipeline.ts';
+import { failedCheckText, formatPipeline, pipelineErrorText, runPipeline, type PipelineResult } from '../src/pipeline.ts';
 
 const BARE = `module demo @0.1.0 {
   meta {
@@ -150,3 +150,12 @@ service Ping : http {
   assert.equal(result.ok, false);
 });
 
+
+test('pipeline error text keeps non-Error throws and falls back to a bare rule name', () => {
+  assert.equal(pipelineErrorText(new Error('boom')), 'boom');
+  assert.equal(pipelineErrorText('plain refusal'), 'plain refusal');
+  assert.equal(pipelineErrorText(42), '42');
+  assert.equal(failedCheckText({ example: 'bad', ok: false, steps: 1, error: 'nope' }), 'bad: nope');
+  assert.equal(failedCheckText({ rule: 'once read', ok: false, detail: 'second call succeeded' }), 'once read: second call succeeded');
+  assert.equal(failedCheckText({ rule: 'once read', ok: false }), 'once read: failed');
+});
