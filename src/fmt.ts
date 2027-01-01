@@ -1204,17 +1204,11 @@ export function formatSource(source: string, file: string): string {
         if (oLine === line) { target = o; break; }
         if (oLine < line) break;
       }
-      if (target < 0) {
-        // Nothing starts on this line: the comment trails a closing brace.
-        // Anchor it on the innermost node that ends on the line, so the brace
-        // printer can put it back on that same line.
-        const late = anchors.find((item) => item.key <= c.start && lineOf(item.pos) === line);
-        if (late === undefined) continue;
-        const br = braceTrailing.get(late.key) ?? [];
-        br.push(c.text.replace(/\s+/g, ' ').trim());
-        braceTrailing.set(late.key, br);
-        continue;
-      }
+      // Nothing starts on this line and no anchor matched above: there is no
+      // brace to put the comment back on, so it is dropped. The previous
+      // fallback searched the anchors again with the same predicate, which
+      // could only return undefined here.
+      if (target < 0) continue;
       // A recorded closing brace anchors the comment on the block it closes,
       // not on an inner line of the printer.
       const blockEnd = closeEnds.get(target);
